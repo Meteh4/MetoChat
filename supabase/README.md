@@ -46,8 +46,26 @@ If you prefer the dashboard, apply the same values by hand:
 The app verifies **codes**, not magic links: if a template only contains `{{ .ConfirmationURL }}`,
 users receive a link the app cannot complete. Always include `{{ .Token }}`.
 
+> **Custom SMTP is required to edit templates on new free-tier projects.** Since 3 June 2026, free-tier
+> projects created after that date that send through Supabase's default email provider cannot modify
+> auth email templates; the default (link-only) templates are used as-is. Configure custom SMTP first
+> (see below), then the templates become editable. Projects created before that date and paid plans
+> are not affected.
+
 For real users, configure a custom SMTP server (Authentication > Emails > SMTP Settings);
-the built-in sender is heavily rate-limited and meant for testing only.
+the built-in sender is heavily rate-limited, only delivers to members of your Supabase organization,
+and meant for testing only. Example with [Resend](https://resend.com):
+
+| Field | Value |
+|---|---|
+| Host | `smtp.resend.com` |
+| Port | `465` |
+| Username | `resend` |
+| Password | A Resend API key |
+| Sender email | An address on a domain verified in Resend |
+| Sender name | `MetoChat` |
+
+After saving, raise the email limit under Authentication > Rate Limits and paste the templates.
 
 ## 3. Google and Apple sign-in
 
@@ -89,7 +107,8 @@ If a provider is not enabled, the app shows "This sign-in method is not availabl
 
 | Symptom | Cause | Fix |
 |---|---|---|
-| The sign-up email contains a **link instead of a code** | The "Confirm signup" template still uses the default `{{ .ConfirmationURL }}` | Authentication > Emails > **Confirm signup**: replace the body with `templates/confirmation.html` (must contain `{{ .Token }}`). Do the same for **Reset password** with `templates/recovery.html`. |
+| The sign-up email contains a **link instead of a code** | The "Confirm signup" template still uses the default `{{ .ConfirmationURL }}`. On free-tier projects created after 3 June 2026 the template cannot be edited without custom SMTP. | Set up custom SMTP (section 2), then Authentication > Emails > **Confirm signup**: replace the body with `templates/confirmation.html` (must contain `{{ .Token }}`). Do the same for **Reset password** with `templates/recovery.html`. |
+| Clicking the link confirms the account, but the page does not open | Verification happens on Supabase before the redirect. The redirect to `metochat://auth-callback` only opens on a phone with the app installed, not in a desktop browser. | Nothing is broken: the account is confirmed and sign-in works. Switch to codes as described above. |
 | The email link opens `http://localhost:3000/...` | Site URL is still the default, and `metochat://auth-callback` is not an allowed redirect URL, so Supabase falls back to the Site URL | Authentication > URL Configuration: Site URL `metochat://auth-callback`; add the redirect URLs from section 2. |
 | `error_code=otp_expired` on a link | The link was already used, replaced by a newer email, or opened by an email security scanner | Use the 6-digit code instead (fix the template above). Unconfirmed users can sign in again to get to the code screen, then tap **Resend code**. |
 | "Resend code" shows *We cannot send another email right now* | Email quota reached: the built-in mail service allows **2 emails per hour per project**, shared by sign-ups, resends and password resets. A per-user 60 s window also applies. | Wait, or set up custom SMTP (Authentication > Emails > SMTP Settings) and raise the limit under Authentication > Rate Limits. |
