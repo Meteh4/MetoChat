@@ -1,4 +1,5 @@
 import com.codingfeline.buildkonfig.compiler.FieldSpec.Type.STRING
+import java.util.Base64
 import java.util.Properties
 
 plugins {
@@ -58,7 +59,7 @@ fun normalizeSupabaseUrl(url: String): String {
 fun isSecretKey(key: String): Boolean {
     if (key.startsWith("sb_secret_")) return true
     val payload = key.split('.').getOrNull(1) ?: return false
-    val json = runCatching { String(java.util.Base64.getUrlDecoder().decode(payload)) }.getOrNull() ?: return false
+    val json = runCatching { String(Base64.getUrlDecoder().decode(payload)) }.getOrNull() ?: return false
     return json.replace(" ", "").contains("\"role\":\"service_role\"")
 }
 
