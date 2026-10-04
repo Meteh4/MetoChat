@@ -40,6 +40,10 @@ public sealed interface AuthError {
     @Serializable
     public data object EmailSendLimitReached : AuthError
 
+    /** Supabase could not deliver the email (e.g. SMTP misconfigured or sender domain not verified). */
+    @Serializable
+    public data object EmailDeliveryFailed : AuthError
+
     @Serializable
     public data object SignUpDisabled : AuthError
 

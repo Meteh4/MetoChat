@@ -13,7 +13,10 @@ private const val HTTP_TOO_MANY_REQUESTS = 429
 /** Maps Supabase/Ktor exceptions to domain [AuthError]s. Raw messages never reach the UI. */
 internal fun Throwable.toAuthError(): AuthError = when (this) {
     is AuthWeakPasswordException -> AuthError.WeakPassword
-    is AuthRestException -> errorCode?.toAuthError() ?: statusCode.toAuthError()
+    is AuthRestException -> when {
+        isEmailDeliveryFailure() -> AuthError.EmailDeliveryFailed
+        else -> errorCode?.toAuthError() ?: statusCode.toAuthError()
+    }
     is RestException -> statusCode.toAuthError()
     is HttpRequestTimeoutException, is HttpRequestException -> AuthError.Network
     else -> AuthError.Unknown
@@ -25,6 +28,13 @@ internal fun authErrorFromCallbackCode(errorCode: String?, error: String?): Auth
     return errorCode?.let(AuthErrorCode::fromValue)?.toAuthError()
         ?: if (error == "access_denied") AuthError.SignInCancelled else AuthError.Unknown
 }
+
+/**
+ * Supabase Auth reports SMTP failures as `unexpected_failure` with a description such as
+ * "Error sending confirmation email" / "Error sending recovery email".
+ */
+private fun AuthRestException.isEmailDeliveryFailure(): Boolean =
+    errorCode == AuthErrorCode.UnexpectedFailure && errorDescription.contains("error sending", ignoreCase = true)
 
 private fun Int.toAuthError(): AuthError =
     if (this == HTTP_TOO_MANY_REQUESTS) AuthError.RateLimited else AuthError.Unknown

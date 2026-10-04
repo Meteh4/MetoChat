@@ -31,6 +31,7 @@ import com.metoly.metochat.feature.auth.impl.resources.auth_error_password_missi
 import com.metoly.metochat.feature.auth.impl.resources.auth_error_password_missing_letter
 import com.metoly.metochat.feature.auth.impl.resources.auth_error_password_too_short
 import com.metoly.metochat.feature.auth.impl.resources.auth_error_provider_disabled
+import com.metoly.metochat.feature.auth.impl.resources.auth_error_email_delivery_failed
 import com.metoly.metochat.feature.auth.impl.resources.auth_error_email_send_limit
 import com.metoly.metochat.feature.auth.impl.resources.auth_error_rate_limited
 import com.metoly.metochat.feature.auth.impl.resources.auth_error_same_password
@@ -54,6 +55,7 @@ internal fun AuthError.toStringResource(): StringResource = when (this) {
     AuthError.InvalidOrExpiredCode -> Res.string.auth_error_invalid_code
     AuthError.RateLimited -> Res.string.auth_error_rate_limited
     AuthError.EmailSendLimitReached -> Res.string.auth_error_email_send_limit
+    AuthError.EmailDeliveryFailed -> Res.string.auth_error_email_delivery_failed
     AuthError.SignUpDisabled -> Res.string.auth_error_sign_up_disabled
     AuthError.ProviderDisabled -> Res.string.auth_error_provider_disabled
     AuthError.SessionExpired -> Res.string.auth_error_session_expired
