@@ -7,10 +7,14 @@ import com.metoly.metochat.feature.auth.api.SignInRoute
 import com.metoly.metochat.feature.auth.api.authNavKeySerializers
 import com.metoly.metochat.feature.conversations.api.ConversationsRoute
 import com.metoly.metochat.feature.conversations.api.conversationsNavKeySerializers
+import kotlinx.serialization.modules.SerializersModule
 
 /** Every feature's route serializers; required to save/restore back stacks on non-JVM platforms. */
 internal val NavSavedStateConfiguration: SavedStateConfiguration = SavedStateConfiguration {
-    serializersModule = authNavKeySerializers + conversationsNavKeySerializers
+    serializersModule = SerializersModule {
+        include(authNavKeySerializers)
+        include(conversationsNavKeySerializers)
+    }
 }
 
 internal fun RootState.startDestination(): NavKey = when (this) {
