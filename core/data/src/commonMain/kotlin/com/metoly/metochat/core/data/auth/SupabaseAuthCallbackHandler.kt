@@ -5,7 +5,8 @@ import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.domain.auth.AuthCallbackHandler
 import com.metoly.metochat.core.domain.auth.AuthDeepLink
 import io.github.jan.supabase.auth.Auth
-import io.github.jan.supabase.auth.parseFragmentAndImportSession
+import io.github.jan.supabase.auth.parseSessionFromFragment
+import io.github.jan.supabase.auth.status.SessionSource
 import io.ktor.http.Parameters
 import io.ktor.http.Url
 import io.ktor.http.parseQueryString
@@ -51,9 +52,20 @@ internal class SupabaseAuthCallbackHandler(
                     log.w(throwable) { "Exchanging the auth code failed" }
                     externalErrorBus.emit(throwable.toAuthError())
                 }
-            fragmentParams["access_token"] != null -> auth.parseFragmentAndImportSession(fragment)
+            fragmentParams["access_token"] != null -> suspendRunCatching { importSessionFromFragment(fragment) }
+                .onFailure { throwable ->
+                    log.w(throwable) { "Importing the session from the auth redirect failed" }
+                    externalErrorBus.emit(throwable.toAuthError())
+                }
             else -> log.w { "Auth redirect without code, token or error was ignored" }
         }
         return true
+    }
+
+    /** Public-API equivalent of supabase-kt's internal `parseFragmentAndImportSession`, but awaited. */
+    private suspend fun importSessionFromFragment(fragment: String) {
+        val session = auth.parseSessionFromFragment(fragment)
+        val user = auth.retrieveUser(session.accessToken)
+        auth.importSession(session.copy(user = user), source = SessionSource.External)
     }
 }
