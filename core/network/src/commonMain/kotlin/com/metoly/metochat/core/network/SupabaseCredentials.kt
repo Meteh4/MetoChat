@@ -1,8 +1,11 @@
 package com.metoly.metochat.core.network
 
 /**
- * Resolved Supabase credentials. When `local.properties` has no values yet, a syntactically valid
- * placeholder is used so the app still starts; every request then fails with a network error.
+ * Supabase credentials from `local.properties` (`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`),
+ * compiled into [SupabaseBuildConfig] by `core/network/build.gradle.kts`.
+ *
+ * If they are missing, a syntactically valid placeholder keeps the app from crashing at startup;
+ * every request then fails with a network error and a warning is logged.
  */
 internal object SupabaseCredentials {
 
@@ -15,4 +18,7 @@ internal object SupabaseCredentials {
     val url: String = SupabaseBuildConfig.SUPABASE_URL.ifBlank { PLACEHOLDER_URL }
 
     val publishableKey: String = SupabaseBuildConfig.SUPABASE_PUBLISHABLE_KEY.ifBlank { PLACEHOLDER_KEY }
+
+    /** Project host for logs, e.g. `abcd.supabase.co`. Never log the key. */
+    val host: String = url.substringAfter("://").substringBefore('/')
 }

@@ -37,17 +37,55 @@ val localProperties = Properties().apply {
         ?.let { load(it.reader()) }
 }
 
+/** `KEY=value`, `KEY="value"` and `KEY='value'` are all accepted. */
+fun String.cleanValue(): String = trim().removeSurrounding("\"").removeSurrounding("'").trim()
+
 fun secret(name: String): String =
-    localProperties.getProperty(name)?.trim()?.takeIf { it.isNotEmpty() }
-        ?: providers.environmentVariable(name).orNull?.trim()?.takeIf { it.isNotEmpty() }
+    localProperties.getProperty(name)?.cleanValue()?.takeIf { it.isNotEmpty() }
+        ?: providers.environmentVariable(name).orNull?.cleanValue()?.takeIf { it.isNotEmpty() }
         ?: ""
+
+/** Accepts the project URL in any common form, e.g. with a trailing `/` or `/rest/v1` copied from the dashboard. */
+fun normalizeSupabaseUrl(url: String): String {
+    var result = url.trimEnd('/')
+    listOf("/rest/v1", "/auth/v1", "/storage/v1", "/realtime/v1", "/functions/v1").forEach { suffix ->
+        result = result.removeSuffix(suffix).trimEnd('/')
+    }
+    return result
+}
+
+/** True for `sb_secret_...` keys and legacy JWT keys whose role is `service_role`. */
+fun isSecretKey(key: String): Boolean {
+    if (key.startsWith("sb_secret_")) return true
+    val payload = key.split('.').getOrNull(1) ?: return false
+    val json = runCatching { String(java.util.Base64.getUrlDecoder().decode(payload)) }.getOrNull() ?: return false
+    return json.replace(" ", "").contains("\"role\":\"service_role\"")
+}
+
+val supabaseUrl = normalizeSupabaseUrl(secret("SUPABASE_URL"))
+val supabasePublishableKey = secret("SUPABASE_PUBLISHABLE_KEY")
+
+check(!isSecretKey(supabasePublishableKey)) {
+    "SUPABASE_PUBLISHABLE_KEY contains a secret / service_role key. Use the publishable (anon) key instead: " +
+        "Supabase Dashboard > Project Settings > API Keys."
+}
+if (supabaseUrl.isEmpty() || supabasePublishableKey.isEmpty()) {
+    val missing = listOfNotNull(
+        "SUPABASE_URL".takeIf { supabaseUrl.isEmpty() },
+        "SUPABASE_PUBLISHABLE_KEY".takeIf { supabasePublishableKey.isEmpty() },
+    )
+    logger.warn(
+        "w: Supabase credentials missing: ${missing.joinToString()}. Add them to local.properties " +
+            "(see local.properties.example). The app will start, but every auth request will fail.",
+    )
+}
 
 buildkonfig {
     packageName = "com.metoly.metochat.core.network"
     objectName = "SupabaseBuildConfig"
 
     defaultConfigs {
-        buildConfigField(STRING, "SUPABASE_URL", secret("SUPABASE_URL"))
-        buildConfigField(STRING, "SUPABASE_PUBLISHABLE_KEY", secret("SUPABASE_PUBLISHABLE_KEY"))
+        buildConfigField(STRING, "SUPABASE_URL", supabaseUrl)
+        buildConfigField(STRING, "SUPABASE_PUBLISHABLE_KEY", supabasePublishableKey)
     }
 }

@@ -12,7 +12,9 @@ import io.github.jan.supabase.logging.LogLevel
 private val log = Logger.withTag("SupabaseClient")
 
 internal fun createMetoSupabaseClient(): SupabaseClient {
-    if (!SupabaseCredentials.isConfigured) {
+    if (SupabaseCredentials.isConfigured) {
+        log.i { "Using Supabase project ${SupabaseCredentials.host}" }
+    } else {
         log.w {
             "Supabase credentials are missing. Add SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY " +
                 "to local.properties (see local.properties.example) and rebuild."
