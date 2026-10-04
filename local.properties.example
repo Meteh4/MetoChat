@@ -1,0 +1,10 @@
+# Copy this file to `local.properties` (git-ignored) and fill in your Supabase project values.
+# Dashboard > Project Settings > API (Data API / API Keys).
+#
+# ONLY the publishable (anon) key belongs here. NEVER put the service_role / secret key in the app.
+# CI can provide the same names as environment variables instead.
+
+# sdk.dir=/path/to/Android/sdk   (Android Studio adds this line automatically)
+
+SUPABASE_URL=https://your-project-ref.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxxxxxxxxxxxxxxxxxxxxxxx

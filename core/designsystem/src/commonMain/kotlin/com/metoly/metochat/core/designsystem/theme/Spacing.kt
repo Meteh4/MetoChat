@@ -1,0 +1,22 @@
+package com.metoly.metochat.core.designsystem.theme
+
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/** Spacing scale (4dp grid). Use these tokens instead of hard-coded values. */
+public object MetoSpacing {
+    public val xxs: Dp = 2.dp
+    public val xs: Dp = 4.dp
+    public val sm: Dp = 8.dp
+    public val md: Dp = 12.dp
+    public val lg: Dp = 16.dp
+    public val xl: Dp = 24.dp
+    public val xxl: Dp = 32.dp
+    public val xxxl: Dp = 48.dp
+
+    /** Max content width for forms on tablets / desktop. */
+    public val formMaxWidth: Dp = 480.dp
+
+    /** Minimum height of primary actions (accessibility: >= 48dp touch target). */
+    public val buttonHeight: Dp = 52.dp
+}

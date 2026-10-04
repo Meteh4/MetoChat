@@ -1,0 +1,91 @@
+<resources>
+    <!-- Branding -->
+    <string name="auth_brand_name">MetoChat</string>
+
+    <!-- Sign in -->
+    <string name="auth_sign_in_title">Welcome back</string>
+    <string name="auth_sign_in_subtitle">Sign in to pick up your conversations where you left off.</string>
+    <string name="auth_action_sign_in">Sign in</string>
+    <string name="auth_action_forgot_password">Forgot password?</string>
+    <string name="auth_prompt_no_account">New to MetoChat?</string>
+    <string name="auth_action_go_to_sign_up">Create an account</string>
+
+    <!-- Sign up -->
+    <string name="auth_sign_up_title">Create your account</string>
+    <string name="auth_sign_up_subtitle">It takes less than a minute.</string>
+    <string name="auth_action_sign_up">Create account</string>
+    <string name="auth_prompt_have_account">Already have an account?</string>
+    <string name="auth_action_go_to_sign_in">Sign in</string>
+
+    <!-- Social -->
+    <string name="auth_action_continue_google">Continue with Google</string>
+    <string name="auth_action_continue_apple">Continue with Apple</string>
+    <string name="auth_divider_or">or</string>
+
+    <!-- Verify email -->
+    <string name="auth_verify_title">Check your inbox</string>
+    <string name="auth_verify_subtitle">We sent a verification code to %1$s. Enter it below to activate your account.</string>
+    <string name="auth_action_verify">Verify</string>
+
+    <!-- Forgot / reset password -->
+    <string name="auth_forgot_title">Forgot your password?</string>
+    <string name="auth_forgot_subtitle">Enter your account email and we will send you a verification code.</string>
+    <string name="auth_action_send_code">Send code</string>
+    <string name="auth_reset_title">Set a new password</string>
+    <string name="auth_reset_subtitle">Enter the code we sent to %1$s and choose a new password.</string>
+    <string name="auth_reset_code_verified">Code verified. Choose your new password.</string>
+    <string name="auth_action_reset_password">Save new password</string>
+    <string name="auth_action_cancel">Cancel</string>
+
+    <!-- Code resend -->
+    <string name="auth_action_resend_code">Resend code</string>
+    <string name="auth_action_resend_code_in">Resend code in %1$d s</string>
+    <string name="auth_code_resent">A new code is on its way.</string>
+
+    <!-- Fields -->
+    <string name="auth_field_email">Email</string>
+    <string name="auth_field_password">Password</string>
+    <string name="auth_field_new_password">New password</string>
+    <string name="auth_field_confirm_password">Confirm password</string>
+    <string name="auth_field_display_name">Display name</string>
+    <string name="auth_field_code">Verification code</string>
+    <string name="auth_display_name_hint">This is how others will see you.</string>
+
+    <!-- Password requirements -->
+    <string name="auth_requirement_min_length">At least %1$d characters</string>
+    <string name="auth_requirement_letter">At least one letter</string>
+    <string name="auth_requirement_digit">At least one number</string>
+    <string name="auth_requirement_met">Met</string>
+    <string name="auth_requirement_not_met">Not met</string>
+
+    <!-- Validation errors -->
+    <string name="auth_error_email_blank">Enter your email address.</string>
+    <string name="auth_error_email_invalid">Enter a valid email address.</string>
+    <string name="auth_error_password_blank">Enter your password.</string>
+    <string name="auth_error_password_too_short">Use at least %1$d characters.</string>
+    <string name="auth_error_password_missing_letter">Include at least one letter.</string>
+    <string name="auth_error_password_missing_digit">Include at least one number.</string>
+    <string name="auth_error_confirm_blank">Re-enter your password.</string>
+    <string name="auth_error_confirm_mismatch">Passwords do not match.</string>
+    <string name="auth_error_display_name_blank">Enter a display name.</string>
+    <string name="auth_error_display_name_too_short">Use at least %1$d characters.</string>
+    <string name="auth_error_display_name_too_long">Use at most %1$d characters.</string>
+    <string name="auth_error_code_blank">Enter the code from the email.</string>
+    <string name="auth_error_code_invalid">Enter the %1$d to %2$d digit code from the email.</string>
+
+    <!-- Server / network errors -->
+    <string name="auth_error_invalid_credentials">Incorrect email or password.</string>
+    <string name="auth_error_email_not_confirmed">Please confirm your email address first.</string>
+    <string name="auth_error_email_already_registered">An account with this email already exists. Try signing in instead.</string>
+    <string name="auth_error_invalid_email">This email address cannot be used.</string>
+    <string name="auth_error_weak_password">This password is too weak. Choose a stronger one.</string>
+    <string name="auth_error_same_password">Your new password must be different from the old one.</string>
+    <string name="auth_error_invalid_code">This code is invalid or has expired. Request a new one.</string>
+    <string name="auth_error_rate_limited">Too many attempts. Please wait a moment and try again.</string>
+    <string name="auth_error_sign_up_disabled">New sign-ups are currently disabled.</string>
+    <string name="auth_error_provider_disabled">This sign-in method is not available right now.</string>
+    <string name="auth_error_session_expired">Your session has expired. Please try again.</string>
+    <string name="auth_error_sign_in_cancelled">Sign-in was cancelled.</string>
+    <string name="auth_error_network">No connection. Check your internet and try again.</string>
+    <string name="auth_error_unknown">Something went wrong. Please try again.</string>
+</resources>

@@ -1,0 +1,42 @@
+package com.metoly.metochat.core.data.di
+
+import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
+import com.metoly.metochat.core.data.auth.ExternalAuthErrorBus
+import com.metoly.metochat.core.data.auth.SupabaseAuthCallbackHandler
+import com.metoly.metochat.core.data.auth.SupabaseAuthRepository
+import com.metoly.metochat.core.domain.auth.AuthCallbackHandler
+import com.metoly.metochat.core.domain.auth.repository.EmailAuthRepository
+import com.metoly.metochat.core.domain.auth.repository.PasswordRecoveryRepository
+import com.metoly.metochat.core.domain.auth.repository.SessionRepository
+import com.metoly.metochat.core.domain.auth.repository.SocialAuthRepository
+import com.metoly.metochat.core.network.di.networkModule
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import org.koin.core.module.Module
+import org.koin.core.qualifier.named
+import org.koin.dsl.binds
+import org.koin.dsl.module
+
+public val dataModule: Module = module {
+    includes(networkModule)
+
+    single<CoroutineScope>(named(APPLICATION_SCOPE)) { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
+
+    single { ExternalAuthErrorBus() }
+
+    single {
+        SupabaseAuthRepository(
+            auth = get(),
+            externalErrorBus = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    } binds arrayOf(
+        SessionRepository::class,
+        EmailAuthRepository::class,
+        SocialAuthRepository::class,
+        PasswordRecoveryRepository::class,
+    )
+
+    single<AuthCallbackHandler> { SupabaseAuthCallbackHandler(auth = get(), externalErrorBus = get()) }
+}

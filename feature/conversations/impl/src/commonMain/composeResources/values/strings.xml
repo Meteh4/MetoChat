@@ -1,0 +1,8 @@
+<resources>
+    <string name="conversations_title">Chats</string>
+    <string name="conversations_greeting">Hi, %1$s</string>
+    <string name="conversations_signed_in_as">Signed in as %1$s</string>
+    <string name="conversations_empty">Your conversations will appear here.</string>
+    <string name="conversations_action_sign_out">Sign out</string>
+    <string name="conversations_default_name">there</string>
+</resources>

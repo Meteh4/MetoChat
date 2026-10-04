@@ -1,0 +1,880 @@
+# MetoChat — Project Rules & Engineering Standards
+
+> This document defines the **binding** engineering rules of MetoChat.
+> Everyone contributing to the project (humans and AI assistants alike) must follow these rules.
+> Any deviation must be justified in an **ADR** (Architecture Decision Record) under `docs/adr/` and approved in the PR.
+
+**Keywords:** The words **MUST**, **MUST NOT**, and **SHOULD** in this document are to be interpreted as described in RFC 2119.
+
+---
+
+## Table of Contents
+
+0. [Language Policy: English Only](#0-language-policy-english-only)
+1. [Product Definition & Target Platforms](#1-product-definition--target-platforms)
+2. [Technology Stack](#2-technology-stack)
+3. [Multi-Module Architecture](#3-multi-module-architecture)
+4. [File & Package Structure](#4-file--package-structure)
+5. [Layered Architecture & UDF/MVI](#5-layered-architecture--udfmvi)
+6. [Data Class Rules: Serializable + SOLID](#6-data-class-rules-serializable--solid)
+7. [Navigation 3 Rules](#7-navigation-3-rules)
+8. [Supabase Rules](#8-supabase-rules)
+9. [Koin (Dependency Injection) Rules](#9-koin-dependency-injection-rules)
+10. [Coil (Image Loading) Rules](#10-coil-image-loading-rules)
+11. [Compose Multiplatform & Material 3 Rules](#11-compose-multiplatform--material-3-rules)
+12. [Performance & Recomposition Rules](#12-performance--recomposition-rules)
+13. [Coroutines, Flow & Error Handling](#13-coroutines-flow--error-handling)
+14. [Testing Strategy](#14-testing-strategy)
+15. [Code Quality & Static Analysis](#15-code-quality--static-analysis)
+16. [Professional Development Process](#16-professional-development-process)
+17. [Security](#17-security)
+18. [PR Checklist (Definition of Done)](#18-pr-checklist-definition-of-done)
+
+---
+
+## 0. Language Policy: English Only
+
+> **Everything written for this application MUST be in English.** There are no exceptions.
+
+| Rule | Scope |
+|---|---|
+| **R-LANG-1** | **Source code:** all identifiers (packages, modules, classes, functions, variables, parameters, constants, enum entries, resource keys) MUST be English. |
+| **R-LANG-2** | **Comments & KDoc:** all code comments, KDoc, and `TODO`/`FIXME` notes MUST be English. |
+| **R-LANG-3** | **User-facing text:** all UI strings (labels, buttons, errors, notifications, empty states, accessibility `contentDescription`s) MUST be English and live in `composeResources/values/strings.xml`. English is the only supported UI language; adding another locale requires an approved ADR. |
+| **R-LANG-4** | **Logs & errors:** log messages, exception messages, and error codes MUST be English. |
+| **R-LANG-5** | **Git:** branch names, commit messages, PR titles, PR descriptions, and code review comments MUST be English. |
+| **R-LANG-6** | **Issues & docs:** GitHub issues, ADRs, READMEs, CHANGELOG entries, and all Markdown files MUST be English. |
+| **R-LANG-7** | **Backend:** Supabase table/column/function/bucket names, SQL migrations, RLS policy names, SQL comments, and Edge Function code MUST be English. |
+| **R-LANG-8** | **Tests:** test names, test data, and assertion messages MUST be English. |
+| **R-LANG-9** | **CI/build:** Gradle task names, workflow names, and script output MUST be English. |
+
+Non-English text found in any of the above is treated as a defect and MUST be fixed before merge.
+
+---
+
+## 1. Product Definition & Target Platforms
+
+MetoChat is a real-time chat application built with **Kotlin Multiplatform + Compose Multiplatform**, with **all** backend capabilities provided by **Supabase**.
+
+| Platform | Entry point | Note |
+|---|---|---|
+| Android | `:androidApp` | `MainActivity` only calls `App()` |
+| iOS | `iosApp/` (Xcode) | Compose UI is embedded via `MainViewController()` |
+| Desktop (JVM) | `:desktopApp` | `main.kt` only calls `App()` |
+
+**Core features (MVP):**
+- Authentication with email/password and OAuth (Google, Apple)
+- Profile creation/editing (including avatar upload)
+- One-to-one and group conversations
+- Real-time messaging, "typing…" indicator, online presence
+- Read receipts
+- Image/file attachments
+- Push notifications (via Supabase Edge Functions)
+
+---
+
+## 2. Technology Stack
+
+> **`gradle/libs.versions.toml` is the single source of truth.** Hard-coding version numbers in any `build.gradle.kts` is **forbidden** (MUST NOT).
+> All libraries are kept on their **latest stable** version; for Material 3, the **latest version** published for Compose Multiplatform is used.
+
+| Area | Library | Maven coordinate (group) |
+|---|---|---|
+| Language | Kotlin (K2) | `org.jetbrains.kotlin` |
+| UI | Compose Multiplatform | `org.jetbrains.compose.*` |
+| Design system | Material 3 (CMP, latest version) | `org.jetbrains.compose.material3:material3` |
+| Adaptive UI | Material 3 Adaptive + Navigation3 Adaptive | `org.jetbrains.compose.material3.adaptive:*` |
+| Navigation | **AndroidX Navigation 3 (CMP)** | `org.jetbrains.androidx.navigation3:navigation3-ui` |
+| ViewModel | Lifecycle ViewModel (CMP) | `org.jetbrains.androidx.lifecycle:*` |
+| ViewModel ↔ Nav3 | lifecycle-viewmodel-navigation3 | `org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-navigation3` |
+| Backend | **supabase-kt** (BOM) | `io.github.jan-tennert.supabase:*` |
+| HTTP engine | Ktor Client (per-platform engine) | `io.ktor:*` |
+| DI | **Koin** (BOM) | `io.insert-koin:*` |
+| Images | **Coil 3** | `io.coil-kt.coil3:*` |
+| Serialization | kotlinx.serialization | `org.jetbrains.kotlinx:kotlinx-serialization-json` |
+| Concurrency | kotlinx.coroutines | `org.jetbrains.kotlinx:kotlinx-coroutines-*` |
+| Date/time | `kotlin.time` + kotlinx-datetime | `org.jetbrains.kotlinx:kotlinx-datetime` |
+| Immutable collections | kotlinx.collections.immutable | `org.jetbrains.kotlinx:kotlinx-collections-immutable` |
+| Secrets | BuildKonfig | `com.codingfeline.buildkonfig` |
+| Logging | Kermit | `co.touchlab:kermit` |
+| Testing | kotlin-test, coroutines-test, Turbine, Koin Test, Compose UI Test | — |
+| Static analysis | Detekt + Compose Rules, ktlint (via Spotless) | — |
+| Coverage | Kover | `org.jetbrains.kotlinx.kover` |
+
+**Library selection rule:** every library added to `commonMain` MUST be **Kotlin Multiplatform compatible**. Android-only libraries (`androidx.navigation:navigation-compose`, Hilt, Glide, Retrofit, Android-only Room, etc.) are **forbidden**.
+
+**Navigation 2 (`navigation-compose`) MUST NOT be used in any module.**
+
+---
+
+## 3. Multi-Module Architecture
+
+### 3.1 Module map
+
+```
+MetoChat/
+├── build-logic/                    # Convention plugins (included build)
+│   └── convention/
+├── androidApp/                     # Android entry point (thin shell)
+├── desktopApp/                     # Desktop entry point (thin shell)
+├── iosApp/                         # iOS Xcode project (thin shell)
+├── shared/                         # App shell: App(), NavDisplay, Koin startup, theme
+│
+├── core/
+│   ├── common/                     # Result types, DispatcherProvider, serializers, extensions
+│   ├── model/                      # Domain models (pure Kotlin, @Serializable)
+│   ├── domain/                     # Repository interfaces + use cases
+│   ├── data/                       # Repository implementations, mappers
+│   ├── network/                    # SupabaseClient, DTOs, remote data sources
+│   ├── designsystem/               # MetoChatTheme, colors, typography, base components
+│   ├── ui/                         # Shared, domain-aware composables (Avatar, MessageBubble…)
+│   ├── navigation/                 # Navigator, NavigationState, EntryProviderInstaller contract
+│   └── testing/                    # Fake repositories, test rules, test data
+│
+└── feature/
+    ├── auth/
+    │   ├── api/                    # NavKeys (route definitions) only
+    │   └── impl/                   # Screens, ViewModels, Koin module, entry registration
+    ├── conversations/              # Conversation list
+    │   ├── api/
+    │   └── impl/
+    ├── chat/                       # Messaging screen
+    │   ├── api/
+    │   └── impl/
+    ├── contacts/                   # User search / new conversation
+    │   ├── api/
+    │   └── impl/
+    ├── profile/
+    │   ├── api/
+    │   └── impl/
+    └── settings/
+        ├── api/
+        └── impl/
+```
+
+> The existing template's `:shared` module remains the **app shell**; it contains no business logic.
+> The iOS framework (`Shared`) is produced from this module and wires all features together.
+
+### 3.2 Dependency rules (MUST)
+
+```
+androidApp / desktopApp / iosApp
+            │
+            ▼
+         :shared ─────────────► feature:*:impl ──► feature:*:api ──► core:navigation
+            │                         │
+            │                         ├──► core:domain ──► core:model ──► core:common
+            │                         ├──► core:ui ──► core:designsystem
+            │                         └──► core:navigation
+            │
+            └──► core:data ──► core:network ──► core:model
+                     └──────► core:domain
+```
+
+| Rule | Description |
+|---|---|
+| **R-MOD-1** | `feature:*:impl` modules **MUST NOT depend on each other**. To navigate to another feature, depend only on that feature's `:api` module. |
+| **R-MOD-2** | `feature:*:api` modules may depend only on `core:navigation` and `kotlinx-serialization`. They MUST NOT contain UI, ViewModels, or DI. |
+| **R-MOD-3** | `feature:*` modules MUST NOT depend directly on `core:data` or `core:network`; they only see `core:domain` interfaces (DIP). |
+| **R-MOD-4** | `core:model` and `core:domain` MUST NOT contain any UI, Compose, Supabase, or Ktor dependency. |
+| **R-MOD-5** | The Supabase SDK is visible **only** inside `core:network` (and `:shared` for initialization). |
+| **R-MOD-6** | `api(...)` is used only for types that actually appear in a module's public API; the default is `implementation(...)`. |
+| **R-MOD-7** | Circular dependencies are **forbidden**. |
+
+### 3.3 Convention plugins
+
+All modules are configured through plugins in `build-logic/convention`; module `build.gradle.kts` files stay short.
+
+| Plugin ID | Purpose |
+|---|---|
+| `metochat.kmp.library` | KMP targets (android, iosArm64, iosSimulatorArm64, jvm), JVM toolchain, shared compiler options |
+| `metochat.kmp.compose` | `kmp.library` + Compose Multiplatform + Compose Compiler + stability configuration |
+| `metochat.kmp.feature.api` | `kmp.library` + serialization + `core:navigation` |
+| `metochat.kmp.feature.impl` | `kmp.compose` + Koin + Lifecycle + Nav3 + `core:ui`, `core:designsystem`, `core:domain`, `core:navigation` |
+| `metochat.android.application` | `:androidApp` |
+| `metochat.detekt` / `metochat.spotless` / `metochat.kover` | Quality tooling (applied to all modules) |
+
+Example feature module:
+
+```kotlin
+// feature/chat/impl/build.gradle.kts
+plugins {
+    id("metochat.kmp.feature.impl")
+}
+
+kotlin {
+    sourceSets {
+        commonMain.dependencies {
+            implementation(projects.feature.chat.api)
+            implementation(projects.feature.profile.api)
+        }
+    }
+}
+```
+
+> `enableFeaturePreview("TYPESAFE_PROJECT_ACCESSORS")` MUST be enabled in `settings.gradle.kts`; use `projects.*` instead of string-based `project(":...")` access.
+
+---
+
+## 4. File & Package Structure
+
+### 4.1 Root package
+
+Root package: `com.metoly.metochat`. Each module has its own sub-package:
+
+| Module | Package |
+|---|---|
+| `core:model` | `com.metoly.metochat.core.model` |
+| `core:network` | `com.metoly.metochat.core.network` |
+| `feature:chat:api` | `com.metoly.metochat.feature.chat.api` |
+| `feature:chat:impl` | `com.metoly.metochat.feature.chat.impl` |
+
+### 4.2 Feature `impl` module layout
+
+```
+feature/chat/impl/src/
+├── commonMain/
+│   ├── kotlin/com/metoly/metochat/feature/chat/impl/
+│   │   ├── di/
+│   │   │   └── ChatModule.kt               # Koin module
+│   │   ├── navigation/
+│   │   │   └── ChatEntryInstaller.kt       # NavDisplay entry registrations
+│   │   ├── model/
+│   │   │   └── MessageUi.kt                # UI models (@Immutable @Serializable)
+│   │   ├── mapper/
+│   │   │   └── MessageUiMapper.kt          # Domain → UI mapping
+│   │   ├── ChatScreen.kt                   # Route composable (stateful, bound to the VM)
+│   │   ├── ChatContent.kt                  # Stateless content (previewable)
+│   │   ├── ChatViewModel.kt
+│   │   ├── ChatUiState.kt
+│   │   ├── ChatAction.kt                   # User intents
+│   │   ├── ChatEffect.kt                   # One-off events
+│   │   └── component/                      # Sub-components used only by this screen
+│   │       ├── MessageList.kt
+│   │       ├── MessageInput.kt
+│   │       └── TypingIndicator.kt
+│   └── composeResources/
+│       └── values/strings.xml              # English strings (only supported locale)
+├── commonTest/kotlin/.../ChatViewModelTest.kt
+├── androidMain/   (only if needed)
+├── iosMain/       (only if needed)
+└── jvmMain/       (only if needed)
+```
+
+### 4.3 Naming conventions
+
+| Kind | Rule | Example |
+|---|---|---|
+| Network DTO | `…Dto` | `MessageDto` |
+| Domain model | No suffix | `Message` |
+| UI model | `…Ui` | `MessageUi` |
+| Screen state | `…UiState` | `ChatUiState` |
+| User intent | `…Action` (sealed interface) | `ChatAction.SendMessage` |
+| One-off event | `…Effect` (sealed interface) | `ChatEffect.ShowError` |
+| Repository interface | `…Repository` | `MessageRepository` |
+| Repository impl | `Default…Repository` / `Supabase…Repository` | `SupabaseMessageRepository` |
+| Remote data source | `…RemoteDataSource` | `MessageRemoteDataSource` |
+| Use case | Verb + `UseCase`, single `operator fun invoke` | `SendMessageUseCase` |
+| Route (NavKey) | `…Route` or a feature sealed interface | `ChatRoute(conversationId)` |
+| Koin module | `…Module` (val) | `chatModule` |
+| Stateful composable | `…Screen` | `ChatScreen` |
+| Stateless composable | `…Content` | `ChatContent` |
+
+**File rules:**
+- One file = one primary public type. The file name matches the type name.
+- SHOULD-level upper limit per file: 300 lines; per composable function: 60 lines.
+- `expect/actual` files are named `Xxx.kt` + `Xxx.android.kt` / `Xxx.ios.kt` / `Xxx.jvm.kt`.
+- Platform-specific code goes into the narrowest possible source set; `commonMain` is always the first target.
+
+---
+
+## 5. Layered Architecture & UDF/MVI
+
+### 5.1 Layers
+
+| Layer | Module | Responsibility | May depend on |
+|---|---|---|---|
+| **Presentation** | `feature:*:impl` | Composables, ViewModel, UiState | Domain |
+| **Domain** | `core:domain`, `core:model` | Business rules, repository interfaces, use cases | Nothing (pure Kotlin) |
+| **Data** | `core:data` | Repository implementations, DTO ↔ domain mapping, caching | Domain, Network |
+| **Remote** | `core:network` | Supabase client, DTOs, Realtime channels | — |
+
+### 5.2 Unidirectional data flow (MUST)
+
+```
+ UI ──(Action)──► ViewModel ──(UseCase)──► Repository ──► Supabase
+ ▲                    │
+ └──(StateFlow<UiState>)─┘   +   Flow<Effect> (one-off)
+```
+
+- A ViewModel exposes **exactly one** `StateFlow<XxxUiState>`. Multiple independent public state streams are **forbidden**.
+- UI → ViewModel communication goes through **a single** `fun onAction(action: XxxAction)` function.
+- One-off events (snackbar, navigation request) are exposed via `Channel<XxxEffect>(Channel.BUFFERED).receiveAsFlow()`.
+- State is produced with `stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)`.
+- Composables obtain the ViewModel **only at the `…Screen` level**; passing a ViewModel to child composables is **forbidden**.
+
+```kotlin
+class ChatViewModel(
+    private val conversationId: String,
+    private val observeMessages: ObserveMessagesUseCase,
+    private val sendMessage: SendMessageUseCase,
+) : ViewModel() {
+
+    private val _effects = Channel<ChatEffect>(Channel.BUFFERED)
+    val effects: Flow<ChatEffect> = _effects.receiveAsFlow()
+
+    val uiState: StateFlow<ChatUiState> = observeMessages(conversationId)
+        .map { messages -> ChatUiState(messages = messages.toUi().toImmutableList()) }
+        .catch { emit(ChatUiState(error = ChatError.LoadFailed)) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), ChatUiState(isLoading = true))
+
+    fun onAction(action: ChatAction) {
+        when (action) {
+            is ChatAction.SendMessage -> send(action.text)
+            ChatAction.Retry -> Unit
+        }
+    }
+
+    private fun send(text: String) = viewModelScope.launch {
+        sendMessage(conversationId, text)
+            .onFailure { _effects.send(ChatEffect.ShowError(ChatError.SendFailed)) }
+    }
+}
+```
+
+---
+
+## 6. Data Class Rules: Serializable + SOLID
+
+### 6.1 General rules (MUST, for every data class)
+
+| Rule | Description |
+|---|---|
+| **R-DC-1** | **Every `data class` and `data object` MUST be `@Serializable`.** No exceptions (DTOs, domain models, UI models, UiState, NavKeys, Actions, Effects included). |
+| **R-DC-2** | All properties are `val`. `var` is **forbidden**. |
+| **R-DC-3** | Collections: read-only `List`/`Map`/`Set` in the domain/DTO layers; `ImmutableList`/`ImmutableMap`/`ImmutableSet` in the **UI layer** (`…Ui`, `…UiState`). |
+| **R-DC-4** | UI-layer data classes are annotated with `@Immutable`. |
+| **R-DC-5** | DTO fields map to Supabase column names via `@SerialName("snake_case")`; Kotlin properties use `camelCase`. |
+| **R-DC-6** | Nullable and optional fields get sensible default values; JSON is configured with `ignoreUnknownKeys = true` and `explicitNulls = false`. |
+| **R-DC-7** | Data classes contain **no behavior (business logic)**; only trivial derived properties (`val isEmpty get() = …`) are allowed. Transformations live in mapper extension functions. |
+| **R-DC-8** | Data classes MUST NOT hold references to services, repositories, `Context`, `Painter`, lambdas, `Flow`, etc. |
+| **R-DC-9** | IDs use `String`/`Uuid`; SHOULD use `@JvmInline @Serializable value class ConversationId(val value: String)` for type safety. |
+| **R-DC-10** | Date/time fields are of type `kotlin.time.Instant`; they MUST NOT be carried as `String`. |
+| **R-DC-11** | Variants/states are modeled with `sealed interface` + `@Serializable` subtypes; bloated data classes with a "type" field are **forbidden**. |
+
+Shared serializers for `ImmutableList` are provided in `core:common`:
+
+```kotlin
+// core/common/.../serialization/ImmutableListSerializer.kt
+class ImmutableListSerializer<T>(elementSerializer: KSerializer<T>) : KSerializer<ImmutableList<T>> {
+    private val delegate = ListSerializer(elementSerializer)
+    override val descriptor: SerialDescriptor = delegate.descriptor
+    override fun serialize(encoder: Encoder, value: ImmutableList<T>) = delegate.serialize(encoder, value)
+    override fun deserialize(decoder: Decoder): ImmutableList<T> = delegate.deserialize(decoder).toImmutableList()
+}
+```
+
+In UI model files: `@file:UseSerializers(ImmutableListSerializer::class)`.
+
+### 6.2 Applying SOLID to data classes
+
+Every new data class is reviewed in the PR against the following five questions:
+
+| Principle | Application to data classes | Review question |
+|---|---|---|
+| **S — Single Responsibility** | Each layer has **its own model**: `MessageDto` (network contract), `Message` (business concept), `MessageUi` (presentation). No model tries to serve the needs of multiple layers. | "Does this class have more than one reason to change?" (if a DB schema change forces a UI model change → violation) |
+| **O — Open/Closed** | New behavior is added through **extension functions** and by adding **new subtypes** to a `sealed` hierarchy, not by modifying the class. | "Does adding a new message type require modifying existing classes?" |
+| **L — Liskov Substitution** | Subtypes of `sealed interface MessageContent` (`Text`, `Image`, `File`) can safely be used wherever the supertype is expected; subtypes don't narrow the supertype's contract or throw. | "Does substituting a subtype for its supertype cause unexpected behavior?" |
+| **I — Interface Segregation** | Shared traits are expressed via small interfaces (`HasId`, `Timestamped`); no giant "BaseModel" is forced on every model. | "Is this class forced to carry a field/interface it doesn't use?" |
+| **D — Dependency Inversion** | Data classes don't depend on concrete infrastructure (Supabase, Ktor, non-runtime Compose types). Domain models are **pure Kotlin** in `core:model`; infrastructure depends on them, never the other way around. | "Does using this model require importing Supabase/Ktor?" |
+
+### 6.3 Example: the message model across three layers
+
+```kotlin
+// core/network — DTO (Supabase contract only)
+@Serializable
+data class MessageDto(
+    @SerialName("id") val id: String,
+    @SerialName("conversation_id") val conversationId: String,
+    @SerialName("sender_id") val senderId: String,
+    @SerialName("content") val content: String? = null,
+    @SerialName("attachment_path") val attachmentPath: String? = null,
+    @SerialName("created_at") val createdAt: Instant,
+)
+
+// core/model — Domain (pure Kotlin, business concept)
+@Serializable
+data class Message(
+    val id: MessageId,
+    val conversationId: ConversationId,
+    val senderId: UserId,
+    val content: MessageContent,
+    val sentAt: Instant,
+)
+
+@Serializable
+sealed interface MessageContent {
+    @Serializable data class Text(val body: String) : MessageContent
+    @Serializable data class Image(val storagePath: String, val caption: String? = null) : MessageContent
+    @Serializable data object Deleted : MessageContent
+}
+
+// feature/chat/impl — UI model (presentation needs only)
+@Immutable
+@Serializable
+data class MessageUi(
+    val id: String,
+    val text: String,
+    val imageUrl: String?,
+    val timeLabel: String,
+    val isMine: Boolean,
+)
+
+// core/data — Mapper (OCP: behavior lives outside the class)
+internal fun MessageDto.toDomain(): Message = Message(/* … */)
+```
+
+---
+
+## 7. Navigation 3 Rules
+
+Navigation is done **exclusively** with `androidx.navigation3` (for Compose Multiplatform: `org.jetbrains.androidx.navigation3:navigation3-ui`).
+
+### 7.1 Core principles
+
+| Rule | Description |
+|---|---|
+| **R-NAV-1** | **The back stack is state owned by the app.** The single source of truth is `NavigationState` in `core:navigation`. |
+| **R-NAV-2** | Every route is a `NavKey` and is **`@Serializable`**. Routes without arguments are `data object`s; routes with arguments are `data class`es. |
+| **R-NAV-3** | Routes carry **only IDs/primitive arguments** (`conversationId: String`). Domain objects, lists, or large payloads MUST NOT be put into routes. Screens load data from repositories by ID. |
+| **R-NAV-4** | Routes are defined in the corresponding feature's `:api` module. |
+| **R-NAV-5** | Screen composables **never see** the `Navigator` or the back stack. Navigation is signaled outward via lambdas (`onConversationClick: (String) -> Unit`). Lambdas are wired to the `Navigator` at entry registration. |
+| **R-NAV-6** | ViewModels MUST NOT hold or mutate the back stack. If needed, they emit an `Effect` which the UI translates into a lambda call. |
+| **R-NAV-7** | `NavDisplay` is set up with these entry decorators: `rememberSaveableStateHolderNavEntryDecorator()` **and** `rememberViewModelStoreNavEntryDecorator()`. This scopes each ViewModel to its `NavEntry` and clears it when the entry is popped. |
+| **R-NAV-8** | On iOS and Desktop (no JVM-style reflection on non-JVM targets), a **polymorphic `SerializersModule`** is mandatory for saving the back stack. Each `feature:*:api` provides a `SerializersModule` registering its routes; `:shared` merges them. |
+| **R-NAV-9** | Adaptive layouts (tablet/desktop) use the **Scene** API: conversation list + conversation detail via `ListDetailSceneStrategy` (`listPane()` / `detailPane()` metadata); dialogs via `DialogSceneStrategy`. |
+| **R-NAV-10** | For bottom navigation (Chats / Contacts / Settings), **each top-level tab has its own back stack**; stacks are preserved when switching tabs. |
+| **R-NAV-11** | When the session state changes (sign-in/sign-out), the back stack is **fully replaced**; the user cannot press Back to return to Login, nor return to protected screens after signing out. |
+| **R-NAV-12** | Transition animations are defined at the `NavDisplay` level (`transitionSpec`, `popTransitionSpec`, `predictivePopTransitionSpec`); special cases override them via entry `metadata`. |
+| **R-NAV-13** | Deep links (including notification taps) are handled by converting the URI into a list of `NavKey`s and building a **synthetic back stack**. |
+| **R-NAV-14** | Nav2 concepts (`NavController`, `NavHost`, `navigate("string")`) are **forbidden**. |
+
+### 7.2 Route definitions (feature `api`)
+
+```kotlin
+// feature/chat/api/.../ChatRoute.kt
+@Serializable
+data class ChatRoute(val conversationId: String) : NavKey
+
+// feature/conversations/api/.../ConversationsRoute.kt
+@Serializable
+data object ConversationsRoute : NavKey
+
+// feature/chat/api/.../ChatNavSerializers.kt
+val chatNavSerializersModule = SerializersModule {
+    polymorphic(NavKey::class) {
+        subclass(ChatRoute::class, ChatRoute.serializer())
+    }
+}
+```
+
+### 7.3 Entry registration contract (`core:navigation`)
+
+Features register their own entries without knowing about the app shell:
+
+```kotlin
+// core/navigation/.../EntryProviderInstaller.kt
+fun interface EntryProviderInstaller {
+    fun EntryProviderScope<NavKey>.install(navigator: Navigator)
+}
+```
+
+```kotlin
+// feature/chat/impl/.../navigation/ChatEntryInstaller.kt
+internal object ChatEntryInstaller : EntryProviderInstaller {
+    override fun EntryProviderScope<NavKey>.install(navigator: Navigator) {
+        entry<ChatRoute>(metadata = ListDetailSceneStrategy.detailPane()) { route ->
+            ChatScreen(
+                viewModel = koinViewModel { parametersOf(route.conversationId) },
+                onBack = navigator::goBack,
+                onProfileClick = { userId -> navigator.navigate(ProfileRoute(userId)) },
+            )
+        }
+    }
+}
+
+// feature/chat/impl/.../di/ChatModule.kt
+val chatModule = module {
+    viewModelOf(::ChatViewModel)
+    single<EntryProviderInstaller>(named("chat")) { ChatEntryInstaller }
+}
+```
+
+### 7.4 App shell (`:shared`)
+
+```kotlin
+@Composable
+fun MetoChatNavDisplay(
+    navigationState: NavigationState,
+    navigator: Navigator,
+    modifier: Modifier = Modifier,
+) {
+    val koin = getKoin()
+    val installers = remember(koin) { koin.getAll<EntryProviderInstaller>() }
+    val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>()
+    val entries = remember(installers, navigator) {
+        entryProvider<NavKey> { installers.forEach { with(it) { install(navigator) } } }
+    }
+
+    NavDisplay(
+        backStack = navigationState.currentBackStack,
+        onBack = navigator::goBack,
+        modifier = modifier,
+        sceneStrategy = listDetailStrategy,
+        entryDecorators = listOf(
+            rememberSaveableStateHolderNavEntryDecorator(),
+            rememberViewModelStoreNavEntryDecorator(),
+        ),
+        entryProvider = entries,
+    )
+}
+```
+
+> **Note:** Koin's `navigation<T> { }` DSL and `koinEntryProvider()` return an `Any`-typed entry provider, which can cause a type mismatch with a typed `SceneStrategy<NavKey>` ([InsertKoinIO/koin#2336](https://github.com/InsertKoinIO/koin/issues/2336)). Therefore, the typed `EntryProviderInstaller` pattern above is the **mandatory** pattern. It will be re-evaluated via an ADR once the Koin integration resolves this issue.
+
+---
+
+## 8. Supabase Rules
+
+All backend capabilities of the app are provided by Supabase:
+
+| Need | Supabase module (`supabase-kt`) |
+|---|---|
+| Authentication, session | `auth-kt` (+ `compose-auth` for OAuth) |
+| Database (CRUD, queries) | `postgrest-kt` |
+| Real-time messages, typing, presence | `realtime-kt` (Postgres Changes, Broadcast, Presence) |
+| Avatars and attachments | `storage-kt` (+ `coil3-integration`) |
+| Push notifications, server-side logic | `functions-kt` (Edge Functions) |
+
+### 8.1 Client setup
+
+- A single `SupabaseClient` is created as a **Koin `single`** inside `core:network`.
+- Versions are aligned through `supabase-bom`.
+- The Ktor engine is chosen per platform: Android → `ktor-client-okhttp`, iOS → `ktor-client-darwin`, Desktop → `ktor-client-okhttp` (or `cio`).
+- `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (anon/publishable key) are read via **BuildKonfig** from `local.properties` / CI secrets; they MUST NOT be written in source code.
+- **The `service_role` / secret key MUST NEVER be present in the client.**
+
+```kotlin
+val networkModule = module {
+    single {
+        createSupabaseClient(
+            supabaseUrl = BuildKonfig.SUPABASE_URL,
+            supabaseKey = BuildKonfig.SUPABASE_PUBLISHABLE_KEY,
+        ) {
+            defaultSerializer = KotlinXSerializer(get<Json>())
+            install(Auth)
+            install(Postgrest)
+            install(Realtime)
+            install(Storage)
+            install(Functions)
+        }
+    }
+    single { get<SupabaseClient>().auth }
+    single { get<SupabaseClient>().postgrest }
+    single { get<SupabaseClient>().realtime }
+    single { get<SupabaseClient>().storage }
+}
+```
+
+### 8.2 Authentication
+
+- Session state is exposed from `auth.sessionStatus` (`StateFlow<SessionStatus>`) to the domain as `Flow<AuthState>`; the UI never sees `SessionStatus` directly.
+- Session persistence and automatic token refresh stay enabled (`autoLoadFromStorage`, `alwaysAutoRefresh`).
+- The navigation root is determined by `AuthState` (see R-NAV-11).
+- Deep link scheme for OAuth flows: `metochat://auth-callback`.
+
+### 8.3 Database schema & migrations
+
+- The schema is versioned via the **Supabase CLI** as SQL migration files under `supabase/migrations/`. Manual schema changes through the dashboard are **forbidden**.
+- Core tables: `profiles`, `conversations`, `conversation_participants`, `messages`, `message_reads`.
+- **Row Level Security (RLS) MUST be enabled on every table.** Users can only read and write conversations and messages they participate in.
+- Frequently queried columns MUST be indexed: `messages(conversation_id, created_at desc, id)`, `conversation_participants(user_id)`.
+- Multi-step operations with side effects (e.g. "create conversation + add participants") MUST NOT be done as sequential client requests; they are done atomically via a **Postgres RPC function** (`postgrest.rpc`).
+- Generated Supabase types (`supabase gen types`) are kept under `supabase/types/` as a reference; DTOs are updated accordingly.
+
+### 8.4 Queries & pagination
+
+- `select("*")` is **forbidden**; select only the required columns (`Columns.list(...)`).
+- Message lists use **keyset (cursor) pagination** (`created_at`, `id`); `offset` is not used. Page size: 30–50.
+- All network calls are wrapped in a `Result` type inside `core:data`; exceptions MUST NOT leak into the UI.
+
+### 8.5 Realtime
+
+- Each chat screen subscribes **only** to its own channel (`realtime.channel("conversation:$id")`).
+- Channels are opened inside `callbackFlow` / `flow { }` and **MUST** be closed with `awaitClose { channel.unsubscribe() }`; the subscription ends when the screen is left (`WhileSubscribed(5_000)`).
+- The typing indicator uses **Broadcast**, online status uses **Presence**, and new messages use **Postgres Changes**.
+- Typing events are rate-limited with `debounce`/`throttle` (e.g. at most 1 event per 2 seconds).
+- Sent messages appear instantly via **optimistic updates** and are reconciled with the server response / Realtime event through a `client_id`, so no duplicates appear.
+
+### 8.6 Storage
+
+- Buckets: `avatars` (public), `attachments` (private, RLS-protected).
+- Private files are displayed through **time-limited signed URLs** (`createSignedUrl`).
+- Images are resized/compressed on the client before upload (max 1920px on the long edge).
+- File path layout: `attachments/{conversation_id}/{message_id}/{file_name}`.
+
+---
+
+## 9. Koin (Dependency Injection) Rules
+
+> All dependencies (Supabase client, repositories, use cases, ViewModels, entry installers) are provided by **Koin**. Hand-rolled singleton objects, ad-hoc service locators, or global variables are **forbidden**.
+
+| Rule | Description |
+|---|---|
+| **R-DI-1** | Versions are aligned via `koin-bom`. For KMP use `koin-core`, `koin-compose`, `koin-compose-viewmodel`. |
+| **R-DI-2** | Every Gradle module defines **its own Koin module** (`chatModule`, `dataModule`, `networkModule`…). `:shared` combines them with `includes(...)`. |
+| **R-DI-3** | Use constructor injection. Preferred definition styles: `singleOf(::Impl) { bind<Interface>() }`, `factoryOf(::X)`, `viewModelOf(::X)`. |
+| **R-DI-4** | Interface → implementation binding is mandatory (DIP). Features inject interfaces, never implementations. |
+| **R-DI-5** | In composables, ViewModels are obtained with `koinViewModel()` **only at the entry/Screen level**; route arguments are passed via `parametersOf(...)`. |
+| **R-DI-6** | `koinInject()` is used only for UI infrastructure objects (e.g. `ImageLoader`); repositories are never injected into composables. |
+| **R-DI-7** | Koin is started from **a single place** at app startup: `KoinMultiplatformApplication(config = …)` (or `startKoin` at platform startup) — inside `:shared`. |
+| **R-DI-8** | Platform-specific dependencies are provided via `expect val platformModule: Module`. |
+| **R-DI-9** | The **entire module graph** is tested in `commonTest` with `verify()` / `checkModules`; a missing definition fails CI. |
+
+```kotlin
+val dataModule = module {
+    singleOf(::SupabaseMessageRepository) { bind<MessageRepository>() }
+    singleOf(::SupabaseAuthRepository) { bind<AuthRepository>() }
+    factoryOf(::SendMessageUseCase)
+    factoryOf(::ObserveMessagesUseCase)
+}
+```
+
+---
+
+## 10. Coil (Image Loading) Rules
+
+| Rule | Description |
+|---|---|
+| **R-IMG-1** | Images are loaded **only with Coil 3** (`io.coil-kt.coil3:coil-compose` + `coil-network-ktor3`). |
+| **R-IMG-2** | There is **a single `ImageLoader`** app-wide, set up in `:shared` via `setSingletonImageLoaderFactory`. Memory cache (~25% of app memory) and disk cache (~100 MB) are configured. |
+| **R-IMG-3** | Supabase Storage images use the supabase-kt `coil3-integration`. |
+| **R-IMG-4** | `AsyncImage` in list items MUST have a **fixed size** (`Modifier.size(...)`) so Coil resolves the target size accordingly and avoids full-resolution decoding. |
+| **R-IMG-5** | `ImageRequest` objects MUST NOT be recreated on every recomposition; use `remember(url) { … }` when needed. For simple cases `model = url` is sufficient. |
+| **R-IMG-6** | Every image MUST have a placeholder/error state and a meaningful English `contentDescription` (`null` if decorative). |
+| **R-IMG-7** | `crossfade` is enabled only for large images; it is disabled in avatar lists. |
+| **R-IMG-8** | The avatar component is a single `Avatar` composable in `core:ui`; features never write their own image-loading logic. |
+
+---
+
+## 11. Compose Multiplatform & Material 3 Rules
+
+### 11.1 Compose Multiplatform
+
+- All UI code is written in **`commonMain`**. Platform-specific UI is written only when unavoidable, via `expect/actual`, in the narrowest scope.
+- Only **JetBrains multiplatform artifacts** are used: `org.jetbrains.compose.*`, `org.jetbrains.androidx.lifecycle.*`, `org.jetbrains.androidx.navigation3.*`, `org.jetbrains.compose.material3.*`.
+- Resources (strings, images, fonts) are managed through **Compose Resources** (`composeResources/`); Android `res/` is used only for the launcher icon and manifest.
+- No user-facing text is hard-coded; use `stringResource(Res.string.xxx)`. All strings are English (see [R-LANG-3](#0-language-policy-english-only)).
+- Every `…Content` composable has `@Preview`s (light + dark theme).
+
+### 11.2 Material 3 (latest version)
+
+- The **latest published version** of `org.jetbrains.compose.material3:material3` is used; Material 2 (`compose.material`) is **forbidden**.
+- The theme is defined as `MetoChatTheme` in `core:designsystem`: color schemes (light/dark), typography, shapes.
+- **Dynamic color** is supported on Android 12+ (`expect fun dynamicColorScheme()`).
+- Material 3 Expressive APIs are used only inside `core:designsystem`, wrapped with `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`; features use the wrapped components.
+- Colors, dimensions, and corner radii MUST NOT be hard-coded; use `MaterialTheme.colorScheme`, `MaterialTheme.typography`, `MaterialTheme.shapes`, and the `Spacing` tokens in `core:designsystem`.
+- Adaptive layouts use `material3-adaptive` (`currentWindowAdaptiveInfo()`, `NavigationSuiteScaffold`).
+- Accessibility: minimum touch target of 48dp, sufficient contrast, semantic descriptions on all interactive elements.
+
+### 11.3 Composable authoring rules
+
+- The **first optional parameter** of every public composable is `modifier: Modifier = Modifier`, applied only to the root element.
+- Composables are designed to be **stateless**; state is hoisted.
+- Composable parameters are **stable** types only (primitives, `String`, `@Immutable` models, `ImmutableList`, lambdas).
+- Side effects happen only through `LaunchedEffect`, `DisposableEffect`, `rememberCoroutineScope`, with **correct keys**.
+- Flow collection: `collectAsStateWithLifecycle()` is mandatory; `collectAsState()` is **forbidden**.
+
+---
+
+## 12. Performance & Recomposition Rules
+
+> Performance is not a "we'll look at it later" topic; it is checked in every PR.
+
+### 12.1 Stability
+
+| Rule | Description |
+|---|---|
+| **R-PERF-1** | Strong Skipping Mode is enabled (Kotlin 2.x default); disabling it is **forbidden**. |
+| **R-PERF-2** | A Compose Compiler **stability configuration file** (`compose-stability.conf`) is applied to all Compose modules through the convention plugin; `kotlin.time.Instant`, ID value classes, etc. are declared stable there. |
+| **R-PERF-3** | `List`, `Map`, `Set`, `MutableState`, ViewModels, and `Flow` MUST NOT be passed as composable parameters; use `ImmutableList` and `@Immutable` models. |
+| **R-PERF-4** | In the `*-classes.txt` output of the Compose Compiler reports (`-PcomposeCompilerReports=true`), **all UI models MUST be `stable`**; in `*-composables.txt`, screen composables MUST be `restartable skippable`. |
+
+### 12.2 Keeping recomposition to a minimum
+
+| Rule | Description |
+|---|---|
+| **R-PERF-5** | State is **read as late as possible**. Frequently changing values (scroll offset, animations) are read in lambda-based modifiers: `Modifier.offset { }`, `Modifier.graphicsLayer { }`, `Modifier.drawBehind { }`. |
+| **R-PERF-6** | Values derived from state that change less often are computed with `derivedStateOf` (e.g. `showScrollToBottom = listState.firstVisibleItemIndex > 3`). |
+| **R-PERF-7** | `LazyColumn`/`LazyRow` items MUST have a **`key`** (stable ID) and a **`contentType`**. The message list is rendered with `reverseLayout = true`. |
+| **R-PERF-8** | Expensive computations (date formatting, grouping) MUST NOT run inside composables; they run in the ViewModel or mapper and are placed into the UI model as ready-to-display strings. |
+| **R-PERF-9** | Lambdas referencing the ViewModel are passed as method references (`viewModel::onAction`) to avoid allocating new lambdas on every recomposition. |
+| **R-PERF-10** | The message input field is held with `rememberTextFieldState()`; **keystrokes MUST NOT be written into ViewModel state**. Typing events are produced with `snapshotFlow { state.text }` + `debounce`. |
+| **R-PERF-11** | Backwards writes (writing to state during composition) are **forbidden**. |
+| **R-PERF-12** | Large screens are split into small, independently skippable composables; a change in one area must not recompose the whole screen. |
+
+### 12.3 Measurable targets
+
+| Scenario | Target |
+|---|---|
+| A new message arrives | Only the **new item** and the list container recompose; existing message items: **0** recompositions |
+| Typing a message | Only the input field recomposes; message list: **0** recompositions |
+| The "typing…" indicator changes | Only the indicator composable recomposes |
+| Scrolling the conversation list | Jank-free (frame time < 16 ms @60Hz, < 8 ms @120Hz) |
+| Cold start (Android, mid-range device) | < 1.5 s to first meaningful frame |
+
+Verification tools: Android Studio **Layout Inspector (recomposition counts)**, Compose Compiler reports, **Macrobenchmark** (`:benchmark` module), and **Baseline Profiles** (`:baselineprofile` module). R8 (`isMinifyEnabled = true`) is enabled in release builds.
+
+---
+
+## 13. Coroutines, Flow & Error Handling
+
+- `GlobalScope` is **forbidden**. Use `viewModelScope` in ViewModels and an injected `CoroutineScope`/`DispatcherProvider` in the data layer.
+- Dispatchers MUST NOT be hard-coded; a `DispatcherProvider` is injected via Koin (swappable in tests).
+- Repositories return **suspend functions** (one-shot) or **`Flow`** (streams); no `LiveData`/callbacks.
+- Errors are caught in the data layer and propagated to the domain as `Result<T>` (or the project-specific `AppResult<T, AppError>`). `AppError` is a `@Serializable sealed interface` (Network, Unauthorized, NotFound, Unknown…).
+- `CancellationException` MUST **never** be swallowed; it is rethrown wherever `runCatching` is used (a `suspendRunCatching` helper lives in `core:common`).
+- Logging uses Kermit; `println` is **forbidden**. Personal data (message content, emails, tokens) MUST NOT be logged. All log messages are English.
+
+---
+
+## 14. Testing Strategy
+
+| Level | Scope | Tools | Location |
+|---|---|---|---|
+| Unit | Use cases, mappers, ViewModels | `kotlin-test`, `kotlinx-coroutines-test`, Turbine | `commonTest` |
+| DI | Koin graph | `koin-test` (`verify()`) | `:shared` `commonTest` |
+| Data | Repositories (with fake data sources) | Fakes (`core:testing`) | `core:data` `commonTest` |
+| UI | Composable behavior | Compose Multiplatform UI Test (`runComposeUiTest`) | `commonTest` / `jvmTest` |
+| Performance | Startup, scrolling | Macrobenchmark | `:benchmark` |
+
+- **Fake** implementations are preferred over mocking libraries (KMP compatibility and readability).
+- Minimum coverage (Kover): **80%** for `core:domain` and `core:data`, **70%** for ViewModels.
+- Every bug fix includes a regression test.
+- Test naming: `` `function_condition_expectedResult`() `` or a backticked English sentence (`` `emits error effect when sending a message fails`() ``).
+
+---
+
+## 15. Code Quality & Static Analysis
+
+- **Detekt** + **Compose Rules** (`io.nlopez.compose.rules:detekt`) run on all modules; warnings are errors (`maxIssues: 0`).
+- **ktlint** (via Spotless) enforces the official Kotlin style (`kotlin.code.style=official`).
+- Every `@Suppress` MUST be accompanied by an English justification comment.
+- Public APIs are declared in `explicitApi()` mode (MUST for core modules); classes in feature `impl` modules are `internal` by default.
+- The `!!` operator is **forbidden** (except in tests).
+- TODOs MUST reference an issue number: `// TODO(#42): …`.
+
+---
+
+## 16. Professional Development Process
+
+### 16.1 Git workflow
+
+- Main branch: `main` (always buildable and releasable).
+- Working branches: `feature/<short-description>`, `fix/<short-description>`, `chore/<…>`, `refactor/<…>` — in English.
+- Direct pushes to `main` are **forbidden**; all changes come through PRs and require at least **1 approval** + green CI.
+- Merge strategy: **squash merge**.
+
+### 16.2 Commit messages — Conventional Commits (English)
+
+```
+<type>(<scope>): <short description>
+
+feat(chat): add read receipts
+fix(auth): prevent session loss after token refresh
+refactor(core-data): extract message mapper
+perf(conversations): add contentType to list items
+test(chat): cover ChatViewModel send flow
+docs: update PROJECT_RULES
+chore(deps): bump supabase-bom
+```
+
+### 16.3 Continuous integration (GitHub Actions)
+
+Runs on every PR, in order; if any step fails, merging is blocked:
+
+1. `./gradlew spotlessCheck detekt`
+2. `./gradlew :shared:allTests` and the `allTests` task of every module
+3. `./gradlew koverVerify`
+4. `./gradlew :androidApp:assembleDebug :desktopApp:packageDistributionForCurrentOS`
+5. iOS: `./gradlew :shared:linkDebugFrameworkIosSimulatorArm64` (macOS runner)
+6. Compose Compiler stability report check (warn on any unstable UI model)
+
+### 16.4 Versioning & releases
+
+- **Semantic Versioning** (`MAJOR.MINOR.PATCH`); `versionCode` is incremented automatically by CI.
+- `CHANGELOG.md` is updated for every release (Keep a Changelog format).
+- Dependency updates arrive as weekly PRs via Renovate/Dependabot.
+
+### 16.5 Documentation
+
+- Architecture decisions are recorded as `docs/adr/NNNN-title.md`.
+- Every module root contains a short `README.md` describing its purpose and public API.
+- The Supabase schema and RLS policies are summarized in `supabase/README.md`.
+- All documentation is written in English (see [R-LANG-6](#0-language-policy-english-only)).
+
+### 16.6 Issue & PR templates
+
+- `bug_report.md` and `feature_request.md` under `.github/ISSUE_TEMPLATE/`.
+- `.github/pull_request_template.md` contains the checklist from [section 18](#18-pr-checklist-definition-of-done).
+
+---
+
+## 17. Security
+
+- Secrets (`local.properties`, keystores, `google-services.json`, `.env`) are **never** committed; CI uses GitHub Secrets.
+- Only the Supabase **publishable/anon** key is embedded in the client; all authorization is enforced server-side via **RLS**. Client-side checks exist for UX only.
+- Session tokens are stored in the platform's secure storage (Android: EncryptedSharedPreferences/DataStore + Keystore, iOS: Keychain) — the supabase-kt `SessionManager` is customized accordingly.
+- User input (messages, profile fields) is validated server-side with length/format constraints (`CHECK` constraints).
+- R8/obfuscation is enabled in release builds; logs contain no personal data.
+
+---
+
+## 18. PR Checklist (Definition of Done)
+
+The following list must be ticked in every PR description:
+
+**Language**
+- [ ] All code, comments, strings, logs, tests, commit messages, and the PR description are in English (R-LANG-*).
+
+**Architecture**
+- [ ] Module dependency rules (R-MOD-*) are respected; feature `impl` modules do not depend on each other.
+- [ ] Supabase is used only inside `core:network`/`core:data`.
+- [ ] New dependencies were added through `libs.versions.toml` and are KMP-compatible.
+
+**Data classes**
+- [ ] All new `data class`/`data object` types are `@Serializable`.
+- [ ] All properties are `val`; UI models are `@Immutable` and use `ImmutableList`.
+- [ ] DTO / domain / UI models are separate (SRP); mappings live in mappers (OCP).
+- [ ] The SOLID review questions (section 6.2) were checked.
+
+**Navigation**
+- [ ] New routes are `@Serializable` `NavKey`s in the corresponding `:api` module.
+- [ ] Routes carry only IDs/primitives.
+- [ ] Routes are registered in the polymorphic `SerializersModule`.
+- [ ] Screens don't see the `Navigator`; navigation happens through lambdas.
+
+**UI & performance**
+- [ ] `collectAsStateWithLifecycle` is used.
+- [ ] Lazy lists have `key` and `contentType`.
+- [ ] No new unstable UI classes in the Compose Compiler report.
+- [ ] Recomposition counts were checked with Layout Inspector (section 12.3 targets).
+- [ ] No hard-coded text/colors/dimensions; Compose Resources and theme tokens are used.
+- [ ] Light/dark `@Preview`s were added.
+
+**Quality**
+- [ ] Unit tests were added/updated; `allTests` is green.
+- [ ] `spotlessCheck` and `detekt` are clean.
+- [ ] Builds on Android, iOS, and Desktop.
+- [ ] ADR / README / CHANGELOG updated if needed.
+- [ ] Supabase schema changes include a migration + RLS policy.

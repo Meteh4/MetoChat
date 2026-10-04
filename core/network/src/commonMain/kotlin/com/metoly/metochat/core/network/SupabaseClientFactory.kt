@@ -1,0 +1,37 @@
+package com.metoly.metochat.core.network
+
+import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.domain.auth.AuthDeepLink
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.Auth
+import io.github.jan.supabase.auth.AuthConfig
+import io.github.jan.supabase.auth.FlowType
+import io.github.jan.supabase.createSupabaseClient
+import io.github.jan.supabase.logging.LogLevel
+
+private val log = Logger.withTag("SupabaseClient")
+
+internal fun createMetoSupabaseClient(): SupabaseClient {
+    if (!SupabaseCredentials.isConfigured) {
+        log.w {
+            "Supabase credentials are missing. Add SUPABASE_URL and SUPABASE_PUBLISHABLE_KEY " +
+                "to local.properties (see local.properties.example) and rebuild."
+        }
+    }
+    return createSupabaseClient(
+        supabaseUrl = SupabaseCredentials.url,
+        supabaseKey = SupabaseCredentials.publishableKey,
+    ) {
+        defaultLogLevel = LogLevel.WARNING
+        install(Auth) {
+            // PKCE: the OAuth redirect carries a short-lived `code` instead of tokens.
+            flowType = FlowType.PKCE
+            scheme = AuthDeepLink.SCHEME
+            host = AuthDeepLink.HOST
+            applyPlatformDefaults()
+        }
+    }
+}
+
+/** Platform-specific auth configuration (Custom Tabs on Android, local callback page on Desktop). */
+internal expect fun AuthConfig.applyPlatformDefaults()

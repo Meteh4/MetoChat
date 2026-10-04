@@ -1,35 +1,64 @@
-This is a Kotlin Multiplatform project targeting Android, iOS, Desktop (JVM).
+# MetoChat
 
-* [/iosApp](./iosApp/iosApp) contains an iOS application. Even if you’re sharing your UI with Compose Multiplatform,
-  you need this entry point for your iOS app. This is also where you should add SwiftUI code for your project.
+A Kotlin Multiplatform chat app for **Android, iOS and Desktop (JVM)**, built with Compose Multiplatform,
+Navigation 3, Koin and Supabase.
 
-* [/shared](./shared/src) is for code that will be shared across your Compose Multiplatform applications.
-  It contains several subfolders:
-  - [commonMain](./shared/src/commonMain/kotlin) is for code that’s common for all targets.
-  - Other folders are for Kotlin code that will be compiled for only the platform indicated in the folder name.
-    For example, if you want to use Apple’s CoreCrypto for the iOS part of your Kotlin app,
-    the [iosMain](./shared/src/iosMain/kotlin) folder would be the right place for such calls.
-    Similarly, if you want to edit the Desktop (JVM) specific part, the [jvmMain](./shared/src/jvmMain/kotlin)
-    folder is the appropriate location.
+> 📐 **Project rules:** See [PROJECT_RULES.md](./PROJECT_RULES.md) for all architecture, coding, performance, and process standards. These rules are binding.
 
-### Running the apps
+## Features
 
-Use the run configurations provided by the run widget in your IDE's toolbar. You can also use these commands and options:
+- **Authentication** (Supabase Auth)
+  - Email + password sign-up with a 6-digit email verification code (resend with cooldown)
+  - Email + password sign-in (unconfirmed accounts are sent to the verification step)
+  - Forgot password: email code + new password
+  - Google and Apple sign-in (browser OAuth with PKCE)
+  - Live password requirements, field-level validation, persistent sessions with auto refresh
+- **Chats**: placeholder screen with sign out (in progress)
 
-- Android app: `./gradlew :androidApp:assembleDebug`
-- Desktop app:
-  - Hot reload: `./gradlew :desktopApp:hotRun --auto`
-  - Standard run: `./gradlew :desktopApp:run`
-- iOS app: open the [/iosApp](./iosApp) directory in Xcode and run it from there.
+## Getting started
 
-### Running tests
+1. **Supabase:** follow [supabase/README.md](./supabase/README.md) to create the project and apply
+   the auth configuration and migrations.
+2. **Credentials:** copy `local.properties.example` to `local.properties` and set
+   `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. `local.properties` is git-ignored.
+   Never use the `service_role` key.
+3. **Run**
+   - Android: `./gradlew :androidApp:assembleDebug` (or the run configuration in Android Studio)
+   - Desktop: `./gradlew :desktopApp:run`
+   - iOS: open [`iosApp`](./iosApp) in Xcode and run
 
-Use the run button in your IDE's editor gutter, or run tests using Gradle tasks:
+## Module structure
 
-- Android tests: `./gradlew :shared:testAndroidHostTest`
-- Desktop tests: `./gradlew :shared:jvmTest`
-- iOS tests: `./gradlew :shared:iosSimulatorArm64Test`
+```
+androidApp / desktopApp / iosApp   Platform entry points (Koin start, deep links)
+shared                             App shell: root graph switch, NavDisplay, Koin root module
+core/
+  common                           AppResult, coroutine helpers, DI qualifiers
+  model                            Pure @Serializable domain models (AuthUser, AuthState, AuthError…)
+  domain                           Repository interfaces, use cases, validators
+  network                          Supabase client (BuildKonfig credentials, per-platform auth config)
+  data                             Supabase repository implementations and error mapping
+  designsystem                     MetoChatTheme (Material 3), icons, reusable components
+  navigation                       Navigator, EntryProviderInstaller
+feature/
+  auth/{api,impl}                  Routes / sign-in, sign-up, verify email, forgot + reset password
+  conversations/{api,impl}         Routes / chats screen (placeholder)
+build-logic                        Gradle convention plugins (metochat.kmp.*)
+supabase                           config.toml, email templates, SQL migrations
+docs/adr                           Architecture decision records
+```
 
----
+## Tests
 
-Learn more about [Kotlin Multiplatform](https://www.jetbrains.com/help/kotlin-multiplatform-dev/get-started.html)…
+```bash
+./gradlew jvmTest                    # all modules, JVM
+./gradlew testAndroidHostTest        # all modules, Android host
+./gradlew iosSimulatorArm64Test      # all modules, iOS simulator
+```
+
+## Deep links
+
+The app handles `metochat://auth-callback` (OAuth and email callbacks):
+- Android: intent filter on `MainActivity` (`singleTask`)
+- iOS: `CFBundleURLTypes` in `Info.plist` + `onOpenURL`
+- Desktop: a temporary localhost callback server (no URL scheme needed)

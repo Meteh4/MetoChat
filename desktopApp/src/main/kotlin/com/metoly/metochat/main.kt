@@ -1,13 +1,21 @@
 package com.metoly.metochat
 
+import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
+import androidx.compose.ui.window.rememberWindowState
+import com.metoly.metochat.di.initKoin
 
-fun main() = application {
-    Window(
-        onCloseRequest = ::exitApplication,
-        title = "MetoChat",
-    ) {
-        App()
+fun main() {
+    initKoin()
+    application {
+        Window(
+            onCloseRequest = ::exitApplication,
+            title = "MetoChat",
+            state = rememberWindowState(size = DpSize(width = 480.dp, height = 860.dp)),
+        ) {
+            App()
+        }
     }
 }
