@@ -67,6 +67,25 @@ and meant for testing only. Example with [Resend](https://resend.com):
 
 After saving, raise the email limit under Authentication > Rate Limits and paste the templates.
 
+**Free option without a domain: Gmail SMTP.** Requires 2-Step Verification on the Google account and an
+[App Password](https://support.google.com/accounts/answer/185833) (never the normal account password).
+
+| Field | Value |
+|---|---|
+| Host | `smtp.gmail.com` |
+| Port | `587` (465 often fails for personal Gmail accounts) |
+| Username | Your Gmail address |
+| Password | The 16-character App Password |
+| Sender email | The same Gmail address |
+| Sender name | `MetoChat` |
+
+Gmail has a daily sending limit and is fine for development and small tests, not for production.
+The App Password only goes into the Supabase dashboard, never into the app or this repository.
+
+**Development without email:** turning off *Confirm email* (Authentication > Sign In / Providers > Email)
+lets sign-up return a session immediately; the app handles this and opens the main screen. Password reset
+and email verification still need working email delivery.
+
 ## 3. Google and Apple sign-in
 
 Both providers use the browser OAuth flow with PKCE. The provider redirects to Supabase, and
