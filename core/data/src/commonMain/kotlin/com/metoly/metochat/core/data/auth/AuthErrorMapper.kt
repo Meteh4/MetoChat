@@ -38,7 +38,8 @@ private fun AuthErrorCode.toAuthError(): AuthError? = when (this) {
     AuthErrorCode.WeakPassword -> AuthError.WeakPassword
     AuthErrorCode.SamePassword -> AuthError.SamePassword
     AuthErrorCode.OtpExpired -> AuthError.InvalidOrExpiredCode
-    AuthErrorCode.OverRequestRateLimit, AuthErrorCode.OverEmailSendRateLimit -> AuthError.RateLimited
+    AuthErrorCode.OverRequestRateLimit -> AuthError.RateLimited
+    AuthErrorCode.OverEmailSendRateLimit -> AuthError.EmailSendLimitReached
     AuthErrorCode.SignupDisabled -> AuthError.SignUpDisabled
     AuthErrorCode.ProviderDisabled,
     AuthErrorCode.EmailProviderDisabled,

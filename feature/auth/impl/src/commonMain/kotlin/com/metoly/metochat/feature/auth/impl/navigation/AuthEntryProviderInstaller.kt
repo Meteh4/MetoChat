@@ -26,7 +26,9 @@ internal class AuthEntryProviderInstaller : EntryProviderInstaller {
             SignInDestination(
                 onNavigateToSignUp = { navigator.navigate(SignUpRoute) },
                 onNavigateToForgotPassword = { navigator.navigate(ForgotPasswordRoute) },
-                onNavigateToVerifyEmail = { email -> navigator.navigate(VerifyEmailRoute(email)) },
+                onNavigateToVerifyEmail = { email ->
+                    navigator.navigate(VerifyEmailRoute(email = email, codeJustSent = false))
+                },
             )
         }
         entry<SignUpRoute> {
@@ -38,6 +40,7 @@ internal class AuthEntryProviderInstaller : EntryProviderInstaller {
         entry<VerifyEmailRoute> { route ->
             VerifyEmailDestination(
                 email = route.email,
+                codeJustSent = route.codeJustSent,
                 onNavigateBack = { navigator.goBack() },
             )
         }

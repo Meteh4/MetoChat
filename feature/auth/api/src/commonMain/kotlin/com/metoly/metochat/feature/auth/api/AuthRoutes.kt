@@ -22,7 +22,11 @@ public data class ResetPasswordRoute(val email: String) : NavKey
 
 /** Enter the sign-up confirmation code sent to [email]. */
 @Serializable
-public data class VerifyEmailRoute(val email: String) : NavKey
+public data class VerifyEmailRoute(
+    val email: String,
+    /** False when arriving from sign-in with an unconfirmed account: no code was sent just now. */
+    val codeJustSent: Boolean = true,
+) : NavKey
 
 /** Polymorphic serializers so the back stack survives process death on every platform. */
 public val authNavKeySerializers: SerializersModule = SerializersModule {

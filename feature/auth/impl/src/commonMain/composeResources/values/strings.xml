@@ -25,6 +25,7 @@
     <!-- Verify email -->
     <string name="auth_verify_title">Check your inbox</string>
     <string name="auth_verify_subtitle">We sent a verification code to %1$s. Enter it below to activate your account.</string>
+    <string name="auth_verify_subtitle_unconfirmed">Your email %1$s is not verified yet. Enter the code from your sign-up email, or tap Resend code to get a new one.</string>
     <string name="auth_action_verify">Verify</string>
 
     <!-- Forgot / reset password -->
@@ -82,6 +83,7 @@
     <string name="auth_error_same_password">Your new password must be different from the old one.</string>
     <string name="auth_error_invalid_code">This code is invalid or has expired. Request a new one.</string>
     <string name="auth_error_rate_limited">Too many attempts. Please wait a moment and try again.</string>
+    <string name="auth_error_email_send_limit">We cannot send another email right now. Please try again later.</string>
     <string name="auth_error_sign_up_disabled">New sign-ups are currently disabled.</string>
     <string name="auth_error_provider_disabled">This sign-in method is not available right now.</string>
     <string name="auth_error_session_expired">Your session has expired. Please try again.</string>

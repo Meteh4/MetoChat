@@ -7,6 +7,7 @@ import com.metoly.metochat.core.domain.auth.usecase.ResendSignUpCodeUseCase
 import com.metoly.metochat.core.domain.auth.usecase.VerifySignUpCodeUseCase
 import com.metoly.metochat.core.domain.validation.OtpCodeValidator
 import com.metoly.metochat.core.model.auth.AuthError
+import com.metoly.metochat.feature.auth.impl.ui.common.blocksResend
 import com.metoly.metochat.feature.auth.impl.ui.common.launchCooldown
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,18 +22,19 @@ import kotlinx.coroutines.launch
  */
 internal class VerifyEmailViewModel(
     email: String,
+    codeJustSent: Boolean,
     private val verifySignUpCode: VerifySignUpCodeUseCase,
     private val resendSignUpCode: ResendSignUpCodeUseCase,
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(VerifyEmailUiState(email = email))
+    private val _state = MutableStateFlow(VerifyEmailUiState(email = email, codeJustSent = codeJustSent))
     val state: StateFlow<VerifyEmailUiState> = _state.asStateFlow()
 
     private var cooldownJob: Job? = null
 
     init {
-        // A code was sent right before this screen opened.
-        startCooldown()
+        // Supabase rejects another email for the same address within 60 s of the sign-up email.
+        if (codeJustSent) startCooldown()
     }
 
     fun onAction(action: VerifyEmailAction) {
@@ -75,7 +77,7 @@ internal class VerifyEmailViewModel(
                 }
                 is AppResult.Failure -> {
                     _state.update { it.copy(isResending = false, error = result.error) }
-                    if (result.error == AuthError.RateLimited) startCooldown()
+                    if (result.error.blocksResend()) startCooldown()
                 }
             }
         }

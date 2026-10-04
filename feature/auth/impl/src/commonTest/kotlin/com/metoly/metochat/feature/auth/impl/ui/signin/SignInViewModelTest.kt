@@ -3,7 +3,6 @@ package com.metoly.metochat.feature.auth.impl.ui.signin
 import app.cash.turbine.test
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.auth.usecase.ObserveExternalAuthErrorsUseCase
-import com.metoly.metochat.core.domain.auth.usecase.ResendSignUpCodeUseCase
 import com.metoly.metochat.core.domain.auth.usecase.SignInWithEmailUseCase
 import com.metoly.metochat.core.domain.auth.usecase.SignInWithProviderUseCase
 import com.metoly.metochat.core.model.auth.AuthError
@@ -40,7 +39,6 @@ class SignInViewModelTest {
         viewModel = SignInViewModel(
             signInWithEmail = SignInWithEmailUseCase(repositories),
             signInWithProvider = SignInWithProviderUseCase(repositories),
-            resendSignUpCode = ResendSignUpCodeUseCase(repositories),
             observeExternalAuthErrors = ObserveExternalAuthErrorsUseCase(repositories),
         )
     }
@@ -83,14 +81,14 @@ class SignInViewModelTest {
     }
 
     @Test
-    fun unconfirmedEmailResendsCodeAndNavigatesToVerification() = runTest(dispatcher) {
+    fun unconfirmedEmailNavigatesToVerificationWithoutSendingAnEmail() = runTest(dispatcher) {
         repositories.signInResult = AppResult.Failure(AuthError.EmailNotConfirmed)
 
         viewModel.effects.test {
             viewModel.onAction(SignInAction.Submit(email = "user@example.com", password = "secret123"))
             assertEquals(SignInEffect.NavigateToVerifyEmail("user@example.com"), awaitItem())
         }
-        assertEquals(listOf("user@example.com"), repositories.resendCalls)
+        assertEquals(emptyList<String>(), repositories.resendCalls)
         assertNull(viewModel.state.value.error)
     }
 

@@ -18,9 +18,10 @@ public val authFeatureModule: Module = module {
     viewModelOf(::SignInViewModel)
     viewModelOf(::SignUpViewModel)
     viewModelOf(::ForgotPasswordViewModel)
-    viewModel { (email: String) ->
+    viewModel { (email: String, codeJustSent: Boolean) ->
         VerifyEmailViewModel(
             email = email,
+            codeJustSent = codeJustSent,
             verifySignUpCode = get(),
             resendSignUpCode = get(),
         )

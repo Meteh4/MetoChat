@@ -18,6 +18,7 @@ import com.metoly.metochat.feature.auth.impl.resources.auth_action_verify
 import com.metoly.metochat.feature.auth.impl.resources.auth_code_resent
 import com.metoly.metochat.feature.auth.impl.resources.auth_field_code
 import com.metoly.metochat.feature.auth.impl.resources.auth_verify_subtitle
+import com.metoly.metochat.feature.auth.impl.resources.auth_verify_subtitle_unconfirmed
 import com.metoly.metochat.feature.auth.impl.resources.auth_verify_title
 import com.metoly.metochat.feature.auth.impl.ui.component.AuthHeader
 import com.metoly.metochat.feature.auth.impl.ui.component.AuthScaffold
@@ -32,8 +33,9 @@ import org.koin.core.parameter.parametersOf
 @Composable
 internal fun VerifyEmailDestination(
     email: String,
+    codeJustSent: Boolean,
     onNavigateBack: () -> Unit,
-    viewModel: VerifyEmailViewModel = koinViewModel { parametersOf(email) },
+    viewModel: VerifyEmailViewModel = koinViewModel { parametersOf(email, codeJustSent) },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     VerifyEmailScreen(state = state, onAction = viewModel::onAction, onNavigateBack = onNavigateBack)
@@ -62,7 +64,11 @@ internal fun VerifyEmailScreen(
     AuthScaffold(modifier = modifier, onBack = onNavigateBack) {
         AuthHeader(
             title = stringResource(Res.string.auth_verify_title),
-            subtitle = stringResource(Res.string.auth_verify_subtitle, state.email),
+            subtitle = if (state.codeJustSent || state.codeResent) {
+                stringResource(Res.string.auth_verify_subtitle, state.email)
+            } else {
+                stringResource(Res.string.auth_verify_subtitle_unconfirmed, state.email)
+            },
         )
 
         bannerError?.let { error ->

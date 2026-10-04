@@ -1,5 +1,6 @@
 package com.metoly.metochat.feature.auth.impl.ui.common
 
+import com.metoly.metochat.core.model.auth.AuthError
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -25,3 +26,7 @@ internal fun CoroutineScope.launchCooldown(
         onTick(0)
     }
 }
+
+/** Errors after which the resend button should cool down instead of inviting an immediate retry. */
+internal fun AuthError.blocksResend(): Boolean =
+    this == AuthError.RateLimited || this == AuthError.EmailSendLimitReached

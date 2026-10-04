@@ -84,3 +84,17 @@ If a provider is not enabled, the app shows "This sign-in method is not availabl
 | Forgot password | `resetPasswordForEmail`, then `verifyEmailOtp(RECOVERY)` + `updateUser { password }` |
 | Google / Apple | `signInWith(Google/Apple)`, callback handled by `exchangeCodeForSession` |
 | Sign out | `signOut()`, falling back to clearing the local session when offline |
+
+## 6. Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| The sign-up email contains a **link instead of a code** | The "Confirm signup" template still uses the default `{{ .ConfirmationURL }}` | Authentication > Emails > **Confirm signup**: replace the body with `templates/confirmation.html` (must contain `{{ .Token }}`). Do the same for **Reset password** with `templates/recovery.html`. |
+| The email link opens `http://localhost:3000/...` | Site URL is still the default, and `metochat://auth-callback` is not an allowed redirect URL, so Supabase falls back to the Site URL | Authentication > URL Configuration: Site URL `metochat://auth-callback`; add the redirect URLs from section 2. |
+| `error_code=otp_expired` on a link | The link was already used, replaced by a newer email, or opened by an email security scanner | Use the 6-digit code instead (fix the template above). Unconfirmed users can sign in again to get to the code screen, then tap **Resend code**. |
+| "Resend code" shows *We cannot send another email right now* | Email quota reached: the built-in mail service allows **2 emails per hour per project**, shared by sign-ups, resends and password resets. A per-user 60 s window also applies. | Wait, or set up custom SMTP (Authentication > Emails > SMTP Settings) and raise the limit under Authentication > Rate Limits. |
+| No email arrives at all | The built-in mail service only delivers to members of your Supabase organization | Use an address of a team member for testing, or set up custom SMTP. |
+
+An unconfirmed user who signed up via the app shows as *Waiting for verification* under Authentication > Users.
+That is expected. Once the template contains `{{ .Token }}`, sign in with that account: the app opens the
+code screen, and **Resend code** sends a new code.

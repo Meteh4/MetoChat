@@ -11,6 +11,7 @@ import com.metoly.metochat.core.domain.validation.OtpCodeValidator
 import com.metoly.metochat.core.domain.validation.PasswordPolicy
 import com.metoly.metochat.core.model.auth.AuthError
 import com.metoly.metochat.core.model.auth.AuthState
+import com.metoly.metochat.feature.auth.impl.ui.common.blocksResend
 import com.metoly.metochat.feature.auth.impl.ui.common.launchCooldown
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -104,7 +105,7 @@ internal class ResetPasswordViewModel(
                 }
                 is AppResult.Failure -> {
                     _state.update { it.copy(isResending = false, error = result.error) }
-                    if (result.error == AuthError.RateLimited) startCooldown()
+                    if (result.error.blocksResend()) startCooldown()
                 }
             }
         }

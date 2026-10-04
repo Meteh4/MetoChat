@@ -4,7 +4,6 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.auth.usecase.ObserveExternalAuthErrorsUseCase
-import com.metoly.metochat.core.domain.auth.usecase.ResendSignUpCodeUseCase
 import com.metoly.metochat.core.domain.auth.usecase.SignInWithEmailUseCase
 import com.metoly.metochat.core.domain.auth.usecase.SignInWithProviderUseCase
 import com.metoly.metochat.core.domain.validation.EmailValidator
@@ -27,7 +26,6 @@ import kotlinx.coroutines.launch
 internal class SignInViewModel(
     private val signInWithEmail: SignInWithEmailUseCase,
     private val signInWithProvider: SignInWithProviderUseCase,
-    private val resendSignUpCode: ResendSignUpCodeUseCase,
     observeExternalAuthErrors: ObserveExternalAuthErrorsUseCase,
 ) : ViewModel() {
 
@@ -69,8 +67,8 @@ internal class SignInViewModel(
             val result = signInWithEmail(email, password)
             when {
                 result is AppResult.Failure && result.error == AuthError.EmailNotConfirmed -> {
-                    // The original sign-up code may have expired; request a new one (best effort).
-                    resendSignUpCode(email)
+                    // No automatic resend: it would silently spend the project's email quota.
+                    // The verification screen lets the user request a code and shows the outcome.
                     _state.update { it.copy(isSubmitting = false) }
                     _effects.send(SignInEffect.NavigateToVerifyEmail(EmailValidator.normalize(email)))
                 }

@@ -9,6 +9,8 @@ import kotlinx.serialization.Serializable
 @Serializable
 internal data class VerifyEmailUiState(
     val email: String,
+    /** False when the user came from sign-in with an unconfirmed account and must request a code. */
+    val codeJustSent: Boolean = true,
     val codeError: CodeValidationError? = null,
     val isSubmitting: Boolean = false,
     val isResending: Boolean = false,

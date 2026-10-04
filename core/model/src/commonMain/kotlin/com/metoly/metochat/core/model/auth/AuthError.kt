@@ -33,6 +33,13 @@ public sealed interface AuthError {
     @Serializable
     public data object RateLimited : AuthError
 
+    /**
+     * Supabase refused to send another email (project email quota, e.g. 2/hour on the built-in
+     * mail service, or the per-user 60 s window).
+     */
+    @Serializable
+    public data object EmailSendLimitReached : AuthError
+
     @Serializable
     public data object SignUpDisabled : AuthError
 
