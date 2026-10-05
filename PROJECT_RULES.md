@@ -91,6 +91,7 @@ MetoChat is a real-time chat application built with **Kotlin Multiplatform + Com
 | HTTP engine | Ktor Client (per-platform engine) | `io.ktor:*` |
 | DI | **Koin** (BOM) | `io.insert-koin:*` |
 | Images | **Coil 3** | `io.coil-kt.coil3:*` |
+| Glass / blur effects | Haze (`haze`, `haze-blur`, `haze-blur-materials`) — `core:designsystem` only | `dev.chrisbanes.haze:*` |
 | Serialization | kotlinx.serialization | `org.jetbrains.kotlinx:kotlinx-serialization-json` |
 | Concurrency | kotlinx.coroutines | `org.jetbrains.kotlinx:kotlinx-coroutines-*` |
 | Date/time | `kotlin.time` + kotlinx-datetime | `org.jetbrains.kotlinx:kotlinx-datetime` |
@@ -455,7 +456,7 @@ Navigation is done **exclusively** with `androidx.navigation3` (for Compose Mult
 | **R-NAV-9** | Adaptive layouts (tablet/desktop) use the **Scene** API: conversation list + conversation detail via `ListDetailSceneStrategy` (`listPane()` / `detailPane()` metadata); dialogs via `DialogSceneStrategy`. |
 | **R-NAV-10** | For bottom navigation (Chats / Contacts / Settings), **each top-level tab has its own back stack**; stacks are preserved when switching tabs. |
 | **R-NAV-11** | When the session state changes (sign-in/sign-out), the back stack is **fully replaced**; the user cannot press Back to return to Login, nor return to protected screens after signing out. |
-| **R-NAV-12** | Transition animations are defined at the `NavDisplay` level (`transitionSpec`, `popTransitionSpec`, `predictivePopTransitionSpec`); special cases override them via entry `metadata`. |
+| **R-NAV-12** | Transition animations are defined at the `NavDisplay` level (`transitionSpec`, `popTransitionSpec`, `predictivePopTransitionSpec`) and may differ per graph (e.g. the auth graph uses sheet transitions over a persistent backdrop); special cases override them via entry `metadata`. |
 | **R-NAV-13** | Deep links (including notification taps) are handled by converting the URI into a list of `NavKey`s and building a **synthetic back stack**. |
 | **R-NAV-14** | Nav2 concepts (`NavController`, `NavHost`, `navigate("string")`) are **forbidden**. |
 
@@ -685,6 +686,8 @@ val dataModule = module {
 - Material 3 Expressive APIs are used only inside `core:designsystem`, wrapped with `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`; features use the wrapped components.
 - Colors, dimensions, and corner radii MUST NOT be hard-coded; use `MaterialTheme.colorScheme`, `MaterialTheme.typography`, `MaterialTheme.shapes`, and the `Spacing` tokens in `core:designsystem`.
 - Adaptive layouts use `material3-adaptive` (`currentWindowAdaptiveInfo()`, `NavigationSuiteScaffold`).
+- Frosted-glass effects are built with Haze and encapsulated in `core:designsystem` (`MetoStarBackdrop`, `MetoGlassSurface`, `MetoBackdropState`). Feature modules MUST NOT depend on Haze directly; a glass surface without a provided backdrop falls back to an opaque container.
+- Continuous decorative animations (e.g. `AnimatedRoundedStar`) read animated values only inside draw/layer lambdas (`graphicsLayer { }`), never during composition.
 - Accessibility: minimum touch target of 48dp, sufficient contrast, semantic descriptions on all interactive elements.
 
 ### 11.3 Composable authoring rules

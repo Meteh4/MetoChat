@@ -3,12 +3,10 @@ package com.metoly.metochat.feature.auth.impl.ui.signin
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -25,6 +23,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoErrorBanner
 import com.metoly.metochat.core.designsystem.component.MetoPasswordField
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -34,16 +33,15 @@ import com.metoly.metochat.feature.auth.impl.resources.auth_action_go_to_sign_up
 import com.metoly.metochat.feature.auth.impl.resources.auth_action_sign_in
 import com.metoly.metochat.feature.auth.impl.resources.auth_field_email
 import com.metoly.metochat.feature.auth.impl.resources.auth_field_password
-import com.metoly.metochat.feature.auth.impl.resources.auth_prompt_no_account
 import com.metoly.metochat.feature.auth.impl.resources.auth_sign_in_subtitle
 import com.metoly.metochat.feature.auth.impl.resources.auth_sign_in_title
-import com.metoly.metochat.feature.auth.impl.ui.component.AuthHeader
-import com.metoly.metochat.feature.auth.impl.ui.component.AuthScaffold
+import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheet
 import com.metoly.metochat.feature.auth.impl.ui.component.ObserveAsEvents
 import com.metoly.metochat.feature.auth.impl.ui.component.OnTextEdited
 import com.metoly.metochat.feature.auth.impl.ui.component.OrDivider
 import com.metoly.metochat.feature.auth.impl.ui.component.SocialSignInButtons
 import com.metoly.metochat.feature.auth.impl.ui.component.message
+import feature/auth/impl/src/commonMain/kotlin/com/metoly/metochat/feature/auth/impl.ui.component.AuthSheet
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -89,24 +87,14 @@ internal fun SignInScreen(
     OnTextEdited(emailState) { onAction(SignInAction.EmailEdited) }
     OnTextEdited(passwordState) { onAction(SignInAction.PasswordEdited) }
 
-    AuthScaffold(modifier = modifier) {
-        AuthHeader(
-            title = stringResource(Res.string.auth_sign_in_title),
-            subtitle = stringResource(Res.string.auth_sign_in_subtitle),
-            showBrand = true,
-        )
-
+    AuthSheet(
+        title = stringResource(Res.string.auth_sign_in_title),
+        subtitle = stringResource(Res.string.auth_sign_in_subtitle),
+        modifier = modifier,
+    ) {
         state.error?.let { error ->
             MetoErrorBanner(message = error.message(), onDismiss = { onAction(SignInAction.ErrorDismissed) })
         }
-
-        SocialSignInButtons(
-            inProgress = state.socialInProgress,
-            enabled = !state.isBusy,
-            onClick = { provider -> onAction(SignInAction.SocialSignInClicked(provider)) },
-        )
-
-        OrDivider()
 
         Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
             MetoTextField(
@@ -145,19 +133,18 @@ internal fun SignInScreen(
             enabled = !state.isBusy,
         )
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.Center,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = stringResource(Res.string.auth_prompt_no_account),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            TextButton(onClick = onNavigateToSignUp, enabled = !state.isBusy) {
-                Text(stringResource(Res.string.auth_action_go_to_sign_up))
-            }
-        }
+        OrDivider()
+
+        MetoSecondaryButton(
+            text = stringResource(Res.string.auth_action_go_to_sign_up),
+            onClick = onNavigateToSignUp,
+            enabled = !state.isBusy,
+        )
+
+        SocialSignInButtons(
+            inProgress = state.socialInProgress,
+            enabled = !state.isBusy,
+            onClick = { provider -> onAction(SignInAction.SocialSignInClicked(provider)) },
+        )
     }
 }

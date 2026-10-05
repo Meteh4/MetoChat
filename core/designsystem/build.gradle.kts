@@ -4,6 +4,15 @@ plugins {
 
 kotlin {
     explicitApi()
+
+    sourceSets {
+        commonMain.dependencies {
+            // Implementation detail: features use MetoBackdrop / MetoGlassSurface, never Haze types.
+            implementation(libs.haze)
+            implementation(libs.haze.blur)
+            implementation(libs.haze.blur.materials)
+        }
+    }
 }
 
 compose.resources {

@@ -1,6 +1,7 @@
 package com.metoly.metochat.feature.auth.impl.ui.component
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,13 +15,14 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.auth.SocialProvider
 import com.metoly.metochat.feature.auth.impl.resources.Res
@@ -33,7 +35,7 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * "Continue with Google / Apple" buttons following each provider's branding guidelines:
- * Google keeps its multi-color mark on a neutral outlined button; Apple uses a high-contrast
+ * Google keeps its multi-color mark on a light secondary button; Apple uses a high-contrast
  * filled button (black in light theme, white in dark theme).
  */
 @Composable
@@ -44,65 +46,64 @@ internal fun SocialSignInButtons(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(MetoSpacing.md)) {
-        OutlinedButton(
+        MetoSecondaryButton(
+            text = stringResource(Res.string.auth_action_continue_google),
             onClick = { onClick(SocialProvider.Google) },
             enabled = enabled,
-            modifier = Modifier.fillMaxWidth().heightIn(min = MetoSpacing.buttonHeight),
-        ) {
-            ButtonContent(
-                label = stringResource(Res.string.auth_action_continue_google),
-                loading = inProgress == SocialProvider.Google,
-                icon = {
-                    Icon(
-                        painter = painterResource(Res.drawable.ic_google),
-                        contentDescription = null,
-                        tint = Color.Unspecified,
-                        modifier = Modifier.size(20.dp),
-                    )
-                },
-            )
-        }
-        Button(
-            onClick = { onClick(SocialProvider.Apple) },
+            loading = inProgress == SocialProvider.Google,
+            icon = {
+                Icon(
+                    painter = painterResource(Res.drawable.ic_google),
+                    contentDescription = null,
+                    tint = Color.Unspecified,
+                    modifier = Modifier.size(20.dp),
+                )
+            },
+        )
+        AppleSignInButton(
+            loading = inProgress == SocialProvider.Apple,
             enabled = enabled,
-            modifier = Modifier.fillMaxWidth().heightIn(min = MetoSpacing.buttonHeight),
-            colors = ButtonDefaults.buttonColors(
-                containerColor = MaterialTheme.colorScheme.inverseSurface,
-                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-            ),
-        ) {
-            ButtonContent(
-                label = stringResource(Res.string.auth_action_continue_apple),
-                loading = inProgress == SocialProvider.Apple,
-                icon = {
-                    Icon(
-                        painter = painterResource(Res.drawable.ic_apple),
-                        contentDescription = null,
-                        modifier = Modifier.size(20.dp),
-                    )
-                },
-            )
-        }
+            onClick = { onClick(SocialProvider.Apple) },
+        )
     }
 }
 
 @Composable
-private fun ButtonContent(
-    label: String,
+private fun AppleSignInButton(
     loading: Boolean,
-    icon: @Composable () -> Unit,
+    enabled: Boolean,
+    onClick: () -> Unit,
 ) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        if (loading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                strokeWidth = 2.dp,
-                color = LocalContentColor.current,
-            )
-        } else {
-            icon()
+    Button(
+        onClick = onClick,
+        enabled = enabled,
+        shape = MaterialTheme.shapes.large,
+        modifier = Modifier.fillMaxWidth().heightIn(min = MetoSpacing.buttonHeight),
+        colors = ButtonDefaults.buttonColors(
+            containerColor = MaterialTheme.colorScheme.inverseSurface,
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+        ),
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.alpha(if (loading) 0f else 1f),
+            ) {
+                Icon(
+                    painter = painterResource(Res.drawable.ic_apple),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                )
+                Spacer(Modifier.width(MetoSpacing.md))
+                Text(text = stringResource(Res.string.auth_action_continue_apple))
+            }
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    strokeWidth = 2.dp,
+                    color = LocalContentColor.current,
+                )
+            }
         }
-        Spacer(Modifier.width(MetoSpacing.md))
-        Text(text = label)
     }
 }

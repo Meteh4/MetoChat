@@ -6,6 +6,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(projects.feature.auth.api)
+            implementation(libs.compose.material3.adaptive)
         }
     }
 }

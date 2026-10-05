@@ -1,29 +1,19 @@
 package com.metoly.metochat.core.designsystem.component
 
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.LocalContentColor
-import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
-import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.resources.Res
 import com.metoly.metochat.core.designsystem.resources.designsystem_loading
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import org.jetbrains.compose.resources.stringResource
 
-/**
- * Full-width primary action. While [loading] the label keeps its space (no layout jump),
- * a progress indicator is shown and clicks are ignored.
- */
+/** Full-width filled button for the main action of a screen, with a built-in loading state. */
 @Composable
 public fun MetoPrimaryButton(
     text: String,
@@ -36,20 +26,12 @@ public fun MetoPrimaryButton(
     Button(
         onClick = onClick,
         enabled = enabled && !loading,
+        shape = MaterialTheme.shapes.large,
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = MetoSpacing.buttonHeight)
             .semantics { if (loading) stateDescription = loadingDescription },
     ) {
-        Box(contentAlignment = Alignment.Center) {
-            Text(text = text, modifier = Modifier.alpha(if (loading) 0f else 1f))
-            if (loading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(20.dp),
-                    strokeWidth = 2.dp,
-                    color = LocalContentColor.current,
-                )
-            }
-        }
+        MetoButtonContent(text = text, loading = loading)
     }
 }
