@@ -20,7 +20,7 @@ import com.metoly.metochat.feature.auth.impl.resources.auth_field_code
 import com.metoly.metochat.feature.auth.impl.resources.auth_verify_subtitle
 import com.metoly.metochat.feature.auth.impl.resources.auth_verify_subtitle_unconfirmed
 import com.metoly.metochat.feature.auth.impl.resources.auth_verify_title
-import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheet
+import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheetContent
 import com.metoly.metochat.feature.auth.impl.ui.component.OnTextEdited
 import com.metoly.metochat.feature.auth.impl.ui.component.OtpCodeField
 import com.metoly.metochat.feature.auth.impl.ui.component.ResendCodeButton
@@ -60,7 +60,7 @@ internal fun VerifyEmailScreen(
         ?: state.error?.takeIf { it == AuthError.InvalidOrExpiredCode }?.message()
     val bannerError = state.error?.takeIf { it != AuthError.InvalidOrExpiredCode }
 
-    AuthSheet(
+    AuthSheetContent(
         title = stringResource(Res.string.auth_verify_title),
         subtitle = if (state.codeJustSent || state.codeResent) {
             stringResource(Res.string.auth_verify_subtitle, state.email)

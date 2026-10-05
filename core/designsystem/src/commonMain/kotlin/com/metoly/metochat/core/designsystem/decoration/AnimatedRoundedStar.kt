@@ -9,13 +9,13 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 
 /**
- * A slowly spinning [RoundedStarShape] used as a decorative background element.
+ * A slowly spinning [shape] (the brand [RoundedStarShape] by default) used as a decorative background element.
  *
  * The rotation is read only inside [graphicsLayer], so each animation frame updates the layer's
  * transform without recomposing or re-measuring anything.
@@ -28,7 +28,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 public fun AnimatedRoundedStar(
     brush: Brush,
     modifier: Modifier = Modifier,
-    shape: RoundedStarShape = remember { RoundedStarShape() },
+    shape: Shape = RoundedStarShape,
     rotationDurationMillis: Int = DEFAULT_ROTATION_DURATION_MILLIS,
     clockwise: Boolean = true,
 ) {

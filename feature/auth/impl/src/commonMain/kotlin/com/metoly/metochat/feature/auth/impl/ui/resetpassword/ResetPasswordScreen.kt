@@ -35,7 +35,7 @@ import com.metoly.metochat.feature.auth.impl.resources.auth_field_new_password
 import com.metoly.metochat.feature.auth.impl.resources.auth_reset_code_verified
 import com.metoly.metochat.feature.auth.impl.resources.auth_reset_subtitle
 import com.metoly.metochat.feature.auth.impl.resources.auth_reset_title
-import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheet
+import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheetContent
 import com.metoly.metochat.feature.auth.impl.ui.component.OnTextEdited
 import com.metoly.metochat.feature.auth.impl.ui.component.OtpCodeField
 import com.metoly.metochat.feature.auth.impl.ui.component.PasswordRequirements
@@ -91,7 +91,7 @@ internal fun ResetPasswordScreen(
         ?: state.error?.takeIf { it == AuthError.InvalidOrExpiredCode }?.message()
     val bannerError = state.error?.takeIf { it != AuthError.InvalidOrExpiredCode }
 
-    AuthSheet(
+    AuthSheetContent(
         title = stringResource(Res.string.auth_reset_title),
         subtitle = if (state.codeVerified) {
             stringResource(Res.string.auth_reset_code_verified)

@@ -3,14 +3,14 @@
     <string name="auth_action_close">Close</string>
 
     <!-- Sign in -->
-    <string name="auth_sign_in_title">Welcome back</string>
+    <string name="auth_sign_in_title">Sign in</string>
     <string name="auth_sign_in_subtitle">Sign in to pick up your conversations where you left off.</string>
     <string name="auth_action_sign_in">Sign in</string>
     <string name="auth_action_forgot_password">Forgot password?</string>
     <string name="auth_action_go_to_sign_up">Create an account</string>
 
     <!-- Sign up -->
-    <string name="auth_sign_up_title">Create your account</string>
+    <string name="auth_sign_up_title">Sign up</string>
     <string name="auth_sign_up_subtitle">It takes less than a minute.</string>
     <string name="auth_action_sign_up">Create account</string>
 
@@ -20,16 +20,16 @@
     <string name="auth_divider_or">or</string>
 
     <!-- Verify email -->
-    <string name="auth_verify_title">Check your inbox</string>
+    <string name="auth_verify_title">Verify email</string>
     <string name="auth_verify_subtitle">We sent a verification code to %1$s. Enter it below to activate your account.</string>
     <string name="auth_verify_subtitle_unconfirmed">Your email %1$s is not verified yet. Enter the code from your sign-up email, or tap Resend code to get a new one.</string>
     <string name="auth_action_verify">Verify</string>
 
     <!-- Forgot / reset password -->
-    <string name="auth_forgot_title">Forgot your password?</string>
+    <string name="auth_forgot_title">Forgot password</string>
     <string name="auth_forgot_subtitle">Enter your account email and we will send you a verification code.</string>
     <string name="auth_action_send_code">Send code</string>
-    <string name="auth_reset_title">Set a new password</string>
+    <string name="auth_reset_title">New password</string>
     <string name="auth_reset_subtitle">Enter the code we sent to %1$s and choose a new password.</string>
     <string name="auth_reset_code_verified">Code verified. Choose your new password.</string>
     <string name="auth_action_reset_password">Save new password</string>

@@ -10,7 +10,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.unit.Constraints
 import dev.chrisbanes.haze.HazeState
@@ -41,9 +41,8 @@ public val LocalMetoBackdropState: ProvidableCompositionLocal<MetoBackdropState?
     staticCompositionLocalOf { null }
 
 /**
- * Full-screen brand backdrop: two large, slowly counter-rotating rounded stars that partially
- * bleed off the screen edges. Everything drawn here is captured as the blur source for
- * [state].
+ * Full-screen brand backdrop: one large, slowly spinning [RoundedStarShape] that bleeds off the
+ * top-start corner. Everything drawn here is captured as the blur source for [state].
  */
 @Composable
 public fun MetoStarBackdrop(
@@ -51,12 +50,7 @@ public fun MetoStarBackdrop(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
-    val primaryBrush = remember(colors.primary, colors.tertiary) {
-        Brush.linearGradient(listOf(colors.primary, colors.tertiary))
-    }
-    val secondaryBrush = remember(colors.tertiaryContainer, colors.primaryContainer) {
-        Brush.linearGradient(listOf(colors.tertiaryContainer, colors.primaryContainer))
-    }
+    val starBrush = remember(colors.primary) { SolidColor(colors.primary) }
 
     Box(
         modifier = modifier
@@ -65,20 +59,11 @@ public fun MetoStarBackdrop(
             .hazeSource(state.hazeState),
     ) {
         AnimatedRoundedStar(
-            brush = primaryBrush,
+            brush = starBrush,
             modifier = Modifier.bleedingDecoration(
-                sizeFraction = 1.4f,
-                centerFractionX = 0.1f,
-                centerFractionY = 0.12f,
-            ),
-        )
-        AnimatedRoundedStar(
-            brush = secondaryBrush,
-            clockwise = false,
-            modifier = Modifier.bleedingDecoration(
-                sizeFraction = 1.1f,
-                centerFractionX = 0.95f,
-                centerFractionY = 0.82f,
+                sizeFraction = 1.3f,
+                centerFractionX = 0.12f,
+                centerFractionY = 0.14f,
             ),
         )
     }

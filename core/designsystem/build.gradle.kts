@@ -11,6 +11,7 @@ kotlin {
             implementation(libs.haze)
             implementation(libs.haze.blur)
             implementation(libs.haze.blur.materials)
+            implementation(libs.compose.material3.adaptive)
         }
     }
 }

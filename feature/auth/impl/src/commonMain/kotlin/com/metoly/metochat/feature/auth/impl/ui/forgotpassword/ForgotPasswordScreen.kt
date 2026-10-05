@@ -19,7 +19,7 @@ import com.metoly.metochat.feature.auth.impl.resources.auth_action_send_code
 import com.metoly.metochat.feature.auth.impl.resources.auth_field_email
 import com.metoly.metochat.feature.auth.impl.resources.auth_forgot_subtitle
 import com.metoly.metochat.feature.auth.impl.resources.auth_forgot_title
-import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheet
+import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheetContent
 import com.metoly.metochat.feature.auth.impl.ui.component.ObserveAsEvents
 import com.metoly.metochat.feature.auth.impl.ui.component.OnTextEdited
 import com.metoly.metochat.feature.auth.impl.ui.component.message
@@ -56,7 +56,7 @@ internal fun ForgotPasswordScreen(
     }
     OnTextEdited(emailState) { onAction(ForgotPasswordAction.EmailEdited) }
 
-    AuthSheet(
+    AuthSheetContent(
         title = stringResource(Res.string.auth_forgot_title),
         subtitle = stringResource(Res.string.auth_forgot_subtitle),
         onClose = onNavigateBack,

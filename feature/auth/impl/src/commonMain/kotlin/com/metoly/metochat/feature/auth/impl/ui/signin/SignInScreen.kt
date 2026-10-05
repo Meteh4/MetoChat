@@ -35,13 +35,12 @@ import com.metoly.metochat.feature.auth.impl.resources.auth_field_email
 import com.metoly.metochat.feature.auth.impl.resources.auth_field_password
 import com.metoly.metochat.feature.auth.impl.resources.auth_sign_in_subtitle
 import com.metoly.metochat.feature.auth.impl.resources.auth_sign_in_title
-import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheet
+import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheetContent
 import com.metoly.metochat.feature.auth.impl.ui.component.ObserveAsEvents
 import com.metoly.metochat.feature.auth.impl.ui.component.OnTextEdited
 import com.metoly.metochat.feature.auth.impl.ui.component.OrDivider
 import com.metoly.metochat.feature.auth.impl.ui.component.SocialSignInButtons
 import com.metoly.metochat.feature.auth.impl.ui.component.message
-import feature/auth/impl/src/commonMain/kotlin/com/metoly/metochat/feature/auth/impl.ui.component.AuthSheet
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -87,7 +86,7 @@ internal fun SignInScreen(
     OnTextEdited(emailState) { onAction(SignInAction.EmailEdited) }
     OnTextEdited(passwordState) { onAction(SignInAction.PasswordEdited) }
 
-    AuthSheet(
+    AuthSheetContent(
         title = stringResource(Res.string.auth_sign_in_title),
         subtitle = stringResource(Res.string.auth_sign_in_subtitle),
         modifier = modifier,

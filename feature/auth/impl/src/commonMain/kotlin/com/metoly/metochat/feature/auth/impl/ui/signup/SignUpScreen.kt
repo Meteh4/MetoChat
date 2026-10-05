@@ -33,7 +33,7 @@ import com.metoly.metochat.feature.auth.impl.resources.auth_field_email
 import com.metoly.metochat.feature.auth.impl.resources.auth_field_password
 import com.metoly.metochat.feature.auth.impl.resources.auth_sign_up_subtitle
 import com.metoly.metochat.feature.auth.impl.resources.auth_sign_up_title
-import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheet
+import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheetContent
 import com.metoly.metochat.feature.auth.impl.ui.component.ObserveAsEvents
 import com.metoly.metochat.feature.auth.impl.ui.component.OnTextEdited
 import com.metoly.metochat.feature.auth.impl.ui.component.OrDivider
@@ -90,7 +90,7 @@ internal fun SignUpScreen(
     OnTextEdited(passwordState) { onAction(SignUpAction.PasswordEdited) }
     OnTextEdited(confirmPasswordState) { onAction(SignUpAction.ConfirmPasswordEdited) }
 
-    AuthSheet(
+    AuthSheetContent(
         title = stringResource(Res.string.auth_sign_up_title),
         subtitle = stringResource(Res.string.auth_sign_up_subtitle),
         onClose = onNavigateBack,

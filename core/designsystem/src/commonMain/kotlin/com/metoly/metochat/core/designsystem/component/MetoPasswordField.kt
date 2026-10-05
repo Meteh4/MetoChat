@@ -1,5 +1,7 @@
 package com.metoly.metochat.core.designsystem.component
 
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.KeyboardActionHandler
@@ -7,11 +9,13 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.TextObfuscationMode
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedSecureTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -45,33 +49,42 @@ public fun MetoPasswordField(
     onKeyboardAction: KeyboardActionHandler? = null,
 ) {
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
-    val supporting = errorText ?: supportingText
-    OutlinedSecureTextField(
-        state = state,
-        modifier = modifier
-            .fillMaxWidth()
-            .semantics { contentType = if (isNewPassword) ContentType.NewPassword else ContentType.Password },
-        enabled = enabled,
-        label = { Text(label) },
-        leadingIcon = { Icon(painterResource(MetoIcons.Lock), contentDescription = null) },
-        trailingIcon = {
-            IconButton(onClick = { passwordVisible = !passwordVisible }) {
-                Icon(
-                    painter = painterResource(if (passwordVisible) MetoIcons.VisibilityOff else MetoIcons.Visibility),
-                    contentDescription = stringResource(
-                        if (passwordVisible) Res.string.designsystem_hide_password else Res.string.designsystem_show_password,
-                    ),
-                )
-            }
-        },
-        supportingText = supporting?.let { text -> { Text(text) } },
-        isError = errorText != null,
-        textObfuscationMode = if (passwordVisible) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
-        keyboardOptions = KeyboardOptions(
-            keyboardType = KeyboardType.Password,
-            imeAction = imeAction,
-            autoCorrectEnabled = false,
-        ),
-        onKeyboardAction = onKeyboardAction,
-    )
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = MaterialTheme.shapes.large
+    val isError = errorText != null
+    val glow = rememberFieldGlowModifier(interactionSource = interactionSource, shape = shape, isError = isError)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        OutlinedSecureTextField(
+            state = state,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(glow)
+                .semantics { contentType = if (isNewPassword) ContentType.NewPassword else ContentType.Password },
+            enabled = enabled,
+            label = { Text(label) },
+            leadingIcon = { Icon(painterResource(MetoIcons.Lock), contentDescription = null) },
+            trailingIcon = {
+                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                    Icon(
+                        painter = painterResource(if (passwordVisible) MetoIcons.VisibilityOff else MetoIcons.Visibility),
+                        contentDescription = stringResource(
+                            if (passwordVisible) Res.string.designsystem_hide_password else Res.string.designsystem_show_password,
+                        ),
+                    )
+                }
+            },
+            isError = isError,
+            textObfuscationMode = if (passwordVisible) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                imeAction = imeAction,
+                autoCorrectEnabled = false,
+            ),
+            onKeyboardAction = onKeyboardAction,
+            shape = shape,
+            interactionSource = interactionSource,
+        )
+        MetoFieldSupportingText(errorText = errorText, supportingText = supportingText)
+    }
 }

@@ -456,7 +456,7 @@ Navigation is done **exclusively** with `androidx.navigation3` (for Compose Mult
 | **R-NAV-9** | Adaptive layouts (tablet/desktop) use the **Scene** API: conversation list + conversation detail via `ListDetailSceneStrategy` (`listPane()` / `detailPane()` metadata); dialogs via `DialogSceneStrategy`. |
 | **R-NAV-10** | For bottom navigation (Chats / Contacts / Settings), **each top-level tab has its own back stack**; stacks are preserved when switching tabs. |
 | **R-NAV-11** | When the session state changes (sign-in/sign-out), the back stack is **fully replaced**; the user cannot press Back to return to Login, nor return to protected screens after signing out. |
-| **R-NAV-12** | Transition animations are defined at the `NavDisplay` level (`transitionSpec`, `popTransitionSpec`, `predictivePopTransitionSpec`) and may differ per graph (e.g. the auth graph uses sheet transitions over a persistent backdrop); special cases override them via entry `metadata`. |
+| **R-NAV-12** | Transition animations are defined at the `NavDisplay` level (`transitionSpec`, `popTransitionSpec`, `predictivePopTransitionSpec`) and may differ per graph. A graph presented as a persistent container (the auth graph: one glass sheet over an animated backdrop) hosts its `NavDisplay` *inside* that container, so only the content animates; size changes are animated with `NavDisplay(sizeTransform = …)` because `NavDisplay` overrides the `SizeTransform` of each `ContentTransform`. Special cases override transitions via entry `metadata`. |
 | **R-NAV-13** | Deep links (including notification taps) are handled by converting the URI into a list of `NavKey`s and building a **synthetic back stack**. |
 | **R-NAV-14** | Nav2 concepts (`NavController`, `NavHost`, `navigate("string")`) are **forbidden**. |
 
@@ -682,11 +682,12 @@ val dataModule = module {
 
 - The **latest published version** of `org.jetbrains.compose.material3:material3` is used; Material 2 (`compose.material`) is **forbidden**.
 - The theme is defined as `MetoChatTheme` in `core:designsystem`: color schemes (light/dark), typography, shapes.
+- Typography uses **Manrope** (Google Fonts, SIL OFL 1.1), bundled as static weights in `core:designsystem` `composeResources/font` (license in `core/designsystem/licenses/`). Downloadable/platform font providers are not used, so text renders identically on every target.
 - **Dynamic color** is supported on Android 12+ (`expect fun dynamicColorScheme()`).
 - Material 3 Expressive APIs are used only inside `core:designsystem`, wrapped with `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`; features use the wrapped components.
 - Colors, dimensions, and corner radii MUST NOT be hard-coded; use `MaterialTheme.colorScheme`, `MaterialTheme.typography`, `MaterialTheme.shapes`, and the `Spacing` tokens in `core:designsystem`.
 - Adaptive layouts use `material3-adaptive` (`currentWindowAdaptiveInfo()`, `NavigationSuiteScaffold`).
-- Frosted-glass effects are built with Haze and encapsulated in `core:designsystem` (`MetoStarBackdrop`, `MetoGlassSurface`, `MetoBackdropState`). Feature modules MUST NOT depend on Haze directly; a glass surface without a provided backdrop falls back to an opaque container.
+- Frosted-glass effects are built with Haze and encapsulated in `core:designsystem` (`MetoStarBackdrop`, `MetoGlassSheet`, `MetoGlassSurface`, `MetoBackdropState`). Feature modules MUST NOT depend on Haze directly; a glass surface without a provided backdrop falls back to an opaque container.
 - Continuous decorative animations (e.g. `AnimatedRoundedStar`) read animated values only inside draw/layer lambdas (`graphicsLayer { }`), never during composition.
 - Accessibility: minimum touch target of 48dp, sufficient contrast, semantic descriptions on all interactive elements.
 

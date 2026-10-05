@@ -3,10 +3,7 @@ package com.metoly.metochat.core.designsystem.theme
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Typography
 import androidx.compose.runtime.Composable
-
-private val MetoTypography = Typography()
 
 /**
  * MetoChat Material 3 theme.
@@ -23,7 +20,7 @@ public fun MetoChatTheme(
     val colorScheme = dynamicScheme ?: if (darkTheme) DarkColorScheme else LightColorScheme
     MaterialTheme(
         colorScheme = colorScheme,
-        typography = MetoTypography,
+        typography = metoTypography(),
         content = content,
     )
 }
