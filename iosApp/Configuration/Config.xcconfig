@@ -5,3 +5,20 @@ PRODUCT_BUNDLE_IDENTIFIER=com.metoly.metochat.MetoChat$(TEAM_ID)
 
 CURRENT_PROJECT_VERSION=1
 MARKETING_VERSION=1.0
+
+// Native social sign-in. Override these in Local.xcconfig (git-ignored, see Local.xcconfig.example).
+// An empty / NO value disables the native flow and the app uses the browser OAuth flow instead.
+
+// Google: the part of the *iOS* OAuth client ID before ".apps.googleusercontent.com".
+GOOGLE_IOS_CLIENT_ID_PREFIX=
+GOOGLE_IOS_CLIENT_ID=$(GOOGLE_IOS_CLIENT_ID_PREFIX).apps.googleusercontent.com
+GOOGLE_IOS_URL_SCHEME=com.googleusercontent.apps.$(GOOGLE_IOS_CLIENT_ID_PREFIX)
+
+// Apple: YES adds the "Sign in with Apple" entitlement (requires a paid Apple Developer Program team;
+// personal/free teams cannot sign the capability, so it is off by default).
+METO_NATIVE_APPLE_SIGN_IN=NO
+METO_ENTITLEMENTS_YES=Configuration/MetoChat.entitlements
+METO_ENTITLEMENTS_NO=
+CODE_SIGN_ENTITLEMENTS=$(METO_ENTITLEMENTS_$(METO_NATIVE_APPLE_SIGN_IN))
+
+#include? "Local.xcconfig"

@@ -1,5 +1,6 @@
 plugins {
     alias(libs.plugins.metochat.kmp.library)
+    alias(libs.plugins.kotlinSerialization)
 }
 
 kotlin {
@@ -11,6 +12,13 @@ kotlin {
             implementation(projects.core.network)
             implementation(libs.koin.core)
             implementation(libs.kermit)
+        }
+        androidMain.dependencies {
+            implementation(libs.koin.android)
+            // Native "Sign in with Google" through the Android Credential Manager.
+            implementation(libs.androidx.credentials)
+            implementation(libs.androidx.credentials.playServicesAuth)
+            implementation(libs.googleid)
         }
     }
 }

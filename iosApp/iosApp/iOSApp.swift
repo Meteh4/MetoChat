@@ -1,17 +1,21 @@
-import SwiftUI
+import GoogleSignIn
 import Shared
+import SwiftUI
 
 @main
 struct iOSApp: App {
     init() {
-        KoinInitializerKt.doInitKoin()
+        // Native Google / Apple sign-in is implemented in Swift and injected into Kotlin.
+        IosKoinInitializerKt.doInitKoin(nativeSignIn: NativeSignInBridge())
     }
 
     var body: some Scene {
         WindowGroup {
             ContentView()
-                // Supabase auth callbacks (OAuth, email links): metochat://auth-callback
                 .onOpenURL { url in
+                    // Google Sign-In redirect (com.googleusercontent.apps.<id>:/...), if it ever arrives as a URL.
+                    if GIDSignIn.sharedInstance.handle(url) { return }
+                    // Supabase auth callbacks (browser OAuth fallback, email links): metochat://auth-callback
                     DeepLinksKt.handleDeepLink(url: url.absoluteString)
                 }
         }

@@ -66,6 +66,15 @@ fun isSecretKey(key: String): Boolean {
 val supabaseUrl = normalizeSupabaseUrl(secret("SUPABASE_URL"))
 val supabasePublishableKey = secret("SUPABASE_PUBLISHABLE_KEY")
 
+// OAuth client IDs are public identifiers (not secrets). Empty value = native Google sign-in disabled,
+// the app falls back to the browser OAuth flow. Must be the *Web application* client ID: Android's
+// Credential Manager uses it as `serverClientId`, so it becomes the ID token audience Supabase checks.
+val googleWebClientId = secret("GOOGLE_WEB_CLIENT_ID")
+check(googleWebClientId.isEmpty() || googleWebClientId.endsWith(".apps.googleusercontent.com")) {
+    "GOOGLE_WEB_CLIENT_ID must look like 1234567890-abc.apps.googleusercontent.com " +
+        "(Google Cloud Console > APIs & Services > Credentials > OAuth 2.0 Client IDs > Web application)."
+}
+
 check(!isSecretKey(supabasePublishableKey)) {
     "SUPABASE_PUBLISHABLE_KEY contains a secret / service_role key. Use the publishable (anon) key instead: " +
         "Supabase Dashboard > Project Settings > API Keys."
@@ -88,5 +97,6 @@ buildkonfig {
     defaultConfigs {
         buildConfigField(STRING, "SUPABASE_URL", supabaseUrl)
         buildConfigField(STRING, "SUPABASE_PUBLISHABLE_KEY", supabasePublishableKey)
+        buildConfigField(STRING, "GOOGLE_WEB_CLIENT_ID", googleWebClientId)
     }
 }

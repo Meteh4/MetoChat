@@ -1,0 +1,11 @@
+// Copy to `Local.xcconfig` (git-ignored) and fill in your own values.
+
+// Your Apple Developer team ID (Xcode > Settings > Accounts), optional.
+// TEAM_ID=ABCDE12345
+
+// Google Cloud Console > APIs & Services > Credentials > OAuth client ID (type: iOS, bundle ID of this app).
+// For 1234567890-abc123.apps.googleusercontent.com write only the part before ".apps.googleusercontent.com":
+GOOGLE_IOS_CLIENT_ID_PREFIX=1234567890-abc123
+
+// YES only with a paid Apple Developer Program membership ("Sign in with Apple" capability).
+METO_NATIVE_APPLE_SIGN_IN=NO

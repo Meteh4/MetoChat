@@ -23,7 +23,7 @@ internal val appModule: Module = module {
     viewModelOf(::AppViewModel)
 }
 
-/** Starts Koin once. Safe to call from several entry points (iOS app init + view controller). */
+/** Starts Koin once (Android/desktop). iOS uses `initKoin(nativeSignIn:)` from iosMain. Repeated calls are ignored. */
 public fun initKoin() {
     initKoin {}
 }

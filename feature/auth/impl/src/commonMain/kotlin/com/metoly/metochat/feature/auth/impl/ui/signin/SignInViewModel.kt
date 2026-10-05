@@ -82,7 +82,8 @@ internal class SignInViewModel(
         if (_state.value.isBusy) return
         _state.update { it.copy(socialInProgress = provider, error = null) }
         viewModelScope.launch {
-            // On mobile this completes once the browser is open; the session arrives via deep link.
+            // Native flows complete with the session active; browser fallbacks complete once the
+            // browser is open and the session arrives via the auth redirect.
             val result = signInWithProvider(provider)
             _state.update {
                 it.copy(

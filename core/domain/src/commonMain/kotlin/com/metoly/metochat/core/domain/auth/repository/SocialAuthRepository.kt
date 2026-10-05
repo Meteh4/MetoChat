@@ -5,15 +5,19 @@ import com.metoly.metochat.core.model.auth.AuthError
 import com.metoly.metochat.core.model.auth.SocialProvider
 import kotlinx.coroutines.flow.Flow
 
-/** OAuth sign-in with third-party providers. */
+/** Sign-in with third-party identity providers (Google, Apple). */
 public interface SocialAuthRepository {
 
     /**
-     * Starts the OAuth flow. On mobile this returns as soon as the browser is opened;
-     * the session arrives later through the auth deep link and is observed via [SessionRepository].
+     * Signs in with [provider], preferring the platform's native UI:
+     * - **Native** (Google on Android/iOS, Apple on iOS): suspends until the user finishes; on success
+     *   the session is already active. Dismissing the native UI returns success without a session.
+     * - **Browser fallback** (Apple on Android, desktop, unconfigured providers): returns as soon as the
+     *   browser is opened; the session arrives later through the auth redirect and is observed via
+     *   [SessionRepository], errors via [externalAuthErrors].
      */
     public suspend fun signInWith(provider: SocialProvider): EmptyResult<AuthError>
 
-    /** Errors reported asynchronously by the OAuth redirect (e.g. the user denied consent). */
+    /** Errors reported asynchronously by the browser OAuth redirect (e.g. the user denied consent). */
     public val externalAuthErrors: Flow<AuthError>
 }

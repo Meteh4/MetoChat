@@ -1,0 +1,20 @@
+package com.metoly.metochat.di
+
+import com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource
+import com.metoly.metochat.nativesignin.IosNativeIdTokenSource
+import com.metoly.metochat.nativesignin.IosNativeSignInBridge
+import org.koin.dsl.module
+
+/**
+ * iOS entry point for dependency injection. Called once from `iOSApp.init` (Swift:
+ * `IosKoinInitializerKt.doInitKoin(nativeSignIn: NativeSignInBridge())`), before any UI exists.
+ */
+public fun initKoin(nativeSignIn: IosNativeSignInBridge) {
+    initKoin {
+        modules(
+            module {
+                single<NativeIdTokenSource> { IosNativeIdTokenSource(nativeSignIn) }
+            },
+        )
+    }
+}

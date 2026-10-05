@@ -88,23 +88,65 @@ and email verification still need working email delivery.
 
 ## 3. Google and Apple sign-in
 
-Both providers use the browser OAuth flow with PKCE. The provider redirects to Supabase, and
-Supabase redirects to `metochat://auth-callback` (mobile) or `http://localhost:<port>` (desktop).
+The app uses the **native** sign-in UI of each platform and exchanges the returned ID token for a
+Supabase session (`id_token` grant, with a hashed nonce). The browser OAuth flow (PKCE) is only a
+fallback where no native option exists or a native provider is not configured:
 
-**Google**
-1. Google Cloud Console > APIs & Services > Credentials > Create OAuth client ID > **Web application**.
-2. Authorized redirect URI: `https://<project-ref>.supabase.co/auth/v1/callback`.
-3. Supabase > Authentication > Sign In / Providers > Google: enable, paste the client ID and secret.
+| Platform | Google | Apple |
+|---|---|---|
+| Android | Native (Credential Manager bottom sheet) | Browser (Custom Tabs), Apple has no Android SDK |
+| iOS | Native (GoogleSignIn SDK) | Native (Sign in with Apple sheet) |
+| Desktop | System browser, redirect to `http://localhost:<port>` | Same |
 
-**Apple**
-1. Apple Developer > Certificates, Identifiers & Profiles: create a **Services ID** with
-   "Sign in with Apple", return URL `https://<project-ref>.supabase.co/auth/v1/callback`.
-2. Create a Sign in with Apple **key** and generate the client secret (JWT) as described in the
-   [Supabase Apple guide](https://supabase.com/docs/guides/auth/social-login/auth-apple).
+Every native provider is optional: with an empty client ID the app silently uses the browser flow.
+
+### 3.1 Google (free)
+
+Google Cloud Console > **Google Auth Platform** (APIs & Services > OAuth consent screen):
+configure the app name and support email. With only the default scopes (`openid`, `email`,
+`profile`) no verification is needed; click **Publish app**, otherwise only listed test users can sign in.
+
+Then create three OAuth clients under **Clients** (APIs & Services > Credentials):
+
+1. **Web application**: authorized redirect URI `https://<project-ref>.supabase.co/auth/v1/callback`.
+   Used by Supabase for the browser flow *and* as the audience of Android ID tokens.
+   Put its ID into `local.properties` as `GOOGLE_WEB_CLIENT_ID`.
+2. **Android**: package name `com.metoly.metochat` and the **SHA-1** of your signing key. For the debug key:
+   `keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android`
+   (or `./gradlew :androidApp:signingReport`). Add the release / Play App Signing SHA-1 later as well.
+   This client is not referenced in code; Google uses it to verify the app that asks for a token.
+3. **iOS**: bundle ID of the iOS app (`com.metoly.metochat.MetoChat` + `TEAM_ID` if you set one).
+   Copy `iosApp/Configuration/Local.xcconfig.example` to `Local.xcconfig` and set
+   `GOOGLE_IOS_CLIENT_ID_PREFIX` to the part of the client ID before `.apps.googleusercontent.com`.
+   This also registers the reversed client ID URL scheme in Info.plist.
+
+Supabase > Authentication > Sign In / Providers > **Google**:
+- enable, paste the **Web** client ID and secret,
+- **Client IDs** (authorized client IDs): `<web client id>,<ios client id>`. Native tokens are rejected
+  with *Unacceptable audience* if their client ID is missing here,
+- leave **Skip nonce checks** off (the app always sends a nonce).
+
+### 3.2 Apple (requires the paid Apple Developer Program)
+
+Apple does not offer Sign in with Apple to free / personal teams, neither natively nor on the web.
+Until a paid membership is available, keep the provider disabled; the button then reports
+"This sign-in method is not available right now."
+
+With a membership:
+1. Certificates, Identifiers & Profiles > Identifiers > the app ID: enable **Sign in with Apple**.
+2. In `Local.xcconfig` set `METO_NATIVE_APPLE_SIGN_IN=YES` (adds the entitlement in
+   `Configuration/MetoChat.entitlements`) and your `TEAM_ID`.
+3. For the browser flow on Android / desktop: create a **Services ID** with return URL
+   `https://<project-ref>.supabase.co/auth/v1/callback`, a Sign in with Apple **key**, and generate the
+   client secret (JWT) as described in the [Supabase Apple guide](https://supabase.com/docs/guides/auth/social-login/auth-apple).
    The secret expires every 6 months; set a reminder to rotate it.
-3. Supabase > Authentication > Sign In / Providers > Apple: enable, paste the Services ID and secret.
+4. Supabase > Authentication > Sign In / Providers > **Apple**: enable; **Client IDs**:
+   `<services id>,<ios bundle id>` (the bundle ID is the audience of native iOS tokens); secret from step 3.
 
-If a provider is not enabled, the app shows "This sign-in method is not available right now."
+Apple shares the user's name only on the first authorization; the app stores it in
+`user_metadata.display_name` immediately.
+
+If a provider is not enabled in Supabase, the app shows "This sign-in method is not available right now."
 
 ## 4. Schema
 
@@ -119,8 +161,9 @@ If a provider is not enabled, the app shows "This sign-in method is not availabl
 | Email sign-up | `signUpWith(Email)` with `display_name` metadata, then `verifyEmailOtp(SIGNUP)`; resend with `resendEmail(SIGNUP)` |
 | Email sign-in | `signInWith(Email)`; an unconfirmed account is sent to the code screen |
 | Forgot password | `resetPasswordForEmail`, then `verifyEmailOtp(RECOVERY)` + `updateUser { password }` |
-| Google / Apple | `signInWith(Google/Apple)`, callback handled by `exchangeCodeForSession` |
-| Sign out | `signOut()`, falling back to clearing the local session when offline |
+| Google / Apple (native) | Platform SDK returns an ID token, then `signInWith(IDToken) { provider; idToken; nonce; accessToken }` |
+| Google / Apple (browser fallback) | `signInWith(Google/Apple)`, callback handled by `exchangeCodeForSession` |
+| Sign out | `signOut()`, falling back to clearing the local session when offline; also clears native provider state |
 
 ## 6. Troubleshooting
 
@@ -133,6 +176,10 @@ If a provider is not enabled, the app shows "This sign-in method is not availabl
 | "Resend code" shows *We cannot send another email right now* | Email quota reached: the built-in mail service allows **2 emails per hour per project**, shared by sign-ups, resends and password resets. A per-user 60 s window also applies. | Wait, or set up custom SMTP (Authentication > Emails > SMTP Settings) and raise the limit under Authentication > Rate Limits. |
 | Sign-up fails with *We could not send the email* (`unexpected_failure: Error sending confirmation email` in Logcat) | Supabase could not deliver through the custom SMTP server. Most often the sender domain is still **pending** verification at the provider, or the SMTP host/port/password is wrong. | Wait until the domain is verified (DNS records can take minutes to hours), or for testing use the provider's test sender (Resend: `onboarding@resend.dev`, which only delivers to your own Resend account address). Check Logs > Auth in the Supabase dashboard for the exact SMTP error. |
 | No email arrives at all | The built-in mail service only delivers to members of your Supabase organization | Use an address of a team member for testing, or set up custom SMTP. |
+| Android Google sign-in fails, Logcat shows `[28444] Developer console is not set up correctly` or `[10]` | The Android OAuth client is missing or its package name / SHA-1 does not match the installed build, or `GOOGLE_WEB_CLIENT_ID` holds the Android client ID instead of the Web one | Create the Android client with the SHA-1 of the key that signed this build (section 3.1) and use the **Web** client ID in `local.properties`. Changes can take a few minutes to propagate. |
+| Google sign-in on Android opens the browser instead of the bottom sheet | `GOOGLE_WEB_CLIENT_ID` is empty, the device has no Google Play services, or no Google account could be used | Expected fallback. Set the client ID and rebuild; on emulators use a "Google Play" system image signed in with a Google account. |
+| Native sign-in fails with `Unacceptable audience in id_token` (Logs > Auth) | The client ID that issued the token is not in the provider's **Client IDs** list | Add the Web and iOS client IDs (Google) or the bundle ID (Apple) as described in section 3. |
+| Native sign-in fails with `Nonces mismatch` | "Skip nonce checks" was combined with a token without nonce, or a stale build | Keep "Skip nonce checks" off and rebuild; the app always hashes the nonce correctly. |
 
 An unconfirmed user who signed up via the app shows as *Waiting for verification* under Authentication > Users.
 That is expected. Once the template contains `{{ .Token }}`, sign in with that account: the app opens the

@@ -5,6 +5,8 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.common.asEmpty
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenResult
+import com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource
 import com.metoly.metochat.core.domain.auth.repository.EmailAuthRepository
 import com.metoly.metochat.core.domain.auth.repository.PasswordRecoveryRepository
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
@@ -18,8 +20,10 @@ import io.github.jan.supabase.auth.OtpType
 import io.github.jan.supabase.auth.SignOutScope
 import io.github.jan.supabase.auth.providers.Apple
 import io.github.jan.supabase.auth.providers.Google
+import io.github.jan.supabase.auth.providers.IDTokenProvider
 import io.github.jan.supabase.auth.providers.OAuthProvider
 import io.github.jan.supabase.auth.providers.builtin.Email
+import io.github.jan.supabase.auth.providers.builtin.IDToken
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -42,6 +46,7 @@ import kotlinx.serialization.json.put
 internal class SupabaseAuthRepository(
     private val auth: Auth,
     private val externalErrorBus: ExternalAuthErrorBus,
+    private val nativeIdTokenSource: NativeIdTokenSource,
     applicationScope: CoroutineScope,
 ) : SessionRepository, EmailAuthRepository, SocialAuthRepository, PasswordRecoveryRepository {
 
@@ -116,11 +121,62 @@ internal class SupabaseAuthRepository(
 
     // region SocialAuthRepository
 
-    override suspend fun signInWith(provider: SocialProvider): EmptyResult<AuthError> =
-        runAuth("signInWith:$provider") {
+    /**
+     * Native first: the platform sign-in UI returns an ID token that is exchanged for a session
+     * (`id_token` grant), no browser involved. Without a native option (Apple on Android, desktop,
+     * missing configuration, no Google Play services) the browser OAuth flow with PKCE is used.
+     */
+    override suspend fun signInWith(provider: SocialProvider): EmptyResult<AuthError> {
+        if (!nativeIdTokenSource.isAvailable(provider)) return signInWithBrowser(provider)
+
+        return when (val result = nativeIdTokenSource.requestIdToken(provider)) {
+            is NativeIdTokenResult.Success -> signInWithIdToken(provider, result)
+            // Dismissing the account picker is a deliberate user choice, not an error.
+            NativeIdTokenResult.Cancelled -> AppResult.Success(Unit)
+            NativeIdTokenResult.Unavailable -> signInWithBrowser(provider)
+            is NativeIdTokenResult.Failure -> {
+                log.w { "Native $provider sign-in failed: ${result.message}" }
+                AppResult.Failure(AuthError.Unknown)
+            }
+        }
+    }
+
+    private suspend fun signInWithIdToken(
+        provider: SocialProvider,
+        credential: NativeIdTokenResult.Success,
+    ): EmptyResult<AuthError> {
+        val result = runAuth("signInWithIdToken:$provider") {
+            recoveryInProgress.value = false
+            auth.signInWith(IDToken) {
+                idToken = credential.idToken
+                this.provider = provider.toIdTokenProvider()
+                // Raw value: Supabase hashes it and compares it with the token's `nonce` claim.
+                nonce = credential.rawNonce
+                accessToken = credential.accessToken
+            }
+        }
+        if (result is AppResult.Success) credential.displayName?.let { storeDisplayNameIfMissing(it) }
+        return result
+    }
+
+    private suspend fun signInWithBrowser(provider: SocialProvider): EmptyResult<AuthError> =
+        runAuth("signInWithBrowser:$provider") {
             // Default redirect: `metochat://auth-callback` on mobile, a localhost callback server on desktop.
             auth.signInWith(provider.toOAuthProvider())
         }
+
+    /**
+     * Apple shares the user's name only on the first authorization and never inside the ID token,
+     * so Supabase cannot fill it in. Persist it once; failures are logged and ignored.
+     */
+    private suspend fun storeDisplayNameIfMissing(displayName: String) {
+        val name = displayName.trim().takeIf { it.isNotEmpty() } ?: return
+        val user = auth.currentUserOrNull() ?: return
+        if (user.toAuthUser().displayName != null) return
+        suspendRunCatching {
+            auth.updateUser { data = buildJsonObject { put(METADATA_DISPLAY_NAME, name) } }
+        }.onFailure { log.w(it) { "Saving the provider display name failed" } }
+    }
 
     // endregion
 
@@ -165,6 +221,7 @@ internal class SupabaseAuthRepository(
 
     /** Revokes the current session; local data is always cleared, even when offline. */
     private suspend fun signOutLocally() {
+        nativeIdTokenSource.signOut()
         suspendRunCatching { auth.signOut(SignOutScope.LOCAL) }
             .onFailure { error ->
                 log.w(error) { "Remote sign-out failed, clearing the local session" }
@@ -183,7 +240,9 @@ internal class SupabaseAuthRepository(
         )
 }
 
-private fun SocialProvider.toOAuthProvider(): OAuthProvider = when (this) {
+private fun SocialProvider.toOAuthProvider(): OAuthProvider = toIdTokenProvider()
+
+private fun SocialProvider.toIdTokenProvider(): IDTokenProvider = when (this) {
     SocialProvider.Google -> Google
     SocialProvider.Apple -> Apple
 }

@@ -88,6 +88,7 @@ MetoChat is a real-time chat application built with **Kotlin Multiplatform + Com
 | ViewModel | Lifecycle ViewModel (CMP) | `org.jetbrains.androidx.lifecycle:*` |
 | ViewModel ↔ Nav3 | lifecycle-viewmodel-navigation3 | `org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-navigation3` |
 | Backend | **supabase-kt** (BOM) | `io.github.jan-tennert.supabase:*` |
+| Native social sign-in | **Credential Manager** + Sign in with Google (Android), **GoogleSignIn-iOS** (SPM) + **AuthenticationServices** (iOS) | `androidx.credentials:*`, `com.google.android.libraries.identity.googleid:googleid` |
 | HTTP engine | Ktor Client (per-platform engine) | `io.ktor:*` |
 | DI | **Koin** (BOM) | `io.insert-koin:*` |
 | Images | **Coil 3** | `io.coil-kt.coil3:*` |
@@ -551,7 +552,7 @@ All backend capabilities of the app are provided by Supabase:
 
 | Need | Supabase module (`supabase-kt`) |
 |---|---|
-| Authentication, session | `auth-kt` (+ `compose-auth` for OAuth) |
+| Authentication, session | `auth-kt` (native social sign-in via the `id_token` grant, see §8.2.1) |
 | Database (CRUD, queries) | `postgrest-kt` |
 | Real-time messages, typing, presence | `realtime-kt` (Postgres Changes, Broadcast, Presence) |
 | Avatars and attachments | `storage-kt` (+ `coil3-integration`) |
@@ -593,6 +594,26 @@ val networkModule = module {
 - Session persistence and automatic token refresh stay enabled (`autoLoadFromStorage`, `alwaysAutoRefresh`).
 - The navigation root is determined by `AuthState` (see R-NAV-11).
 - Deep link scheme for OAuth flows: `metochat://auth-callback`.
+
+#### 8.2.1 Social sign-in (Google, Apple)
+
+Native platform UI is mandatory wherever the platform offers it; the browser is only a fallback.
+
+| Platform | Google | Apple |
+|---|---|---|
+| Android | **Native**: Credential Manager + `GetSignInWithGoogleOption` (`androidx.credentials`, `googleid`) | Browser (Custom Tabs): Apple ships no Android SDK |
+| iOS | **Native**: GoogleSignIn-iOS SDK (Swift Package) | **Native**: AuthenticationServices (`ASAuthorizationAppleIDProvider`) |
+| Desktop (JVM) | System browser + loopback redirect + PKCE (RFC 8252) | Same |
+
+| ID | Rule |
+|---|---|
+| **R-AUTH-1** | Native flows produce an OIDC ID token that is exchanged with `auth.signInWith(IDToken)`; the browser OAuth flow (PKCE) is used only when `NativeIdTokenSource.isAvailable` is `false` or it returns `Unavailable`. |
+| **R-AUTH-2** | Every native request uses a fresh cryptographically random nonce: the provider gets its SHA-256 (hex), Supabase gets the raw value. "Skip nonce check" stays **off** in the Supabase dashboard. |
+| **R-AUTH-3** | Native SDKs live behind `NativeIdTokenSource` (`core:data`): Android implementation in `core:data/androidMain`, iOS implementation in Swift (`iosApp/iosApp/NativeSignIn/`) exposed to Kotlin through `IosNativeSignInBridge` (`:shared/iosMain`). Feature modules never see these types (R-MOD-3). |
+| **R-AUTH-4** | Embedded web views MUST NOT be used for OAuth (Google blocks them; RFC 8252). |
+| **R-AUTH-5** | Dismissing a native sheet is not an error and shows no message. Apple's display name (sent only on the first authorization, never in the ID token) is stored in `user_metadata.display_name` right after sign-in. |
+| **R-AUTH-6** | OAuth client IDs are configuration, not code: Android reads `GOOGLE_WEB_CLIENT_ID` from `local.properties` (BuildKonfig), iOS reads `GOOGLE_IOS_CLIENT_ID_PREFIX` / `METO_NATIVE_APPLE_SIGN_IN` from the git-ignored `iosApp/Configuration/Local.xcconfig`. Empty values disable the native flow gracefully. |
+| **R-AUTH-7** | Signing out also clears native provider state (Credential Manager `clearCredentialState`, `GIDSignIn.signOut`). |
 
 ### 8.3 Database schema & migrations
 

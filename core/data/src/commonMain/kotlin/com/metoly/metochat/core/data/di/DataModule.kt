@@ -19,7 +19,7 @@ import org.koin.dsl.binds
 import org.koin.dsl.module
 
 public val dataModule: Module = module {
-    includes(networkModule)
+    includes(networkModule, platformDataModule)
 
     single<CoroutineScope>(named(APPLICATION_SCOPE)) { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
 
@@ -29,6 +29,7 @@ public val dataModule: Module = module {
         SupabaseAuthRepository(
             auth = get(),
             externalErrorBus = get(),
+            nativeIdTokenSource = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
     } binds arrayOf(
