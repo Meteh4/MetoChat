@@ -29,7 +29,7 @@ import kotlinx.serialization.json.jsonPrimitive
  */
 internal class SupabasePresenceRemoteDataSource(private val supabase: SupabaseClient) : PresenceRemoteDataSource {
 
-    override fun onlineUserIds(userId: String): Flow<Set<String>> = channelFlow {
+    override fun onlineUserIds(userId: String): Flow<Set<String>> = channelFlow<Set<String>> {
         val channel = supabase.realtime.channel(ONLINE_USERS_TOPIC) {
             isPrivate = true
             presence { key = Uuid.random().toString() }

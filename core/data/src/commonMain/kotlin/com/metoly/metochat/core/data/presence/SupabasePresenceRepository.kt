@@ -37,27 +37,28 @@ internal class SupabasePresenceRepository(
     @OptIn(ExperimentalCoroutinesApi::class)
     private val onlineUserIds: SharedFlow<Set<UserId>> = sessionRepository.signedInUserId()
         .flatMapLatest { userId ->
-            if (userId == null) {
-                flowOf(emptySet())
-            } else {
-                remote.onlineUserIds(userId)
-                    .map { ids -> ids.mapTo(HashSet(), ::UserId) }
-                    .retryWhen { cause, attempt ->
-                        log.w(cause) { "Presence connection failed (attempt ${attempt + 1}), retrying" }
-                        emit(emptySet())
-                        delay(min(MAX_RETRY_DELAY_SECONDS, 1L shl attempt.toInt().coerceAtMost(MAX_SHIFT)).seconds)
-                        true
-                    }
-                    .onStart { emit(emptySet()) }
-            }
+            if (userId == null) flowOf(NoOneOnline) else onlineUserIdsOf(remote, userId)
         }
         .shareIn(applicationScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
 
     override fun observeOnlineUserIds(): Flow<Set<UserId>> = onlineUserIds
 
+    /** Online users while signed in as [userId]; reconnects with exponential backoff, showing no one meanwhile. */
+    private fun onlineUserIdsOf(remote: PresenceRemoteDataSource, userId: String): Flow<Set<UserId>> =
+        remote.onlineUserIds(userId)
+            .map<Set<String>, Set<UserId>> { ids -> ids.mapTo(HashSet(ids.size), ::UserId) }
+            .retryWhen { cause, attempt ->
+                log.w(cause) { "Presence connection failed (attempt ${attempt + 1}), retrying" }
+                emit(NoOneOnline)
+                delay(min(MAX_RETRY_DELAY_SECONDS, 1L shl attempt.toInt().coerceAtMost(MAX_SHIFT)).seconds)
+                true
+            }
+            .onStart { emit(NoOneOnline) }
+
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L
         const val MAX_RETRY_DELAY_SECONDS = 30L
         const val MAX_SHIFT = 5
+        val NoOneOnline: Set<UserId> = emptySet()
     }
 }
