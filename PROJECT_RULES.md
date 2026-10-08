@@ -129,7 +129,7 @@ MetoChat/
 │   ├── data/                       # Repository implementations, mappers
 │   ├── network/                    # SupabaseClient, DTOs, remote data sources
 │   ├── designsystem/               # MetoChatTheme, colors, typography, base components
-│   ├── ui/                         # Shared, domain-aware composables (Avatar, MessageBubble…)
+│   ├── ui/                         # Shared feature-level composables (MetoAvatar, UserListItem, ObserveAsEvents…)
 │   ├── navigation/                 # Navigator, NavigationState, EntryProviderInstaller contract
 │   └── testing/                    # Fake repositories, test rules, test data
 │
@@ -137,13 +137,19 @@ MetoChat/
     ├── auth/
     │   ├── api/                    # NavKeys (route definitions) only
     │   └── impl/                   # Screens, ViewModels, Koin module, entry registration
-    ├── conversations/              # Conversation list
+    ├── home/                       # Tab container: Chats / Groups / Profile + glass bottom bar
+    │   ├── api/
+    │   └── impl/
+    ├── conversations/              # Chats tab: conversation list
+    │   ├── api/
+    │   └── impl/
+    ├── groups/                     # Groups tab
     │   ├── api/
     │   └── impl/
     ├── chat/                       # Messaging screen
     │   ├── api/
     │   └── impl/
-    ├── contacts/                   # User search / new conversation
+    ├── contacts/                   # Bottom sheets: add friend (search, requests) / create chat
     │   ├── api/
     │   └── impl/
     ├── profile/
@@ -455,11 +461,12 @@ Navigation is done **exclusively** with `androidx.navigation3` (for Compose Mult
 | **R-NAV-7** | `NavDisplay` is set up with these entry decorators: `rememberSaveableStateHolderNavEntryDecorator()` **and** `rememberViewModelStoreNavEntryDecorator()`. This scopes each ViewModel to its `NavEntry` and clears it when the entry is popped. |
 | **R-NAV-8** | On iOS and Desktop (no JVM-style reflection on non-JVM targets), a **polymorphic `SerializersModule`** is mandatory for saving the back stack. Each `feature:*:api` provides a `SerializersModule` registering its routes; `:shared` merges them. |
 | **R-NAV-9** | Adaptive layouts (tablet/desktop) use the **Scene** API: conversation list + conversation detail via `ListDetailSceneStrategy` (`listPane()` / `detailPane()` metadata); dialogs via `DialogSceneStrategy`. |
-| **R-NAV-10** | For bottom navigation (Chats / Contacts / Settings), **each top-level tab has its own back stack**; stacks are preserved when switching tabs. |
+| **R-NAV-10** | Top-level tabs (Chats / Groups / Profile) live in `feature:home`, which hosts a **nested `NavDisplay`** whose back stack holds every tab opened so far (`HomeTabsState`). Selecting a tab **moves** it to the top instead of popping anything, so each tab entry, with its saved UI state and its ViewModels (same two decorators as R-NAV-7), lives until Home leaves the root back stack: nothing reloads on a tab switch. Tab content comes from the root entry provider through `LocalNavEntryProvider`, so Home depends only on the tabs' `:api` routes. Tabs slide horizontally in tab order; system back on a secondary tab returns to the start tab. The floating bottom bar is drawn **above** the tabs, and its measured height is provided as `LocalMetoBottomBarInset`; every tab adds it to its bottom content padding (and consumes no bottom window inset itself). |
 | **R-NAV-11** | When the session state changes (sign-in/sign-out), the back stack is **fully replaced**; the user cannot press Back to return to Login, nor return to protected screens after signing out. |
 | **R-NAV-12** | Transition animations are defined at the `NavDisplay` level (`transitionSpec`, `popTransitionSpec`, `predictivePopTransitionSpec`) and may differ per graph. A graph presented as a persistent container (the auth graph: one glass sheet over an animated backdrop) hosts its `NavDisplay` *inside* that container, so only the content animates; size changes are animated with `NavDisplay(sizeTransform = …)` because `NavDisplay` overrides the `SizeTransform` of each `ContentTransform`. Special cases override transitions via entry `metadata`. |
 | **R-NAV-13** | Deep links (including notification taps) are handled by converting the URI into a list of `NavKey`s and building a **synthetic back stack**. |
 | **R-NAV-14** | Nav2 concepts (`NavController`, `NavHost`, `navigate("string")`) are **forbidden**. |
+| **R-NAV-15** | Modal bottom sheets are **destinations**: the entry is registered with `metadata = SceneMetadata.bottomSheet()` and the shell's `MetoBottomSheetSceneStrategy` presents it in a Material 3 `ModalBottomSheet` over the still-composed previous entries. Dismissing the sheet pops the entry; popping the entry (`navigator.goBack()`) animates the sheet out. Features never show a `ModalBottomSheet` for a destination themselves. |
 
 ### 7.2 Route definitions (feature `api`)
 
@@ -633,7 +640,10 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 ### 8.5 Realtime
 
 - Each chat screen subscribes **only** to its own channel (`realtime.channel("conversation:$id")`).
-- Channels are opened inside `callbackFlow` / `flow { }` and **MUST** be closed with `awaitClose { channel.unsubscribe() }`; the subscription ends when the screen is left (`WhileSubscribed(5_000)`).
+- Channels are opened inside `callbackFlow` / `flow { }` and **MUST** be released with `finally { withContext(NonCancellable) { realtime.removeChannel(channel) } }` (`removeChannel` unsubscribes *and* frees the topic); the subscription ends when the screen is left (`WhileSubscribed(5_000)`).
+- supabase-kt returns the **existing** channel when a topic is reused, so every Postgres Changes collection uses a **unique topic** (`"$prefix:${Uuid.random()}"`). All `postgresChangeFlow`s are registered **before** `subscribe()`.
+- Lists (chats, friends, friend requests) are **live queries**: Postgres Changes events are only *invalidation signals* (conflated) that trigger a refetch through a `security definer` RPC; the list is also refetched after every (re)`SUBSCRIBED`, so nothing is missed while disconnected. Event payloads are never trusted as data.
+- Online status uses one **private** Presence channel (`online-users`, protected by Realtime Authorization policies), shared app-wide by the `PresenceRepository` (`shareIn(applicationScope, WhileSubscribed)`), re-`track`ed on every reconnect, with exponential-backoff retry.
 - The typing indicator uses **Broadcast**, online status uses **Presence**, and new messages use **Postgres Changes**.
 - Typing events are rate-limited with `debounce`/`throttle` (e.g. at most 1 event per 2 seconds).
 - Sent messages appear instantly via **optimistic updates** and are reconciled with the server response / Realtime event through a `client_id`, so no duplicates appear.
@@ -685,7 +695,7 @@ val dataModule = module {
 | **R-IMG-5** | `ImageRequest` objects MUST NOT be recreated on every recomposition; use `remember(url) { … }` when needed. For simple cases `model = url` is sufficient. |
 | **R-IMG-6** | Every image MUST have a placeholder/error state and a meaningful English `contentDescription` (`null` if decorative). |
 | **R-IMG-7** | `crossfade` is enabled only for large images; it is disabled in avatar lists. |
-| **R-IMG-8** | The avatar component is a single `Avatar` composable in `core:ui`; features never write their own image-loading logic. |
+| **R-IMG-8** | The avatar component is a single `MetoAvatar` composable in `core:ui` (placeholder glyph, optional presence dot cut out of the image); features never write their own image-loading logic. |
 
 ---
 

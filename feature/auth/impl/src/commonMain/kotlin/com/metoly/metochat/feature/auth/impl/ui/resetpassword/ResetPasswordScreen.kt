@@ -25,6 +25,7 @@ import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.validation.PasswordPolicy
 import com.metoly.metochat.core.model.auth.AuthError
+import com.metoly.metochat.core.ui.effect.OnTextEdited
 import com.metoly.metochat.feature.auth.impl.resources.Res
 import com.metoly.metochat.feature.auth.impl.resources.auth_action_cancel
 import com.metoly.metochat.feature.auth.impl.resources.auth_action_reset_password
@@ -36,7 +37,6 @@ import com.metoly.metochat.feature.auth.impl.resources.auth_reset_code_verified
 import com.metoly.metochat.feature.auth.impl.resources.auth_reset_subtitle
 import com.metoly.metochat.feature.auth.impl.resources.auth_reset_title
 import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheetContent
-import com.metoly.metochat.feature.auth.impl.ui.component.OnTextEdited
 import com.metoly.metochat.feature.auth.impl.ui.component.OtpCodeField
 import com.metoly.metochat.feature.auth.impl.ui.component.PasswordRequirements
 import com.metoly.metochat.feature.auth.impl.ui.component.ResendCodeButton

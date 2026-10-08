@@ -34,6 +34,12 @@ public class MetoBackdropState internal constructor() {
 public fun rememberMetoBackdropState(): MetoBackdropState = remember { MetoBackdropState() }
 
 /**
+ * Captures everything this element draws as the blur source of [state], so glass surfaces drawn
+ * *above* it (siblings later in z-order, e.g. a floating navigation bar) can blur it.
+ */
+public fun Modifier.metoBackdropSource(state: MetoBackdropState): Modifier = hazeSource(state.hazeState)
+
+/**
  * The backdrop glass surfaces should blur. `null` means there is no backdrop and glass surfaces
  * fall back to an opaque container color.
  */

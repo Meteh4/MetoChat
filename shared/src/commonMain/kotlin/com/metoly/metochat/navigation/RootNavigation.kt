@@ -22,6 +22,7 @@ import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.MetoStarBackdrop
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
+import com.metoly.metochat.core.navigation.LocalNavEntryProvider
 import com.metoly.metochat.core.navigation.Navigator
 import org.koin.compose.getKoin
 
@@ -48,8 +49,13 @@ internal fun RootNavigation(root: RootState, appViewModel: AppViewModel) {
     }
 
     val transitions = root.navTransitions()
+    val sceneStrategies = remember { listOf(MetoBottomSheetSceneStrategy<NavKey>()) }
 
-    CompositionLocalProvider(LocalViewModelStoreOwner provides graphOwner) {
+    CompositionLocalProvider(
+        LocalViewModelStoreOwner provides graphOwner,
+        // Lets container destinations (Home's tabs) render other features' entries without depending on them.
+        LocalNavEntryProvider provides entryProvider,
+    ) {
         GraphContainer(root = root) { contentAlignment ->
             NavDisplay(
                 backStack = backStack,
@@ -59,6 +65,7 @@ internal fun RootNavigation(root: RootState, appViewModel: AppViewModel) {
                     rememberSaveableStateHolderNavEntryDecorator<NavKey>(),
                     rememberViewModelStoreNavEntryDecorator<NavKey>(),
                 ),
+                sceneStrategies = sceneStrategies,
                 sizeTransform = transitions.sizeTransform,
                 transitionSpec = { transitions.forward() },
                 popTransitionSpec = { transitions.backward() },

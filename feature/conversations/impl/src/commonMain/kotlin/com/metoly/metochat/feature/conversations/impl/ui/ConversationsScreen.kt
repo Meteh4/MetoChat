@@ -1,87 +1,204 @@
 package com.metoly.metochat.feature.conversations.impl.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.CenterAlignedTopAppBar
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.metoly.metochat.core.designsystem.component.MetoToastHost
+import com.metoly.metochat.core.designsystem.component.MetoToastState
+import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.layout.LocalMetoBottomBarInset
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.ui.user.UserListItemPlaceholder
 import com.metoly.metochat.feature.conversations.impl.resources.Res
-import com.metoly.metochat.feature.conversations.impl.resources.conversations_action_sign_out
-import com.metoly.metochat.feature.conversations.impl.resources.conversations_default_name
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_action_add_friend
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_action_create_chat
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty
-import com.metoly.metochat.feature.conversations.impl.resources.conversations_greeting
-import com.metoly.metochat.feature.conversations.impl.resources.conversations_signed_in_as
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_network
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_session_expired
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_unknown
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_title
+import com.metoly.metochat.feature.conversations.impl.ui.component.ConversationListItem
+import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationItemUi
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 
+private const val PLACEHOLDER_COUNT = 5
+private const val CONTENT_TYPE_PLACEHOLDER = "placeholder"
+private const val CONTENT_TYPE_CONVERSATION = "conversation"
+
 @Composable
-internal fun ConversationsDestination(viewModel: ConversationsViewModel = koinViewModel()) {
+internal fun ConversationsDestination(
+    onConversationClick: (conversationId: String) -> Unit,
+    onAddFriendClick: () -> Unit,
+    onCreateChatClick: () -> Unit,
+    viewModel: ConversationsViewModel = koinViewModel(),
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    ConversationsScreen(state = state, onAction = viewModel::onAction)
+    val toastState = rememberMetoToastState()
+    val scope = rememberCoroutineScope()
+
+    ObserveAsEvents(viewModel.effects) { effect ->
+        when (effect) {
+            is ConversationsEffect.ShowLoadError -> scope.launch { toastState.show(getString(effect.error.message())) }
+        }
+    }
+
+    ConversationsScreen(
+        state = state,
+        toastState = toastState,
+        onConversationClick = onConversationClick,
+        onAddFriendClick = onAddFriendClick,
+        onCreateChatClick = onCreateChatClick,
+    )
 }
 
+/** The "Chats" tab: the signed-in user's direct conversations with live online status. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ConversationsScreen(
     state: ConversationsUiState,
-    onAction: (ConversationsAction) -> Unit,
+    toastState: MetoToastState,
+    onConversationClick: (conversationId: String) -> Unit,
+    onAddFriendClick: () -> Unit,
+    onCreateChatClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val bottomBarInset = LocalMetoBottomBarInset.current
     Scaffold(
         modifier = modifier,
-        topBar = { CenterAlignedTopAppBar(title = { Text(stringResource(Res.string.conversations_title)) }) },
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier.fillMaxSize().padding(innerPadding).padding(MetoSpacing.xl),
-            contentAlignment = Alignment.Center,
-        ) {
-            Column(
-                modifier = Modifier.widthIn(max = MetoSpacing.formMaxWidth),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(MetoSpacing.md),
+        topBar = {
+            TopAppBar(
+                title = { Text(stringResource(Res.string.conversations_title)) },
+                actions = {
+                    IconButton(onClick = onAddFriendClick) {
+                        Icon(
+                            painter = painterResource(MetoIcons.PersonAdd),
+                            contentDescription = stringResource(Res.string.conversations_action_add_friend),
+                        )
+                    }
+                },
+            )
+        },
+        floatingActionButton = {
+            FloatingActionButton(
+                onClick = onCreateChatClick,
+                modifier = Modifier.padding(bottom = bottomBarInset),
             ) {
-                Text(
-                    text = stringResource(
-                        Res.string.conversations_greeting,
-                        state.displayName ?: stringResource(Res.string.conversations_default_name),
-                    ),
-                    style = MaterialTheme.typography.headlineSmall,
+                Icon(
+                    painter = painterResource(MetoIcons.AddComment),
+                    contentDescription = stringResource(Res.string.conversations_action_create_chat),
                 )
-                state.email?.let { email ->
-                    Text(
-                        text = stringResource(Res.string.conversations_signed_in_as, email),
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
+            }
+        },
+        // The bottom inset is covered by Home's navigation bar (LocalMetoBottomBarInset).
+        contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
+    ) { innerPadding ->
+        val layoutDirection = LocalLayoutDirection.current
+        val contentPadding = PaddingValues(
+            start = innerPadding.calculateStartPadding(layoutDirection) + MetoSpacing.lg,
+            top = innerPadding.calculateTopPadding() + MetoSpacing.sm,
+            end = innerPadding.calculateEndPadding(layoutDirection) + MetoSpacing.lg,
+            bottom = bottomBarInset + MetoSpacing.lg,
+        )
+        Box(modifier = Modifier.fillMaxSize()) {
+            if (!state.isLoading && state.conversations.isEmpty()) {
                 Text(
                     text = stringResource(Res.string.conversations_empty),
                     style = MaterialTheme.typography.bodyLarge,
-                    textAlign = TextAlign.Center,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.align(Alignment.Center).padding(contentPadding),
                 )
-                OutlinedButton(
-                    onClick = { onAction(ConversationsAction.SignOutClicked) },
-                    enabled = !state.isSigningOut,
-                ) {
-                    Text(stringResource(Res.string.conversations_action_sign_out))
-                }
+            } else {
+                ConversationList(
+                    isLoading = state.isLoading,
+                    conversations = state.conversations,
+                    contentPadding = contentPadding,
+                    onConversationClick = onConversationClick,
+                )
+            }
+            MetoToastHost(
+                state = toastState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottomBarInset + MetoSpacing.md)
+                    .padding(horizontal = MetoSpacing.lg),
+            )
+        }
+    }
+}
+
+@Composable
+private fun ConversationList(
+    isLoading: Boolean,
+    conversations: ImmutableList<ConversationItemUi>,
+    contentPadding: PaddingValues,
+    onConversationClick: (conversationId: String) -> Unit,
+) {
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = contentPadding,
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+    ) {
+        if (isLoading) {
+            items(count = PLACEHOLDER_COUNT, contentType = { CONTENT_TYPE_PLACEHOLDER }) {
+                UserListItemPlaceholder(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(MaterialTheme.colorScheme.surfaceBright),
+                )
+            }
+        } else {
+            items(items = conversations, key = { it.id }, contentType = { CONTENT_TYPE_CONVERSATION }) { conversation ->
+                ConversationListItem(
+                    conversation = conversation,
+                    onClick = { onConversationClick(conversation.id) },
+                    modifier = Modifier.fillMaxWidth().animateItem(),
+                )
             }
         }
     }
+}
+
+private fun ConversationError.message(): StringResource = when (this) {
+    ConversationError.Network -> Res.string.conversations_error_network
+    ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
+    ConversationError.NotFriends, ConversationError.Unknown -> Res.string.conversations_error_unknown
 }

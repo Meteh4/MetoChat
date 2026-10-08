@@ -11,5 +11,8 @@ kotlin {
             api(projects.core.model)
             implementation(libs.koin.core)
         }
+        commonTest.dependencies {
+            implementation(libs.kotlinx.coroutines.test)
+        }
     }
 }

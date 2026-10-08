@@ -24,6 +24,8 @@ import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.validation.PasswordPolicy
+import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.ui.effect.OnTextEdited
 import com.metoly.metochat.feature.auth.impl.resources.Res
 import com.metoly.metochat.feature.auth.impl.resources.auth_action_sign_up
 import com.metoly.metochat.feature.auth.impl.resources.auth_display_name_hint
@@ -34,8 +36,6 @@ import com.metoly.metochat.feature.auth.impl.resources.auth_field_password
 import com.metoly.metochat.feature.auth.impl.resources.auth_sign_up_subtitle
 import com.metoly.metochat.feature.auth.impl.resources.auth_sign_up_title
 import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheetContent
-import com.metoly.metochat.feature.auth.impl.ui.component.ObserveAsEvents
-import com.metoly.metochat.feature.auth.impl.ui.component.OnTextEdited
 import com.metoly.metochat.feature.auth.impl.ui.component.OrDivider
 import com.metoly.metochat.feature.auth.impl.ui.component.PasswordRequirements
 import com.metoly.metochat.feature.auth.impl.ui.component.SocialSignInButtons

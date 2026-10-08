@@ -22,8 +22,18 @@ kotlin {
 
             implementation(projects.feature.auth.api)
             implementation(projects.feature.auth.impl)
+            implementation(projects.feature.home.api)
+            implementation(projects.feature.home.impl)
             implementation(projects.feature.conversations.api)
             implementation(projects.feature.conversations.impl)
+            implementation(projects.feature.contacts.api)
+            implementation(projects.feature.contacts.impl)
+            implementation(projects.feature.groups.api)
+            implementation(projects.feature.groups.impl)
+            implementation(projects.feature.profile.api)
+            implementation(projects.feature.profile.impl)
+            implementation(projects.feature.chat.api)
+            implementation(projects.feature.chat.impl)
 
             implementation(libs.androidx.lifecycle.viewmodel)
             implementation(libs.androidx.lifecycle.viewmodelCompose)
@@ -37,6 +47,8 @@ kotlin {
             implementation(libs.koin.compose)
             implementation(libs.koin.compose.viewmodel)
             implementation(libs.kermit)
+            implementation(libs.coil.compose)
+            implementation(libs.coil.network.ktor3)
         }
     }
 }

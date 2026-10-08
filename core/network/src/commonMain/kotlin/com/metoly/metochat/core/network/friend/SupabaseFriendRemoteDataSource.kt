@@ -1,0 +1,43 @@
+package com.metoly.metochat.core.network.friend
+
+import com.metoly.metochat.core.network.friend.dto.FriendDto
+import com.metoly.metochat.core.network.friend.dto.FriendRequestDto
+import com.metoly.metochat.core.network.friend.dto.FriendshipStatusDto
+import com.metoly.metochat.core.network.realtime.TableFilter
+import com.metoly.metochat.core.network.realtime.tableChangeSignals
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.postgrest.postgrest
+import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+internal class SupabaseFriendRemoteDataSource(private val supabase: SupabaseClient) : FriendRemoteDataSource {
+
+    override suspend fun fetchIncomingRequests(): List<FriendRequestDto> =
+        supabase.postgrest.rpc("get_incoming_friend_requests").decodeList<FriendRequestDto>()
+
+    override suspend fun fetchFriends(): List<FriendDto> =
+        supabase.postgrest.rpc("get_friends").decodeList<FriendDto>()
+
+    override suspend fun sendFriendRequest(addresseeId: String): FriendshipStatusDto =
+        supabase.postgrest
+            .rpc("send_friend_request", buildJsonObject { put("p_addressee_id", addresseeId) })
+            .decodeAs<FriendshipStatusDto>()
+
+    override suspend fun respondToFriendRequest(requestId: String, accept: Boolean) {
+        supabase.postgrest.rpc(
+            "respond_to_friend_request",
+            buildJsonObject {
+                put("p_request_id", requestId)
+                put("p_accept", accept)
+            },
+        )
+    }
+
+    // Both directions: requests we receive and answers to requests we sent.
+    override fun friendshipChanges(userId: String): Flow<Unit> = supabase.tableChangeSignals(
+        channelPrefix = "friendships",
+        table = "friendships",
+        filters = listOf(TableFilter("addressee_id", userId), TableFilter("requester_id", userId)),
+    )
+}

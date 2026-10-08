@@ -14,14 +14,14 @@ import com.metoly.metochat.core.designsystem.component.MetoErrorBanner
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.ui.effect.OnTextEdited
 import com.metoly.metochat.feature.auth.impl.resources.Res
 import com.metoly.metochat.feature.auth.impl.resources.auth_action_send_code
 import com.metoly.metochat.feature.auth.impl.resources.auth_field_email
 import com.metoly.metochat.feature.auth.impl.resources.auth_forgot_subtitle
 import com.metoly.metochat.feature.auth.impl.resources.auth_forgot_title
 import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheetContent
-import com.metoly.metochat.feature.auth.impl.ui.component.ObserveAsEvents
-import com.metoly.metochat.feature.auth.impl.ui.component.OnTextEdited
 import com.metoly.metochat.feature.auth.impl.ui.component.message
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel

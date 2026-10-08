@@ -8,6 +8,7 @@ kotlin {
 
     sourceSets {
         commonMain.dependencies {
+            api(projects.core.common)
             api(libs.kotlinx.serialization.json)
         }
     }

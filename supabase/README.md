@@ -27,7 +27,7 @@ With the [Supabase CLI](https://supabase.com/docs/guides/cli):
 ```bash
 supabase login
 supabase link --project-ref <your-project-ref>
-supabase db push        # applies supabase/migrations
+supabase db push        # applies supabase/migrations (run it again after pulling new migrations)
 supabase config push    # applies the auth settings from config.toml
 ```
 
@@ -152,7 +152,24 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 
 | Table | Purpose | RLS |
 |---|---|---|
-| `profiles` | Public profile per user (`display_name`, `avatar_url`). Created by the `on_auth_user_created` trigger from the sign-up metadata (`display_name`, or `full_name` / `name` from OAuth). | Select: signed-in users. Update: own row only. No client inserts/deletes. |
+| `profiles` | Public profile per user (`username`, `display_name`, `avatar_url`). Created by the `on_auth_user_created` trigger from the sign-up metadata (`display_name`, or `full_name` / `name` from OAuth), which also generates a unique `username` (`^[a-z0-9_]{3,20}$`). | Select: signed-in users. Update: own row only. No client inserts/deletes. |
+| `friendships` | One row per pair: `requester_id`, `addressee_id`, `status` (`pending` / `accepted` / `declined`). | Select: own rows only. No direct writes. |
+| `conversations` | A chat (`kind` direct / group, `created_at`, `last_message_at`). | Select: participants only. No direct writes. |
+| `conversation_participants` | Members of each conversation. | Select: members of your conversations. No direct writes. |
+
+All writes go through `security definer` RPCs that enforce the rules atomically (no self-friendship, chats only between friends, one direct chat per pair):
+
+| RPC | Used by |
+|---|---|
+| `send_friend_request(p_addressee_id)` | Add friend sheet. Returns `accepted` when the other user had already asked you. |
+| `respond_to_friend_request(p_request_id, p_accept)` | Add friend sheet, incoming requests |
+| `get_incoming_friend_requests()` / `get_friends()` | Add friend / Create chat sheets |
+| `create_direct_conversation(p_friend_id)` | Create chat sheet. Returns the existing chat if there already is one. |
+| `get_my_conversations()` | Chats tab |
+
+Domain errors use custom SQLSTATE codes (`MC001` user not found … `MC401` not authenticated) that the app maps to typed errors.
+
+**Realtime.** `friendships` and `conversation_participants` are in the `supabase_realtime` publication; the app treats their change events only as refresh signals and re-reads through the RPCs. Online status uses the **private** Presence channel `online-users`, allowed for signed-in users by the policies on `realtime.messages` (Realtime Authorization).
 
 ## 5. Auth flows implemented in the app
 
@@ -169,6 +186,8 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 
 | Symptom | Cause | Fix |
 |---|---|---|
+| Chats / friends never load, the toast says something went wrong | The `20261008120000_social_graph_and_conversations.sql` migration has not been applied | Run `supabase db push`, or paste the file into Dashboard > SQL Editor and run it. |
+| Nobody is ever shown online | Realtime Authorization policies missing, or "Allow public access" rejects private channels | Apply the migration (it creates the `online-users` policies). Realtime > Settings: private channels must be allowed. |
 | The sign-up email contains a **link instead of a code** | The "Confirm signup" template still uses the default `{{ .ConfirmationURL }}`. On free-tier projects created after 3 June 2026 the template cannot be edited without custom SMTP. | Set up custom SMTP (section 2), then Authentication > Emails > **Confirm signup**: replace the body with `templates/confirmation.html` (must contain `{{ .Token }}`). Do the same for **Reset password** with `templates/recovery.html`. |
 | Clicking the link confirms the account, but the page does not open | Verification happens on Supabase before the redirect. The redirect to `metochat://auth-callback` only opens on a phone with the app installed, not in a desktop browser. | Nothing is broken: the account is confirmed and sign-in works. Switch to codes as described above. |
 | The email link opens `http://localhost:3000/...` | Site URL is still the default, and `metochat://auth-callback` is not an allowed redirect URL, so Supabase falls back to the Site URL | Authentication > URL Configuration: Site URL `metochat://auth-callback`; add the redirect URLs from section 2. |

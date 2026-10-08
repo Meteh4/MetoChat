@@ -1,0 +1,63 @@
+package com.metoly.metochat.core.data.presence
+
+import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.data.common.signedInUserId
+import com.metoly.metochat.core.domain.auth.repository.SessionRepository
+import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.network.presence.PresenceRemoteDataSource
+import kotlin.math.min
+import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.retryWhen
+import kotlinx.coroutines.flow.shareIn
+
+/**
+ * One Presence connection for the whole app, shared by every screen that shows online status.
+ * It stays joined while anything collects it and leaves 5 s after the last collector stops
+ * (e.g. the app was sent to the background).
+ */
+internal class SupabasePresenceRepository(
+    remote: PresenceRemoteDataSource,
+    sessionRepository: SessionRepository,
+    applicationScope: CoroutineScope,
+) : PresenceRepository {
+
+    private val log = Logger.withTag("PresenceRepository")
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val onlineUserIds: SharedFlow<Set<UserId>> = sessionRepository.signedInUserId()
+        .flatMapLatest { userId ->
+            if (userId == null) {
+                flowOf(emptySet())
+            } else {
+                remote.onlineUserIds(userId)
+                    .map { ids -> ids.mapTo(HashSet(), ::UserId) }
+                    .retryWhen { cause, attempt ->
+                        log.w(cause) { "Presence connection failed (attempt ${attempt + 1}), retrying" }
+                        emit(emptySet())
+                        delay(min(MAX_RETRY_DELAY_SECONDS, 1L shl attempt.toInt().coerceAtMost(MAX_SHIFT)).seconds)
+                        true
+                    }
+                    .onStart { emit(emptySet()) }
+            }
+        }
+        .shareIn(applicationScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
+
+    override fun observeOnlineUserIds(): Flow<Set<UserId>> = onlineUserIds
+
+    private companion object {
+        const val STOP_TIMEOUT_MILLIS = 5_000L
+        const val MAX_RETRY_DELAY_SECONDS = 30L
+        const val MAX_SHIFT = 5
+    }
+}

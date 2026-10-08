@@ -1,0 +1,85 @@
+package com.metoly.metochat.feature.contacts.impl.fake
+
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.domain.auth.repository.SessionRepository
+import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
+import com.metoly.metochat.core.domain.friend.repository.FriendRepository
+import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
+import com.metoly.metochat.core.domain.user.repository.UserRepository
+import com.metoly.metochat.core.model.auth.AuthError
+import com.metoly.metochat.core.model.auth.AuthState
+import com.metoly.metochat.core.model.auth.AuthUser
+import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.friend.FriendError
+import com.metoly.metochat.core.model.friend.FriendRequest
+import com.metoly.metochat.core.model.friend.FriendRequestId
+import com.metoly.metochat.core.model.friend.FriendRequestOutcome
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.model.user.UserProfile
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flowOf
+import kotlin.time.Instant
+
+const val MY_USER_ID: String = "me"
+
+fun profile(id: String, username: String = id): UserProfile =
+    UserProfile(id = UserId(id), username = username, displayName = username.replaceFirstChar { it.uppercase() })
+
+fun friendRequest(id: String, requester: UserProfile): FriendRequest =
+    FriendRequest(id = FriendRequestId(id), requester = requester, sentAt = Instant.fromEpochSeconds(0))
+
+class FakeSessionRepository : SessionRepository {
+    override val authState: StateFlow<AuthState> = MutableStateFlow(AuthState.SignedIn(AuthUser(id = MY_USER_ID)))
+    override suspend fun signOut(): EmptyResult<AuthError> = AppResult.Success(Unit)
+}
+
+class FakeUserRepository(private val users: List<UserProfile> = emptyList()) : UserRepository {
+    override fun observeCurrentUserProfile(): Flow<UserProfile?> = flowOf(null)
+    override suspend fun findByUsername(username: String): AppResult<UserProfile?, FriendError> =
+        AppResult.Success(users.firstOrNull { it.username == username })
+}
+
+class FakeFriendRepository : FriendRepository {
+    val incomingRequests = MutableStateFlow<AppResult<List<FriendRequest>, FriendError>>(AppResult.Success(emptyList()))
+    val friends = MutableStateFlow<AppResult<List<UserProfile>, FriendError>>(AppResult.Success(emptyList()))
+    var sendResult: AppResult<FriendRequestOutcome, FriendError> = AppResult.Success(FriendRequestOutcome.RequestSent)
+    var respondResult: EmptyResult<FriendError> = AppResult.Success(Unit)
+    val sentTo = mutableListOf<UserId>()
+    val responses = mutableListOf<Pair<FriendRequestId, Boolean>>()
+
+    override fun observeIncomingRequests(): Flow<AppResult<List<FriendRequest>, FriendError>> = incomingRequests
+    override fun observeFriends(): Flow<AppResult<List<UserProfile>, FriendError>> = friends
+
+    override suspend fun sendFriendRequest(userId: UserId): AppResult<FriendRequestOutcome, FriendError> {
+        sentTo += userId
+        return sendResult
+    }
+
+    override suspend fun respondToFriendRequest(requestId: FriendRequestId, accept: Boolean): EmptyResult<FriendError> {
+        responses += requestId to accept
+        return respondResult
+    }
+}
+
+class FakeConversationRepository : ConversationRepository {
+    var createResult: AppResult<ConversationId, ConversationError> = AppResult.Success(ConversationId("conversation-1"))
+    val createdWith = mutableListOf<UserId>()
+
+    override fun observeConversations(): Flow<AppResult<List<ConversationPreview>, ConversationError>> =
+        flowOf(AppResult.Success(emptyList()))
+
+    override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> {
+        createdWith += friendId
+        return createResult
+    }
+}
+
+class FakePresenceRepository : PresenceRepository {
+    val onlineUserIds = MutableStateFlow<Set<UserId>>(emptySet())
+    override fun observeOnlineUserIds(): Flow<Set<UserId>> = onlineUserIds
+}

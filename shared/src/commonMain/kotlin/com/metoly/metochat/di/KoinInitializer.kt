@@ -4,7 +4,12 @@ import com.metoly.metochat.app.AppViewModel
 import com.metoly.metochat.core.data.di.dataModule
 import com.metoly.metochat.core.domain.di.domainModule
 import com.metoly.metochat.feature.auth.impl.di.authFeatureModule
+import com.metoly.metochat.feature.chat.impl.di.chatFeatureModule
+import com.metoly.metochat.feature.contacts.impl.di.contactsFeatureModule
 import com.metoly.metochat.feature.conversations.impl.di.conversationsFeatureModule
+import com.metoly.metochat.feature.groups.impl.di.groupsFeatureModule
+import com.metoly.metochat.feature.home.impl.di.homeFeatureModule
+import com.metoly.metochat.feature.profile.impl.di.profileFeatureModule
 import org.koin.core.context.startKoin
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.viewModelOf
@@ -18,7 +23,12 @@ internal val appModule: Module = module {
         dataModule,
         domainModule,
         authFeatureModule,
+        homeFeatureModule,
         conversationsFeatureModule,
+        contactsFeatureModule,
+        groupsFeatureModule,
+        profileFeatureModule,
+        chatFeatureModule,
     )
     viewModelOf(::AppViewModel)
 }

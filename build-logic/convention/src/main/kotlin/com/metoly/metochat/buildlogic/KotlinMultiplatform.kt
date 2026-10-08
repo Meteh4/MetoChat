@@ -27,6 +27,12 @@ internal fun Project.configureKotlinMultiplatform() {
         iosArm64()
         iosSimulatorArm64()
 
+        // kotlin.time.Instant (R-DC-10) and kotlin.uuid.Uuid are used project-wide.
+        sourceSets.configureEach {
+            languageSettings.optIn("kotlin.time.ExperimentalTime")
+            languageSettings.optIn("kotlin.uuid.ExperimentalUuidApi")
+        }
+
         sourceSets.getByName("commonTest").dependencies {
             implementation(libs.library("kotlin-test"))
         }

@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 
-/** Conversation list. Start destination of the signed-in graph. */
+/** Chat list: the "Chats" tab of Home. */
 @Serializable
 public data object ConversationsRoute : NavKey
 

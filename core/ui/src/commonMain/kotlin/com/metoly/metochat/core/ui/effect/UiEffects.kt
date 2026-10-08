@@ -1,4 +1,4 @@
-package com.metoly.metochat.feature.auth.impl.ui.component
+package com.metoly.metochat.core.ui.effect
 
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.runtime.Composable
@@ -20,7 +20,7 @@ import kotlinx.coroutines.withContext
  * `Dispatchers.Main.immediate` guarantees no effect is lost between emission and collection.
  */
 @Composable
-internal fun <T> ObserveAsEvents(flow: Flow<T>, onEvent: (T) -> Unit) {
+public fun <T> ObserveAsEvents(flow: Flow<T>, onEvent: (T) -> Unit) {
     val lifecycleOwner = LocalLifecycleOwner.current
     val currentOnEvent by rememberUpdatedState(onEvent)
     LaunchedEffect(flow, lifecycleOwner) {
@@ -34,7 +34,7 @@ internal fun <T> ObserveAsEvents(flow: Flow<T>, onEvent: (T) -> Unit) {
 
 /** Invokes [onEdited] whenever the user changes the text of [state] (not for the initial value). */
 @Composable
-internal fun OnTextEdited(state: TextFieldState, onEdited: () -> Unit) {
+public fun OnTextEdited(state: TextFieldState, onEdited: () -> Unit) {
     val currentOnEdited by rememberUpdatedState(onEdited)
     LaunchedEffect(state) {
         snapshotFlow { state.text.toString() }

@@ -8,6 +8,10 @@ import io.github.jan.supabase.auth.AuthConfig
 import io.github.jan.supabase.auth.FlowType
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.logging.LogLevel
+import io.github.jan.supabase.postgrest.Postgrest
+import io.github.jan.supabase.realtime.Realtime
+import io.github.jan.supabase.serializer.KotlinXSerializer
+import kotlinx.serialization.json.Json
 
 private val log = Logger.withTag("SupabaseClient")
 
@@ -25,6 +29,13 @@ internal fun createMetoSupabaseClient(): SupabaseClient {
         supabaseKey = SupabaseCredentials.publishableKey,
     ) {
         defaultLogLevel = LogLevel.WARNING
+        // R-DC-6: tolerate new columns and omit nulls.
+        defaultSerializer = KotlinXSerializer(
+            Json {
+                ignoreUnknownKeys = true
+                explicitNulls = false
+            },
+        )
         install(Auth) {
             // PKCE: the OAuth redirect carries a short-lived `code` instead of tokens.
             flowType = FlowType.PKCE
@@ -32,6 +43,8 @@ internal fun createMetoSupabaseClient(): SupabaseClient {
             host = AuthDeepLink.HOST
             applyPlatformDefaults()
         }
+        install(Postgrest)
+        install(Realtime)
     }
 }
 

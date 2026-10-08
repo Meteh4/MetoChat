@@ -4,16 +4,26 @@ import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
 import com.metoly.metochat.core.data.auth.ExternalAuthErrorBus
 import com.metoly.metochat.core.data.auth.SupabaseAuthCallbackHandler
 import com.metoly.metochat.core.data.auth.SupabaseAuthRepository
+import com.metoly.metochat.core.data.conversation.SupabaseConversationRepository
+import com.metoly.metochat.core.data.friend.SupabaseFriendRepository
+import com.metoly.metochat.core.data.presence.SupabasePresenceRepository
+import com.metoly.metochat.core.data.user.SupabaseUserRepository
 import com.metoly.metochat.core.domain.auth.AuthCallbackHandler
 import com.metoly.metochat.core.domain.auth.repository.EmailAuthRepository
 import com.metoly.metochat.core.domain.auth.repository.PasswordRecoveryRepository
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
 import com.metoly.metochat.core.domain.auth.repository.SocialAuthRepository
+import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
+import com.metoly.metochat.core.domain.friend.repository.FriendRepository
+import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
+import com.metoly.metochat.core.domain.user.repository.UserRepository
 import com.metoly.metochat.core.network.di.networkModule
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.koin.core.module.Module
+import org.koin.core.module.dsl.bind
+import org.koin.core.module.dsl.singleOf
 import org.koin.core.qualifier.named
 import org.koin.dsl.binds
 import org.koin.dsl.module
@@ -40,4 +50,15 @@ public val dataModule: Module = module {
     )
 
     single<AuthCallbackHandler> { SupabaseAuthCallbackHandler(auth = get(), externalErrorBus = get()) }
+
+    singleOf(::SupabaseUserRepository) { bind<UserRepository>() }
+    singleOf(::SupabaseFriendRepository) { bind<FriendRepository>() }
+    singleOf(::SupabaseConversationRepository) { bind<ConversationRepository>() }
+    single<PresenceRepository> {
+        SupabasePresenceRepository(
+            remote = get(),
+            sessionRepository = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
 }

@@ -34,3 +34,9 @@ public enum class CodeValidationError {
     Blank,
     Invalid,
 }
+
+@Serializable
+public enum class UsernameValidationError {
+    Blank,
+    Invalid,
+}

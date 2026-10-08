@@ -5,6 +5,7 @@ import java.util.Properties
 plugins {
     alias(libs.plugins.metochat.kmp.library)
     alias(libs.plugins.buildkonfig)
+    alias(libs.plugins.kotlinSerialization)
 }
 
 kotlin {
@@ -14,6 +15,8 @@ kotlin {
         commonMain.dependencies {
             api(projects.core.domain)
             api(libs.supabase.auth)
+            api(libs.supabase.postgrest)
+            api(libs.supabase.realtime)
             implementation(libs.koin.core)
             implementation(libs.kermit)
         }

@@ -38,6 +38,7 @@ public fun MetoTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     onKeyboardAction: KeyboardActionHandler? = null,
     inputTransformation: InputTransformation? = null,
+    trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val shape = MaterialTheme.shapes.large
@@ -54,6 +55,7 @@ public fun MetoTextField(
             enabled = enabled,
             label = { Text(label) },
             leadingIcon = leadingIcon?.let { icon -> { Icon(painterResource(icon), contentDescription = null) } },
+            trailingIcon = trailingIcon,
             isError = isError,
             inputTransformation = inputTransformation,
             keyboardOptions = keyboardOptions,

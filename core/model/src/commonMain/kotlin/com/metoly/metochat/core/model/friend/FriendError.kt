@@ -1,0 +1,33 @@
+package com.metoly.metochat.core.model.friend
+
+import kotlinx.serialization.Serializable
+
+/** Errors of the friends feature. Infrastructure exceptions are mapped to these in `core:data`. */
+@Serializable
+public sealed interface FriendError {
+
+    @Serializable
+    public data object UserNotFound : FriendError
+
+    @Serializable
+    public data object CannotAddYourself : FriendError
+
+    @Serializable
+    public data object AlreadyFriends : FriendError
+
+    @Serializable
+    public data object RequestAlreadySent : FriendError
+
+    /** The request was withdrawn or already answered (e.g. on another device). */
+    @Serializable
+    public data object RequestNotFound : FriendError
+
+    @Serializable
+    public data object SessionExpired : FriendError
+
+    @Serializable
+    public data object Network : FriendError
+
+    @Serializable
+    public data object Unknown : FriendError
+}

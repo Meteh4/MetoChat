@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="profile_title">Profile</string>
+    <string name="profile_action_sign_out">Log out</string>
+    <string name="profile_error_sign_out">Couldn\'t log out. Please try again.</string>
+</resources>

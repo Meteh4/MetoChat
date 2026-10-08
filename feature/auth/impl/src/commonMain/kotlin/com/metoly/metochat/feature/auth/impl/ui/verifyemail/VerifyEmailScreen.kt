@@ -13,6 +13,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoErrorBanner
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.model.auth.AuthError
+import com.metoly.metochat.core.ui.effect.OnTextEdited
 import com.metoly.metochat.feature.auth.impl.resources.Res
 import com.metoly.metochat.feature.auth.impl.resources.auth_action_verify
 import com.metoly.metochat.feature.auth.impl.resources.auth_code_resent
@@ -21,7 +22,6 @@ import com.metoly.metochat.feature.auth.impl.resources.auth_verify_subtitle
 import com.metoly.metochat.feature.auth.impl.resources.auth_verify_subtitle_unconfirmed
 import com.metoly.metochat.feature.auth.impl.resources.auth_verify_title
 import com.metoly.metochat.feature.auth.impl.ui.component.AuthSheetContent
-import com.metoly.metochat.feature.auth.impl.ui.component.OnTextEdited
 import com.metoly.metochat.feature.auth.impl.ui.component.OtpCodeField
 import com.metoly.metochat.feature.auth.impl.ui.component.ResendCodeButton
 import com.metoly.metochat.feature.auth.impl.ui.component.message
