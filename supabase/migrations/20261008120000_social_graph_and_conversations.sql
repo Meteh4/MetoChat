@@ -17,7 +17,36 @@
 -- Lower-case handle used to find people ("@username"). Generated on sign-up, editable later.
 alter table public.profiles add column username text;
 
--- Builds a unique, valid username from any text (display name, e-mail local part, ...).
+-- Turns any text (display name, e-mail local part, ...) into a valid username base:
+-- "Ömer Çelik" -> "omer_celik", "jane.doe-92" -> "jane_doe_92". At most 15 characters, so a
+-- "_1234" suffix still fits the 20-character limit. Returns null when fewer than 3 characters remain.
+create function public.username_base(seed text)
+returns text
+language sql
+immutable
+set search_path = ''
+as $$
+    select nullif(
+        left(
+            trim(both '_' from regexp_replace(
+                regexp_replace(
+                    lower(translate(
+                        coalesce(seed, ''),
+                        'ÇĞİIÖŞÜÂÎÛÉÈÊËÁÀÄÍÌÏÓÒÔÚÙÑçğıöşüâîûéèêëáàäíìïóòôúùñß',
+                        'CGIIOSUAIUEEEEAAAIIIOOOUUNcgiosuaiueeeeaaaiiiooouuns'
+                    )),
+                    '[^a-z0-9]+', '_', 'g'      -- spaces, dots, dashes, ... become one underscore
+                ),
+                '_+', '_', 'g'
+            )),
+            15
+        ),
+        ''
+    )
+$$;
+
+-- A free username derived from [seed]: the clean base when it is still available ("mete_bordo"),
+-- otherwise the base plus a random 4-digit suffix ("mete_bordo_4821").
 create function public.generate_username(seed text)
 returns text
 language plpgsql
@@ -25,11 +54,13 @@ volatile
 set search_path = ''
 as $$
 declare
-    base text := left(regexp_replace(lower(coalesce(seed, '')), '[^a-z0-9_]', '', 'g'), 15);
+    base text := trim(both '_' from public.username_base(seed));
     candidate text;
 begin
-    if char_length(base) < 3 then
+    if base is null or char_length(base) < 3 then
         base := 'user';
+    elsif not exists (select 1 from public.profiles where username = base) then
+        return base;
     end if;
     loop
         candidate := base || '_' || lpad(floor(random() * 10000)::int::text, 4, '0');
@@ -39,18 +70,35 @@ begin
 end;
 $$;
 
+revoke execute on function public.username_base(text) from public, anon, authenticated;
 revoke execute on function public.generate_username(text) from public, anon, authenticated;
 
-update public.profiles
-set username = public.generate_username(display_name)
-where username is null;
+-- Existing accounts, oldest first (so they get the clean names): display name, else e-mail.
+do $$
+declare
+    account record;
+begin
+    for account in
+        select p.id, coalesce(p.display_name, split_part(u.email, '@', 1)) as seed
+        from public.profiles p
+        left join auth.users u on u.id = p.id
+        where p.username is null
+        order by p.created_at, p.id
+    loop
+        update public.profiles
+        set username = public.generate_username(account.seed)
+        where id = account.id;
+    end loop;
+end;
+$$;
 
 alter table public.profiles
     alter column username set not null,
     add constraint profiles_username_format check (username ~ '^[a-z0-9_]{3,20}$'),
     add constraint profiles_username_key unique (username);
 
--- Profile creation on sign-up now also assigns a username.
+-- Profile creation on sign-up now also assigns a username. Two simultaneous sign-ups may pick the
+-- same free name; the loser of that race simply retries with a new one.
 create or replace function public.handle_new_user()
 returns trigger
 language plpgsql
@@ -63,15 +111,28 @@ declare
         new.raw_user_meta_data ->> 'full_name',
         new.raw_user_meta_data ->> 'name'
     )), '');
+    seed text := coalesce(raw_name, split_part(new.email, '@', 1));
+    attempt int := 0;
+    violated_constraint text;
 begin
-    insert into public.profiles (id, display_name, avatar_url, username)
-    values (
-        new.id,
-        case when char_length(raw_name) between 2 and 32 then raw_name else null end,
-        new.raw_user_meta_data ->> 'avatar_url',
-        public.generate_username(coalesce(raw_name, split_part(new.email, '@', 1)))
-    );
-    return new;
+    loop
+        begin
+            insert into public.profiles (id, display_name, avatar_url, username)
+            values (
+                new.id,
+                case when char_length(raw_name) between 2 and 32 then raw_name else null end,
+                new.raw_user_meta_data ->> 'avatar_url',
+                public.generate_username(seed)
+            );
+            return new;
+        exception when unique_violation then
+            get stacked diagnostics violated_constraint = constraint_name;
+            attempt := attempt + 1;
+            if violated_constraint <> 'profiles_username_key' or attempt >= 5 then
+                raise;
+            end if;
+        end;
+    end loop;
 end;
 $$;
 
