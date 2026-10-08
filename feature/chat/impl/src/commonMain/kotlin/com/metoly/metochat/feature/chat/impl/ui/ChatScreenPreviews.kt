@@ -6,15 +6,19 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.audio.VoicePlayback
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ReactionUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ReplyUi
 import io.github.kdroidfilter.composemediaplayer.audio.AudioPlayer
 import kotlinx.collections.immutable.persistentListOf
 
@@ -42,7 +46,23 @@ private fun previewMessage(
 private val PreviewItems = persistentListOf<ChatItemUi>(
     previewMessage(7, "This one did not go through", isMine = true, status = MessageStatusUi.Failed),
     previewMessage(6, "On my way 🚀", isMine = true, status = MessageStatusUi.Sending, isFirstInGroup = false),
-    previewMessage(5, "Perfect, see you there!", isMine = true, status = MessageStatusUi.Seen, isLastInGroup = false),
+    previewMessage(5, "Perfect, see you there!", isMine = true, status = MessageStatusUi.Seen, isLastInGroup = false).copy(
+        messageId = "id-5",
+        reply = ReplyUi(messageId = "id-4", isFromMe = false, kind = MessageKind.Text, text = "How about the café at 3?"),
+        isEdited = true,
+        reactions = persistentListOf(ReactionUi(emoji = "❤️", count = 1, isMine = false)),
+    ),
+    MessageItemUi(
+        key = "preview:deleted",
+        clientId = "client-deleted",
+        messageId = "id-deleted",
+        body = MessageBodyUi.Deleted,
+        time = "14:04",
+        isMine = false,
+        status = null,
+        isFirstInGroup = true,
+        isLastInGroup = true,
+    ),
     MessageItemUi(
         key = "preview:location",
         clientId = "client-location",
@@ -82,7 +102,10 @@ private val PreviewItems = persistentListOf<ChatItemUi>(
         isFirstInGroup = false,
         isLastInGroup = false,
     ),
-    previewMessage(4, "How about the café at 3?", isMine = false),
+    previewMessage(4, "How about the café at 3?", isMine = false).copy(
+        messageId = "id-4",
+        reactions = persistentListOf(ReactionUi(emoji = "👍", count = 2, isMine = true)),
+    ),
     previewMessage(3, "Sure, where?", isMine = false, isFirstInGroup = false, isLastInGroup = false),
     previewMessage(2, "Hey! Want to grab a coffee today?", isMine = true, status = MessageStatusUi.Seen),
     DaySeparatorUi(key = "day:today", label = DateLabel.Today),
@@ -130,6 +153,22 @@ private fun ChatConversationDarkPreview() {
 @Composable
 private fun ChatConversationLightPreview() {
     ChatPreview(ChatUiState(peer = PreviewPeer, isLoading = false, items = PreviewItems), darkTheme = false)
+}
+
+@Preview
+@Composable
+private fun ChatReplyingPreview() {
+    ChatPreview(
+        ChatUiState(
+            peer = PreviewPeer,
+            isLoading = false,
+            items = PreviewItems,
+            composerMode = ComposerModeUi.Replying(
+                ReplyUi(messageId = "id-4", isFromMe = false, kind = MessageKind.Text, text = "How about the café at 3?"),
+            ),
+        ),
+        darkTheme = true,
+    )
 }
 
 @Preview

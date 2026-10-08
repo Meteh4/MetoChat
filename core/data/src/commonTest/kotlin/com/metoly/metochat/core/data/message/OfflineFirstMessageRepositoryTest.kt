@@ -5,6 +5,7 @@ import com.metoly.metochat.core.common.getOrNull
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
+import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
@@ -19,8 +20,11 @@ import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import com.metoly.metochat.core.model.message.toReplyPreview
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlin.test.Test
@@ -51,6 +55,7 @@ class OfflineFirstMessageRepositoryTest {
     private val messageDao = FakeMessageDao()
     private val outboxDao = FakeOutboxDao()
     private val pagingStates = FakePagingStateDao()
+    private val metadata = FakeMetadataDao()
     private val owner = FakeLocalDataOwner(ME)
     private val network = FakeNetworkMonitor()
     private val results = mutableListOf<AppResult<MessageTimeline, MessageError>>()
@@ -78,6 +83,7 @@ class OfflineFirstMessageRepositoryTest {
             files = files,
             messages = messageDao,
             pagingStates = pagingStates,
+            metadata = metadata,
             transactions = ImmediateTransactions,
             outbox = OutboxWriter(outboxDao, owner, scope),
             owner = owner,
@@ -422,5 +428,146 @@ class OfflineFirstMessageRepositoryTest {
 
         assertEquals(1, media.uploadedPaths.size)
         assertEquals(1, latest.messages.size)
+    }
+
+    @Test
+    fun replyCarriesTheQuotedMessageToTheServerAndTheBubble() = runTest {
+        val quoted = remote.storeFromPeer("Lunch?")
+        val repository = repository()
+        observe(repository)
+        val reply = latest.messages.single().toReplyPreview()
+        val gate = CompletableDeferred<Unit>()
+        remote.sendGate = gate
+
+        repository.sendMessage(conversationId, MessageDraft.Text("Yes"), replyTo = reply)
+        runCurrent()
+        assertEquals(reply, latest.outgoing.single().replyTo)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(quoted.id, remote.sentRequests.single().replyToId)
+    }
+
+    @Test
+    fun editingUpdatesTheStoredMessage() = runTest {
+        val repository = repository()
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("Helo"))
+        runCurrent()
+        val id = latest.messages.single().id
+
+        val result = repository.editMessage(conversationId, id, "Hello")
+        runCurrent()
+
+        assertEquals(AppResult.Success(Unit), result)
+        assertEquals(listOf("Hello"), latest.texts())
+        assertTrue(latest.messages.single().editedAt != null)
+    }
+
+    @Test
+    fun deletingForEveryoneLeavesAPlaceholderAndDeletesTheFiles() = runTest {
+        val repository = repository()
+        observe(repository)
+        files.files["picked/report.pdf"] = ByteArray(10)
+        repository.sendMessage(conversationId, MessageDraft.Document(LocalFile("picked/report.pdf", "report.pdf", 10, null)))
+        runCurrent()
+        val message = latest.messages.single()
+        val uploaded = remote.stored.single().attachments.map { it.storagePath }
+
+        val result = repository.deleteMessageForEveryone(conversationId, message.id)
+        runCurrent()
+
+        assertEquals(AppResult.Success(Unit), result)
+        assertEquals(MessageContent.Deleted, latest.messages.single().content)
+        assertTrue(media.deletedPaths.containsAll(uploaded))
+    }
+
+    @Test
+    fun deletingForMeRemovesTheMessagesFromTheDevice() = runTest {
+        remote.storeFromPeer("One")
+        remote.storeFromPeer("Two")
+        val repository = repository()
+        observe(repository)
+        val one = latest.messages.last().id
+
+        val result = repository.deleteMessagesForMe(conversationId, listOf(one))
+        runCurrent()
+
+        assertEquals(AppResult.Success(Unit), result)
+        assertEquals(listOf("Two"), latest.texts())
+        assertEquals(listOf(one.value), remote.hiddenIds)
+    }
+
+    @Test
+    fun reactionsAreStored() = runTest {
+        remote.storeFromPeer("Look")
+        val repository = repository()
+        observe(repository)
+        val id = latest.messages.single().id
+
+        repository.setReaction(conversationId, id, "👍")
+        runCurrent()
+
+        assertEquals(listOf(MessageReaction(UserId(ME), "👍")), latest.messages.single().reactions)
+    }
+
+    @Test
+    fun actionsNeedAConnection() = runTest {
+        remote.storeFromPeer("Look")
+        val repository = repository()
+        observe(repository)
+        val id = latest.messages.single().id
+        network.isOnline.value = false
+
+        assertEquals(AppResult.Failure(MessageError.Network), repository.setReaction(conversationId, id, "👍"))
+        assertEquals(AppResult.Failure(MessageError.Network), repository.deleteMessagesForMe(conversationId, listOf(id)))
+    }
+
+    @Test
+    fun aRefusedEditKeepsTheStoredMessage() = runTest {
+        val repository = repository()
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("Hello"))
+        runCurrent()
+        remote.actionError = rejected
+
+        val result = repository.editMessage(conversationId, latest.messages.single().id, "Changed")
+        runCurrent()
+
+        assertEquals(AppResult.Failure(MessageError.Unknown), result)
+        assertEquals(listOf("Hello"), latest.texts())
+    }
+
+    @Test
+    fun changesOfStoredMessagesAreSyncedAfterARefresh() = runTest {
+        val first = remote.storeFromPeer("First")
+        val second = remote.storeFromPeer("Second")
+        val repository = repository()
+        observe(repository)
+
+        // Changed on the server after this device stored them (the newest page still shows the old rows).
+        remote.pendingChanges = listOf(
+            first.copy(body = "First, edited", editedAt = Instant.fromEpochSeconds(50)),
+            remote.storeFromPeer("Not on the device").also { remote.stored.remove(it) },
+        )
+        remote.pendingRemovedIds = listOf(second.id)
+        remote.changes.emit(Unit)
+        runCurrent()
+
+        assertEquals(listOf("First, edited"), latest.texts())
+        assertEquals(1, messageDao.rows.value.size)
+        assertTrue(metadata.rows.value.keys.any { it.startsWith(OfflineFirstMessageRepository.CHANGES_CURSOR_PREFIX) })
+    }
+
+    @Test
+    fun theChangeCursorStepsBackByTheOverlap() = runTest {
+        val repository = repository()
+        observe(repository)
+        val stored = metadata.rows.value.values.single()
+
+        remote.changes.emit(Unit)
+        runCurrent()
+
+        assertEquals(Instant.parse(stored) - OfflineFirstMessageRepository.CHANGES_OVERLAP, remote.changesRequests.last())
     }
 }

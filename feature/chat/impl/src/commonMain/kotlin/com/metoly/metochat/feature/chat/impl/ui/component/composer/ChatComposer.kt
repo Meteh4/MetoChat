@@ -3,9 +3,10 @@ package com.metoly.metochat.feature.chat.impl.ui.component.composer
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,24 +15,23 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.maxLength
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.Text
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import com.metoly.metochat.core.designsystem.component.MetoMessageField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -39,22 +39,23 @@ import com.metoly.metochat.core.domain.validation.MessageValidator
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_attach
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_record
+import com.metoly.metochat.feature.chat.impl.resources.chat_action_save_edit
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_send
-import com.metoly.metochat.feature.chat.impl.resources.chat_attach_camera
-import com.metoly.metochat.feature.chat.impl.resources.chat_attach_document
-import com.metoly.metochat.feature.chat.impl.resources.chat_attach_location
-import com.metoly.metochat.feature.chat.impl.resources.chat_attach_media
+import com.metoly.metochat.feature.chat.impl.resources.chat_attach_keyboard
+import com.metoly.metochat.feature.chat.impl.resources.chat_composer_cancel
+import com.metoly.metochat.feature.chat.impl.resources.chat_composer_editing
+import com.metoly.metochat.feature.chat.impl.resources.chat_composer_replying_to
 import com.metoly.metochat.feature.chat.impl.resources.chat_input_caption_placeholder
 import com.metoly.metochat.feature.chat.impl.resources.chat_input_placeholder
 import com.metoly.metochat.feature.chat.impl.resources.chat_recording_send
-import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
+import com.metoly.metochat.feature.chat.impl.resources.chat_reply_you
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ReplyQuote
+import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
-import org.jetbrains.compose.resources.DrawableResource
-import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -64,12 +65,16 @@ private val MessageInputTransformation: InputTransformation = InputTransformatio
  * Message field, attachments and the send / record button.
  *
  * - The text stays in [state] (R-PERF-10): typing recomposes only this composable, and
- *   [onHasTextChanged] reports edits (for the typing indicator) without putting the text into the
- *   ViewModel state.
+ *   [ComposerActions.onHasTextChanged] reports edits (for the typing indicator) without putting
+ *   the text into the ViewModel state.
  * - Picked files show above the field; the text becomes their caption.
+ * - While replying or editing ([mode]), the quoted / edited message shows above the field with a
+ *   button that cancels it. Editing sends with a check mark and never records.
+ * - The attach button opens the [AttachPanel] under the composer (in place of the keyboard), and
+ *   turns into a keyboard button that brings the keyboard back.
  * - With an empty field and nothing attached, the button records a voice message
- *   ([onRecordRequested]); while recording, the field turns into a [RecordingBar] and the button
- *   sends the recording.
+ *   ([ComposerActions.onRecordRequested]); while recording, the field turns into a [RecordingBar]
+ *   and the button sends the recording.
  */
 @Composable
 internal fun ChatComposer(
@@ -77,13 +82,17 @@ internal fun ChatComposer(
     attachments: ImmutableList<StagedAttachmentUi>,
     canRecordVoice: Boolean,
     recording: () -> RecordingUi?,
-    pickers: AttachmentPickers,
+    mode: ComposerModeUi,
+    peerName: String,
+    isAttachPanelOpen: Boolean,
+    focusRequester: FocusRequester,
     actions: ComposerActions,
     modifier: Modifier = Modifier,
 ) {
     val hasText by remember(state) { derivedStateOf { state.text.isNotBlank() } }
     val isRecording by remember(recording) { derivedStateOf { recording() != null } }
     val currentOnHasTextChanged by rememberUpdatedState(actions.onHasTextChanged)
+    val editing = mode as? ComposerModeUi.Editing
 
     LaunchedEffect(state) {
         // Every edit counts (typing heartbeat), not only blank/non-blank switches.
@@ -94,8 +103,13 @@ internal fun ChatComposer(
     }
 
     Column(modifier = modifier) {
+        ComposerModeBar(
+            mode = if (isRecording) ComposerModeUi.Compose else mode,
+            peerName = peerName,
+            onCancel = actions.onCancelMode,
+        )
         AnimatedVisibility(
-            visible = attachments.isNotEmpty() && !isRecording,
+            visible = attachments.isNotEmpty() && !isRecording && editing == null,
             enter = expandVertically(),
             exit = shrinkVertically(),
         ) {
@@ -120,14 +134,21 @@ internal fun ChatComposer(
                 MetoMessageField(
                     state = state,
                     placeholder = stringResource(
-                        if (attachments.isEmpty()) Res.string.chat_input_placeholder else Res.string.chat_input_caption_placeholder,
+                        if (attachments.isEmpty() || editing != null) Res.string.chat_input_placeholder else Res.string.chat_input_caption_placeholder,
                     ),
                     inputTransformation = MessageInputTransformation,
-                    trailingIcon = { AttachMenu(pickers = pickers, onPickLocation = actions.onPickLocation) },
-                    modifier = Modifier.weight(1f),
+                    trailingIcon = if (editing != null) {
+                        null
+                    } else {
+                        { AttachButton(isPanelOpen = isAttachPanelOpen, onClick = actions.onToggleAttachPanel) }
+                    },
+                    modifier = Modifier
+                        .weight(1f)
+                        .focusRequester(focusRequester)
+                        .onFocusChanged { focus -> if (focus.isFocused || focus.hasFocus) actions.onFieldFocused() },
                 )
             }
-            val showMic = canRecordVoice && !hasText && attachments.isEmpty() && !isRecording
+            val showMic = canRecordVoice && editing == null && !hasText && attachments.isEmpty() && !isRecording
             FilledIconButton(
                 onClick = {
                     when {
@@ -139,17 +160,30 @@ internal fun ChatComposer(
                         }
                     }
                 },
-                enabled = isRecording || showMic || hasText || attachments.isNotEmpty(),
+                // An emptied caption is a valid edit (it removes the caption).
+                enabled = isRecording || showMic || hasText || attachments.isNotEmpty() || editing?.isCaption == true,
                 // Centers the 40dp button on the 56dp single-line field while the field grows upwards.
                 modifier = Modifier.padding(bottom = MetoSpacing.sm),
             ) {
-                Crossfade(targetState = showMic, label = "composerButton") { mic ->
+                val icon = when {
+                    showMic -> ComposerIcon.Mic
+                    editing != null -> ComposerIcon.Save
+                    else -> ComposerIcon.Send
+                }
+                Crossfade(targetState = icon, label = "composerButton") { current ->
                     Icon(
-                        painter = painterResource(if (mic) MetoIcons.Mic else MetoIcons.Send),
+                        painter = painterResource(
+                            when (current) {
+                                ComposerIcon.Mic -> MetoIcons.Mic
+                                ComposerIcon.Save -> MetoIcons.Check
+                                ComposerIcon.Send -> MetoIcons.Send
+                            },
+                        ),
                         contentDescription = stringResource(
                             when {
-                                mic -> Res.string.chat_action_record
+                                current == ComposerIcon.Mic -> Res.string.chat_action_record
                                 isRecording -> Res.string.chat_recording_send
+                                current == ComposerIcon.Save -> Res.string.chat_action_save_edit
                                 else -> Res.string.chat_action_send
                             },
                         ),
@@ -160,45 +194,72 @@ internal fun ChatComposer(
     }
 }
 
+private enum class ComposerIcon { Mic, Send, Save }
+
 /** What the composer reports; one stable instance per screen (R-PERF-9). */
 @Immutable
 internal class ComposerActions(
     val onSend: (text: String) -> Unit,
     val onHasTextChanged: (hasText: Boolean) -> Unit,
     val onRemoveAttachment: (key: String) -> Unit,
-    val onPickLocation: () -> Unit,
     /** The user wants to record; the screen asks for the microphone permission first. */
     val onRecordRequested: () -> Unit,
     val onStopRecording: (send: Boolean) -> Unit,
+    /** Opens the attachment panel, or (when open) brings the keyboard back instead. */
+    val onToggleAttachPanel: () -> Unit,
+    /** The field took focus (the keyboard is coming). */
+    val onFieldFocused: () -> Unit,
+    /** Stops replying or editing. */
+    val onCancelMode: () -> Unit,
 )
 
 @Composable
-private fun AttachMenu(pickers: AttachmentPickers, onPickLocation: () -> Unit) {
-    var isOpen by remember { mutableStateOf(false) }
-    Box {
-        IconButton(onClick = { isOpen = true }) {
-            Icon(painter = painterResource(MetoIcons.AttachFile), contentDescription = stringResource(Res.string.chat_action_attach))
-        }
-        DropdownMenu(expanded = isOpen, onDismissRequest = { isOpen = false }) {
-            val choose = { action: () -> Unit ->
-                isOpen = false
-                action()
-            }
-            AttachMenuItem(MetoIcons.Image, Res.string.chat_attach_media) { choose(pickers.pickMedia) }
-            pickers.takePhoto?.let { takePhoto ->
-                AttachMenuItem(MetoIcons.PhotoCamera, Res.string.chat_attach_camera) { choose(takePhoto) }
-            }
-            AttachMenuItem(MetoIcons.Description, Res.string.chat_attach_document) { choose(pickers.pickDocuments) }
-            AttachMenuItem(MetoIcons.LocationOn, Res.string.chat_attach_location) { choose(onPickLocation) }
+private fun AttachButton(isPanelOpen: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Crossfade(targetState = isPanelOpen, label = "attachButton") { open ->
+            Icon(
+                painter = painterResource(if (open) MetoIcons.Keyboard else MetoIcons.AttachFile),
+                contentDescription = stringResource(if (open) Res.string.chat_attach_keyboard else Res.string.chat_action_attach),
+            )
         }
     }
 }
 
+/** The message being replied to or edited, above the field, with a button that cancels it. */
 @Composable
-private fun AttachMenuItem(icon: DrawableResource, label: StringResource, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(stringResource(label)) },
-        leadingIcon = { Icon(painter = painterResource(icon), contentDescription = null) },
-        onClick = onClick,
-    )
+private fun ComposerModeBar(mode: ComposerModeUi, peerName: String, onCancel: () -> Unit) {
+    // Keeps showing the last quote while the bar collapses (plain holder: not state, no recomposition).
+    val lastMode = remember { arrayOfNulls<ComposerModeUi>(1) }
+    if (mode != ComposerModeUi.Compose) lastMode[0] = mode
+    AnimatedVisibility(
+        visible = mode != ComposerModeUi.Compose,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut(),
+    ) {
+        val current = lastMode[0] ?: return@AnimatedVisibility
+        val (quote, title) = when (current) {
+            is ComposerModeUi.Replying -> current.reply to stringResource(
+                Res.string.chat_composer_replying_to,
+                if (current.reply.isFromMe) stringResource(Res.string.chat_reply_you) else peerName,
+            )
+            is ComposerModeUi.Editing -> current.original to stringResource(Res.string.chat_composer_editing)
+            ComposerModeUi.Compose -> return@AnimatedVisibility
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = MetoSpacing.md, end = MetoSpacing.xs, top = MetoSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            ReplyQuote(
+                reply = quote,
+                peerName = peerName,
+                accent = MaterialTheme.colorScheme.primary,
+                container = MaterialTheme.colorScheme.surfaceContainerHigh,
+                title = title,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onCancel) {
+                Icon(painter = painterResource(MetoIcons.Close), contentDescription = stringResource(Res.string.chat_composer_cancel))
+            }
+        }
+    }
 }

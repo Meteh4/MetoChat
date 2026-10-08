@@ -1,6 +1,7 @@
 package com.metoly.metochat.feature.chat.impl.ui
 
 import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
@@ -8,12 +9,16 @@ import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
+import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 
@@ -35,4 +40,9 @@ internal class ChatUseCases(
     val getPlayableUrl: GetPlayableUrlUseCase,
     val getOpenableFile: GetOpenableFileUseCase,
     val observeConnectivity: ObserveConnectivityUseCase,
+    val editMessage: EditMessageUseCase,
+    val deleteMessageForEveryone: DeleteMessageForEveryoneUseCase,
+    val deleteMessagesForMe: DeleteMessagesForMeUseCase,
+    val setMessageReaction: SetMessageReactionUseCase,
+    val deleteConversation: DeleteConversationUseCase,
 )

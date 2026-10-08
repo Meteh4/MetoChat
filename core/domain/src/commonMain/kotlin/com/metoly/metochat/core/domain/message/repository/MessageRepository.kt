@@ -6,7 +6,9 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.ReplyPreview
 import kotlinx.coroutines.flow.Flow
 
 /** Messages of the signed-in user's conversations. */
@@ -29,9 +31,9 @@ public interface MessageRepository {
      * Shows [draft] at once as an outgoing message and delivers it in the background: files are
      * prepared (photos compressed, video details read) and uploaded with progress, then the message
      * is stored. Delivery continues when the chat is left; a failure marks the message as failed.
-     * [draft] must be valid (see `MessageDraftValidator`).
+     * [draft] must be valid (see `MessageDraftValidator`). With [replyTo], the message quotes it.
      */
-    public fun sendMessage(conversationId: ConversationId, draft: MessageDraft)
+    public fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview? = null)
 
     /** Sends a failed message again (files already uploaded are not uploaded twice). */
     public fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId)
@@ -41,4 +43,19 @@ public interface MessageRepository {
      * A message already handed to the server cannot be cancelled any more.
      */
     public fun discardMessage(conversationId: ConversationId, clientId: ClientMessageId)
+
+    // Actions on stored messages need the server's answer (time limits, permissions), so they
+    // only work online; offline they fail with MessageError.Network (ADR 0005).
+
+    /** Replaces the text, or the caption (`null` removes it), of one of the user's own messages. */
+    public suspend fun editMessage(conversationId: ConversationId, messageId: MessageId, text: String?): EmptyResult<MessageError>
+
+    /** Deletes one of the user's own messages for everyone; a placeholder remains. */
+    public suspend fun deleteMessageForEveryone(conversationId: ConversationId, messageId: MessageId): EmptyResult<MessageError>
+
+    /** Removes messages from the signed-in user's view only; the other participant keeps them. */
+    public suspend fun deleteMessagesForMe(conversationId: ConversationId, messageIds: List<MessageId>): EmptyResult<MessageError>
+
+    /** Sets the user's reaction to a message, replacing an earlier one; `null` removes it. */
+    public suspend fun setReaction(conversationId: ConversationId, messageId: MessageId, emoji: String?): EmptyResult<MessageError>
 }

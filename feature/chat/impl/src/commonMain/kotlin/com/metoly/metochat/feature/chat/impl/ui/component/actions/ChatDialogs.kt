@@ -1,0 +1,108 @@
+package com.metoly.metochat.feature.chat.impl.ui.component.actions
+
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat_body
+import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat_confirm
+import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_body
+import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_body_mine
+import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_for_everyone
+import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_for_me
+import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_dialog_cancel
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
+
+/**
+ * Confirms deleting a message. While the sender may still delete it for everyone, both choices
+ * are offered (stacked, the destructive one first); otherwise only "Delete for me".
+ */
+@Composable
+internal fun MessageDeletionDialog(
+    deletion: MessageDeletionUi,
+    onDelete: (forEveryone: Boolean) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val destructive = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(painter = painterResource(MetoIcons.Delete), contentDescription = null) },
+        title = { Text(stringResource(Res.string.chat_delete_message_title)) },
+        text = {
+            Text(
+                stringResource(
+                    if (deletion.canDeleteForEveryone) Res.string.chat_delete_message_body_mine else Res.string.chat_delete_message_body,
+                ),
+            )
+        },
+        confirmButton = {
+            if (deletion.canDeleteForEveryone) {
+                Column(horizontalAlignment = Alignment.End) {
+                    TextButton(onClick = { onDelete(true) }, colors = destructive) {
+                        Text(stringResource(Res.string.chat_delete_message_for_everyone))
+                    }
+                    TextButton(onClick = { onDelete(false) }, colors = destructive) {
+                        Text(stringResource(Res.string.chat_delete_message_for_me))
+                    }
+                    TextButton(onClick = onDismiss) {
+                        Text(stringResource(Res.string.chat_dialog_cancel))
+                    }
+                }
+            } else {
+                TextButton(onClick = { onDelete(false) }, colors = destructive) {
+                    Text(stringResource(Res.string.chat_delete_message_for_me))
+                }
+            }
+        },
+        dismissButton = if (deletion.canDeleteForEveryone) {
+            null
+        } else {
+            {
+                TextButton(onClick = onDismiss) {
+                    Text(stringResource(Res.string.chat_dialog_cancel))
+                }
+            }
+        },
+    )
+}
+
+/** Confirms deleting the whole chat with [peerName]; the buttons are disabled while it runs. */
+@Composable
+internal fun ChatDeletionDialog(
+    peerName: String,
+    isDeleting: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(painter = painterResource(MetoIcons.Delete), contentDescription = null) },
+        title = { Text(stringResource(Res.string.chat_delete_chat_title)) },
+        text = { Text(stringResource(Res.string.chat_delete_chat_body, peerName)) },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                enabled = !isDeleting,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) {
+                Text(stringResource(Res.string.chat_delete_chat_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isDeleting) {
+                Text(stringResource(Res.string.chat_dialog_cancel))
+            }
+        },
+    )
+}

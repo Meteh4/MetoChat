@@ -52,8 +52,8 @@ internal interface PagedLocalSource<T, K> {
  *   newest item of the previous refresh, items in between may be missing on the device, so the
  *   stored items after the page are dropped (they are fetched again while scrolling).
  * @property revalidateStoredPages items can change anywhere in the list (renames, removals):
- *   scrolling into stored items refetches them while online. Lists of immutable items (messages)
- *   only fetch beyond what is stored.
+ *   scrolling into stored items refetches them while online. Lists that sync changes of stored
+ *   items another way (messages: `get_message_changes`) only fetch beyond what is stored.
  * @property keepItemsAheadOfFirstPage items newer than a refreshed first page are kept: they were
  *   stored locally while the refresh ran (the user's own sent messages).
  */
@@ -89,6 +89,10 @@ internal sealed interface PagerEvent<out T> {
  *
  * `paging_state` remembers per list whether the end was reached and the newest key of the last
  * refresh. Writes run in one transaction, so readers never see a half-applied page.
+ *
+ * [onRefreshed] runs after every applied first page, still holding the fetch lock (no page is
+ * applied meanwhile); a failure fails the refresh, which is then retried. Messages use it to sync
+ * changes of stored items outside the first page.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class KeysetPager<T, K>(
@@ -102,6 +106,7 @@ internal class KeysetPager<T, K>(
     private val order: Comparator<K>,
     private val keySerializer: KSerializer<K>,
     private val applicationScope: CoroutineScope,
+    private val onRefreshed: suspend () -> Unit = {},
     private val fetch: suspend (after: K?, limit: Int) -> List<T>,
 ) {
 
@@ -221,6 +226,7 @@ internal class KeysetPager<T, K>(
     private suspend fun refreshLocked() {
         val page = fetch(null, config.pageSize)
         transactions.write { applyFirstPage(page) }
+        onRefreshed()
     }
 
     private suspend fun applyFirstPage(page: List<T>) {

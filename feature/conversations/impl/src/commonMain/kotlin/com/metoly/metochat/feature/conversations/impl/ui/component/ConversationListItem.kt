@@ -1,5 +1,6 @@
 package com.metoly.metochat.feature.conversations.impl.ui.component
 
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -13,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -22,7 +24,9 @@ import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.core.ui.user.UserListItem
 import com.metoly.metochat.feature.conversations.impl.resources.Res
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_chat
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_last_message_mine_prefix
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_deleted
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_document
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_location
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_photo
@@ -41,12 +45,13 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * A chat list row: the peer, the newest message ("You: …" for own ones), its time and the unread
- * count. Unread conversations are emphasized.
+ * count. Unread conversations are emphasized. A long press (with haptics) asks to delete it.
  */
 @Composable
 internal fun ConversationListItem(
     conversation: ConversationItemUi,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isUnread = conversation.unreadBadge != null
@@ -63,9 +68,11 @@ internal fun ConversationListItem(
         { ActivityInfo(conversation = conversation, isUnread = isUnread) }
     }
 
+    val longClickLabel = stringResource(Res.string.conversations_delete_chat)
     Surface(
-        onClick = onClick,
-        modifier = modifier,
+        modifier = modifier
+            .clip(MaterialTheme.shapes.medium)
+            .combinedClickable(onClick = onClick, onLongClickLabel = longClickLabel, onLongClick = onLongClick),
         shape = MaterialTheme.shapes.medium,
         color = MaterialTheme.colorScheme.surfaceBright,
     ) {
@@ -140,7 +147,7 @@ private fun LastMessageText(message: LastMessageUi, isMine: Boolean, isUnread: B
 /** The text of the message, or a label of what it is when it has none. */
 @Composable
 private fun lastMessageLabel(message: LastMessageUi): String {
-    if (message.text.isNotEmpty() && message.kind != MessageKind.Audio) return message.text
+    if (message.text.isNotEmpty() && message.kind != MessageKind.Audio && message.kind != MessageKind.Deleted) return message.text
     val detail = message.detail
     return when (message.kind) {
         MessageKind.Text -> message.text
@@ -160,6 +167,7 @@ private fun lastMessageLabel(message: LastMessageUi): String {
         MessageKind.Document -> detail ?: stringResource(Res.string.conversations_preview_document)
         MessageKind.Location -> stringResource(Res.string.conversations_preview_location)
         MessageKind.Unsupported -> stringResource(Res.string.conversations_preview_unsupported)
+        MessageKind.Deleted -> stringResource(Res.string.conversations_preview_deleted)
     }
 }
 
@@ -169,6 +177,7 @@ private fun MessageKind.icon(): DrawableResource? = when (this) {
     MessageKind.Audio -> MetoIcons.Mic
     MessageKind.Document -> MetoIcons.Description
     MessageKind.Location -> MetoIcons.LocationOn
+    MessageKind.Deleted -> MetoIcons.Block
     MessageKind.Text, MessageKind.Unsupported -> null
 }
 

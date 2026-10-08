@@ -13,6 +13,9 @@ import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -29,6 +32,11 @@ import kotlinx.serialization.UseSerializers
  * @property openingDocumentKey message whose document is being downloaded to be opened.
  * @property isOffline the device has no connection: stored messages are shown, new ones wait in
  *   the outbox and go out when it returns.
+ * @property composerMode replying to or editing a message.
+ * @property messageActions the actions sheet of a long-pressed message, `null` when closed.
+ * @property messageDeletion the delete confirmation of a message, `null` when closed.
+ * @property isDeleteChatDialogVisible the user is asked to confirm deleting the whole chat.
+ * @property isDeletingChat the chat is being deleted (the confirmation is disabled meanwhile).
  */
 @Immutable
 @Serializable
@@ -45,6 +53,11 @@ internal data class ChatUiState(
     val canRecordVoice: Boolean = false,
     val openingDocumentKey: String? = null,
     val isOffline: Boolean = false,
+    val composerMode: ComposerModeUi = ComposerModeUi.Compose,
+    val messageActions: MessageActionsUi? = null,
+    val messageDeletion: MessageDeletionUi? = null,
+    val isDeleteChatDialogVisible: Boolean = false,
+    val isDeletingChat: Boolean = false,
 )
 
 @Serializable
@@ -105,8 +118,52 @@ internal sealed interface ChatAction {
     @Serializable
     data class RetryMessage(val clientId: String) : ChatAction
 
+    /** Throws away an own message that is not stored yet (failed, or cancelled while uploading). */
     @Serializable
     data class DeleteMessage(val clientId: String) : ChatAction
+
+    /** Long press on message [key]: opens its actions sheet. */
+    @Serializable
+    data class OpenMessageActions(val key: String) : ChatAction
+
+    @Serializable
+    data object DismissMessageActions : ChatAction
+
+    /** Reacts with [emoji], or removes the reaction when it is already the user's. */
+    @Serializable
+    data class ToggleReaction(val messageId: String, val emoji: String) : ChatAction
+
+    /** Swipe or "Reply": the next message quotes message [key]. */
+    @Serializable
+    data class StartReply(val key: String) : ChatAction
+
+    /** "Edit": the field gets the text of message [messageId] ([ChatEffect.FillComposer]). */
+    @Serializable
+    data class StartEdit(val messageId: String) : ChatAction
+
+    /** Closes the reply / edit bar above the field. */
+    @Serializable
+    data object CancelComposerMode : ChatAction
+
+    /** "Delete" in the actions sheet of message [key]. */
+    @Serializable
+    data class RequestMessageDeletion(val key: String) : ChatAction
+
+    /** Confirms [ChatUiState.messageDeletion]: removes it from this device only, or for everyone. */
+    @Serializable
+    data class ConfirmMessageDeletion(val forEveryone: Boolean) : ChatAction
+
+    @Serializable
+    data object DismissMessageDeletion : ChatAction
+
+    @Serializable
+    data object RequestChatDeletion : ChatAction
+
+    @Serializable
+    data object ConfirmChatDeletion : ChatAction
+
+    @Serializable
+    data object DismissChatDeletion : ChatAction
 
     /** The screen is resumed (`true`) or paused; messages are marked as read only while visible. */
     @Serializable
@@ -142,4 +199,12 @@ internal sealed interface ChatEffect {
     /** Open the local file at [path] with the default app. */
     @Serializable
     data class OpenFile(val path: String) : ChatEffect
+
+    /** Put [text] into the message field and focus it (editing starts, or a failed edit is kept). */
+    @Serializable
+    data class FillComposer(val text: String) : ChatEffect
+
+    /** The chat was deleted; the screen closes. */
+    @Serializable
+    data object ChatDeleted : ChatEffect
 }

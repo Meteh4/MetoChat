@@ -15,4 +15,7 @@ public enum class MessageKind {
 
     /** A kind this app version does not know yet. */
     Unsupported,
+
+    /** A message deleted for everyone (whatever it was before). */
+    Deleted,
 }

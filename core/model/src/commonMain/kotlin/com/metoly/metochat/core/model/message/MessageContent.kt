@@ -37,6 +37,10 @@ public sealed interface MessageContent {
     /** A kind this app version does not know yet. */
     @Serializable
     public data object Unsupported : MessageContent
+
+    /** The sender deleted the message for everyone; only a placeholder remains. */
+    @Serializable
+    public data object Deleted : MessageContent
 }
 
 /** The [MessageKind] of this content. */
@@ -50,4 +54,5 @@ public val MessageContent.kind: MessageKind
         is MessageContent.Document -> MessageKind.Document
         is MessageContent.Location -> MessageKind.Location
         MessageContent.Unsupported -> MessageKind.Unsupported
+        MessageContent.Deleted -> MessageKind.Deleted
     }

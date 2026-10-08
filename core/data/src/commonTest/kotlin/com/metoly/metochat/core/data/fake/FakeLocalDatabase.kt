@@ -4,9 +4,11 @@ import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.database.LocalTransactions
 import com.metoly.metochat.core.database.dao.MessageDao
+import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.database.dao.OutboxDao
 import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.entity.MessageEntity
+import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.database.entity.OutboxEntity
 import com.metoly.metochat.core.database.entity.PagingStateEntity
 import com.metoly.metochat.core.database.entity.TimeKeyRow
@@ -36,6 +38,34 @@ internal class FakeMessageDao : MessageDao {
 
     override suspend fun delete(ids: List<String>) {
         rows.update { current -> current - ids.toSet() }
+    }
+
+    override suspend fun get(id: String): MessageEntity? = rows.value[id]
+
+    override suspend fun storedIds(ids: List<String>): List<String> = ids.filter { it in rows.value }
+
+    override suspend fun deleteSentUpTo(conversationId: String, sentAtMicros: Long) {
+        rows.update { current -> current.filterValues { it.conversationId != conversationId || it.sentAtMicros > sentAtMicros } }
+    }
+
+    override suspend fun deleteConversation(conversationId: String) {
+        rows.update { current -> current.filterValues { it.conversationId != conversationId } }
+    }
+}
+
+/** The `metadata` table in memory. */
+internal class FakeMetadataDao : MetadataDao {
+
+    val rows = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    override suspend fun get(name: String): String? = rows.value[name]
+
+    override suspend fun put(entry: MetadataEntity) {
+        rows.update { it + (entry.name to entry.value) }
+    }
+
+    override suspend fun delete(name: String) {
+        rows.update { it - name }
     }
 }
 
@@ -74,6 +104,10 @@ internal class FakePagingStateDao : PagingStateDao {
 
     override suspend fun upsert(state: PagingStateEntity) {
         rows.update { current -> current + (state.listKey to state) }
+    }
+
+    override suspend fun delete(listKey: String) {
+        rows.update { it - listKey }
     }
 }
 

@@ -4,25 +4,31 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.LoadMoreConversationsUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
+import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.feature.conversations.impl.ui.model.toItemUi
+import kotlin.time.Clock
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
-import kotlin.time.Clock
+import kotlinx.serialization.Serializable
 
 /**
  * Live chat list, offline first and paged. Conversations (stored on the device, refreshed in the
@@ -35,12 +41,15 @@ internal class ConversationsViewModel(
     observeOnlineUsers: ObserveOnlineUsersUseCase,
     observeConnectivity: ObserveConnectivityUseCase,
     loadMoreConversations: LoadMoreConversationsUseCase,
+    private val deleteConversation: DeleteConversationUseCase,
     private val clock: Clock,
     private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
 ) : ViewModel() {
 
     private val _effects = Channel<ConversationsEffect>(Channel.BUFFERED)
     val effects: Flow<ConversationsEffect> = _effects.receiveAsFlow()
+
+    private val deletion = MutableStateFlow(DeletionState())
 
     private val loadMore = LoadMoreController(
         scope = viewModelScope,
@@ -71,7 +80,8 @@ internal class ConversationsViewModel(
         observeOnlineUsers(),
         observeConnectivity(),
         loadMore.status,
-    ) { paged, onlineUserIds, isOnline, loadMoreStatus ->
+        deletion,
+    ) { paged, onlineUserIds, isOnline, loadMoreStatus, deletionState ->
         val zone = timeZone()
         val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
         ConversationsUiState(
@@ -81,6 +91,8 @@ internal class ConversationsViewModel(
             canLoadMore = paged.hasMore,
             loadMoreStatus = loadMoreStatus,
             isOffline = !isOnline,
+            pendingDeletion = deletionState.pending,
+            isDeleting = deletionState.isDeleting,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ConversationsUiState())
 
@@ -88,6 +100,23 @@ internal class ConversationsViewModel(
         when (action) {
             ConversationsAction.LoadMore -> loadMore.loadMore()
             ConversationsAction.RetryLoadMore -> loadMore.retry()
+            is ConversationsAction.RequestDeletion -> deletion.update { current ->
+                if (current.isDeleting) current else DeletionState(pending = ConversationDeletionUi(action.conversationId, action.title))
+            }
+            ConversationsAction.ConfirmDeletion -> delete()
+            ConversationsAction.DismissDeletion -> deletion.update { current -> if (current.isDeleting) current else DeletionState() }
+        }
+    }
+
+    /** Deletes the chat for this user; the list drops it as soon as the device copy is gone. */
+    private fun delete() {
+        val pending = deletion.value.pending ?: return
+        if (deletion.value.isDeleting) return
+        deletion.value = DeletionState(pending = pending, isDeleting = true)
+        viewModelScope.launch {
+            val result = deleteConversation(ConversationId(pending.conversationId))
+            deletion.value = DeletionState()
+            if (result is AppResult.Failure) _effects.send(ConversationsEffect.ShowDeleteError(result.error))
         }
     }
 
@@ -95,3 +124,6 @@ internal class ConversationsViewModel(
         const val STOP_TIMEOUT_MILLIS = 5_000L
     }
 }
+
+@Serializable
+private data class DeletionState(val pending: ConversationDeletionUi? = null, val isDeleting: Boolean = false)

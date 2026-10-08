@@ -1,15 +1,17 @@
 package com.metoly.metochat.core.data.message
 
-import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
 import com.metoly.metochat.core.model.auth.AuthError
 import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.auth.AuthUser
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
+import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
+import com.metoly.metochat.core.network.message.dto.ReactionDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
@@ -35,6 +37,16 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     var fetchCount = 0
     var fetchError: Throwable? = null
     var sendError: Throwable? = null
+
+    /** What `get_message_changes` answers (each call returns them again). */
+    var pendingChanges: List<MessageDto> = emptyList()
+    var pendingRemovedIds: List<String> = emptyList()
+    var pendingClearedAt: Instant? = null
+    val changesRequests = mutableListOf<Instant>()
+
+    /** Thrown by edit, delete and react. */
+    var actionError: Throwable? = null
+    val hiddenIds = mutableListOf<String>()
 
     /** When set, sends wait for it, to observe the in-flight state. */
     var sendGate: CompletableDeferred<Unit>? = null
@@ -88,6 +100,52 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
                 )
             },
         ).also { stored += it }
+    }
+
+    override suspend fun fetchChanges(conversationId: String, since: Instant, limit: Int): MessageChangesDto {
+        changesRequests += since
+        fetchError?.let { throw it }
+        return MessageChangesDto(
+            messages = pendingChanges,
+            removedIds = pendingRemovedIds,
+            clearedAt = pendingClearedAt,
+            hasMore = false,
+            nextSince = Instant.fromEpochSeconds(clock),
+        )
+    }
+
+    override suspend fun editMessage(messageId: String, body: String?): MessageDto {
+        actionError?.let { throw it }
+        return update(messageId) { it.copy(body = body, editedAt = Instant.fromEpochSeconds(clock++)) }
+    }
+
+    override suspend fun deleteMessageForEveryone(messageId: String): List<String> {
+        actionError?.let { throw it }
+        val paths = stored.first { it.id == messageId }.attachments.flatMap { listOfNotNull(it.storagePath, it.thumbnailPath) }
+        update(messageId) {
+            it.copy(body = null, attachments = emptyList(), reactions = emptyList(), deletedAt = Instant.fromEpochSeconds(clock++))
+        }
+        return paths
+    }
+
+    override suspend fun deleteMessagesForMe(messageIds: List<String>) {
+        actionError?.let { throw it }
+        hiddenIds += messageIds
+        stored.removeAll { it.id in messageIds }
+    }
+
+    override suspend fun setReaction(messageId: String, emoji: String?): MessageDto {
+        actionError?.let { throw it }
+        return update(messageId) { message ->
+            val others = message.reactions.filterNot { it.userId == ME }
+            message.copy(reactions = if (emoji == null) others else others + ReactionDto(userId = ME, emoji = emoji))
+        }
+    }
+
+    private fun update(messageId: String, transform: (MessageDto) -> MessageDto): MessageDto {
+        val index = stored.indexOfFirst { it.id == messageId }
+        check(index >= 0) { "No message $messageId" }
+        return transform(stored[index]).also { stored[index] = it }
     }
 
     override fun messageChanges(conversationId: String): Flow<Unit> = changes

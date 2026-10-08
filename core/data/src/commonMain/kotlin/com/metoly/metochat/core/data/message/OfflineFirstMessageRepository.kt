@@ -8,6 +8,7 @@ import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.connectivity.awaitOnline
 import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.toEpochMicros
 import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.paging.KeysetPager
 import com.metoly.metochat.core.data.paging.NewestFirst
@@ -19,22 +20,31 @@ import com.metoly.metochat.core.data.paging.TimeKey
 import com.metoly.metochat.core.data.paging.toStoredKey
 import com.metoly.metochat.core.database.LocalTransactions
 import com.metoly.metochat.core.database.dao.MessageDao
+import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.entity.MessageEntity
+import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
+import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import kotlin.time.Clock
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -89,6 +99,12 @@ import kotlinx.io.buffered
  *   message twice and never re-uploads a file it already has. When the server reports a file as
  *   missing (MC009), the files are uploaded again once. An outgoing message is hidden as soon as
  *   its stored copy is known.
+ * - **Changes** of stored messages (edits, deletions, reactions) arrive with the refreshed newest
+ *   page and, for older stored pages, through `get_message_changes` after every refresh: a cursor
+ *   per conversation in the `metadata` table, stepped back by [CHANGES_OVERLAP] so that slow
+ *   transactions are not missed (applying a change twice is harmless).
+ * - **Actions** on stored messages (edit, delete, react) need the server's answer, so they only
+ *   work online; the result is written to the device at once (ADR 0005).
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class OfflineFirstMessageRepository(
@@ -98,6 +114,7 @@ internal class OfflineFirstMessageRepository(
     private val files: LocalFileStore,
     private val messages: MessageDao,
     private val pagingStates: PagingStateDao,
+    private val metadata: MetadataDao,
     private val transactions: LocalTransactions,
     private val outbox: OutboxWriter,
     private val owner: LocalDataOwner,
@@ -124,7 +141,7 @@ internal class OfflineFirstMessageRepository(
                 pageSize = PAGE_SIZE,
                 maxStoredItems = MAX_STORED,
                 resetOnGap = true,
-                // Messages never change once stored.
+                // Stored messages are kept current by syncChanges() instead.
                 revalidateStoredPages = false,
                 // The user's own messages are stored when confirmed, possibly during a refresh.
                 keepItemsAheadOfFirstPage = true,
@@ -137,6 +154,7 @@ internal class OfflineFirstMessageRepository(
             order = NewestFirst,
             keySerializer = TimeKey.serializer(),
             applicationScope = applicationScope,
+            onRefreshed = { syncChanges(conversationId.value) },
         ) { before, limit ->
             remote.fetchMessages(conversationId.value, before?.toMessageCursor(), limit).map { it.toDomain().toEntity() }
         }
@@ -193,7 +211,7 @@ internal class OfflineFirstMessageRepository(
         )
     }
 
-    override fun sendMessage(conversationId: ConversationId, draft: MessageDraft) {
+    override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) {
         val userId = owner.userId.value
         if (userId == null) {
             log.w { "Message dropped: nobody is signed in" }
@@ -208,8 +226,9 @@ internal class OfflineFirstMessageRepository(
             content = plan?.content ?: preparer.previewContent(draft),
             createdAt = clock.now(),
             status = OutgoingMessageStatus.Sending,
+            replyTo = replyTo,
         )
-        store.deliveries.update { it + (clientId to Delivery(draft = draft, plan = plan)) }
+        store.deliveries.update { it + (clientId to Delivery(draft = draft, plan = plan, replyTo = replyTo)) }
         store.outgoing.update { listOf(message) + it }
         persist(store, clientId)
         deliver(store, clientId)
@@ -253,6 +272,95 @@ internal class OfflineFirstMessageRepository(
         applicationScope.launch { cleanUp(clientId, delivery, deleteUploads = true) }
     }
 
+    override suspend fun editMessage(conversationId: ConversationId, messageId: MessageId, text: String?): EmptyResult<MessageError> =
+        runAction("Editing a message") {
+            storeIfPresent(remote.editMessage(messageId.value, text).toDomain())
+        }
+
+    override suspend fun deleteMessageForEveryone(conversationId: ConversationId, messageId: MessageId): EmptyResult<MessageError> =
+        runAction("Deleting a message for everyone") {
+            val paths = remote.deleteMessageForEveryone(messageId.value)
+            messages.get(messageId.value)?.let { row ->
+                val deleted = row.toDomain().copy(content = MessageContent.Deleted, replyTo = null, editedAt = null, reactions = emptyList())
+                messages.upsert(listOf(deleted.toEntity()))
+            }
+            if (paths.isNotEmpty()) {
+                // Best effort: an orphaned file is invisible (no message references it any more).
+                applicationScope.launch {
+                    suspendRunCatching { media.delete(paths) }.onFailure { log.w(it) { "Deleting the files of a deleted message failed" } }
+                }
+            }
+        }
+
+    override suspend fun deleteMessagesForMe(conversationId: ConversationId, messageIds: List<MessageId>): EmptyResult<MessageError> =
+        runAction("Deleting messages for me") {
+            val ids = messageIds.map { it.value }
+            for (chunk in ids.chunked(MAX_IDS_PER_DELETE)) remote.deleteMessagesForMe(chunk)
+            transactions.write { for (chunk in ids.chunked(MAX_IDS_PER_STATEMENT)) messages.delete(chunk) }
+        }
+
+    override suspend fun setReaction(conversationId: ConversationId, messageId: MessageId, emoji: String?): EmptyResult<MessageError> =
+        runAction("Reacting to a message") {
+            storeIfPresent(remote.setReaction(messageId.value, emoji).toDomain())
+        }
+
+    /** Runs an online-only action for the signed-in user and maps its failure. */
+    private suspend fun runAction(description: String, action: suspend () -> Unit): EmptyResult<MessageError> {
+        if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
+        return suspendRunCatching { action() }.fold(
+            onSuccess = { AppResult.Success(Unit) },
+            onFailure = { error ->
+                log.w(error) { "$description failed" }
+                AppResult.Failure(error.toMessageError())
+            },
+        )
+    }
+
+    /**
+     * Replaces the stored copy of [message]. A message that is not on the device is left alone:
+     * storing it could create a gap in the stored timeline; it arrives with its page.
+     */
+    private suspend fun storeIfPresent(message: Message) {
+        val entity = message.toEntity()
+        transactions.write {
+            if (messages.storedIds(listOf(entity.id)).isNotEmpty()) messages.upsert(listOf(entity))
+        }
+    }
+
+    /**
+     * Applies what changed in a conversation since the last sync to the stored messages (runs
+     * after every refresh of its newest page). Large backlogs continue with the next refresh.
+     */
+    private suspend fun syncChanges(conversationId: String) {
+        val cursorKey = CHANGES_CURSOR_PREFIX + conversationId
+        val cursor = metadata.get(cursorKey)?.let { runCatching { Instant.parse(it) }.getOrNull() }
+        // Without a cursor everything stored was just fetched: only changes from now on matter.
+        var since = (cursor ?: clock.now()) - CHANGES_OVERLAP
+        repeat(MAX_CHANGE_PAGES_PER_SYNC) {
+            val changes = remote.fetchChanges(conversationId, since, CHANGES_PAGE_SIZE)
+            transactions.write {
+                applyChanges(conversationId, changes)
+                metadata.put(MetadataEntity(name = cursorKey, value = changes.nextSince.toString()))
+            }
+            if (!changes.hasMore) return
+            // Pages continue exactly where the previous one ended (no overlap needed).
+            since = changes.nextSince
+        }
+    }
+
+    private suspend fun applyChanges(conversationId: String, changes: MessageChangesDto) {
+        changes.clearedAt?.let { clearedAt -> messages.deleteSentUpTo(conversationId, clearedAt.toEpochMicros()) }
+        for (chunk in changes.removedIds.chunked(MAX_IDS_PER_STATEMENT)) messages.delete(chunk)
+        if (changes.messages.isEmpty()) return
+        val rows = changes.messages.map { it.toDomain().toEntity() }
+        val stored = HashSet<String>()
+        for (chunk in rows.chunked(MAX_IDS_PER_STATEMENT)) stored += messages.storedIds(chunk.map { it.id })
+        // Messages not on the device are fetched whole when their page is loaded.
+        val updates = rows.filter { it.id in stored }
+        if (updates.isNotEmpty()) messages.upsert(updates)
+    }
+
     private fun watch(store: ConversationStore): Flow<AppResult<MessageTimeline, MessageError>> =
         channelFlow<AppResult<MessageTimeline, MessageError>> {
             val stored = MutableStateFlow<PagedList<Message>?>(null)
@@ -272,15 +380,21 @@ internal class OfflineFirstMessageRepository(
                 }
         }
 
-    /** Decodes the stored rows; messages never change, so rows decoded for the previous emission are reused. */
+    /**
+     * Decodes the stored rows. Rows that did not change since the previous emission reuse their
+     * decoded message (same instance: the UI can skip them).
+     */
     private fun Flow<PagerEvent<MessageEntity>>.decoded(): Flow<PagerEvent<Message>> = flow {
-        var known: Map<String, Message> = emptyMap()
+        var known: Map<String, Pair<MessageEntity, Message>> = emptyMap()
         collect { event ->
             when (event) {
                 is PagerEvent.RefreshFailed -> emit(event)
                 is PagerEvent.Loaded -> {
-                    val next = HashMap<String, Message>(event.list.items.size)
-                    val items = event.list.items.map { row -> (known[row.id] ?: row.toDomain()).also { next[row.id] = it } }
+                    val next = HashMap<String, Pair<MessageEntity, Message>>(event.list.items.size)
+                    val items = event.list.items.map { row ->
+                        val cached = known[row.id]?.takeIf { (entity, _) -> entity == row }?.second
+                        (cached ?: row.toDomain()).also { next[row.id] = row to it }
+                    }
                     known = next
                     emit(PagerEvent.Loaded(PagedList(items, event.list.hasMore, event.list.isLoaded)))
                 }
@@ -291,7 +405,7 @@ internal class OfflineFirstMessageRepository(
     /** Shows and resumes the messages a previous app run left unconfirmed, oldest first. */
     private suspend fun resumeOutbox(userId: String) {
         for (record in outbox.readAll()) {
-            val message = record.message
+            val message = record.message.copy(replyTo = record.delivery.replyTo)
             val store = store(userId, message.conversationId)
             val clientId = message.clientId
             if (clientId in store.deliveries.value) continue
@@ -389,7 +503,8 @@ internal class OfflineFirstMessageRepository(
                 // From here on the message cannot be discarded: the server may store it any moment.
                 if (!store.updateDelivery(clientId) { it.copy(committing = true) }) return
                 persist(store, clientId)
-                remote.sendMessage(store.conversationId.value, clientId.value, plan.request)
+                val replyToId = store.deliveries.value[clientId]?.replyTo?.messageId?.value
+                remote.sendMessage(store.conversationId.value, clientId.value, plan.request.copy(replyToId = replyToId))
             }
             // Stored first: the timeline never shows the message twice or not at all.
             store.pager.insert(listOf(stored.toDomain().toEntity()))
@@ -495,6 +610,23 @@ internal class OfflineFirstMessageRepository(
         const val MAX_STORED: Int = 1_000
 
         const val LIST_KEY_PREFIX: String = "messages:"
+
+        /** Metadata key prefix of the change-sync cursor of a conversation. */
+        const val CHANGES_CURSOR_PREFIX: String = "message_changes:"
+
+        /** Changes read per `get_message_changes` call. */
+        const val CHANGES_PAGE_SIZE: Int = 200
+
+        /** Each sync is stepped back this far, so changes committed late by slow transactions are seen. */
+        val CHANGES_OVERLAP: Duration = 10.seconds
+
+        private const val MAX_CHANGE_PAGES_PER_SYNC = 5
+
+        /** `delete_messages_for_me` takes at most this many ids per call. */
+        private const val MAX_IDS_PER_DELETE = 100
+
+        /** SQLite limits the number of bound parameters per statement. */
+        private const val MAX_IDS_PER_STATEMENT = 500
 
         /** Messages uploading files at the same time (all conversations). */
         const val MAX_PARALLEL_UPLOADS: Int = 2

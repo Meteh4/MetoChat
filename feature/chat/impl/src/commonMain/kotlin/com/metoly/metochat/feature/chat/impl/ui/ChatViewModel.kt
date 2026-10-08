@@ -8,6 +8,7 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.onFailure
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
+import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.TypingTimings
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
 import com.metoly.metochat.core.domain.validation.MessageLimits
@@ -16,21 +17,30 @@ import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import com.metoly.metochat.feature.chat.impl.ui.model.buildChatItems
 import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
 import com.metoly.metochat.feature.chat.impl.ui.model.mediaKindOf
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatPeerUi
+import com.metoly.metochat.feature.chat.impl.ui.model.toReplyUi
 import com.metoly.metochat.feature.chat.impl.ui.typing.toTypingSignals
 import kotlin.time.Clock
 import kotlinx.collections.immutable.ImmutableList
@@ -47,6 +57,7 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -83,11 +94,21 @@ private sealed interface ConversationState {
     data class Loaded(val preview: ConversationPreview) : ConversationState
 }
 
-/** State that only this screen changes (composer, document opening). */
+/**
+ * State that only this screen changes (composer, document opening, message and chat actions).
+ *
+ * @property replyTo what the next message quotes; set together with [ComposerModeUi.Replying].
+ */
 @Serializable
 private data class LocalState(
     val attachments: ImmutableList<StagedAttachmentUi> = persistentListOf(),
     val openingDocumentKey: String? = null,
+    val composerMode: ComposerModeUi = ComposerModeUi.Compose,
+    val replyTo: ReplyPreview? = null,
+    val messageActions: MessageActionsUi? = null,
+    val messageDeletion: MessageDeletionUi? = null,
+    val isDeleteChatDialogVisible: Boolean = false,
+    val isDeletingChat: Boolean = false,
 )
 
 /** [LocalState] with the paging status and connectivity. */
@@ -117,6 +138,10 @@ private data class MessagesState(
  * Picked files wait in [ChatUiState.attachments] until sent. A voice recording in progress is
  * published separately in [recording] (it changes ten times per second and must not rebuild the
  * whole screen state).
+ *
+ * Message actions (reply, edit, react, delete) are offered by [MessageActionPolicy] from the
+ * stored message; the server checks them again, and a refusal is shown as an error. Replying and
+ * editing are composer modes ([ChatUiState.composerMode]): the next send quotes, or saves the edit.
  */
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 internal class ChatViewModel(
@@ -165,7 +190,7 @@ internal class ChatViewModel(
         }
     }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
 
-    private val timeline: Flow<MessageTimeline> = flow {
+    private val timeline: SharedFlow<MessageTimeline> = flow {
         useCases.observeMessages(conversationId).collect { result ->
             when (result) {
                 is AppResult.Success -> emit(result.data)
@@ -230,6 +255,11 @@ internal class ChatViewModel(
             canRecordVoice = useCases.startVoiceRecording.isSupported,
             openingDocumentKey = local.openingDocumentKey,
             isOffline = screen.isOffline,
+            composerMode = local.composerMode,
+            messageActions = local.messageActions,
+            messageDeletion = local.messageDeletion,
+            isDeleteChatDialogVisible = local.isDeleteChatDialogVisible,
+            isDeletingChat = local.isDeletingChat,
         )
     }.stateIn(
         viewModelScope,
@@ -260,6 +290,20 @@ internal class ChatViewModel(
             ChatAction.RetryLoadOlderMessages -> olderMessages.retry()
             is ChatAction.RetryMessage -> useCases.retryMessage(conversationId, ClientMessageId(action.clientId))
             is ChatAction.DeleteMessage -> useCases.discardMessage(conversationId, ClientMessageId(action.clientId))
+            is ChatAction.OpenMessageActions -> openMessageActions(action.key)
+            ChatAction.DismissMessageActions -> localState.update { it.copy(messageActions = null) }
+            is ChatAction.ToggleReaction -> toggleReaction(action.messageId, action.emoji)
+            is ChatAction.StartReply -> startReply(action.key)
+            is ChatAction.StartEdit -> startEdit(action.messageId)
+            ChatAction.CancelComposerMode -> localState.update { it.copy(composerMode = ComposerModeUi.Compose, replyTo = null) }
+            is ChatAction.RequestMessageDeletion -> requestMessageDeletion(action.key)
+            is ChatAction.ConfirmMessageDeletion -> deleteMessage(forEveryone = action.forEveryone)
+            ChatAction.DismissMessageDeletion -> localState.update { it.copy(messageDeletion = null) }
+            ChatAction.RequestChatDeletion -> localState.update { it.copy(isDeleteChatDialogVisible = true) }
+            ChatAction.ConfirmChatDeletion -> deleteChat()
+            ChatAction.DismissChatDeletion -> localState.update { local ->
+                if (local.isDeletingChat) local else local.copy(isDeleteChatDialogVisible = false)
+            }
             is ChatAction.VisibilityChanged -> {
                 isVisible.value = action.isVisible
                 if (!action.isVisible) {
@@ -277,7 +321,12 @@ internal class ChatViewModel(
      * so a send never goes out half.
      */
     private fun send(text: String) {
-        val drafts = buildDrafts(localState.value.attachments, text)
+        val local = localState.value
+        (local.composerMode as? ComposerModeUi.Editing)?.let { editing ->
+            saveEdit(editing, text)
+            return
+        }
+        val drafts = buildDrafts(local.attachments, text)
             .map(MessageDraftValidator::normalize)
         if (drafts.isEmpty()) {
             emit(ChatEffect.ShowMessageError(MessageError.Blank))
@@ -287,12 +336,170 @@ internal class ChatViewModel(
             emit(ChatEffect.ShowMessageError(error))
             return
         }
-        drafts.forEach { draft ->
-            useCases.sendMessage(conversationId, draft).onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+        // Only the first message of a send quotes (an album and its caption are one message).
+        drafts.forEachIndexed { index, draft ->
+            useCases.sendMessage(conversationId, draft, replyTo = local.replyTo.takeIf { index == 0 })
+                .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         }
-        localState.update { it.copy(attachments = persistentListOf()) }
+        localState.update { it.copy(attachments = persistentListOf(), composerMode = ComposerModeUi.Compose, replyTo = null) }
         composerEdits.tryEmit(false)
     }
+
+    /** Saves an edit; when it fails the edit (and its text) come back, so nothing typed is lost. */
+    private fun saveEdit(editing: ComposerModeUi.Editing, text: String) {
+        localState.update { it.copy(composerMode = ComposerModeUi.Compose) }
+        composerEdits.tryEmit(false)
+        val message = storedMessage(MessageId(editing.messageId))
+        if (message != null && MessageActionPolicy.editableText(message) == text.trim()) return
+        viewModelScope.launch {
+            useCases.editMessage(conversationId, MessageId(editing.messageId), text, editing.isCaption).onFailure { error ->
+                localState.update { local ->
+                    if (local.composerMode == ComposerModeUi.Compose) local.copy(composerMode = editing, replyTo = null) else local
+                }
+                emit(ChatEffect.FillComposer(text))
+                emit(ChatEffect.ShowMessageError(error))
+            }
+        }
+    }
+
+    private fun openMessageActions(key: String) {
+        val current = timeline.replayCache.lastOrNull() ?: return
+        val stored = current.messages.firstOrNull { it.itemKey() == key }
+        val actions = if (stored != null) {
+            val viewer = current.viewerId
+            MessageActionsUi(
+                key = key,
+                messageId = stored.id.value,
+                clientId = stored.clientId.value,
+                reactions = if (MessageActionPolicy.canReact(stored)) QuickReactions else persistentListOf(),
+                selectedReaction = stored.reactions.firstOrNull { it.userId == viewer }?.emoji,
+                canReply = MessageActionPolicy.canReply(stored),
+                canEdit = MessageActionPolicy.canEdit(stored, viewer, clock.now()),
+                copyText = MessageActionPolicy.copyableText(stored),
+                canDelete = true,
+            )
+        } else {
+            // Not stored yet: it can only be copied, or thrown away once it failed.
+            val outgoing = current.outgoing.firstOrNull { "${current.viewerId.value}:${it.clientId.value}" == key } ?: return
+            MessageActionsUi(
+                key = key,
+                messageId = null,
+                clientId = outgoing.clientId.value,
+                copyText = MessageActionPolicy.copyableText(outgoing.content),
+                canDelete = outgoing.status is OutgoingMessageStatus.Failed,
+            )
+        }
+        localState.update { it.copy(messageActions = actions) }
+    }
+
+    private fun toggleReaction(messageId: String, emoji: String) {
+        localState.update { it.copy(messageActions = null) }
+        val current = timeline.replayCache.lastOrNull() ?: return
+        val message = current.messages.firstOrNull { it.id.value == messageId } ?: return
+        if (!MessageActionPolicy.canReact(message)) return
+        val mine = message.reactions.firstOrNull { it.userId == current.viewerId }?.emoji
+        viewModelScope.launch {
+            useCases.setMessageReaction(conversationId, message.id, emoji.takeUnless { it == mine })
+                .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+        }
+    }
+
+    private fun startReply(key: String) {
+        localState.update { it.copy(messageActions = null) }
+        val current = timeline.replayCache.lastOrNull() ?: return
+        val message = current.messages.firstOrNull { it.itemKey() == key } ?: return
+        if (!MessageActionPolicy.canReply(message)) return
+        val preview = message.toReplyPreview()
+        val wasEditing = localState.value.composerMode is ComposerModeUi.Editing
+        localState.update { it.copy(composerMode = ComposerModeUi.Replying(preview.toReplyUi(current.viewerId)), replyTo = preview) }
+        // The field held the edited text, which is not a reply.
+        if (wasEditing) emit(ChatEffect.FillComposer(""))
+    }
+
+    private fun startEdit(messageId: String) {
+        localState.update { it.copy(messageActions = null) }
+        val current = timeline.replayCache.lastOrNull() ?: return
+        val message = current.messages.firstOrNull { it.id.value == messageId } ?: return
+        if (!MessageActionPolicy.canEdit(message, current.viewerId, clock.now())) {
+            emit(ChatEffect.ShowMessageError(MessageError.ActionNotAllowed))
+            return
+        }
+        localState.update {
+            it.copy(
+                composerMode = ComposerModeUi.Editing(
+                    messageId = messageId,
+                    isCaption = message.content !is MessageContent.Text,
+                    original = message.toReplyPreview().toReplyUi(current.viewerId),
+                ),
+                replyTo = null,
+            )
+        }
+        emit(ChatEffect.FillComposer(MessageActionPolicy.editableText(message)))
+    }
+
+    private fun requestMessageDeletion(key: String) {
+        val actions = localState.value.messageActions
+        localState.update { it.copy(messageActions = null) }
+        val current = timeline.replayCache.lastOrNull() ?: return
+        val message = current.messages.firstOrNull { it.itemKey() == key }
+        if (message == null) {
+            // A failed message that never reached the server is simply thrown away.
+            actions?.takeIf { it.key == key && it.canDelete }?.let { useCases.discardMessage(conversationId, ClientMessageId(it.clientId)) }
+            return
+        }
+        val deletion = MessageDeletionUi(
+            messageId = message.id.value,
+            canDeleteForEveryone = MessageActionPolicy.canDeleteForEveryone(message, current.viewerId, clock.now()),
+        )
+        localState.update { it.copy(messageDeletion = deletion) }
+    }
+
+    private fun deleteMessage(forEveryone: Boolean) {
+        val deletion = localState.value.messageDeletion ?: return
+        // A reply to (or an edit of) the deleted message makes no sense any more.
+        val mode = localState.value.composerMode
+        val affected = when (mode) {
+            is ComposerModeUi.Replying -> mode.reply.messageId == deletion.messageId
+            is ComposerModeUi.Editing -> mode.messageId == deletion.messageId
+            ComposerModeUi.Compose -> false
+        }
+        localState.update { local ->
+            if (affected) {
+                local.copy(messageDeletion = null, composerMode = ComposerModeUi.Compose, replyTo = null)
+            } else {
+                local.copy(messageDeletion = null)
+            }
+        }
+        if (affected && mode is ComposerModeUi.Editing) emit(ChatEffect.FillComposer(""))
+        val messageId = MessageId(deletion.messageId)
+        viewModelScope.launch {
+            val result = if (forEveryone && deletion.canDeleteForEveryone) {
+                useCases.deleteMessageForEveryone(conversationId, messageId)
+            } else {
+                useCases.deleteMessagesForMe(conversationId, listOf(messageId))
+            }
+            result.onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+        }
+    }
+
+    private fun deleteChat() {
+        if (localState.value.isDeletingChat) return
+        localState.update { it.copy(isDeletingChat = true) }
+        viewModelScope.launch {
+            when (val result = useCases.deleteConversation(conversationId)) {
+                is AppResult.Success -> {
+                    localState.update { it.copy(isDeletingChat = false, isDeleteChatDialogVisible = false) }
+                    emit(ChatEffect.ChatDeleted)
+                }
+                is AppResult.Failure -> {
+                    localState.update { it.copy(isDeletingChat = false, isDeleteChatDialogVisible = false) }
+                    emit(ChatEffect.ShowConversationError(result.error))
+                }
+            }
+        }
+    }
+
+    private fun storedMessage(id: MessageId): Message? = timeline.replayCache.lastOrNull()?.messages?.firstOrNull { it.id == id }
 
     /** Stages picked files, leaving out duplicates, files over the size limit and any beyond the count limit. */
     private fun attach(action: ChatAction.AttachFiles) {
@@ -341,7 +548,9 @@ internal class ChatViewModel(
             // Stops reading levels; when called from the level collector itself, it ends there.
             job.cancelAndJoin()
             if (send) {
-                useCases.sendVoiceRecording(conversationId).onFailure { error ->
+                val replyTo = localState.value.replyTo
+                localState.update { it.copy(composerMode = ComposerModeUi.Compose, replyTo = null) }
+                useCases.sendVoiceRecording(conversationId, replyTo).onFailure { error ->
                     emit(ChatEffect.ShowRecordingError(error))
                 }
             } else {
@@ -419,9 +628,14 @@ internal class ChatViewModel(
 
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L
+
+        val QuickReactions: ImmutableList<String> = MessageActionPolicy.QUICK_REACTIONS.toImmutableList()
         const val MARK_READ_DEBOUNCE_MILLIS = 300L
 
         /** Level bars of the live recording meter. */
         const val RECORDING_LEVELS = 32
     }
 }
+
+/** The list key of a stored message (see [buildChatItems]). */
+private fun Message.itemKey(): String = "${senderId.value}:${clientId.value}"

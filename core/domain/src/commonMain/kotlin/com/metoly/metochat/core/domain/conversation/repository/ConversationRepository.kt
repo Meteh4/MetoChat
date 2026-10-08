@@ -46,4 +46,10 @@ public interface ConversationRepository {
      * returns.
      */
     public suspend fun markAsRead(conversationId: ConversationId, lastMessageId: MessageId): EmptyResult<ConversationError>
+
+    /**
+     * Deletes the conversation for the signed-in user only (online only): its messages so far are
+     * gone for them and it leaves the list until a new message arrives. The peer keeps everything.
+     */
+    public suspend fun deleteConversation(conversationId: ConversationId): EmptyResult<ConversationError>
 }

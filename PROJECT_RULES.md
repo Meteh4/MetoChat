@@ -473,6 +473,7 @@ Navigation is done **exclusively** with `androidx.navigation3` (for Compose Mult
 | **R-NAV-13** | Deep links (including notification taps) are handled by converting the URI into a list of `NavKey`s and building a **synthetic back stack**. |
 | **R-NAV-14** | Nav2 concepts (`NavController`, `NavHost`, `navigate("string")`) are **forbidden**. |
 | **R-NAV-15** | Modal bottom sheets are **destinations**: the entry is registered with `metadata = SceneMetadata.bottomSheet()` and the shell's `MetoBottomSheetSceneStrategy` presents it in a Material 3 `ModalBottomSheet` over the still-composed previous entries. Dismissing the sheet pops the entry; popping the entry (`navigator.goBack()`) animates the sheet out. Features never show a `ModalBottomSheet` for a destination themselves. |
+| **R-NAV-16** | Transient menus and confirmations that act on the screen's own state (message actions, "delete?" dialogs) are **not** destinations: the ViewModel exposes them in `UiState` (e.g. `messageActions`, `messageDeletion`) and the **screen** renders them, so they survive configuration changes with the state and never touch the back stack. In-screen back handling (closing a composer panel or mode) uses `NavigationBackHandler` from `androidx.navigationevent:navigationevent-compose`; the deprecated `BackHandler` is forbidden. |
 
 ### 7.2 Route definitions (feature `api`)
 
@@ -631,7 +632,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 ### 8.3 Database schema & migrations
 
 - The schema is versioned via the **Supabase CLI** as SQL migration files under `supabase/migrations/`. Manual schema changes through the dashboard are **forbidden**.
-- Core tables: `profiles`, `friendships`, `conversations`, `conversation_participants`, `messages` (with a `kind` enum and location columns), `message_attachments` (one row per file, [ADR 0003](docs/adr/0003-media-messages.md)). Read receipts are a per-participant cursor (`conversation_participants.last_read_at`) instead of a `message_reads` table ([ADR 0002](docs/adr/0002-messaging-architecture.md)).
+- Core tables: `profiles`, `friendships`, `conversations`, `conversation_participants`, `messages` (with a `kind` enum and location columns), `message_attachments` (one row per file, [ADR 0003](docs/adr/0003-media-messages.md)). Reactions live in `message_reactions`, per-user deletions in `message_hidden` and `conversation_participants.cleared_at` / `hidden_at`; "delete for everyone" leaves a tombstone row ([ADR 0005](docs/adr/0005-message-actions.md)). Read receipts are a per-participant cursor (`conversation_participants.last_read_at`) instead of a `message_reads` table ([ADR 0002](docs/adr/0002-messaging-architecture.md)).
 - **Row Level Security (RLS) MUST be enabled on every table.** Users can only read and write conversations and messages they participate in.
 - Frequently queried columns MUST be indexed: `messages(conversation_id, created_at desc, id)`, `conversation_participants(user_id)`.
 - Multi-step operations with side effects (e.g. "create conversation + add participants") MUST NOT be done as sequential client requests; they are done atomically via a **Postgres RPC function** (`postgrest.rpc`).
@@ -701,6 +702,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 | **R-OFF-7** | The database is a cache: a schema change without a migration recreates it (`fallbackToDestructiveMigration`). The outbox is the only data that cannot be downloaded again, so schema changes touching it MUST ship a migration. Schemas are exported to `core/database/schemas/` and committed. |
 | **R-OFF-8** | Stored lists are bounded: when nobody watches a list it is trimmed (conversations 500, friends 1 000, requests 500, messages 1 000 per conversation); the rest is fetched again when scrolled to. |
 | **R-OFF-9** | Times are stored as epoch **microseconds** (`*_micros`, Postgres precision) so keyset cursors round-trip exactly; polymorphic content is stored as JSON of the domain model (`LocalJson`), and unreadable rows degrade (e.g. `MessageContent.Unsupported`) instead of crashing. |
+| **R-OFF-10** | Actions that depend on the server's current state or on time windows (edit, delete, react, delete chat) are **online-only**: offline they fail at once with a network error instead of being queued; on success the server's answer is written to the stored copy. Changes of stored messages reach the device through `get_message_changes` after each refresh ([ADR 0005](docs/adr/0005-message-actions.md)). |
 
 ---
 

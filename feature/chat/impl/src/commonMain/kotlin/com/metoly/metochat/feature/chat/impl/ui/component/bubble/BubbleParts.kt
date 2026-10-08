@@ -15,11 +15,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_cancel_upload
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_edited
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_failed
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_seen
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_sending
@@ -36,14 +38,22 @@ private const val SCRIM_ALPHA = 0.45f
 private val StatusIconSize = 14.dp
 private val ProgressSize = 48.dp
 
-/** Time and (for own messages) delivery state, at the bottom end of a bubble. */
+/** "Edited", the time and (for own messages) delivery state, at the bottom end of a bubble. */
 @Composable
-internal fun MessageMeta(time: String, status: MessageStatusUi?, color: Color, modifier: Modifier = Modifier) {
+internal fun MessageMeta(time: String, status: MessageStatusUi?, isEdited: Boolean, color: Color, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (isEdited) {
+            Text(
+                text = stringResource(Res.string.chat_message_edited),
+                style = MaterialTheme.typography.labelSmall,
+                fontStyle = FontStyle.Italic,
+                color = color.copy(alpha = SECONDARY_CONTENT_ALPHA),
+            )
+        }
         Text(text = time, style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = SECONDARY_CONTENT_ALPHA))
         status?.let { StatusIcon(status = it, tint = color) }
     }

@@ -41,6 +41,10 @@ internal class SupabaseConversationRemoteDataSource(
             .rpc("create_direct_conversation", buildJsonObject { put("p_friend_id", friendId) })
             .decodeAs<String>()
 
+    override suspend fun deleteConversation(conversationId: String) {
+        supabase.postgrest.rpc("delete_conversation", buildJsonObject { put("p_conversation_id", conversationId) })
+    }
+
     override suspend fun markAsRead(conversationId: String, lastMessageId: String) {
         supabase.postgrest.rpc(
             "mark_conversation_read",

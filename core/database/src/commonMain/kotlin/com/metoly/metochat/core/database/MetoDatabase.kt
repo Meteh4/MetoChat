@@ -28,7 +28,8 @@ import com.metoly.metochat.core.database.entity.ProfileEntity
  * signed-in user, plus the work waiting for the network (outbox, read receipts).
  *
  * Holds the data of one user at a time (`MetadataEntity.OWNER_USER_ID`); everything is erased on
- * sign-out and before another user's data is written. See docs/adr/0004-offline-first-and-pagination.md.
+ * sign-out and before another user's data is written. See docs/adr/0004-offline-first-pagination.md.
+ * Schema changes come with a migration in [MetoDatabaseMigrations] (the outbox must survive them).
  */
 @Database(
     entities = [
@@ -67,7 +68,7 @@ public abstract class MetoDatabase : RoomDatabase() {
     public abstract fun metadataDao(): MetadataDao
 
     internal companion object {
-        const val VERSION: Int = 1
+        const val VERSION: Int = 2
         const val FILE_NAME: String = "metochat.db"
     }
 }

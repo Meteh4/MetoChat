@@ -25,4 +25,18 @@ public interface MessageDao {
 
     @Query("DELETE FROM messages WHERE id IN (:ids)")
     public suspend fun delete(ids: List<String>)
+
+    @Query("SELECT * FROM messages WHERE id = :id")
+    public suspend fun get(id: String): MessageEntity?
+
+    /** Which of [ids] are stored. */
+    @Query("SELECT id FROM messages WHERE id IN (:ids)")
+    public suspend fun storedIds(ids: List<String>): List<String>
+
+    /** Deletes the messages of a conversation sent at or before [sentAtMicros] ("delete chat"). */
+    @Query("DELETE FROM messages WHERE conversation_id = :conversationId AND sent_at_micros <= :sentAtMicros")
+    public suspend fun deleteSentUpTo(conversationId: String, sentAtMicros: Long)
+
+    @Query("DELETE FROM messages WHERE conversation_id = :conversationId")
+    public suspend fun deleteConversation(conversationId: String)
 }

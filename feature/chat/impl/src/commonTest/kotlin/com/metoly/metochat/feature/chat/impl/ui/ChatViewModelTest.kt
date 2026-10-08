@@ -2,6 +2,7 @@ package com.metoly.metochat.feature.chat.impl.ui
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
@@ -9,12 +10,17 @@ import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.message.MessageActionPolicy
+import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
+import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.domain.validation.MessageLimits
@@ -30,7 +36,9 @@ import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
@@ -41,12 +49,16 @@ import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMessageRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakePresenceRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeTypingRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeVoiceRecorder
+import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
@@ -130,6 +142,11 @@ class ChatViewModelTest {
                 getPlayableUrl = GetPlayableUrlUseCase(media),
                 getOpenableFile = GetOpenableFileUseCase(media),
                 observeConnectivity = ObserveConnectivityUseCase(connectivity),
+                editMessage = EditMessageUseCase(messages),
+                deleteMessageForEveryone = DeleteMessageForEveryoneUseCase(messages),
+                deleteMessagesForMe = DeleteMessagesForMeUseCase(messages),
+                setMessageReaction = SetMessageReactionUseCase(messages),
+                deleteConversation = DeleteConversationUseCase(conversations),
             ),
             clock = object : Clock {
                 override fun now(): Instant = now
@@ -439,5 +456,152 @@ class ChatViewModelTest {
 
         assertTrue(media.downloads.isEmpty())
         assertEquals(listOf<ChatEffect>(ChatEffect.OpenFile("/picked/cv.pdf")), effects)
+    }
+
+    private fun key(message: Message) = "${message.senderId.value}:${message.clientId.value}"
+
+    @Test
+    fun longPressOffersWhatTheMessageAllows() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val mine = message(2, sender = "me")
+        val peers = message(1)
+        messages.timeline.emit(timeline(mine, peers))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenMessageActions(key(mine)))
+        runCurrent()
+        val ownActions = assertNotNull(viewModel.state.value.messageActions)
+        assertTrue(ownActions.canEdit)
+        assertTrue(ownActions.canReply)
+        assertEquals("Message 2", ownActions.copyText)
+        assertEquals(MessageActionPolicy.QUICK_REACTIONS, ownActions.reactions.toList())
+
+        viewModel.onAction(ChatAction.OpenMessageActions(key(peers)))
+        runCurrent()
+        assertFalse(assertNotNull(viewModel.state.value.messageActions).canEdit)
+
+        viewModel.onAction(ChatAction.DismissMessageActions)
+        runCurrent()
+        assertNull(viewModel.state.value.messageActions)
+    }
+
+    @Test
+    fun aReplyQuotesTheMessageOnce() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val quoted = message(1)
+        messages.timeline.emit(timeline(quoted))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.StartReply(key(quoted)))
+        runCurrent()
+        val mode = viewModel.state.value.composerMode as? ComposerModeUi.Replying
+        assertEquals(quoted.id.value, mode?.reply?.messageId)
+
+        viewModel.onAction(ChatAction.SendMessage("Sure"))
+        viewModel.onAction(ChatAction.SendMessage("And another thing"))
+        runCurrent()
+
+        assertEquals(listOf(quoted.toReplyPreview(), null), messages.replies)
+        assertEquals(ComposerModeUi.Compose, viewModel.state.value.composerMode)
+    }
+
+    @Test
+    fun editingFillsTheFieldAndSavesTheText() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val mine = message(1, sender = "me")
+        messages.timeline.emit(timeline(mine))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.StartEdit(mine.id.value))
+        runCurrent()
+        assertEquals(listOf<ChatEffect>(ChatEffect.FillComposer("Message 1")), effects)
+        assertTrue(viewModel.state.value.composerMode is ComposerModeUi.Editing)
+
+        viewModel.onAction(ChatAction.SendMessage("Message 1, fixed"))
+        runCurrent()
+
+        assertEquals(listOf(mine.id to "Message 1, fixed"), messages.edits)
+        assertTrue(messages.sent.isEmpty())
+        assertEquals(ComposerModeUi.Compose, viewModel.state.value.composerMode)
+    }
+
+    @Test
+    fun aFailedEditKeepsTheText() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val mine = message(1, sender = "me")
+        messages.timeline.emit(timeline(mine))
+        advanceUntilIdle()
+        messages.actionResult = AppResult.Failure(MessageError.ActionNotAllowed)
+
+        viewModel.onAction(ChatAction.StartEdit(mine.id.value))
+        viewModel.onAction(ChatAction.SendMessage("Too late"))
+        runCurrent()
+
+        assertTrue(viewModel.state.value.composerMode is ComposerModeUi.Editing)
+        assertEquals(
+            listOf(
+                ChatEffect.FillComposer("Message 1"),
+                ChatEffect.FillComposer("Too late"),
+                ChatEffect.ShowMessageError(MessageError.ActionNotAllowed),
+            ),
+            effects,
+        )
+    }
+
+    @Test
+    fun tappingTheOwnReactionAgainRemovesIt() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val reacted = message(1).copy(reactions = listOf(MessageReaction(UserId("me"), "👍")))
+        messages.timeline.emit(timeline(reacted))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.ToggleReaction(reacted.id.value, "👍"))
+        viewModel.onAction(ChatAction.ToggleReaction(reacted.id.value, "❤️"))
+        runCurrent()
+
+        assertEquals(listOf(reacted.id to null, reacted.id to "❤️"), messages.reactions)
+    }
+
+    @Test
+    fun deletingAsksForMeOrForEveryone() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val mine = message(2, sender = "me")
+        val peers = message(1)
+        messages.timeline.emit(timeline(mine, peers))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenMessageActions(key(mine)))
+        viewModel.onAction(ChatAction.RequestMessageDeletion(key(mine)))
+        runCurrent()
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.state.value.messageDeletion)
+        viewModel.onAction(ChatAction.ConfirmMessageDeletion(forEveryone = true))
+        runCurrent()
+
+        viewModel.onAction(ChatAction.RequestMessageDeletion(key(peers)))
+        runCurrent()
+        assertEquals(MessageDeletionUi(peers.id.value, canDeleteForEveryone = false), viewModel.state.value.messageDeletion)
+        viewModel.onAction(ChatAction.ConfirmMessageDeletion(forEveryone = false))
+        runCurrent()
+
+        assertEquals(listOf(mine.id), messages.deletedForEveryone)
+        assertEquals(listOf(listOf(peers.id)), messages.deletedForMe)
+        assertNull(viewModel.state.value.messageDeletion)
+    }
+
+    @Test
+    fun deletingTheChatClosesTheScreen() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.RequestChatDeletion)
+        runCurrent()
+        assertTrue(viewModel.state.value.isDeleteChatDialogVisible)
+
+        viewModel.onAction(ChatAction.ConfirmChatDeletion)
+        runCurrent()
+
+        assertEquals(listOf(conversationId), conversations.deleted)
+        assertEquals(listOf<ChatEffect>(ChatEffect.ChatDeleted), effects)
+        assertFalse(viewModel.state.value.isDeleteChatDialogVisible)
     }
 }

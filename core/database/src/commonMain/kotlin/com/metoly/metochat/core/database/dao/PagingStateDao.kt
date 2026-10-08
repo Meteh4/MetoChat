@@ -17,4 +17,7 @@ public interface PagingStateDao {
 
     @Upsert
     public suspend fun upsert(state: PagingStateEntity)
+
+    @Query("DELETE FROM paging_state WHERE list_key = :listKey")
+    public suspend fun delete(listKey: String)
 }

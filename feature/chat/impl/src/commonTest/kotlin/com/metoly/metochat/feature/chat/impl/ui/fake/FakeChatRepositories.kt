@@ -22,6 +22,7 @@ import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import kotlinx.coroutines.flow.Flow
@@ -46,6 +47,14 @@ class FakeConversationRepository : ConversationRepository {
         markedAsRead += lastMessageId
         return AppResult.Success(Unit)
     }
+
+    val deleted = mutableListOf<ConversationId>()
+    var deleteResult: EmptyResult<ConversationError> = AppResult.Success(Unit)
+
+    override suspend fun deleteConversation(conversationId: ConversationId): EmptyResult<ConversationError> {
+        deleted += conversationId
+        return deleteResult
+    }
 }
 
 class FakeMessageRepository : MessageRepository {
@@ -63,8 +72,36 @@ class FakeMessageRepository : MessageRepository {
         return olderResult
     }
 
-    override fun sendMessage(conversationId: ConversationId, draft: MessageDraft) {
+    val replies = mutableListOf<ReplyPreview?>()
+    val edits = mutableListOf<Pair<MessageId, String?>>()
+    val deletedForEveryone = mutableListOf<MessageId>()
+    val deletedForMe = mutableListOf<List<MessageId>>()
+    val reactions = mutableListOf<Pair<MessageId, String?>>()
+    var actionResult: EmptyResult<MessageError> = AppResult.Success(Unit)
+
+    override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) {
         sent += draft
+        replies += replyTo
+    }
+
+    override suspend fun editMessage(conversationId: ConversationId, messageId: MessageId, text: String?): EmptyResult<MessageError> {
+        edits += messageId to text
+        return actionResult
+    }
+
+    override suspend fun deleteMessageForEveryone(conversationId: ConversationId, messageId: MessageId): EmptyResult<MessageError> {
+        deletedForEveryone += messageId
+        return actionResult
+    }
+
+    override suspend fun deleteMessagesForMe(conversationId: ConversationId, messageIds: List<MessageId>): EmptyResult<MessageError> {
+        deletedForMe += messageIds
+        return actionResult
+    }
+
+    override suspend fun setReaction(conversationId: ConversationId, messageId: MessageId, emoji: String?): EmptyResult<MessageError> {
+        reactions += messageId to emoji
+        return actionResult
     }
 
     override fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId) {

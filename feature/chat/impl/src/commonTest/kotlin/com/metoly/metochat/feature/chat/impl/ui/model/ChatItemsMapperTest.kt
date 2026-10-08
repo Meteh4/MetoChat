@@ -9,14 +9,19 @@ import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.VideoAttachment
+import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.time.DateLabel
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
@@ -201,5 +206,47 @@ class ChatItemsMapperTest {
         assertEquals("ZIP", documentDetails("archive.zip", null))
         assertEquals("", documentDetails(".hidden", null))
         assertEquals("12 KB", documentDetails("data.verylongextension", 12 * 1_024))
+    }
+
+    @Test
+    fun repliesEditsAndReactionsAreShown() {
+        val quoted = message(1, "peer", "2026-10-08T10:00:00Z")
+        val reply = message(2, "me", "2026-10-08T10:01:00Z").copy(
+            replyTo = quoted.toReplyPreview(),
+            editedAt = Instant.parse("2026-10-08T10:02:00Z"),
+            reactions = listOf(
+                MessageReaction(UserId("peer"), "❤️"),
+                MessageReaction(UserId("me"), "👍"),
+                MessageReaction(UserId("other"), "❤️"),
+            ),
+        )
+
+        val item = build(listOf(reply, quoted)).first() as MessageItemUi
+
+        assertEquals("id-2", item.messageId)
+        assertEquals(ReplyUi(messageId = "id-1", isFromMe = false, kind = MessageKind.Text, text = "Message 1"), item.reply)
+        assertTrue(item.isEdited)
+        assertEquals(
+            listOf(ReactionUi(emoji = "❤️", count = 2, isMine = false), ReactionUi(emoji = "👍", count = 1, isMine = true)),
+            item.reactions,
+        )
+    }
+
+    @Test
+    fun aDeletedMessageKeepsNeitherQuoteNorReactions() {
+        val quoted = message(1, "peer", "2026-10-08T10:00:00Z")
+        val deleted = message(2, "peer", "2026-10-08T10:01:00Z").copy(
+            content = MessageContent.Deleted,
+            replyTo = quoted.toReplyPreview(),
+            editedAt = Instant.parse("2026-10-08T10:02:00Z"),
+            reactions = listOf(MessageReaction(UserId("me"), "👍")),
+        )
+
+        val item = build(listOf(deleted, quoted)).first() as MessageItemUi
+
+        assertEquals(MessageBodyUi.Deleted, item.body)
+        assertNull(item.reply)
+        assertFalse(item.isEdited)
+        assertTrue(item.reactions.isEmpty())
     }
 }

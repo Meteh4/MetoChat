@@ -13,6 +13,8 @@ kotlin {
             // Video playback (viewer) and voice message playback.
             implementation(libs.composeMediaPlayer)
             implementation(libs.composeMediaPlayer.audio)
+            // Back closes the attachment panel before it leaves the chat.
+            implementation(libs.androidx.navigationevent.compose)
         }
     }
 }

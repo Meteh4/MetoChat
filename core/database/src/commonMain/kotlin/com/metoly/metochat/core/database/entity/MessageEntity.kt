@@ -12,6 +12,10 @@ import kotlinx.serialization.Serializable
  *
  * @property contentJson the `MessageContent` as JSON: its shape depends on the kind and it is only
  * ever read whole.
+ * @property replyJson the quoted message (`ReplyPreview`) as JSON, `null` for a message that is not
+ * a reply.
+ * @property editedAtMicros when the text or caption was last edited, `null` if never.
+ * @property reactionsJson the reactions (`List<MessageReaction>`) as JSON, `null` when there are none.
  */
 @Serializable
 @Entity(
@@ -32,4 +36,10 @@ public data class MessageEntity(
     val sentAtMicros: Long,
     @ColumnInfo(name = "content_json")
     val contentJson: String,
+    @ColumnInfo(name = "reply_json")
+    val replyJson: String? = null,
+    @ColumnInfo(name = "edited_at_micros")
+    val editedAtMicros: Long? = null,
+    @ColumnInfo(name = "reactions_json")
+    val reactionsJson: String? = null,
 )

@@ -29,4 +29,5 @@ public data class ConversationPreviewDto(
     @Serializable(with = InstantIso8601Serializer::class)
     @SerialName("last_message_created_at") val lastMessageCreatedAt: Instant? = null,
     @SerialName("unread_count") val unreadCount: Int = 0,
+    @SerialName("last_message_deleted") val lastMessageDeleted: Boolean = false,
 )

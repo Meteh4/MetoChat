@@ -13,4 +13,7 @@ public interface MetadataDao {
 
     @Upsert
     public suspend fun put(entry: MetadataEntity)
+
+    @Query("DELETE FROM metadata WHERE name = :name")
+    public suspend fun delete(name: String)
 }

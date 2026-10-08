@@ -11,7 +11,9 @@ import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.ReplyPreview
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -27,13 +29,25 @@ class SendMessageUseCaseTest {
 
         override suspend fun loadOlderMessages(conversationId: ConversationId): EmptyResult<MessageError> = AppResult.Success(Unit)
 
-        override fun sendMessage(conversationId: ConversationId, draft: MessageDraft) {
+        override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) {
             sent += draft
         }
 
         override fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId) = Unit
 
         override fun discardMessage(conversationId: ConversationId, clientId: ClientMessageId) = Unit
+
+        override suspend fun editMessage(conversationId: ConversationId, messageId: MessageId, text: String?): EmptyResult<MessageError> =
+            AppResult.Success(Unit)
+
+        override suspend fun deleteMessageForEveryone(conversationId: ConversationId, messageId: MessageId): EmptyResult<MessageError> =
+            AppResult.Success(Unit)
+
+        override suspend fun deleteMessagesForMe(conversationId: ConversationId, messageIds: List<MessageId>): EmptyResult<MessageError> =
+            AppResult.Success(Unit)
+
+        override suspend fun setReaction(conversationId: ConversationId, messageId: MessageId, emoji: String?): EmptyResult<MessageError> =
+            AppResult.Success(Unit)
     }
 
     private val repository = RecordingMessageRepository()

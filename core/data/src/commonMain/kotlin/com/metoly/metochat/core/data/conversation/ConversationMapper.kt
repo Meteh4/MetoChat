@@ -31,8 +31,8 @@ private fun ConversationPreviewDto.lastMessagePreview(): LastMessagePreview? {
     return LastMessagePreview(
         id = MessageId(id),
         senderId = UserId(senderId),
-        kind = messageKindOf(lastMessageKind),
-        text = lastMessageBody.orEmpty(),
+        kind = if (lastMessageDeleted) MessageKind.Deleted else messageKindOf(lastMessageKind),
+        text = if (lastMessageDeleted) "" else lastMessageBody.orEmpty(),
         sentAt = sentAt,
         attachmentCount = lastMessageAttachmentCount.coerceAtLeast(0),
         fileName = lastMessageFileName,

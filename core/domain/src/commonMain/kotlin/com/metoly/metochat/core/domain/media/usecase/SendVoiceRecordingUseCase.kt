@@ -8,6 +8,7 @@ import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.ReplyPreview
 
 /**
  * Finishes the running recording and sends it as a voice message. Recordings shorter than
@@ -17,7 +18,7 @@ public class SendVoiceRecordingUseCase(
     private val recorder: VoiceRecorder,
     private val sendMessage: SendMessageUseCase,
 ) {
-    public suspend operator fun invoke(conversationId: ConversationId): EmptyResult<RecordingError> {
+    public suspend operator fun invoke(conversationId: ConversationId, replyTo: ReplyPreview? = null): EmptyResult<RecordingError> {
         val recording = when (val result = recorder.stop()) {
             is AppResult.Success -> result.data
             is AppResult.Failure -> return result
@@ -26,7 +27,7 @@ public class SendVoiceRecordingUseCase(
             recorder.discard(recording)
             return AppResult.Failure(RecordingError.TooShort)
         }
-        return when (sendMessage(conversationId, MessageDraft.VoiceNote(recording))) {
+        return when (sendMessage(conversationId, MessageDraft.VoiceNote(recording), replyTo)) {
             is AppResult.Success -> AppResult.Success(Unit)
             is AppResult.Failure -> {
                 recorder.discard(recording)

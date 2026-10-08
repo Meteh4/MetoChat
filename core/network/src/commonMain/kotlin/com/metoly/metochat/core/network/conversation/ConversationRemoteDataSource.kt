@@ -19,6 +19,12 @@ public interface ConversationRemoteDataSource {
     /** Returns the id of the (possibly pre-existing) direct conversation with [friendId]. */
     public suspend fun createDirectConversation(friendId: String): String
 
+    /**
+     * Deletes the conversation for the signed-in user only: its messages so far disappear for them
+     * and it leaves their list until a new message arrives.
+     */
+    public suspend fun deleteConversation(conversationId: String)
+
     /** Moves the user's read cursor forward to [lastMessageId]. */
     public suspend fun markAsRead(conversationId: String, lastMessageId: String)
 

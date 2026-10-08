@@ -17,6 +17,8 @@ import kotlinx.serialization.UseSerializers
  * stays visible while it is refreshed in the background.
  * @property canLoadMore more conversations can be shown (stored, or on the server while online).
  * @property isOffline the device has no connection: stored data is shown, changes wait.
+ * @property pendingDeletion the chat the user long-pressed, asked to confirm its deletion.
+ * @property isDeleting that chat is being deleted.
  */
 @Immutable
 @Serializable
@@ -26,7 +28,14 @@ internal data class ConversationsUiState(
     val canLoadMore: Boolean = false,
     val loadMoreStatus: LoadMoreStatus = LoadMoreStatus.Idle,
     val isOffline: Boolean = false,
+    val pendingDeletion: ConversationDeletionUi? = null,
+    val isDeleting: Boolean = false,
 )
+
+/** A chat waiting for the user to confirm its deletion; [title] names the peer in the dialog. */
+@Immutable
+@Serializable
+internal data class ConversationDeletionUi(val conversationId: String, val title: String)
 
 /** User actions of the Chats tab. */
 @Serializable
@@ -38,6 +47,16 @@ internal sealed interface ConversationsAction {
 
     @Serializable
     data object RetryLoadMore : ConversationsAction
+
+    /** Long press on a chat: asks to confirm deleting it. */
+    @Serializable
+    data class RequestDeletion(val conversationId: String, val title: String) : ConversationsAction
+
+    @Serializable
+    data object ConfirmDeletion : ConversationsAction
+
+    @Serializable
+    data object DismissDeletion : ConversationsAction
 }
 
 /** One-off events for the Chats tab. */
@@ -46,4 +65,7 @@ internal sealed interface ConversationsEffect {
 
     @Serializable
     data class ShowLoadError(val error: ConversationError) : ConversationsEffect
+
+    @Serializable
+    data class ShowDeleteError(val error: ConversationError) : ConversationsEffect
 }

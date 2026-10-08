@@ -2,8 +2,12 @@ package com.metoly.metochat.feature.chat.impl.ui.model
 
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.isDeleted
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import kotlin.time.Duration
@@ -21,6 +25,7 @@ internal val MessageGroupWindow: Duration = 5.minutes
 private class Entry(
     val key: String,
     val clientId: String,
+    val messageId: String?,
     val senderKey: String,
     val body: MessageBodyUi,
     val sentAt: Instant,
@@ -29,6 +34,9 @@ private class Entry(
     val isMine: Boolean,
     val status: MessageStatusUi?,
     val uploadProgress: Float?,
+    val reply: ReplyUi?,
+    val isEdited: Boolean,
+    val reactions: ImmutableList<ReactionUi>,
 )
 
 /**
@@ -51,6 +59,7 @@ internal fun buildChatItems(
         entries += entry(
             key = "$viewer:${message.clientId.value}",
             clientId = message.clientId.value,
+            messageId = null,
             senderKey = viewer,
             body = message.content.toBodyUi(),
             sentAt = message.createdAt,
@@ -60,6 +69,9 @@ internal fun buildChatItems(
                 is OutgoingMessageStatus.Failed -> MessageStatusUi.Failed
             },
             uploadProgress = (message.status as? OutgoingMessageStatus.Uploading)?.progress,
+            reply = message.replyTo?.toReplyUi(timeline.viewerId),
+            isEdited = false,
+            reactions = persistentListOf(),
             timeZone = timeZone,
         )
     }
@@ -68,6 +80,7 @@ internal fun buildChatItems(
         entries += entry(
             key = "${message.senderId.value}:${message.clientId.value}",
             clientId = message.clientId.value,
+            messageId = message.id.value,
             senderKey = message.senderId.value,
             body = message.content.toBodyUi(),
             sentAt = message.sentAt,
@@ -78,6 +91,10 @@ internal fun buildChatItems(
                 else -> MessageStatusUi.Sent
             },
             uploadProgress = null,
+            // A deleted message keeps neither its quote nor its reactions.
+            reply = if (message.isDeleted) null else message.replyTo?.toReplyUi(timeline.viewerId),
+            isEdited = message.editedAt != null && !message.isDeleted,
+            reactions = if (message.isDeleted) persistentListOf() else message.reactions.toReactionUi(timeline.viewerId),
             timeZone = timeZone,
         )
     }
@@ -92,11 +109,15 @@ internal fun buildChatItems(
             items += MessageItemUi(
                 key = entry.key,
                 clientId = entry.clientId,
+                messageId = entry.messageId,
                 body = entry.body,
                 time = entry.time,
                 isMine = entry.isMine,
                 status = entry.status,
                 uploadProgress = entry.uploadProgress,
+                reply = entry.reply,
+                isEdited = entry.isEdited,
+                reactions = entry.reactions,
                 isFirstInGroup = older == null || !isSameGroup(older = older, newer = entry),
                 isLastInGroup = newer == null || !isSameGroup(older = entry, newer = newer),
             )
@@ -114,16 +135,21 @@ internal fun buildChatItems(
 private fun entry(
     key: String,
     clientId: String,
+    messageId: String?,
     senderKey: String,
     body: MessageBodyUi,
     sentAt: Instant,
     isMine: Boolean,
     status: MessageStatusUi?,
     uploadProgress: Float?,
+    reply: ReplyUi?,
+    isEdited: Boolean,
+    reactions: ImmutableList<ReactionUi>,
     timeZone: TimeZone,
 ): Entry = Entry(
     key = key,
     clientId = clientId,
+    messageId = messageId,
     senderKey = senderKey,
     body = body,
     sentAt = sentAt,
@@ -132,6 +158,9 @@ private fun entry(
     isMine = isMine,
     status = status,
     uploadProgress = uploadProgress,
+    reply = reply,
+    isEdited = isEdited,
+    reactions = reactions,
 )
 
 private fun isSameGroup(older: Entry, newer: Entry): Boolean =
@@ -163,6 +192,25 @@ internal fun MessageContent.toBodyUi(): MessageBodyUi = when (this) {
     )
     is MessageContent.Location -> MessageBodyUi.Location(point.latitude, point.longitude, label)
     MessageContent.Unsupported -> MessageBodyUi.Unsupported
+    MessageContent.Deleted -> MessageBodyUi.Deleted
+}
+
+/** The quote shown above a reply (and in the composer while replying). */
+internal fun ReplyPreview.toReplyUi(viewerId: UserId): ReplyUi = ReplyUi(
+    messageId = messageId.value,
+    isFromMe = senderId == viewerId,
+    kind = kind,
+    text = text,
+    detail = fileName ?: durationMillis?.let(MediaFormatter::duration),
+    thumbnail = thumbnail,
+)
+
+/** Groups reactions by emoji, in the order each emoji was first given. */
+internal fun List<MessageReaction>.toReactionUi(viewerId: UserId): ImmutableList<ReactionUi> {
+    if (isEmpty()) return persistentListOf()
+    return groupBy { it.emoji }
+        .map { (emoji, reactions) -> ReactionUi(emoji = emoji, count = reactions.size, isMine = reactions.any { it.userId == viewerId }) }
+        .toImmutableList()
 }
 
 private fun ImageAttachment.toImageUi(): ImageUi = ImageUi(source = source, aspectRatio = aspectRatio(width, height))

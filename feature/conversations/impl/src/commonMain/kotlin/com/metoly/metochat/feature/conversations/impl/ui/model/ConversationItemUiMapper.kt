@@ -43,7 +43,9 @@ internal fun LastMessagePreview.toLastMessageUi(): LastMessageUi = LastMessageUi
     detail = when (kind) {
         MessageKind.Document -> fileName
         MessageKind.Audio, MessageKind.Video -> durationMillis?.let(MediaFormatter::duration)
-        MessageKind.Text, MessageKind.Image, MessageKind.MultiImage, MessageKind.Location, MessageKind.Unsupported -> null
+        MessageKind.Text, MessageKind.Image, MessageKind.MultiImage, MessageKind.Location, MessageKind.Unsupported,
+        MessageKind.Deleted,
+        -> null
     },
 )
 

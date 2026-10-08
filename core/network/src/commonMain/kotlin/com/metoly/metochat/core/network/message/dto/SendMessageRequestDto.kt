@@ -9,6 +9,7 @@ import kotlinx.serialization.Serializable
  * @property kind a [MessageKindDto] value.
  * @property body text, or the caption of a media message.
  * @property attachments uploaded files in display order.
+ * @property replyToId the message being quoted.
  */
 @Serializable
 public data class SendMessageRequestDto(
@@ -16,6 +17,7 @@ public data class SendMessageRequestDto(
     val body: String? = null,
     val attachments: List<NewAttachmentDto> = emptyList(),
     val location: NewLocationDto? = null,
+    val replyToId: String? = null,
 )
 
 /** An uploaded file referenced by `send_message` (`p_attachments` element). */

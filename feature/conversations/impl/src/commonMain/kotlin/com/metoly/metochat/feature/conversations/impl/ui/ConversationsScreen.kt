@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -23,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -49,6 +52,10 @@ import com.metoly.metochat.core.ui.user.UserListItemPlaceholder
 import com.metoly.metochat.feature.conversations.impl.resources.Res
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_action_add_friend
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_action_create_chat
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_body
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_cancel
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_confirm
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_title
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_network
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_session_expired
@@ -84,6 +91,7 @@ internal fun ConversationsDestination(
     ObserveAsEvents(viewModel.effects) { effect ->
         when (effect) {
             is ConversationsEffect.ShowLoadError -> scope.launch { toastState.show(getString(effect.error.message())) }
+            is ConversationsEffect.ShowDeleteError -> scope.launch { toastState.show(getString(effect.error.message())) }
         }
     }
 
@@ -168,6 +176,40 @@ internal fun ConversationsScreen(
             )
         }
     }
+
+    state.pendingDeletion?.let { pending ->
+        DeleteConversationDialog(
+            title = pending.title,
+            isDeleting = state.isDeleting,
+            onConfirm = { onAction(ConversationsAction.ConfirmDeletion) },
+            onDismiss = { onAction(ConversationsAction.DismissDeletion) },
+        )
+    }
+}
+
+/** Confirms deleting the chat with [title]; disabled while it runs. */
+@Composable
+private fun DeleteConversationDialog(title: String, isDeleting: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(painter = painterResource(MetoIcons.Delete), contentDescription = null) },
+        title = { Text(stringResource(Res.string.conversations_delete_title, title)) },
+        text = { Text(stringResource(Res.string.conversations_delete_body)) },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                enabled = !isDeleting,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) {
+                Text(stringResource(Res.string.conversations_delete_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss, enabled = !isDeleting) {
+                Text(stringResource(Res.string.conversations_delete_cancel))
+            }
+        },
+    )
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -223,6 +265,7 @@ private fun ConversationList(
                 ConversationListItem(
                     conversation = conversation,
                     onClick = { onConversationClick(conversation.id) },
+                    onLongClick = { onAction(ConversationsAction.RequestDeletion(conversation.id, conversation.fullName ?: conversation.nickname)) },
                     modifier = Modifier.fillMaxWidth().animateItem(),
                 )
             }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -25,13 +26,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -49,6 +60,7 @@ import com.metoly.metochat.feature.chat.api.LocationViewerRoute
 import com.metoly.metochat.feature.chat.api.MediaViewerRoute
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
+import com.metoly.metochat.feature.chat.impl.resources.chat_copied
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
@@ -59,6 +71,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_too_
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsupported
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
+import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
 import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberAttachmentPickers
@@ -68,12 +81,19 @@ import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageCallbacks
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageList
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListPlaceholder
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
+import com.metoly.metochat.feature.chat.impl.ui.component.composer.AttachPanel
+import com.metoly.metochat.feature.chat.impl.ui.component.composer.AttachPanelState
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerActions
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.openFileWithDefaultApplication
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
@@ -83,6 +103,9 @@ import org.koin.core.parameter.parametersOf
 
 /** Shows the scroll-to-bottom button once the newest rows are this far out of view. */
 private const val SCROLL_TO_BOTTOM_THRESHOLD = 3
+
+/** How long a message stays tinted after jumping to it from a quote. */
+private const val HIGHLIGHT_MILLIS = 1_500L
 
 /** Where the chat screen leads. */
 @Immutable
@@ -112,6 +135,8 @@ internal fun ChatDestination(
     val requestMicrophone = rememberPermissionRequest(AppPermission.Microphone) { granted ->
         onAction(if (granted) ChatAction.StartRecording else ChatAction.MicrophonePermissionDenied)
     }
+    val composerState = rememberTextFieldState()
+    val composerFocus = remember { FocusRequester() }
 
     ObserveAsEvents(viewModel.effects) { effect ->
         when (effect) {
@@ -121,6 +146,11 @@ internal fun ChatDestination(
                 scope.launch { toastState.show(effect.error.message()) }
             }
             is ChatEffect.OpenFile -> if (!openWithDefaultApp(effect.path)) onAction(ChatAction.DocumentNotOpenable)
+            is ChatEffect.FillComposer -> {
+                composerState.setTextAndPlaceCursorAtEnd(effect.text)
+                if (effect.text.isNotEmpty()) composerFocus.requestFocusSafely()
+            }
+            ChatEffect.ChatDeleted -> navigation.onBack()
             else -> scope.launch { toastState.show(effect.message()) }
         }
     }
@@ -141,12 +171,17 @@ internal fun ChatDestination(
         requestMicrophone = requestMicrophone,
         onAction = onAction,
         navigation = navigation,
+        composerState = composerState,
+        composerFocus = composerFocus,
     )
 }
 
 /**
  * One conversation: live messages of every kind, typing indicator, read receipts, and the
  * composer with attachments and voice recording.
+ *
+ * Messages are long-pressed for reactions, reply, copy, edit and delete, and swiped to reply. The
+ * attachment panel opens under the composer in place of the keyboard; back closes it first.
  */
 @Composable
 internal fun ChatScreen(
@@ -161,11 +196,20 @@ internal fun ChatScreen(
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
     composerState: TextFieldState = rememberTextFieldState(),
+    composerFocus: FocusRequester = remember { FocusRequester() },
 ) {
+    val scope = rememberCoroutineScope()
+    val keyboard = LocalSoftwareKeyboardController.current
+    val focusManager = LocalFocusManager.current
+    var attachPanel by rememberSaveable { mutableStateOf(AttachPanelState.Closed) }
+    var highlightedKey by remember { mutableStateOf<String?>(null) }
+    val currentItems by rememberUpdatedState(state.items)
+    val peerName = state.peer?.title.orEmpty()
+
     // Stable callbacks: created once per onAction (R-PERF-9), so list rows can skip.
     val onLoadOlder = remember(onAction) { { onAction(ChatAction.LoadOlderMessages) } }
     val onRetryLoadOlder = remember(onAction) { { onAction(ChatAction.RetryLoadOlderMessages) } }
-    val callbacks = remember(onAction, navigation) {
+    val callbacks = remember(onAction, navigation, scope, listState, toastState, composerFocus) {
         MessageCallbacks(
             onRetry = { clientId -> onAction(ChatAction.RetryMessage(clientId)) },
             onDelete = { clientId -> onAction(ChatAction.DeleteMessage(clientId)) },
@@ -175,22 +219,64 @@ internal fun ChatScreen(
                 navigation.onOpenLocation(LocationViewerRoute(latitude, longitude, label))
             },
             onPrepareAudio = { key, source -> onAction(ChatAction.PrepareAudio(key, source)) },
+            onOpenActions = { key -> onAction(ChatAction.OpenMessageActions(key)) },
+            onReply = { key ->
+                onAction(ChatAction.StartReply(key))
+                composerFocus.requestFocusSafely()
+            },
+            onOpenQuote = { messageId ->
+                val index = currentItems.indexOfFirst { (it as? MessageItemUi)?.messageId == messageId }
+                scope.launch {
+                    if (index < 0) {
+                        toastState.show(getString(Res.string.chat_reply_original_not_loaded))
+                    } else {
+                        listState.animateScrollToItem(index)
+                        highlightedKey = currentItems.getOrNull(index)?.key
+                        delay(HIGHLIGHT_MILLIS)
+                        highlightedKey = null
+                    }
+                }
+            },
+            onToggleReaction = { messageId, emoji -> onAction(ChatAction.ToggleReaction(messageId, emoji)) },
         )
     }
-    val composerActions = remember(onAction, navigation, requestMicrophone, playback) {
+    val composerActions = remember(onAction, requestMicrophone, playback, keyboard, focusManager) {
         ComposerActions(
             onSend = { text -> onAction(ChatAction.SendMessage(text)) },
             onHasTextChanged = { hasText -> onAction(ChatAction.InputChanged(hasText)) },
             onRemoveAttachment = { key -> onAction(ChatAction.RemoveAttachment(key)) },
-            onPickLocation = navigation.onPickLocation,
             onRecordRequested = {
                 // Recording and playback never overlap.
                 playback.pause()
+                attachPanel = AttachPanelState.Closed
                 requestMicrophone()
             },
             onStopRecording = { send -> onAction(ChatAction.StopRecording(send)) },
+            onToggleAttachPanel = {
+                if (attachPanel == AttachPanelState.Open) {
+                    attachPanel = AttachPanelState.YieldingToKeyboard
+                    composerFocus.requestFocusSafely()
+                    keyboard?.show()
+                } else {
+                    keyboard?.hide()
+                    focusManager.clearFocus()
+                    attachPanel = AttachPanelState.Open
+                }
+            },
+            onFieldFocused = {
+                if (attachPanel == AttachPanelState.Open) attachPanel = AttachPanelState.YieldingToKeyboard
+            },
+            onCancelMode = { onAction(ChatAction.CancelComposerMode) },
         )
     }
+    val onDeleteChat = remember(onAction) { { onAction(ChatAction.RequestChatDeletion) } }
+
+    // Back closes the attachment panel before it leaves the chat.
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = attachPanel == AttachPanelState.Open,
+        onBackCompleted = { attachPanel = AttachPanelState.Closed },
+    )
 
     Scaffold(
         modifier = modifier,
@@ -200,6 +286,7 @@ internal fun ChatScreen(
                 isPeerOnline = state.isPeerOnline,
                 isPeerTyping = state.isPeerTyping,
                 onBack = navigation.onBack,
+                onDeleteChat = onDeleteChat,
             )
         },
     ) { innerPadding ->
@@ -227,6 +314,8 @@ internal fun ChatScreen(
                             callbacks = callbacks,
                             playback = playback,
                             openingDocumentKey = state.openingDocumentKey,
+                            peerName = peerName,
+                            highlightedKey = highlightedKey,
                         )
                         if (state.items.isEmpty() && !state.isPeerTyping) {
                             CenteredMessage(stringResource(Res.string.chat_empty))
@@ -247,12 +336,54 @@ internal fun ChatScreen(
                     attachments = state.attachments,
                     canRecordVoice = state.canRecordVoice,
                     recording = recording,
-                    pickers = pickers,
+                    mode = state.composerMode,
+                    peerName = peerName,
+                    isAttachPanelOpen = attachPanel == AttachPanelState.Open,
+                    focusRequester = composerFocus,
                     actions = composerActions,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                AttachPanel(
+                    state = attachPanel,
+                    pickers = pickers,
+                    onPickLocation = navigation.onPickLocation,
+                    onChosen = { attachPanel = AttachPanelState.Closed },
+                    onYielded = { if (attachPanel == AttachPanelState.YieldingToKeyboard) attachPanel = AttachPanelState.Closed },
+                )
             }
         }
+    }
+
+    state.messageActions?.let { actions ->
+        MessageActionsSheet(
+            actions = actions,
+            onAction = onAction,
+            onCopied = { scope.launch { toastState.show(getString(Res.string.chat_copied)) } },
+        )
+    }
+    state.messageDeletion?.let { deletion ->
+        MessageDeletionDialog(
+            deletion = deletion,
+            onDelete = { forEveryone -> onAction(ChatAction.ConfirmMessageDeletion(forEveryone)) },
+            onDismiss = { onAction(ChatAction.DismissMessageDeletion) },
+        )
+    }
+    if (state.isDeleteChatDialogVisible) {
+        ChatDeletionDialog(
+            peerName = peerName,
+            isDeleting = state.isDeletingChat,
+            onConfirm = { onAction(ChatAction.ConfirmChatDeletion) },
+            onDismiss = { onAction(ChatAction.DismissChatDeletion) },
+        )
+    }
+}
+
+/** Focuses the field; does nothing while it is not shown (e.g. during a voice recording). */
+private fun FocusRequester.requestFocusSafely() {
+    try {
+        requestFocus()
+    } catch (e: IllegalStateException) {
+        Logger.withTag("ChatScreen").d(e) { "The message field is not shown; focus skipped" }
     }
 }
 
@@ -316,7 +447,7 @@ private suspend fun ChatEffect.message(): String = when (this) {
     is ChatEffect.AudioUnavailable -> error.message()
     ChatEffect.ShowNoAppForDocument -> getString(Res.string.chat_error_no_app_for_file)
     // Handled by the screen, never shown as text.
-    is ChatEffect.PlayAudio, is ChatEffect.OpenFile -> ""
+    is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer, ChatEffect.ChatDeleted -> ""
 }
 
 private suspend fun MediaError.message(): String = when (this) {

@@ -1,5 +1,6 @@
 package com.metoly.metochat.core.data.message
 
+import com.metoly.metochat.core.data.conversation.messageKindOf
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.MediaSource
@@ -10,21 +11,43 @@ import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.model.message.MessageReaction
+import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
+import com.metoly.metochat.core.network.message.dto.ReplyPreviewDto
 
 internal fun MessageDto.toDomain(): Message = Message(
     id = MessageId(id),
     clientId = ClientMessageId(clientId),
     conversationId = ConversationId(conversationId),
     senderId = UserId(senderId),
-    content = toContent(),
+    content = if (deletedAt != null) MessageContent.Deleted else toContent(),
     sentAt = createdAt,
+    replyTo = replyTo?.toDomain(),
+    editedAt = editedAt,
+    reactions = reactions.map { MessageReaction(userId = UserId(it.userId), emoji = it.emoji) },
 )
+
+/** A quote; once the quoted message was deleted for everyone it shows nothing of it. */
+internal fun ReplyPreviewDto.toDomain(): ReplyPreview = if (deleted) {
+    ReplyPreview(messageId = MessageId(id), senderId = UserId(senderId), kind = MessageKind.Deleted)
+} else {
+    ReplyPreview(
+        messageId = MessageId(id),
+        senderId = UserId(senderId),
+        kind = messageKindOf(kind),
+        text = body.orEmpty(),
+        fileName = fileName,
+        durationMillis = durationMs,
+        thumbnail = thumbnailPath?.let { MediaSource.Remote(it) },
+    )
+}
 
 /**
  * The content of a stored message. Kinds this version does not know (sent by a newer app) and

@@ -18,6 +18,8 @@ internal fun Throwable.toMessageError(): MessageError = when {
     else -> when (val failure = toRemoteFailure()) {
         is RemoteFailure.Domain -> when (failure.code) {
             RemoteErrorCodes.CONVERSATION_NOT_FOUND -> MessageError.ConversationNotFound
+            RemoteErrorCodes.MESSAGE_ACTION_NOT_ALLOWED -> MessageError.ActionNotAllowed
+            RemoteErrorCodes.MESSAGE_NOT_FOUND -> MessageError.MessageNotFound
             // The client validates messages before sending, and re-uploads missing files once
             // (MC009), so a rejection here is unexpected.
             else -> MessageError.Unknown

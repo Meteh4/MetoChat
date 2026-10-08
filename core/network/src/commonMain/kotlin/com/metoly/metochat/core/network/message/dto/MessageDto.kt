@@ -10,6 +10,8 @@ import kotlinx.serialization.Serializable
  * `get_messages` and `send_message`.
  *
  * @property kind a `public.message_kind` value; unknown values are newer kinds.
+ * @property deletedAt set when the message was deleted for everyone (its content is gone).
+ * @property updatedAt last change of the row or of what it shows (edit, deletion, reactions, quote).
  */
 @Serializable
 public data class MessageDto(
@@ -25,6 +27,35 @@ public data class MessageDto(
     @Serializable(with = InstantIso8601Serializer::class)
     @SerialName("created_at") val createdAt: Instant,
     @SerialName("attachments") val attachments: List<AttachmentDto> = emptyList(),
+    @SerialName("reply_to_id") val replyToId: String? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("edited_at") val editedAt: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("deleted_at") val deletedAt: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("updated_at") val updatedAt: Instant? = null,
+    @SerialName("reply_to") val replyTo: ReplyPreviewDto? = null,
+    @SerialName("reactions") val reactions: List<ReactionDto> = emptyList(),
+)
+
+/** `message_details.reply_to`: what a reply shows of the message it quotes. */
+@Serializable
+public data class ReplyPreviewDto(
+    @SerialName("id") val id: String,
+    @SerialName("sender_id") val senderId: String,
+    @SerialName("kind") val kind: String = MessageKindDto.TEXT,
+    @SerialName("body") val body: String? = null,
+    @SerialName("deleted") val deleted: Boolean = false,
+    @SerialName("file_name") val fileName: String? = null,
+    @SerialName("duration_ms") val durationMs: Long? = null,
+    @SerialName("thumbnail_path") val thumbnailPath: String? = null,
+)
+
+/** One element of `message_details.reactions`. */
+@Serializable
+public data class ReactionDto(
+    @SerialName("user_id") val userId: String,
+    @SerialName("emoji") val emoji: String,
 )
 
 /** One element of `message_details.attachments`. */

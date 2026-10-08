@@ -38,6 +38,17 @@ public sealed interface MessageError {
     @Serializable
     public data object ConversationNotFound : MessageError
 
+    /**
+     * The action is not possible for this message (any more): not the user's own message, the
+     * time to edit or delete it for everyone has passed, or it was deleted meanwhile.
+     */
+    @Serializable
+    public data object ActionNotAllowed : MessageError
+
+    /** The message does not exist (any more) in a conversation of the user. */
+    @Serializable
+    public data object MessageNotFound : MessageError
+
     @Serializable
     public data object SessionExpired : MessageError
 

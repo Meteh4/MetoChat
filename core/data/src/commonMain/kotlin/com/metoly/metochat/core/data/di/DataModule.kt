@@ -103,6 +103,7 @@ public val dataModule: Module = module {
         OfflineFirstConversationRepository(
             remote = get(),
             conversations = get(),
+            messages = get(),
             pendingReads = get(),
             pagingStates = get(),
             transactions = get(),
@@ -145,6 +146,7 @@ public val dataModule: Module = module {
             files = get(),
             messages = get(),
             pagingStates = get(),
+            metadata = get(),
             transactions = get(),
             outbox = get(),
             owner = get(),

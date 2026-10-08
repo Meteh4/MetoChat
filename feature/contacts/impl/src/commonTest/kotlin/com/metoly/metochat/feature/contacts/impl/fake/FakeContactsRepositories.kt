@@ -105,6 +105,8 @@ class FakeConversationRepository : ConversationRepository {
 
     override suspend fun markAsRead(conversationId: ConversationId, lastMessageId: MessageId): EmptyResult<ConversationError> =
         AppResult.Success(Unit)
+
+    override suspend fun deleteConversation(conversationId: ConversationId): EmptyResult<ConversationError> = AppResult.Success(Unit)
 }
 
 class FakePresenceRepository : PresenceRepository {

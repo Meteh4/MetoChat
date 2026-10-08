@@ -12,6 +12,7 @@ import kotlinx.serialization.Serializable
  * until the server has stored the message.
  *
  * @property createdAt device time when the user pressed send; only used for display.
+ * @property replyTo the message this one quotes, `null` when it is not a reply.
  */
 @Serializable
 public data class OutgoingMessage(
@@ -21,6 +22,7 @@ public data class OutgoingMessage(
     @Serializable(with = InstantIso8601Serializer::class)
     val createdAt: Instant,
     val status: OutgoingMessageStatus,
+    val replyTo: ReplyPreview? = null,
 )
 
 @Serializable

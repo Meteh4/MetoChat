@@ -8,6 +8,7 @@ import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
+import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
 import com.metoly.metochat.core.data.paging.KeysetPager
 import com.metoly.metochat.core.data.paging.NewestFirst
 import com.metoly.metochat.core.data.paging.PagedLocalSource
@@ -18,6 +19,7 @@ import com.metoly.metochat.core.data.paging.toResult
 import com.metoly.metochat.core.data.paging.toStoredKey
 import com.metoly.metochat.core.database.LocalTransactions
 import com.metoly.metochat.core.database.dao.ConversationDao
+import com.metoly.metochat.core.database.dao.MessageDao
 import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.dao.PendingReadDao
 import com.metoly.metochat.core.database.entity.ConversationEntity
@@ -56,6 +58,7 @@ import kotlinx.coroutines.launch
 internal class OfflineFirstConversationRepository(
     private val remote: ConversationRemoteDataSource,
     private val conversations: ConversationDao,
+    private val messages: MessageDao,
     private val pendingReads: PendingReadDao,
     private val pagingStates: PagingStateDao,
     private val transactions: LocalTransactions,
@@ -196,6 +199,26 @@ internal class OfflineFirstConversationRepository(
             onFailure = { error ->
                 log.w(error) { "Storing a read receipt failed" }
                 AppResult.Failure(ConversationError.Unknown)
+            },
+        )
+    }
+
+    override suspend fun deleteConversation(conversationId: ConversationId): EmptyResult<ConversationError> {
+        if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)
+        // Online only: the server decides what disappears (ADR 0005).
+        if (!network.isOnline.value) return AppResult.Failure(ConversationError.Network)
+        return suspendRunCatching {
+            remote.deleteConversation(conversationId.value)
+            transactions.write {
+                conversations.delete(listOf(conversationId.value))
+                messages.deleteConversation(conversationId.value)
+                pagingStates.delete(OfflineFirstMessageRepository.LIST_KEY_PREFIX + conversationId.value)
+            }
+        }.fold(
+            onSuccess = { AppResult.Success(Unit) },
+            onFailure = { error ->
+                log.w(error) { "Deleting a conversation failed" }
+                AppResult.Failure(error.toConversationError())
             },
         )
     }

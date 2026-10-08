@@ -39,7 +39,7 @@ private const val CONTENT_TYPE_LOADING = "loading"
 
 /** Rows are reused only between bubbles of the same side and kind (similar layouts). */
 private fun ChatItemUi.contentType(): String = when (this) {
-    is MessageItemUi -> (if (isMine) CONTENT_TYPE_MINE else CONTENT_TYPE_PEER) + ":" + body.kindName()
+    is MessageItemUi -> (if (isMine) CONTENT_TYPE_MINE else CONTENT_TYPE_PEER) + ":" + body.kindName() + (if (reply != null) ":reply" else "")
     is DaySeparatorUi -> CONTENT_TYPE_DAY
 }
 
@@ -51,6 +51,7 @@ private fun MessageBodyUi.kindName(): String = when (this) {
     is MessageBodyUi.Document -> "document"
     is MessageBodyUi.Location -> "location"
     MessageBodyUi.Unsupported -> "unsupported"
+    MessageBodyUi.Deleted -> "deleted"
 }
 
 /**
@@ -69,6 +70,8 @@ internal fun MessageList(
     callbacks: MessageCallbacks,
     playback: VoicePlayback,
     openingDocumentKey: String?,
+    peerName: String,
+    highlightedKey: String?,
     modifier: Modifier = Modifier,
 ) {
     AutoScrollToNewest(items = items, isPeerTyping = isPeerTyping, listState = listState)
@@ -95,6 +98,8 @@ internal fun MessageList(
             when (item) {
                 is MessageItemUi -> MessageBubble(
                     message = item,
+                    peerName = peerName,
+                    isHighlighted = item.key == highlightedKey,
                     callbacks = callbacks,
                     playback = playback,
                     isOpeningDocument = item.key == openingDocumentKey,
