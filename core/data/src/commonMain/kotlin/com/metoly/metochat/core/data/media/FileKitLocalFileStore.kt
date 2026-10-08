@@ -4,10 +4,12 @@ import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.atomicMove
 import io.github.vinceglb.filekit.cacheDir
+import io.github.vinceglb.filekit.copyTo
 import io.github.vinceglb.filekit.createDirectories
 import io.github.vinceglb.filekit.delete
 import io.github.vinceglb.filekit.div
 import io.github.vinceglb.filekit.exists
+import io.github.vinceglb.filekit.filesDir
 import io.github.vinceglb.filekit.parent
 import io.github.vinceglb.filekit.path
 import io.github.vinceglb.filekit.readBytes
@@ -53,12 +55,20 @@ internal class FileKitLocalFileStore : LocalFileStore {
         PlatformFile(from).atomicMove(PlatformFile(to))
     }
 
+    override suspend fun copy(from: String, to: String) {
+        val destination = PlatformFile(to)
+        destination.parent()?.createDirectories()
+        PlatformFile(from) copyTo destination
+    }
+
     override suspend fun delete(path: String) {
         val file = PlatformFile(path)
         if (file.exists()) file.delete(mustExist = false, recursively = true)
     }
 
-    override fun outboxDirectory(clientId: String): String = (FileKit.cacheDir / OUTBOX / clientId).path
+    override fun outboxDirectory(clientId: String): String = (PlatformFile(outboxRoot()) / clientId).path
+
+    override fun outboxRoot(): String = (FileKit.filesDir / OUTBOX).path
 
     override fun downloadsDirectory(): String = (FileKit.cacheDir / DOWNLOADS).path
 

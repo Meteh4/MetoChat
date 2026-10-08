@@ -95,6 +95,7 @@ MetoChat is a real-time chat application built with **Kotlin Multiplatform + Com
 | Files & pickers | **FileKit** (pickers, camera, file I/O, image compression, open with default app) | `io.github.vinceglb:filekit-*` |
 | Video & audio playback | **ComposeMediaPlayer** | `io.github.kdroidfilter:composemediaplayer*` |
 | Maps & geocoding | **OpenStreetMap** tiles + Nominatim (free, no SDK — see §8.7) | — |
+| Local database (offline first) | **Room 3** (KMP) on the bundled SQLite driver — `core:database` only (§8.8) | `androidx.room3:*`, `androidx.sqlite:sqlite-bundled` |
 | Glass / blur effects | Haze (`haze`, `haze-blur`, `haze-blur-materials`) — `core:designsystem` only | `dev.chrisbanes.haze:*` |
 | Serialization | kotlinx.serialization | `org.jetbrains.kotlinx:kotlinx-serialization-json` |
 | Concurrency | kotlinx.coroutines | `org.jetbrains.kotlinx:kotlinx-coroutines-*` |
@@ -131,6 +132,7 @@ MetoChat/
 │   ├── domain/                     # Repository interfaces + use cases
 │   ├── data/                       # Repository implementations, mappers
 │   ├── network/                    # SupabaseClient, DTOs, remote data sources
+│   ├── database/                   # Room 3 database: entities, DAOs, transactions (offline cache + outbox)
 │   ├── designsystem/               # MetoChatTheme, colors, typography, base components
 │   ├── ui/                         # Shared feature-level composables (MetoAvatar, UserListItem, ObserveAsEvents…)
 │   ├── navigation/                 # Navigator, NavigationState, EntryProviderInstaller contract
@@ -179,6 +181,7 @@ androidApp / desktopApp / iosApp
             │                         └──► core:navigation
             │
             └──► core:data ──► core:network ──► core:model
+                     ├──────► core:database
                      └──────► core:domain
 ```
 
@@ -188,7 +191,7 @@ androidApp / desktopApp / iosApp
 | **R-MOD-2** | `feature:*:api` modules may depend only on `core:navigation` and `kotlinx-serialization`. They MUST NOT contain UI, ViewModels, or DI. |
 | **R-MOD-3** | `feature:*` modules MUST NOT depend directly on `core:data` or `core:network`; they only see `core:domain` interfaces (DIP). |
 | **R-MOD-4** | `core:model` and `core:domain` MUST NOT contain any UI, Compose, Supabase, or Ktor dependency. |
-| **R-MOD-5** | The Supabase SDK is visible **only** inside `core:network` (and `:shared` for initialization). |
+| **R-MOD-5** | The Supabase SDK is visible **only** inside `core:network` (and `:shared` for initialization). Room is visible **only** inside `core:database` and `core:data`. |
 | **R-MOD-6** | `api(...)` is used only for types that actually appear in a module's public API; the default is `implementation(...)`. |
 | **R-MOD-7** | Circular dependencies are **forbidden**. |
 
@@ -283,7 +286,7 @@ feature/chat/impl/src/
 | User intent | `…Action` (sealed interface) | `ChatAction.SendMessage` |
 | One-off event | `…Effect` (sealed interface) | `ChatEffect.ShowError` |
 | Repository interface | `…Repository` | `MessageRepository` |
-| Repository impl | `Default…Repository` / `Supabase…Repository` | `SupabaseMessageRepository` |
+| Repository impl | `OfflineFirst…Repository` (database + Supabase, §8.8) / `Supabase…Repository` (remote only) / `Default…Repository` | `OfflineFirstMessageRepository` |
 | Remote data source | `…RemoteDataSource` | `MessageRemoteDataSource` |
 | Use case | Verb + `UseCase`, single `operator fun invoke` | `SendMessageUseCase` |
 | Route (NavKey) | `…Route` or a feature sealed interface | `ChatRoute(conversationId)` |
@@ -637,15 +640,26 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 ### 8.4 Queries & pagination
 
 - `select("*")` is **forbidden**; select only the required columns (`Columns.list(...)`).
-- Message lists use **keyset (cursor) pagination** (`created_at`, `id`); `offset` is not used. Page size: 30–50.
 - All network calls are wrapped in a `Result` type inside `core:data`; exceptions MUST NOT leak into the UI.
+
+**Every list that can grow without bound is paginated** — today: messages, conversations, friends, incoming friend requests. Loading a whole table "because it is small for now" is **forbidden**.
+
+| ID | Rule |
+|---|---|
+| **R-PAGE-1** | Pagination is **keyset (cursor)** based; `offset` is never used. The order is **total**: the sort column plus `id` as tie-breaker (`(created_at, id)`, `(coalesce(last_message_at, created_at), id)`, `(profile_sort_key, id)`), and every list has a matching composite index. |
+| **R-PAGE-2** | Pages are read through `security definer` RPCs (`get_messages`, `get_my_conversations`, `get_friends`, `get_incoming_friend_requests`) taking the cursor of the last item and `p_limit`. No cursor means the first page; the server clamps `p_limit` to 1–100. Page size in the app: **50** (30–50). |
+| **R-PAGE-3** | Name-ordered lists compare `profile_sort_key(...)` with `collate "C"` (byte order), so the device database (SQLite `BINARY`) orders exactly like the server and cursors stay valid. |
+| **R-PAGE-4** | Paginated lists reach the domain as `Flow<AppResult<PagedList<T>, E>>` plus a `loadMore…(): EmptyResult<E>` use case. `PagedList.hasMore` decides whether the UI asks for more; `isLoaded = false` means "nothing known yet" (show a placeholder, not an empty state). |
+| **R-PAGE-5** | In the UI, the next page is requested by `LoadMoreNearEnd` (a few rows before the end) and its state is shown by `LoadMoreFooter` (`core:ui`). ViewModels drive it with `LoadMoreController`, exposing a `LoadMoreStatus` (`Idle` / `Loading` / `Failed`). |
+| **R-PAGE-6** | A failed page load sets `Failed` and **stops automatic loading** until the user taps retry: a list must never spin in a request loop while the server is unreachable. |
+| **R-PAGE-7** | Live updates never reload every page: a change signal refetches the **first page** and reconciles it with the stored items (§8.8); older pages stay as they are. |
 
 ### 8.5 Realtime
 
 - Each chat screen subscribes **only** to its own conversation channel (`conversation:$id`), plus the app-wide shared `inbox:$userId` channel that the chat list already holds.
 - Channels are opened inside `callbackFlow` / `flow { }` and **MUST** be released with `finally { withContext(NonCancellable) { realtime.removeChannel(channel) } }` (`removeChannel` unsubscribes *and* frees the topic); the subscription ends when the screen is left (`WhileSubscribed(5_000)`).
 - supabase-kt returns the **existing** channel when a topic is reused. Therefore every Postgres Changes collection uses a **unique topic** (`"$prefix:${Uuid.random()}"`), with all `postgresChangeFlow`s registered **before** `subscribe()`. Private Broadcast topics have fixed names (authorization is per topic), so they are shared through the reference-counted `SharedRealtimeChannels` pool and never joined twice.
-- Lists (chats, friends, friend requests) are **live queries**: Postgres Changes events are only *invalidation signals* (conflated) that trigger a refetch through a `security definer` RPC; the list is also refetched after every (re)`SUBSCRIBED`, so nothing is missed while disconnected. Event payloads are never trusted as data.
+- Lists (chats, friends, friend requests, messages) are **live queries**: Realtime events are only *invalidation signals* (conflated) that trigger a refetch of the first page through a `security definer` RPC, written to the device database (R-PAGE-7, §8.8); the first page is also refetched after every (re)`SUBSCRIBED` and when the connection returns, so nothing is missed while disconnected. Event payloads are never trusted as data.
 - Online status uses one **private** Presence channel (`online-users`, protected by Realtime Authorization policies), shared app-wide by the `PresenceRepository` (`shareIn(applicationScope, WhileSubscribed)`), re-`track`ed on every reconnect, with exponential-backoff retry.
 - The typing indicator uses client **Broadcast**, online status uses **Presence**, and new messages / chat list changes use **database Broadcast** (`realtime.send` from triggers, private channels `conversation:<id>` and `inbox:<uid>`). Signal payloads are refresh hints only; data is always re-read through RLS-protected RPCs ([ADR 0002](docs/adr/0002-messaging-architecture.md)). Postgres Changes remains acceptable for low-traffic lists (e.g. `friendships`).
 - Typing events are rate-limited with `debounce`/`throttle` (e.g. at most 1 event per 2 seconds).
@@ -672,6 +686,22 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 - Device location uses platform APIs without proprietary services (Android `LocationManager`, iOS `CLLocationManager`); permissions are requested at the moment of use.
 - If usage outgrows the public servers, switch to a self-hosted or another free/OSM-based provider behind the existing `LocationRepository` — UI code must not change.
 
+### 8.8 Offline first & local database
+
+> The app MUST stay usable without a connection: everything loaded before is shown at once, and messages written offline are sent when the connection returns ([ADR 0004](docs/adr/0004-offline-first-pagination.md)).
+
+| ID | Rule |
+|---|---|
+| **R-OFF-1** | The **device database is the single source of truth** for lists: repositories read every list from Room (`core:database`) and only *write* what the network returns. The UI never waits for the network to show stored data. |
+| **R-OFF-2** | Paginated lists go through `KeysetPager` (`core:data`): it observes the stored rows, refreshes the first page on start / change signal / reconnect, loads more from the database first and from the server beyond it, and reconciles every fetched page (removed items are deleted, gaps drop the stale tail). Page writes run in **one transaction** (`LocalTransactions`). |
+| **R-OFF-3** | Connectivity comes from `NetworkMonitor` (Android `ConnectivityManager` and Apple `NWPathMonitor` callbacks; Desktop checks its network interfaces every 3 s, without traffic) and reaches the UI through `ObserveConnectivityUseCase`. Offline, background work **pauses** (no retries, no error messages) and resumes when the connection returns. The chat list and the chat screen show `OfflineBanner`. |
+| **R-OFF-4** | Online failures of background refreshes are reported **once** per streak and retried with exponential backoff (2 s → 30 s); fatal errors (session expired, not found) stop the retries. |
+| **R-OFF-5** | Writes made offline are queued, not rejected: sent messages go to the **outbox** table (with their prepared files under the app's files directory) and are delivered in order when online, also after an app restart; read receipts go to `pending_reads`. Network failures while sending are retried, never shown as "failed". |
+| **R-OFF-6** | The database belongs to **one account**: it is erased (with the outbox files) on sign-out and on an account switch, never on the "session loading" state at start. Repositories only read and write for `LocalDataOwner.userId`. |
+| **R-OFF-7** | The database is a cache: a schema change without a migration recreates it (`fallbackToDestructiveMigration`). The outbox is the only data that cannot be downloaded again, so schema changes touching it MUST ship a migration. Schemas are exported to `core/database/schemas/` and committed. |
+| **R-OFF-8** | Stored lists are bounded: when nobody watches a list it is trimmed (conversations 500, friends 1 000, requests 500, messages 1 000 per conversation); the rest is fetched again when scrolled to. |
+| **R-OFF-9** | Times are stored as epoch **microseconds** (`*_micros`, Postgres precision) so keyset cursors round-trip exactly; polymorphic content is stored as JSON of the domain model (`LocalJson`), and unreadable rows degrade (e.g. `MessageContent.Unsupported`) instead of crashing. |
+
 ---
 
 ## 9. Koin (Dependency Injection) Rules
@@ -692,7 +722,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 
 ```kotlin
 val dataModule = module {
-    singleOf(::SupabaseMessageRepository) { bind<MessageRepository>() }
+    singleOf(::OfflineFirstMessageRepository) { bind<MessageRepository>() }
     singleOf(::SupabaseAuthRepository) { bind<AuthRepository>() }
     factoryOf(::SendMessageUseCase)
     factoryOf(::ObserveMessagesUseCase)
@@ -901,7 +931,8 @@ The following list must be ticked in every PR description:
 
 **Architecture**
 - [ ] Module dependency rules (R-MOD-*) are respected; feature `impl` modules do not depend on each other.
-- [ ] Supabase is used only inside `core:network`/`core:data`.
+- [ ] Supabase is used only inside `core:network`/`core:data`; Room only inside `core:database`/`core:data`.
+- [ ] New growing lists are keyset-paginated (R-PAGE-*) and offline first (R-OFF-*); database schema changes touching the outbox ship a migration.
 - [ ] New dependencies were added through `libs.versions.toml` and are KMP-compatible.
 
 **Data classes**
@@ -918,7 +949,7 @@ The following list must be ticked in every PR description:
 
 **UI & performance**
 - [ ] `collectAsStateWithLifecycle` is used.
-- [ ] Lazy lists have `key` and `contentType`.
+- [ ] Lazy lists have `key` and `contentType`; paginated lists use `LoadMoreNearEnd` + `LoadMoreFooter` and stop auto-loading after a failure.
 - [ ] No new unstable UI classes in the Compose Compiler report.
 - [ ] Recomposition counts were checked with Layout Inspector (section 12.3 targets).
 - [ ] No hard-coded text/colors/dimensions; Compose Resources and theme tokens are used.

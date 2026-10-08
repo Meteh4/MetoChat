@@ -7,7 +7,8 @@ import org.koin.core.module.Module
  * [com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource], the media toolkits
  * ([com.metoly.metochat.core.data.media.VideoInspector],
  * [com.metoly.metochat.core.domain.media.recording.VoiceRecorder]), the
- * [com.metoly.metochat.core.data.location.DeviceLocationProvider] and the [IO_DISPATCHER].
+ * [com.metoly.metochat.core.data.location.DeviceLocationProvider], the
+ * [com.metoly.metochat.core.data.connectivity.NetworkMonitor] and the [IO_DISPATCHER].
  */
 internal expect val platformDataModule: Module
 

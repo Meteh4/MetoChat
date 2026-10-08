@@ -3,6 +3,7 @@ package com.metoly.metochat.feature.contacts.impl.ui.addfriend
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.domain.friend.usecase.LoadMoreIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
@@ -12,7 +13,9 @@ import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.friend.FriendRequest
 import com.metoly.metochat.core.model.friend.FriendRequestId
 import com.metoly.metochat.core.model.friend.FriendRequestOutcome
+import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.feature.contacts.impl.ui.model.toContactUi
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Job
@@ -31,11 +34,13 @@ import kotlinx.coroutines.launch
 /**
  * Finds users by nickname, sends friend requests and answers incoming ones.
  *
- * Incoming requests are a realtime stream. Answered requests are hidden right away (optimistically)
- * instead of waiting for the realtime refresh, and stay hidden if the refresh still lists them.
+ * Incoming requests are a realtime stream, stored on the device and read page by page. Answered
+ * requests are hidden right away (optimistically) instead of waiting for the realtime refresh, and
+ * stay hidden if the refresh still lists them.
  */
 internal class AddFriendViewModel(
     observeIncomingRequests: ObserveIncomingFriendRequestsUseCase,
+    loadMoreIncomingRequests: LoadMoreIncomingFriendRequestsUseCase,
     private val searchUserByUsername: SearchUserByUsernameUseCase,
     private val sendFriendRequest: SendFriendRequestUseCase,
     private val respondToFriendRequest: RespondToFriendRequestUseCase,
@@ -49,10 +54,16 @@ internal class AddFriendViewModel(
     private val answeredRequestIds = MutableStateFlow<Set<String>>(emptySet())
     private var searchJob: Job? = null
 
-    /** `null` until the first result; on a failed refresh the last good list is kept. */
-    private val incomingRequests: Flow<List<FriendRequest>?> = flow {
-        emit(null)
-        var lastLoaded: List<FriendRequest>? = null
+    private val loadMoreRequests = LoadMoreController(
+        scope = viewModelScope,
+        load = { loadMoreIncomingRequests() },
+        onFailure = { error -> _effects.send(AddFriendEffect.ShowError(error)) },
+    )
+
+    /** Not loaded until the list is known; on a failed refresh the last good list is kept. */
+    private val incomingRequests: Flow<PagedList<FriendRequest>> = flow {
+        emit(PagedList())
+        var lastLoaded: PagedList<FriendRequest>? = null
         observeIncomingRequests().collect { result ->
             when (result) {
                 is AppResult.Success -> {
@@ -61,28 +72,34 @@ internal class AddFriendViewModel(
                 }
                 is AppResult.Failure -> {
                     _effects.send(AddFriendEffect.ShowError(result.error))
-                    emit(lastLoaded.orEmpty())
+                    emit(lastLoaded ?: PagedList(isLoaded = true))
                 }
             }
         }
     }
 
-    private val incomingRequestsState: Flow<IncomingRequestsUiState> =
-        combine(incomingRequests, respondingRequestIds, answeredRequestIds) { requests, responding, answered ->
-            IncomingRequestsUiState(
-                isLoading = requests == null,
-                requests = requests.orEmpty()
-                    .filterNot { it.id.value in answered }
-                    .map { request ->
-                        IncomingRequestUi(
-                            id = request.id.value,
-                            requester = request.requester.toContactUi(),
-                            isResponding = request.id.value in responding,
-                        )
-                    }
-                    .toImmutableList(),
-            )
-        }
+    private val incomingRequestsState: Flow<IncomingRequestsUiState> = combine(
+        incomingRequests,
+        respondingRequestIds,
+        answeredRequestIds,
+        loadMoreRequests.status,
+    ) { requests, responding, answered, loadMoreStatus ->
+        IncomingRequestsUiState(
+            isLoading = !requests.isLoaded,
+            canLoadMore = requests.hasMore,
+            loadMoreStatus = loadMoreStatus,
+            requests = requests.items
+                .filterNot { it.id.value in answered }
+                .map { request ->
+                    IncomingRequestUi(
+                        id = request.id.value,
+                        requester = request.requester.toContactUi(),
+                        isResponding = request.id.value in responding,
+                    )
+                }
+                .toImmutableList(),
+        )
+    }
 
     val state: StateFlow<AddFriendUiState> =
         combine(search, incomingRequestsState) { search, incoming ->
@@ -95,6 +112,8 @@ internal class AddFriendViewModel(
             AddFriendAction.NicknameEdited -> search.update { it.copy(nicknameError = null) }
             AddFriendAction.SendRequestClicked -> sendRequestToFoundUser()
             is AddFriendAction.RespondClicked -> respond(action.requestId, action.accept)
+            AddFriendAction.LoadMoreRequests -> loadMoreRequests.loadMore()
+            AddFriendAction.RetryLoadMoreRequests -> loadMoreRequests.retry()
         }
     }
 

@@ -1,5 +1,6 @@
 package com.metoly.metochat.feature.chat.impl.ui
 
+import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
@@ -33,4 +34,5 @@ internal class ChatUseCases(
     val cancelVoiceRecording: CancelVoiceRecordingUseCase,
     val getPlayableUrl: GetPlayableUrlUseCase,
     val getOpenableFile: GetOpenableFileUseCase,
+    val observeConnectivity: ObserveConnectivityUseCase,
 )

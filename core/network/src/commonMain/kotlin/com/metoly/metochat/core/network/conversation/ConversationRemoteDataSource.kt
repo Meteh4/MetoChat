@@ -1,12 +1,17 @@
 package com.metoly.metochat.core.network.conversation
 
+import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
 import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
 import kotlinx.coroutines.flow.Flow
 
 /** Conversation RPCs and change signals. Methods throw Supabase/Ktor exceptions; `core:data` maps them. */
 public interface ConversationRemoteDataSource {
 
-    public suspend fun fetchMyConversations(): List<ConversationPreviewDto>
+    /**
+     * One page of the user's conversations, most recent activity first: the first page, or the
+     * conversations after [before] (keyset pagination, PROJECT_RULES §8.4).
+     */
+    public suspend fun fetchMyConversations(before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto>
 
     /** The conversation, or `null` when it does not exist or [conversationId] is not the user's. */
     public suspend fun fetchConversation(conversationId: String): ConversationPreviewDto?

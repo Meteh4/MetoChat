@@ -3,6 +3,8 @@ package com.metoly.metochat.core.data.di
 import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
 import com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource
 import com.metoly.metochat.core.data.auth.nativesignin.UnsupportedNativeIdTokenSource
+import com.metoly.metochat.core.data.connectivity.JvmNetworkMonitor
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.location.DeviceLocationProvider
 import com.metoly.metochat.core.data.location.UnsupportedDeviceLocationProvider
 import com.metoly.metochat.core.data.media.NoVideoInspector
@@ -21,6 +23,7 @@ internal actual val platformDataModule: Module = module {
     single<NativeIdTokenSource> { UnsupportedNativeIdTokenSource }
 
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
+    single<NetworkMonitor> { JvmNetworkMonitor(scope = get(named(APPLICATION_SCOPE))) }
     // No video toolkit in the JDK: videos are sent without a thumbnail.
     single<VideoInspector> { NoVideoInspector }
     single<VoiceRecorder> { JvmVoiceRecorder(files = get(), scope = get(named(APPLICATION_SCOPE))) }

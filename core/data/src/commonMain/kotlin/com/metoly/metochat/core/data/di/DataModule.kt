@@ -4,9 +4,12 @@ import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
 import com.metoly.metochat.core.data.auth.ExternalAuthErrorBus
 import com.metoly.metochat.core.data.auth.SupabaseAuthCallbackHandler
 import com.metoly.metochat.core.data.auth.SupabaseAuthRepository
-import com.metoly.metochat.core.data.conversation.SupabaseConversationRepository
 import com.metoly.metochat.core.data.common.deviceLanguageTag
-import com.metoly.metochat.core.data.friend.SupabaseFriendRepository
+import com.metoly.metochat.core.data.connectivity.NetworkConnectivityRepository
+import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
+import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.SessionLocalDataOwner
 import com.metoly.metochat.core.data.location.OsmLocationRepository
 import com.metoly.metochat.core.data.media.FileKitImageCompressor
 import com.metoly.metochat.core.data.media.FileKitLocalFileStore
@@ -14,15 +17,18 @@ import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.media.SupabaseMediaRepository
 import com.metoly.metochat.core.data.message.MessagePreparer
-import com.metoly.metochat.core.data.message.SupabaseMessageRepository
+import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
+import com.metoly.metochat.core.data.message.OutboxWriter
 import com.metoly.metochat.core.data.message.SupabaseTypingRepository
 import com.metoly.metochat.core.data.presence.SupabasePresenceRepository
-import com.metoly.metochat.core.data.user.SupabaseUserRepository
+import com.metoly.metochat.core.data.user.OfflineFirstUserRepository
+import com.metoly.metochat.core.database.di.databaseModule
 import com.metoly.metochat.core.domain.auth.AuthCallbackHandler
 import com.metoly.metochat.core.domain.auth.repository.EmailAuthRepository
 import com.metoly.metochat.core.domain.auth.repository.PasswordRecoveryRepository
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
 import com.metoly.metochat.core.domain.auth.repository.SocialAuthRepository
+import com.metoly.metochat.core.domain.connectivity.repository.ConnectivityRepository
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
 import com.metoly.metochat.core.domain.friend.repository.FriendRepository
 import com.metoly.metochat.core.domain.location.repository.LocationRepository
@@ -37,14 +43,12 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import org.koin.core.module.Module
-import org.koin.core.module.dsl.bind
-import org.koin.core.module.dsl.singleOf
 import org.koin.core.qualifier.named
 import org.koin.dsl.binds
 import org.koin.dsl.module
 
 public val dataModule: Module = module {
-    includes(networkModule, platformDataModule)
+    includes(networkModule, databaseModule, platformDataModule)
 
     single<CoroutineScope>(named(APPLICATION_SCOPE)) { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     single<Clock> { Clock.System }
@@ -67,13 +71,51 @@ public val dataModule: Module = module {
 
     single<AuthCallbackHandler> { SupabaseAuthCallbackHandler(auth = get(), externalErrorBus = get()) }
 
-    singleOf(::SupabaseUserRepository) { bind<UserRepository>() }
-    singleOf(::SupabaseFriendRepository) { bind<FriendRepository>() }
-    singleOf(::SupabaseConversationRepository) { bind<ConversationRepository>() }
+    // Offline first (PROJECT_RULES §8.8): the device database belongs to the signed-in user.
+    single<LocalDataOwner>(createdAtStart = true) {
+        SessionLocalDataOwner(
+            sessionRepository = get(),
+            metadata = get(),
+            eraser = get(),
+            files = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    single<ConnectivityRepository> { NetworkConnectivityRepository(monitor = get()) }
+
+    single<UserRepository> {
+        OfflineFirstUserRepository(remote = get(), profiles = get(), owner = get(), network = get())
+    }
+    single<FriendRepository> {
+        OfflineFirstFriendRepository(
+            remote = get(),
+            friends = get(),
+            requests = get(),
+            pagingStates = get(),
+            transactions = get(),
+            owner = get(),
+            network = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    // Eager: stored read receipts are sent as soon as the app runs, without opening a chat.
+    single<ConversationRepository>(createdAtStart = true) {
+        OfflineFirstConversationRepository(
+            remote = get(),
+            conversations = get(),
+            pendingReads = get(),
+            pagingStates = get(),
+            transactions = get(),
+            owner = get(),
+            network = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
     single<PresenceRepository> {
         SupabasePresenceRepository(
             remote = get(),
             sessionRepository = get(),
+            network = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
     }
@@ -93,13 +135,20 @@ public val dataModule: Module = module {
     single<LocationRepository> {
         OsmLocationRepository(device = get(), geocoding = get(), languageTag = ::deviceLanguageTag)
     }
-    single<MessageRepository> {
-        SupabaseMessageRepository(
+    single { OutboxWriter(outbox = get(), owner = get(), scope = get(named(APPLICATION_SCOPE))) }
+    // Eager: messages left in the outbox by the previous run are sent without opening their chat.
+    single<MessageRepository>(createdAtStart = true) {
+        OfflineFirstMessageRepository(
             remote = get(),
             media = get(),
             preparer = get(),
             files = get(),
-            sessionRepository = get(),
+            messages = get(),
+            pagingStates = get(),
+            transactions = get(),
+            outbox = get(),
+            owner = get(),
+            network = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
             clock = get(),
         )

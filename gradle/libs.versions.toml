@@ -25,12 +25,17 @@ kotlinx-collections-immutable = "0.5.2"
 kotlinx-coroutines = "1.11.0"
 kotlinx-datetime = "0.8.0"
 kotlinx-serialization = "1.11.0"
+# KSP2 versions are decoupled from Kotlin; 2.3.x supports Kotlin 2.4.
+ksp = "2.3.12"
 ktor = "3.6.0"
 # Latest Material 3 release aligned with Compose Multiplatform 1.12.x.
 # 1.13.0-alpha01 requires the Compose 1.13 runtime; bump together with composeMultiplatform.
 material3 = "1.12.0-alpha03"
 material3-adaptive = "1.2.0"
 navigation3 = "1.1.2"
+# Room 3 (KMP, SQLiteDriver only) with the bundled SQLite driver released alongside it.
+room3 = "3.0.3"
+sqlite = "2.7.1"
 supabase = "3.8.0"
 turbine = "1.2.1"
 
@@ -115,6 +120,11 @@ ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "kto
 # Logging
 kermit = { module = "co.touchlab:kermit", version.ref = "kermit" }
 
+# Local database (offline cache and outbox)
+androidx-room3-runtime = { module = "androidx.room3:room3-runtime", version.ref = "room3" }
+androidx-room3-compiler = { module = "androidx.room3:room3-compiler", version.ref = "room3" }
+androidx-sqlite-bundled = { module = "androidx.sqlite:sqlite-bundled", version.ref = "sqlite" }
+
 # Gradle plugins used by build-logic (compileOnly)
 android-gradlePlugin = { module = "com.android.tools.build:gradle", version.ref = "agp" }
 kotlin-gradlePlugin = { module = "org.jetbrains.kotlin:kotlin-gradle-plugin", version.ref = "kotlin" }
@@ -130,6 +140,8 @@ kotlinJvm = { id = "org.jetbrains.kotlin.jvm", version.ref = "kotlin" }
 kotlinMultiplatform = { id = "org.jetbrains.kotlin.multiplatform", version.ref = "kotlin" }
 kotlinSerialization = { id = "org.jetbrains.kotlin.plugin.serialization", version.ref = "kotlin" }
 buildkonfig = { id = "com.codingfeline.buildkonfig", version.ref = "buildkonfig" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "ksp" }
+androidxRoom3 = { id = "androidx.room3", version.ref = "room3" }
 
 # Convention plugins (build-logic)
 metochat-kmp-library = { id = "metochat.kmp.library" }

@@ -8,23 +8,20 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.ui.paging.LoadMoreFooter
+import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.chat.impl.ui.audio.VoicePlayback
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
@@ -39,11 +36,6 @@ private const val CONTENT_TYPE_PEER = "peer"
 private const val CONTENT_TYPE_DAY = "day"
 private const val CONTENT_TYPE_TYPING = "typing"
 private const val CONTENT_TYPE_LOADING = "loading"
-
-/** Older messages are requested when the user is this many rows away from the oldest one. */
-private const val LOAD_OLDER_THRESHOLD = 5
-
-private val ProgressSize = 24.dp
 
 /** Rows are reused only between bubbles of the same side and kind (similar layouts). */
 private fun ChatItemUi.contentType(): String = when (this) {
@@ -70,20 +62,22 @@ internal fun MessageList(
     items: ImmutableList<ChatItemUi>,
     isPeerTyping: Boolean,
     canLoadOlder: Boolean,
-    isLoadingOlder: Boolean,
+    loadOlderStatus: LoadMoreStatus,
     listState: LazyListState,
     onLoadOlder: () -> Unit,
+    onRetryLoadOlder: () -> Unit,
     callbacks: MessageCallbacks,
     playback: VoicePlayback,
     openingDocumentKey: String?,
     modifier: Modifier = Modifier,
 ) {
     AutoScrollToNewest(items = items, isPeerTyping = isPeerTyping, listState = listState)
-    LoadOlderNearTheTop(
-        canLoadOlder = canLoadOlder,
-        isLoadingOlder = isLoadingOlder,
+    // Index 0 is the newest message, so the end of the list is the oldest loaded one.
+    LoadMoreNearEnd(
         listState = listState,
-        onLoadOlder = onLoadOlder,
+        canLoadMore = canLoadOlder,
+        status = loadOlderStatus,
+        onLoadMore = onLoadOlder,
     )
 
     LazyColumn(
@@ -109,11 +103,9 @@ internal fun MessageList(
                 is DaySeparatorUi -> DaySeparator(separator = item, modifier = Modifier.animateItem())
             }
         }
-        if (isLoadingOlder) {
+        if (loadOlderStatus != LoadMoreStatus.Idle) {
             item(key = KEY_LOADING_OLDER, contentType = CONTENT_TYPE_LOADING) {
-                Box(modifier = Modifier.fillMaxWidth().padding(MetoSpacing.md), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(modifier = Modifier.size(ProgressSize), strokeWidth = 2.dp)
-                }
+                LoadMoreFooter(status = loadOlderStatus, onRetry = onRetryLoadOlder)
             }
         }
     }
@@ -139,27 +131,6 @@ private fun AutoScrollToNewest(items: ImmutableList<ChatItemUi>, isPeerTyping: B
     }
     LaunchedEffect(isPeerTyping) {
         if (isPeerTyping && listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
-    }
-}
-
-@Composable
-private fun LoadOlderNearTheTop(
-    canLoadOlder: Boolean,
-    isLoadingOlder: Boolean,
-    listState: LazyListState,
-    onLoadOlder: () -> Unit,
-) {
-    val currentOnLoadOlder by rememberUpdatedState(onLoadOlder)
-    val isNearOldest by remember(listState) {
-        derivedStateOf {
-            val layout = listState.layoutInfo
-            val lastVisible = layout.visibleItemsInfo.lastOrNull()?.index ?: return@derivedStateOf false
-            lastVisible >= layout.totalItemsCount - 1 - LOAD_OLDER_THRESHOLD
-        }
-    }
-    // Re-evaluated after every load, so a short first page keeps loading until the screen is full.
-    LaunchedEffect(isNearOldest, canLoadOlder, isLoadingOlder) {
-        if (isNearOldest && canLoadOlder && !isLoadingOlder) currentOnLoadOlder()
     }
 }
 

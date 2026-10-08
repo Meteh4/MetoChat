@@ -1,0 +1,32 @@
+package com.metoly.metochat.core.database.dao
+
+import androidx.room3.Dao
+import androidx.room3.Query
+import androidx.room3.Upsert
+import com.metoly.metochat.core.database.entity.ConversationEntity
+import com.metoly.metochat.core.database.entity.TimeKeyRow
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+public interface ConversationDao {
+
+    /** The first [limit] conversations, most recent activity first (the server's order). */
+    @Query("SELECT * FROM conversations ORDER BY last_activity_micros DESC, id DESC LIMIT :limit")
+    public fun observeFirst(limit: Int): Flow<List<ConversationEntity>>
+
+    @Query("SELECT * FROM conversations WHERE id = :id")
+    public fun observe(id: String): Flow<ConversationEntity?>
+
+    @Query("SELECT id, last_activity_micros AS micros FROM conversations")
+    public suspend fun sortKeys(): List<TimeKeyRow>
+
+    @Upsert
+    public suspend fun upsert(conversations: List<ConversationEntity>)
+
+    @Query("DELETE FROM conversations WHERE id IN (:ids)")
+    public suspend fun delete(ids: List<String>)
+
+    /** Optimistic read receipt: the user has seen everything. */
+    @Query("UPDATE conversations SET unread_count = 0 WHERE id = :id")
+    public suspend fun clearUnread(id: String)
+}

@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Connectivity callbacks: offline mode pauses sync and resumes it when the network returns. -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Voice messages. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Location messages: the user may grant only the approximate location. -->

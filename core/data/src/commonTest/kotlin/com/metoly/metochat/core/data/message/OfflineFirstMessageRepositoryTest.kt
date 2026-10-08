@@ -2,7 +2,15 @@ package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.getOrNull
+import com.metoly.metochat.core.data.common.retryDelay
+import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.data.fake.FakeMessageDao
+import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
+import com.metoly.metochat.core.data.fake.FakeOutboxDao
+import com.metoly.metochat.core.data.fake.FakePagingStateDao
+import com.metoly.metochat.core.data.fake.ImmediateTransactions
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.CONVERSATION
+import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.ME
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.LocalFile
@@ -23,7 +31,9 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -32,12 +42,17 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class SupabaseMessageRepositoryTest {
+class OfflineFirstMessageRepositoryTest {
 
     private val conversationId = ConversationId(CONVERSATION)
     private val remote = FakeMessageRemoteDataSource()
     private val media = FakeMediaRemoteDataSource()
     private val files = FakeLocalFileStore()
+    private val messageDao = FakeMessageDao()
+    private val outboxDao = FakeOutboxDao()
+    private val pagingStates = FakePagingStateDao()
+    private val owner = FakeLocalDataOwner(ME)
+    private val network = FakeNetworkMonitor()
     private val results = mutableListOf<AppResult<MessageTimeline, MessageError>>()
 
     private val timelines: List<MessageTimeline>
@@ -45,9 +60,13 @@ class SupabaseMessageRepositoryTest {
 
     private val latest: MessageTimeline get() = timelines.last()
 
-    private fun TestScope.repository(): SupabaseMessageRepository {
+    /** A rejection that is not a network failure, so it is not retried. */
+    private val rejected = IllegalStateException("Rejected by the server")
+
+    /** [scope] is the "application": cancelling it is like the app being killed. */
+    private fun TestScope.repository(scope: CoroutineScope = backgroundScope): OfflineFirstMessageRepository {
         var nextClientId = 0
-        return SupabaseMessageRepository(
+        return OfflineFirstMessageRepository(
             remote = remote,
             media = media,
             preparer = MessagePreparer(
@@ -57,8 +76,13 @@ class SupabaseMessageRepositoryTest {
                 ioDispatcher = StandardTestDispatcher(testScheduler),
             ),
             files = files,
-            sessionRepository = FakeSessionRepository(FakeMessageRemoteDataSource.ME),
-            applicationScope = backgroundScope,
+            messages = messageDao,
+            pagingStates = pagingStates,
+            transactions = ImmediateTransactions,
+            outbox = OutboxWriter(outboxDao, owner, scope),
+            owner = owner,
+            network = network,
+            applicationScope = scope,
             clock = object : Clock {
                 override fun now(): Instant = Instant.fromEpochSeconds(0)
             },
@@ -66,10 +90,12 @@ class SupabaseMessageRepositoryTest {
         )
     }
 
-    private fun TestScope.observe(repository: SupabaseMessageRepository) {
+    private fun TestScope.observe(repository: OfflineFirstMessageRepository) {
         backgroundScope.launch { repository.observeMessages(conversationId).collect { results += it } }
         runCurrent()
     }
+
+    private fun MessageTimeline.texts(): List<String> = messages.map { (it.content as MessageContent.Text).body }
 
     @Test
     fun initialLoadShowsTheNewestMessages() = runTest {
@@ -79,7 +105,7 @@ class SupabaseMessageRepositoryTest {
         observe(repository)
 
         assertTrue(latest.isLoaded)
-        assertEquals(listOf("Hi"), latest.messages.map { (it.content as MessageContent.Text).body })
+        assertEquals(listOf("Hi"), latest.texts())
         assertFalse(latest.hasOlderMessages)
     }
 
@@ -117,21 +143,78 @@ class SupabaseMessageRepositoryTest {
         runCurrent()
 
         assertEquals(listOf("client-1", "client-2", "client-3"), remote.sentClientIds)
-        assertEquals(
-            listOf("Message 2", "Message 1", "Message 0"),
-            latest.messages.map { (it.content as MessageContent.Text).body },
-        )
+        assertEquals(listOf("Message 2", "Message 1", "Message 0"), latest.texts())
     }
 
     @Test
-    fun failedMessageCanBeRetriedWithoutDuplicates() = runTest {
+    fun messageWrittenOfflineIsSentWhenTheConnectionReturns() = runTest {
+        val repository = repository()
+        observe(repository)
+        network.isOnline.value = false
+        runCurrent()
+
+        repository.sendMessage(conversationId, MessageDraft.Text("Hello"))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Sending, latest.outgoing.single().status)
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertEquals(setOf("client-1"), outboxDao.rows.value.keys, "Kept for the next app run")
+
+        network.isOnline.value = true
+        runCurrent()
+
+        assertEquals(listOf("client-1"), remote.sentClientIds)
+        assertTrue(latest.outgoing.isEmpty())
+        assertEquals(listOf("Hello"), latest.texts())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun networkFailureIsRetriedInsteadOfFailingTheMessage() = runTest {
         val repository = repository()
         observe(repository)
         remote.sendError = HttpRequestTimeoutException("send_message", 10_000)
 
         repository.sendMessage(conversationId, MessageDraft.Text("Hello"))
         runCurrent()
-        assertEquals(OutgoingMessageStatus.Failed(MessageError.Network), latest.outgoing.single().status)
+        assertEquals(OutgoingMessageStatus.Sending, latest.outgoing.single().status)
+
+        remote.sendError = null
+        advanceTimeBy(retryDelay(0) + 1.seconds)
+
+        assertEquals(listOf("client-1"), remote.sentClientIds)
+        assertEquals(listOf("Hello"), latest.texts())
+    }
+
+    @Test
+    fun unsentMessagesOfAPreviousRunAreResumed() = runTest {
+        network.isOnline.value = false
+        val firstRun = Job(backgroundScope.coroutineContext[Job])
+        val first = repository(CoroutineScope(backgroundScope.coroutineContext + firstRun))
+        first.sendMessage(conversationId, MessageDraft.Text("Written offline"))
+        runCurrent()
+        assertEquals(1, outboxDao.rows.value.size)
+        firstRun.cancel()
+        runCurrent()
+
+        // The app is started again (a new repository over the same database) and is online.
+        network.isOnline.value = true
+        val second = repository()
+        observe(second)
+
+        assertEquals(listOf("client-1"), remote.sentClientIds)
+        assertEquals(listOf("Written offline"), latest.texts())
+        assertTrue(latest.outgoing.isEmpty())
+    }
+
+    @Test
+    fun failedMessageCanBeRetriedWithoutDuplicates() = runTest {
+        val repository = repository()
+        observe(repository)
+        remote.sendError = rejected
+
+        repository.sendMessage(conversationId, MessageDraft.Text("Hello"))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.Unknown), latest.outgoing.single().status)
 
         remote.sendError = null
         repository.retryMessage(conversationId, ClientMessageId("client-1"))
@@ -147,7 +230,7 @@ class SupabaseMessageRepositoryTest {
     fun failedMessageCanBeDiscarded() = runTest {
         val repository = repository()
         observe(repository)
-        remote.sendError = HttpRequestTimeoutException("send_message", 10_000)
+        remote.sendError = rejected
         repository.sendMessage(conversationId, MessageDraft.Text("Hello"))
         runCurrent()
 
@@ -156,6 +239,7 @@ class SupabaseMessageRepositoryTest {
 
         assertTrue(latest.outgoing.isEmpty())
         assertTrue(latest.messages.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
     }
 
     @Test
@@ -167,7 +251,7 @@ class SupabaseMessageRepositoryTest {
         remote.changes.emit(Unit)
         runCurrent()
 
-        assertEquals(1, latest.messages.size)
+        assertEquals(listOf("New"), latest.texts())
     }
 
     @Test
@@ -175,7 +259,7 @@ class SupabaseMessageRepositoryTest {
         repeat(120) { remote.storeFromPeer("Message $it") }
         val repository = repository()
         observe(repository)
-        assertEquals(SupabaseMessageRepository.PAGE_SIZE, latest.messages.size)
+        assertEquals(OfflineFirstMessageRepository.PAGE_SIZE, latest.messages.size)
         assertTrue(latest.hasOlderMessages)
 
         assertEquals(AppResult.Success(Unit), repository.loadOlderMessages(conversationId))
@@ -184,7 +268,7 @@ class SupabaseMessageRepositoryTest {
 
         assertEquals(120, latest.messages.size)
         assertEquals(120, latest.messages.map { it.id }.toSet().size)
-        assertEquals(latest.messages.sortedWith(NewestFirst), latest.messages)
+        assertEquals(latest.messages.sortedByDescending { it.sentAt }, latest.messages)
         assertFalse(latest.hasOlderMessages)
     }
 
@@ -195,12 +279,12 @@ class SupabaseMessageRepositoryTest {
         val repository = repository()
 
         observe(repository)
-        advanceTimeBy(SupabaseMessageRepository.retryDelay(0) + 1.seconds)
+        advanceTimeBy(retryDelay(0) + 1.seconds)
         assertEquals(1, results.count { it is AppResult.Failure })
         assertFalse(latest.isLoaded)
 
         remote.fetchError = null
-        advanceTimeBy(SupabaseMessageRepository.retryDelay(1) + 1.seconds)
+        advanceTimeBy(retryDelay(1) + 1.seconds)
 
         assertEquals(AppResult.Failure(MessageError.Network), results.first { it is AppResult.Failure })
         assertTrue(latest.isLoaded)
@@ -208,7 +292,7 @@ class SupabaseMessageRepositoryTest {
     }
 
     @Test
-    fun reopenedChatShowsCachedMessagesImmediately() = runTest {
+    fun storedMessagesAreShownOffline() = runTest {
         remote.storeFromPeer("Hi")
         val repository = repository()
         val first = backgroundScope.launch { repository.observeMessages(conversationId).collect {} }
@@ -216,10 +300,12 @@ class SupabaseMessageRepositoryTest {
         first.cancel()
         runCurrent()
 
-        remote.fetchError = HttpRequestTimeoutException("get_messages", 10_000)
+        network.isOnline.value = false
         observe(repository)
 
-        assertEquals(1, timelines.first().messages.size)
+        assertEquals(listOf("Hi"), timelines.first().texts())
+        assertTrue(timelines.first().isLoaded)
+        assertTrue(results.none { it is AppResult.Failure }, "Being offline is not an error")
     }
 
     @Test
@@ -232,7 +318,7 @@ class SupabaseMessageRepositoryTest {
         repository.sendMessage(conversationId, MessageDraft.Document(document, caption = "Q3"))
         runCurrent()
 
-        val path = "$CONVERSATION/${FakeMessageRemoteDataSource.ME}/client-1/0.pdf"
+        val path = "$CONVERSATION/$ME/client-1/0.pdf"
         assertEquals(listOf(path), media.uploadedPaths)
         val request = remote.sentRequests.single()
         assertEquals(MessageKindDto.DOCUMENT, request.kind)
@@ -309,7 +395,7 @@ class SupabaseMessageRepositoryTest {
         val repository = repository()
         observe(repository)
         files.files["picked/a.pdf"] = ByteArray(10)
-        remote.sendError = HttpRequestTimeoutException("send_message", 10_000)
+        remote.sendError = rejected
         repository.sendMessage(conversationId, MessageDraft.Document(LocalFile("picked/a.pdf", "a.pdf", 10, null)))
         runCurrent()
         assertEquals(1, media.uploadedPaths.size)
@@ -326,7 +412,7 @@ class SupabaseMessageRepositoryTest {
         val repository = repository()
         observe(repository)
         files.files["picked/a.pdf"] = ByteArray(10)
-        remote.sendError = HttpRequestTimeoutException("send_message", 10_000)
+        remote.sendError = rejected
         repository.sendMessage(conversationId, MessageDraft.Document(LocalFile("picked/a.pdf", "a.pdf", 10, null)))
         runCurrent()
 

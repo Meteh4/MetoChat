@@ -4,10 +4,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.conversation.usecase.CreateDirectConversationUseCase
+import com.metoly.metochat.core.domain.friend.usecase.LoadMoreFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
+import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.feature.contacts.impl.ui.model.toContactUi
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.channels.Channel
@@ -22,23 +25,33 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-/** Lists friends (live, with presence) and starts or reopens a direct chat with the chosen one. */
+/**
+ * Lists friends (stored on the device, live, paged, with presence) and starts or reopens a direct
+ * chat with the chosen one.
+ */
 internal class CreateChatViewModel(
     observeFriends: ObserveFriendsUseCase,
     observeOnlineUsers: ObserveOnlineUsersUseCase,
+    loadMoreFriends: LoadMoreFriendsUseCase,
     private val createDirectConversation: CreateDirectConversationUseCase,
 ) : ViewModel() {
 
     private val _effects = Channel<CreateChatEffect>(Channel.BUFFERED)
     val effects: Flow<CreateChatEffect> = _effects.receiveAsFlow()
 
+    private val loadMore = LoadMoreController(
+        scope = viewModelScope,
+        load = { loadMoreFriends() },
+        onFailure = { error -> _effects.send(CreateChatEffect.ShowFriendsError(error)) },
+    )
+
     private val selectedFriendId = MutableStateFlow<String?>(null)
     private val isCreating = MutableStateFlow(false)
 
-    /** `null` until the first result; on a failed refresh the last good list is kept. */
-    private val friends: Flow<List<UserProfile>?> = flow {
-        emit(null)
-        var lastLoaded: List<UserProfile>? = null
+    /** Not loaded until the list is known; on a failed refresh the last good list is kept. */
+    private val friends: Flow<PagedList<UserProfile>> = flow {
+        emit(PagedList())
+        var lastLoaded: PagedList<UserProfile>? = null
         observeFriends().collect { result ->
             when (result) {
                 is AppResult.Success -> {
@@ -47,23 +60,30 @@ internal class CreateChatViewModel(
                 }
                 is AppResult.Failure -> {
                     _effects.send(CreateChatEffect.ShowFriendsError(result.error))
-                    emit(lastLoaded.orEmpty())
+                    emit(lastLoaded ?: PagedList(isLoaded = true))
                 }
             }
         }
     }
 
-    val state: StateFlow<CreateChatUiState> =
-        combine(friends, observeOnlineUsers(), selectedFriendId, isCreating) { friends, online, selectedId, creating ->
-            val options = friends.orEmpty().map { FriendOptionUi(contact = it.toContactUi(), isOnline = it.id in online) }
-            CreateChatUiState(
-                isLoading = friends == null,
-                friends = options.toImmutableList(),
-                // A friend removed meanwhile can no longer be selected.
-                selectedFriendId = selectedId?.takeIf { id -> options.any { it.contact.id == id } },
-                isCreating = creating,
-            )
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), CreateChatUiState())
+    val state: StateFlow<CreateChatUiState> = combine(
+        friends,
+        observeOnlineUsers(),
+        selectedFriendId,
+        isCreating,
+        loadMore.status,
+    ) { friends, online, selectedId, creating, loadMoreStatus ->
+        val options = friends.items.map { FriendOptionUi(contact = it.toContactUi(), isOnline = it.id in online) }
+        CreateChatUiState(
+            isLoading = !friends.isLoaded,
+            friends = options.toImmutableList(),
+            // A friend removed meanwhile can no longer be selected.
+            selectedFriendId = selectedId?.takeIf { id -> options.any { it.contact.id == id } },
+            isCreating = creating,
+            canLoadMore = friends.hasMore,
+            loadMoreStatus = loadMoreStatus,
+        )
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), CreateChatUiState())
 
     fun onAction(action: CreateChatAction) {
         when (action) {
@@ -71,6 +91,8 @@ internal class CreateChatViewModel(
                 if (current == action.friendId) null else action.friendId
             }
             CreateChatAction.CreateClicked -> create()
+            CreateChatAction.LoadMore -> loadMore.loadMore()
+            CreateChatAction.RetryLoadMore -> loadMore.retry()
         }
     }
 

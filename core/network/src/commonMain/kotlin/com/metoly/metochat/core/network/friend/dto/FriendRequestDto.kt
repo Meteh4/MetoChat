@@ -5,7 +5,7 @@ import kotlin.time.Instant
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** Row returned by the `get_incoming_friend_requests()` RPC. */
+/** Row returned by the `get_incoming_friend_requests(...)` RPC. */
 @Serializable
 public data class FriendRequestDto(
     @SerialName("request_id") val requestId: String,

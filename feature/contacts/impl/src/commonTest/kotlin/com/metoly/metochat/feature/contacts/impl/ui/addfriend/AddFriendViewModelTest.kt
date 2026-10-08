@@ -1,6 +1,7 @@
 package com.metoly.metochat.feature.contacts.impl.ui.addfriend
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.domain.friend.usecase.LoadMoreIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
@@ -10,11 +11,19 @@ import com.metoly.metochat.core.model.friend.FriendRequestId
 import com.metoly.metochat.core.model.friend.FriendRequestOutcome
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.validation.UsernameValidationError
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.contacts.impl.fake.FakeFriendRepository
 import com.metoly.metochat.feature.contacts.impl.fake.FakeSessionRepository
 import com.metoly.metochat.feature.contacts.impl.fake.FakeUserRepository
 import com.metoly.metochat.feature.contacts.impl.fake.friendRequest
+import com.metoly.metochat.feature.contacts.impl.fake.loaded
 import com.metoly.metochat.feature.contacts.impl.fake.profile
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -24,12 +33,6 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class AddFriendViewModelTest {
@@ -54,6 +57,7 @@ class AddFriendViewModelTest {
     private fun TestScope.createViewModel(): Pair<AddFriendViewModel, List<AddFriendEffect>> {
         val viewModel = AddFriendViewModel(
             observeIncomingRequests = ObserveIncomingFriendRequestsUseCase(friends),
+            loadMoreIncomingRequests = LoadMoreIncomingFriendRequestsUseCase(friends),
             searchUserByUsername = SearchUserByUsernameUseCase(FakeUserRepository(listOf(jane, bob)), FakeSessionRepository()),
             sendFriendRequest = SendFriendRequestUseCase(friends),
             respondToFriendRequest = RespondToFriendRequestUseCase(friends),
@@ -148,7 +152,7 @@ class AddFriendViewModelTest {
 
     @Test
     fun answeredRequestDisappearsBeforeTheRealtimeRefresh() = runTest(dispatcher) {
-        friends.incomingRequests.value = AppResult.Success(listOf(friendRequest("r1", jane), friendRequest("r2", bob)))
+        friends.incomingRequests.value = loaded(friendRequest("r1", jane), friendRequest("r2", bob))
         val (viewModel, effects) = createViewModel()
         advanceUntilIdle()
         assertEquals(listOf("r1", "r2"), viewModel.state.value.incomingRequests.requests.map { it.id })
@@ -163,7 +167,7 @@ class AddFriendViewModelTest {
 
     @Test
     fun failedRefreshKeepsTheLastRequests() = runTest(dispatcher) {
-        friends.incomingRequests.value = AppResult.Success(listOf(friendRequest("r1", jane)))
+        friends.incomingRequests.value = loaded(friendRequest("r1", jane))
         val (viewModel, effects) = createViewModel()
         advanceUntilIdle()
 
@@ -172,5 +176,30 @@ class AddFriendViewModelTest {
 
         assertEquals(listOf("r1"), viewModel.state.value.incomingRequests.requests.map { it.id })
         assertEquals(listOf<AddFriendEffect>(AddFriendEffect.ShowError(FriendError.Network)), effects)
+    }
+
+    @Test
+    fun failedPageLoadWaitsForRetry() = runTest(dispatcher) {
+        friends.incomingRequests.value = loaded(friendRequest("r1", jane), hasMore = true)
+        friends.loadMoreResult = AppResult.Failure(FriendError.Network)
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.incomingRequests.canLoadMore)
+
+        viewModel.onAction(AddFriendAction.LoadMoreRequests)
+        advanceUntilIdle()
+        viewModel.onAction(AddFriendAction.LoadMoreRequests)
+        advanceUntilIdle()
+
+        assertEquals(1, friends.requestPageLoads, "No automatic retry after a failure")
+        assertEquals(LoadMoreStatus.Failed, viewModel.state.value.incomingRequests.loadMoreStatus)
+        assertEquals(listOf<AddFriendEffect>(AddFriendEffect.ShowError(FriendError.Network)), effects)
+
+        friends.loadMoreResult = AppResult.Success(Unit)
+        viewModel.onAction(AddFriendAction.RetryLoadMoreRequests)
+        advanceUntilIdle()
+
+        assertEquals(2, friends.requestPageLoads)
+        assertEquals(LoadMoreStatus.Idle, viewModel.state.value.incomingRequests.loadMoreStatus)
     }
 }

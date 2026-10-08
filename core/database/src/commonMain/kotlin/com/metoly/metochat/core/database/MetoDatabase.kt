@@ -1,0 +1,79 @@
+package com.metoly.metochat.core.database
+
+import androidx.room3.ConstructedBy
+import androidx.room3.Database
+import androidx.room3.RoomDatabase
+import androidx.room3.RoomDatabaseConstructor
+import com.metoly.metochat.core.database.dao.ConversationDao
+import com.metoly.metochat.core.database.dao.FriendDao
+import com.metoly.metochat.core.database.dao.FriendRequestDao
+import com.metoly.metochat.core.database.dao.MessageDao
+import com.metoly.metochat.core.database.dao.MetadataDao
+import com.metoly.metochat.core.database.dao.OutboxDao
+import com.metoly.metochat.core.database.dao.PagingStateDao
+import com.metoly.metochat.core.database.dao.PendingReadDao
+import com.metoly.metochat.core.database.dao.ProfileDao
+import com.metoly.metochat.core.database.entity.ConversationEntity
+import com.metoly.metochat.core.database.entity.FriendEntity
+import com.metoly.metochat.core.database.entity.FriendRequestEntity
+import com.metoly.metochat.core.database.entity.MessageEntity
+import com.metoly.metochat.core.database.entity.MetadataEntity
+import com.metoly.metochat.core.database.entity.OutboxEntity
+import com.metoly.metochat.core.database.entity.PagingStateEntity
+import com.metoly.metochat.core.database.entity.PendingReadEntity
+import com.metoly.metochat.core.database.entity.ProfileEntity
+
+/**
+ * The app's single local database: an offline cache of what the server returned for the
+ * signed-in user, plus the work waiting for the network (outbox, read receipts).
+ *
+ * Holds the data of one user at a time (`MetadataEntity.OWNER_USER_ID`); everything is erased on
+ * sign-out and before another user's data is written. See docs/adr/0004-offline-first-and-pagination.md.
+ */
+@Database(
+    entities = [
+        ConversationEntity::class,
+        MessageEntity::class,
+        OutboxEntity::class,
+        FriendEntity::class,
+        FriendRequestEntity::class,
+        ProfileEntity::class,
+        PagingStateEntity::class,
+        PendingReadEntity::class,
+        MetadataEntity::class,
+    ],
+    version = MetoDatabase.VERSION,
+    exportSchema = true,
+)
+@ConstructedBy(MetoDatabaseConstructor::class)
+public abstract class MetoDatabase : RoomDatabase() {
+
+    public abstract fun conversationDao(): ConversationDao
+
+    public abstract fun messageDao(): MessageDao
+
+    public abstract fun outboxDao(): OutboxDao
+
+    public abstract fun friendDao(): FriendDao
+
+    public abstract fun friendRequestDao(): FriendRequestDao
+
+    public abstract fun profileDao(): ProfileDao
+
+    public abstract fun pagingStateDao(): PagingStateDao
+
+    public abstract fun pendingReadDao(): PendingReadDao
+
+    public abstract fun metadataDao(): MetadataDao
+
+    internal companion object {
+        const val VERSION: Int = 1
+        const val FILE_NAME: String = "metochat.db"
+    }
+}
+
+/** Implemented by Room's code generator for every target. */
+@Suppress("KotlinNoActualForExpect")
+public expect object MetoDatabaseConstructor : RoomDatabaseConstructor<MetoDatabase> {
+    override fun initialize(): MetoDatabase
+}

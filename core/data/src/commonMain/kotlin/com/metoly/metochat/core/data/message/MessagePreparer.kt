@@ -35,6 +35,11 @@ import kotlinx.coroutines.withContext
  * - **Videos** are sent as recorded, with a JPEG thumbnail, size and duration ([VideoInspector]).
  * - **Documents** and **voice notes** are sent as they are.
  *
+ * Every file to upload ends up in the message's work directory (persistent, see
+ * [LocalFileStore.outboxDirectory]): picked videos and documents are copied, the voice recording is
+ * moved there. A message waiting for a connection therefore still has its files after an app
+ * restart, when access to the picked originals (Android `content://` grants) may be gone.
+ *
  * Storage object names are built from the message's folder and an index only
  * (`<conversation>/<sender>/<client id>/<index>.<ext>`), so they never contain user input.
  */
@@ -96,8 +101,8 @@ internal class MessagePreparer(
             when (draft) {
                 is MessageDraft.Images -> prepareImages(draft, remoteFolder, workDirectory)
                 is MessageDraft.Video -> prepareVideo(draft, remoteFolder, workDirectory)
-                is MessageDraft.Document -> prepareDocument(draft, remoteFolder)
-                is MessageDraft.VoiceNote -> prepareVoiceNote(draft, remoteFolder)
+                is MessageDraft.Document -> prepareDocument(draft, remoteFolder, workDirectory)
+                is MessageDraft.VoiceNote -> prepareVoiceNote(draft, remoteFolder, workDirectory)
                 is MessageDraft.Text, is MessageDraft.Location -> error("Handled by planWithoutFiles")
             }
         }
@@ -163,7 +168,8 @@ internal class MessagePreparer(
             .onFailure { log.w(it) { "Reading video details failed" } }
             .getOrDefault(VideoDetails())
 
-        val uploads = mutableListOf(PendingUpload(file.uri, "$remoteFolder/$videoName", contentType, sizeBytes))
+        val videoPath = keepCopy(file.uri, workDirectory, videoName)
+        val uploads = mutableListOf(PendingUpload(videoPath, "$remoteFolder/$videoName", contentType, sizeBytes))
         var thumbnailPath: String? = null
         var thumbnailLocal: String? = null
         details.thumbnailJpeg?.let { jpeg ->
@@ -173,7 +179,7 @@ internal class MessagePreparer(
             uploads += PendingUpload(local, "$remoteFolder/$THUMBNAIL_NAME", MimeTypes.JPEG, jpeg.size.toLong())
         }
         val video = VideoAttachment(
-            source = MediaSource.Local(file.uri),
+            source = MediaSource.Local(videoPath),
             thumbnail = thumbnailLocal?.let { MediaSource.Local(it) },
             width = details.width,
             height = details.height,
@@ -197,30 +203,32 @@ internal class MessagePreparer(
         return DeliveryPlan(MessageContent.Video(video, draft.caption), uploads, request, scratchFiles = listOf(workDirectory))
     }
 
-    private fun prepareDocument(draft: MessageDraft.Document, remoteFolder: String): DeliveryPlan {
+    private suspend fun prepareDocument(draft: MessageDraft.Document, remoteFolder: String, workDirectory: String): DeliveryPlan {
         val file = draft.file
         val sizeBytes = sizeOrThrow(file)
         val contentType = MimeTypes.of(file.mimeType, file.name)
             ?.takeIf { type -> STORABLE_TYPES.any { type.startsWith(it) } }
             ?: MimeTypes.OCTET_STREAM
         val name = "0.${MimeTypes.safeExtension(file.name, fallback = "bin")}"
-        val upload = PendingUpload(file.uri, "$remoteFolder/$name", contentType, sizeBytes)
-        val document = file.toDocument().copy(sizeBytes = sizeBytes, mimeType = contentType)
+        val localPath = keepCopy(file.uri, workDirectory, name)
+        val upload = PendingUpload(localPath, "$remoteFolder/$name", contentType, sizeBytes)
+        val document = file.toDocument().copy(source = MediaSource.Local(localPath), sizeBytes = sizeBytes, mimeType = contentType)
         val request = SendMessageRequestDto(
             kind = MessageKindDto.DOCUMENT,
             body = draft.caption,
             attachments = listOf(NewAttachmentDto(path = upload.remotePath, fileName = document.fileName)),
         )
-        return DeliveryPlan(MessageContent.Document(document, draft.caption), listOf(upload), request)
+        return DeliveryPlan(MessageContent.Document(document, draft.caption), listOf(upload), request, scratchFiles = listOf(workDirectory))
     }
 
-    private fun prepareVoiceNote(draft: MessageDraft.VoiceNote, remoteFolder: String): DeliveryPlan {
+    private suspend fun prepareVoiceNote(draft: MessageDraft.VoiceNote, remoteFolder: String, workDirectory: String): DeliveryPlan {
         val recording = draft.recording
         val sizeBytes = sizeOrThrow(recording.file)
         val contentType = MimeTypes.of(recording.file.mimeType, recording.file.name)
             ?.takeIf { it.startsWith("audio/") } ?: DEFAULT_AUDIO_TYPE
         val name = "0.${MimeTypes.safeExtension(recording.file.name, fallback = "m4a")}"
-        val upload = PendingUpload(recording.file.uri, "$remoteFolder/$name", contentType, sizeBytes)
+        val localPath = keepRecording(recording.file.uri, workDirectory, name)
+        val upload = PendingUpload(localPath, "$remoteFolder/$name", contentType, sizeBytes)
         val request = SendMessageRequestDto(
             kind = MessageKindDto.AUDIO,
             attachments = listOf(
@@ -228,12 +236,38 @@ internal class MessagePreparer(
             ),
         )
         return DeliveryPlan(
-            content = MessageContent.Audio(recording.toAudio().copy(sizeBytes = sizeBytes, mimeType = contentType)),
+            content = MessageContent.Audio(
+                recording.toAudio().copy(source = MediaSource.Local(localPath), sizeBytes = sizeBytes, mimeType = contentType),
+            ),
             uploads = listOf(upload),
             request = request,
-            // The recording belongs to the app (cache), not to the user's files.
-            scratchFiles = listOf(recording.file.uri),
+            scratchFiles = listOf(workDirectory),
         )
+    }
+
+    /** Copies a picked file into the work directory; the copy is what gets uploaded. */
+    private suspend fun keepCopy(uri: String, workDirectory: String, name: String): String {
+        val path = files.child(workDirectory, name)
+        suspendRunCatching { files.copy(uri, path) }.getOrElse { error ->
+            log.w(error) { "A picked file could not be copied" }
+            files.delete(path)
+            throw MessagePreparationException(MessageError.FileUnreadable, error)
+        }
+        return path
+    }
+
+    /** Moves the recording (it belongs to the app, not to the user's files) into the work directory. */
+    private suspend fun keepRecording(uri: String, workDirectory: String, name: String): String {
+        val path = files.child(workDirectory, name)
+        files.createDirectory(workDirectory)
+        val moved = suspendRunCatching { files.move(uri, path) }
+            .onFailure { log.w(it) { "Moving the recording failed; copying it" } }
+            .isSuccess
+        if (!moved) {
+            keepCopy(uri, workDirectory, name)
+            suspendRunCatching { files.delete(uri) }
+        }
+        return path
     }
 
     private suspend fun readOrThrow(file: LocalFile): ByteArray {

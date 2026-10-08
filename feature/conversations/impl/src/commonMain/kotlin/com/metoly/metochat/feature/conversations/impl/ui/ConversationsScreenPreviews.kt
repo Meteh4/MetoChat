@@ -60,6 +60,7 @@ private fun ConversationsPreview(state: ConversationsUiState, darkTheme: Boolean
             onConversationClick = {},
             onAddFriendClick = {},
             onCreateChatClick = {},
+            onAction = {},
         )
     }
 }

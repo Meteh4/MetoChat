@@ -1,0 +1,202 @@
+package com.metoly.metochat.core.data.friend
+
+import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.PerUser
+import com.metoly.metochat.core.data.paging.ByName
+import com.metoly.metochat.core.data.paging.KeysetPager
+import com.metoly.metochat.core.data.paging.NameKey
+import com.metoly.metochat.core.data.paging.NewestFirst
+import com.metoly.metochat.core.data.paging.PagedLocalSource
+import com.metoly.metochat.core.data.paging.PagerConfig
+import com.metoly.metochat.core.data.paging.StoredKey
+import com.metoly.metochat.core.data.paging.TimeKey
+import com.metoly.metochat.core.data.paging.toResult
+import com.metoly.metochat.core.data.paging.toStoredKey
+import com.metoly.metochat.core.database.LocalTransactions
+import com.metoly.metochat.core.database.dao.FriendDao
+import com.metoly.metochat.core.database.dao.FriendRequestDao
+import com.metoly.metochat.core.database.dao.PagingStateDao
+import com.metoly.metochat.core.database.entity.FriendEntity
+import com.metoly.metochat.core.database.entity.FriendRequestEntity
+import com.metoly.metochat.core.domain.friend.repository.FriendRepository
+import com.metoly.metochat.core.model.friend.FriendError
+import com.metoly.metochat.core.model.friend.FriendRequest
+import com.metoly.metochat.core.model.friend.FriendRequestId
+import com.metoly.metochat.core.model.friend.FriendRequestOutcome
+import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.core.network.friend.FriendRemoteDataSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+
+/**
+ * Friends and incoming friend requests, offline first (PROJECT_RULES §8.8): two [KeysetPager]s
+ * over the `friends` and `friend_requests` tables, refreshed on every friendship signal.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class OfflineFirstFriendRepository(
+    private val remote: FriendRemoteDataSource,
+    private val friends: FriendDao,
+    private val requests: FriendRequestDao,
+    private val pagingStates: PagingStateDao,
+    private val transactions: LocalTransactions,
+    private val owner: LocalDataOwner,
+    private val network: NetworkMonitor,
+    private val applicationScope: CoroutineScope,
+) : FriendRepository {
+
+    private val log = Logger.withTag("FriendRepository")
+
+    private val localFriends = object : PagedLocalSource<FriendEntity, NameKey> {
+        override fun observeFirst(limit: Int): Flow<List<FriendEntity>> = friends.observeFirst(limit)
+
+        override suspend fun storedKeys(): List<StoredKey<NameKey>> = friends.sortKeys().map { it.toStoredKey() }
+
+        override suspend fun upsert(items: List<FriendEntity>) = friends.upsert(items)
+
+        override suspend fun delete(ids: List<String>) = friends.delete(ids)
+    }
+
+    private val localRequests = object : PagedLocalSource<FriendRequestEntity, TimeKey> {
+        override fun observeFirst(limit: Int): Flow<List<FriendRequestEntity>> = requests.observeFirst(limit)
+
+        override suspend fun storedKeys(): List<StoredKey<TimeKey>> = requests.sortKeys().map { it.toStoredKey() }
+
+        override suspend fun upsert(items: List<FriendRequestEntity>) = requests.upsert(items)
+
+        override suspend fun delete(ids: List<String>) = requests.delete(ids)
+    }
+
+    private val friendPagers = PerUser { _ ->
+        KeysetPager(
+            listKey = FRIENDS_KEY,
+            config = PagerConfig(
+                pageSize = PAGE_SIZE,
+                maxStoredItems = MAX_STORED_FRIENDS,
+                // Ordered by name: friends join and leave anywhere in the list.
+                resetOnGap = false,
+                revalidateStoredPages = true,
+            ),
+            local = localFriends,
+            pagingStates = pagingStates,
+            transactions = transactions,
+            keyOf = FriendEntity::nameKey,
+            idOf = FriendEntity::userId,
+            order = ByName,
+            keySerializer = NameKey.serializer(),
+            applicationScope = applicationScope,
+        ) { after, limit ->
+            remote.fetchFriends(after?.toFriendCursor(), limit).map { it.toEntity() }
+        }
+    }
+
+    private val requestPagers = PerUser { _ ->
+        KeysetPager(
+            listKey = REQUESTS_KEY,
+            config = PagerConfig(
+                pageSize = PAGE_SIZE,
+                maxStoredItems = MAX_STORED_REQUESTS,
+                resetOnGap = true,
+                // Requests are answered or withdrawn anywhere in the list.
+                revalidateStoredPages = true,
+            ),
+            local = localRequests,
+            pagingStates = pagingStates,
+            transactions = transactions,
+            keyOf = FriendRequestEntity::timeKey,
+            idOf = FriendRequestEntity::id,
+            order = NewestFirst,
+            keySerializer = TimeKey.serializer(),
+            applicationScope = applicationScope,
+        ) { before, limit ->
+            remote.fetchIncomingRequests(before?.toFriendRequestCursor(), limit).map { it.toEntity() }
+        }
+    }
+
+    override fun observeIncomingRequests(): Flow<AppResult<PagedList<FriendRequest>, FriendError>> =
+        owner.userId.flatMapLatest { userId ->
+            if (userId == null) {
+                emptyFlow()
+            } else {
+                requestPagers[userId]
+                    .observe(changes = remote.friendshipChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
+                    .map { event -> event.toResult(Throwable::toFriendError, FriendRequestEntity::toDomain) }
+            }
+        }
+
+    override suspend fun loadMoreIncomingRequests(): EmptyResult<FriendError> =
+        loadMore("friend requests") { userId -> requestPagers[userId].loadMore(network.isOnline.value) }
+
+    override fun observeFriends(): Flow<AppResult<PagedList<UserProfile>, FriendError>> =
+        owner.userId.flatMapLatest { userId ->
+            if (userId == null) {
+                emptyFlow()
+            } else {
+                friendPagers[userId]
+                    .observe(changes = remote.friendshipChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
+                    .map { event -> event.toResult(Throwable::toFriendError, FriendEntity::toDomain) }
+            }
+        }
+
+    override suspend fun loadMoreFriends(): EmptyResult<FriendError> =
+        loadMore("friends") { userId -> friendPagers[userId].loadMore(network.isOnline.value) }
+
+    override suspend fun sendFriendRequest(userId: UserId): AppResult<FriendRequestOutcome, FriendError> =
+        suspendRunCatching { remote.sendFriendRequest(userId.value) }.fold(
+            onSuccess = { AppResult.Success(it.toRequestOutcome()) },
+            onFailure = { error ->
+                log.w(error) { "Sending a friend request failed" }
+                AppResult.Failure(error.toFriendError())
+            },
+        )
+
+    override suspend fun respondToFriendRequest(
+        requestId: FriendRequestId,
+        accept: Boolean,
+    ): EmptyResult<FriendError> =
+        suspendRunCatching { remote.respondToFriendRequest(requestId.value, accept) }.fold(
+            onSuccess = {
+                // Answered: it leaves the list at once (the next refresh agrees).
+                suspendRunCatching { requests.delete(listOf(requestId.value)) }
+                    .onFailure { log.w(it) { "Removing an answered request failed" } }
+                AppResult.Success(Unit)
+            },
+            onFailure = { error ->
+                log.w(error) { "Responding to a friend request failed" }
+                AppResult.Failure(error.toFriendError())
+            },
+        )
+
+    private suspend fun loadMore(what: String, block: suspend (userId: String) -> Unit): EmptyResult<FriendError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(FriendError.SessionExpired)
+        return suspendRunCatching { block(userId) }.fold(
+            onSuccess = { AppResult.Success(Unit) },
+            onFailure = { error ->
+                log.w(error) { "Loading more $what failed" }
+                AppResult.Failure(error.toFriendError())
+            },
+        )
+    }
+
+    private fun isFatal(error: Throwable): Boolean = error.toFriendError() == FriendError.SessionExpired
+
+    internal companion object {
+        const val FRIENDS_KEY: String = "friends"
+        const val REQUESTS_KEY: String = "friend_requests"
+
+        /** PROJECT_RULES §8.4: 30–50 per page. */
+        const val PAGE_SIZE: Int = 50
+        const val MAX_STORED_FRIENDS: Int = 1_000
+        const val MAX_STORED_REQUESTS: Int = 500
+    }
+}

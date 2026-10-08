@@ -4,6 +4,8 @@ import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
 import com.metoly.metochat.core.data.auth.nativesignin.AndroidNativeIdTokenSource
 import com.metoly.metochat.core.data.auth.nativesignin.ForegroundActivityTracker
 import com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource
+import com.metoly.metochat.core.data.connectivity.AndroidNetworkMonitor
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.location.AndroidDeviceLocationProvider
 import com.metoly.metochat.core.data.location.DeviceLocationProvider
 import com.metoly.metochat.core.data.media.AndroidVideoInspector
@@ -32,6 +34,7 @@ internal actual val platformDataModule: Module = module {
     }
 
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
+    single<NetworkMonitor> { AndroidNetworkMonitor(context = androidContext(), scope = get(named(APPLICATION_SCOPE))) }
     single<VideoInspector> { AndroidVideoInspector(androidContext()) }
     single<VoiceRecorder> {
         AndroidVoiceRecorder(context = androidContext(), files = get(), scope = get(named(APPLICATION_SCOPE)))

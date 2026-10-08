@@ -178,12 +178,15 @@ All writes go through `security definer` RPCs that enforce the rules atomically 
 |---|---|
 | `send_friend_request(p_addressee_id)` | Add friend sheet. Returns `accepted` when the other user had already asked you. |
 | `respond_to_friend_request(p_request_id, p_accept)` | Add friend sheet, incoming requests |
-| `get_incoming_friend_requests()` / `get_friends()` | Add friend / Create chat sheets |
+| `get_incoming_friend_requests(p_before_sent_at?, p_before_id?, p_limit = 50)` | Add friend sheet, keyset pagination (newest first) |
+| `get_friends(p_after_sort_key?, p_after_id?, p_limit = 50)` | Create chat sheet, keyset pagination by `profile_sort_key(display_name, username)` |
 | `create_direct_conversation(p_friend_id)` | Create chat sheet. Returns the existing chat if there already is one. |
-| `get_my_conversations(p_conversation_id?)` | Chats tab and chat header: peer, last message (with kind, attachment count, file name, duration), unread count (capped at 100), peer's read cursor |
+| `get_my_conversations(p_conversation_id?, p_before_activity_at?, p_before_id?, p_limit = 50)` | Chats tab (keyset pagination, latest activity first) and chat header: peer, last message (with kind, attachment count, file name, duration), unread count (capped at 100), peer's read cursor |
 | `send_message(p_conversation_id, p_client_id, p_kind, p_body?, p_attachments = '[]', p_location?)` | Chat screen and location picker. Idempotent per client id. Verifies that every attachment was uploaded into the message's own folder. |
 | `get_messages(p_conversation_id, p_before_created_at?, p_before_id?, p_limit = 50)` | Chat screen, keyset pagination (newest first) |
 | `mark_conversation_read(p_conversation_id, p_last_message_id)` | Chat screen, while visible. Never moves the cursor back. |
+
+Every list RPC clamps `p_limit` to 1–100 and returns the first page when called without a cursor (`20261010120000_pagination.sql`, [ADR 0004](../docs/adr/0004-offline-first-pagination.md)). The app stores these pages in its device database, so it also works offline.
 
 Domain errors use custom SQLSTATE codes (`MC001` user not found … `MC401` not authenticated) that the app maps to typed errors. `MC008` means an invalid message; media messages add `MC009` (an attachment is not in Storage; the app uploads it again and retries).
 
@@ -223,6 +226,7 @@ Broadcast payloads are only refresh signals; the app re-reads through the RPCs a
 | Symptom | Cause | Fix |
 |---|---|---|
 | Chats / friends never load; Logcat shows `PGRST202 Could not find the function public.get_…` or "Database schema is out of date" | The `20261008120000_social_graph_and_conversations.sql` migration has not been applied | Run `supabase db push`, or open Dashboard > SQL Editor > New query, paste the **whole** file and click Run. If it still fails right after applying, run `notify pgrst, 'reload schema';` once. |
+| After updating the app, Chats / friends / friend requests stop loading; Logcat shows `PGRST202 … get_my_conversations`, `get_friends` or `get_incoming_friend_requests` with `p_limit` | The `20261010120000_pagination.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
 | Opening a chat shows *Something went wrong* / Logcat shows `PGRST202 … public.send_message` or `get_messages` | The `20261008200000_messaging.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
 | Messages only appear after reopening the chat; typing is never shown | Realtime Authorization for the `conversation:` / `inbox:` topics is missing, or private channels are not allowed | Apply the messaging migration (it creates the policies). Realtime > Settings: private channels must be allowed. Database broadcasts are private, so a public channel would receive nothing. |
 | Sending a photo, video, voice message, document or location fails; Logcat shows `PGRST202 … public.send_message` with `p_kind`, or `Bucket not found` | The `20261009120000_media_messages.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |

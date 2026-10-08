@@ -2,6 +2,7 @@ package com.metoly.metochat.feature.chat.impl.ui.fake
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.domain.connectivity.repository.ConnectivityRepository
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
@@ -21,6 +22,7 @@ import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -31,7 +33,9 @@ class FakeConversationRepository : ConversationRepository {
     val conversation = MutableStateFlow<AppResult<ConversationPreview?, ConversationError>?>(null)
     val markedAsRead = mutableListOf<MessageId>()
 
-    override fun observeConversations(): Flow<AppResult<List<ConversationPreview>, ConversationError>> = error("Not used")
+    override fun observeConversations(): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> = error("Not used")
+
+    override suspend fun loadMoreConversations(): EmptyResult<ConversationError> = error("Not used")
 
     override fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>> =
         conversation.filterNotNull()
@@ -81,6 +85,11 @@ class FakeTypingRepository : TypingRepository {
     override suspend fun setTyping(conversationId: ConversationId, isTyping: Boolean) {
         signals += isTyping
     }
+}
+
+class FakeConnectivityRepository : ConnectivityRepository {
+    val isOnline = MutableStateFlow(true)
+    override fun observeIsOnline(): Flow<Boolean> = isOnline
 }
 
 class FakePresenceRepository : PresenceRepository {

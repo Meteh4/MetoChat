@@ -1,5 +1,6 @@
 package com.metoly.metochat.core.network.conversation
 
+import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
 import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
 import com.metoly.metochat.core.network.realtime.RealtimeTopics
 import com.metoly.metochat.core.network.realtime.SharedRealtimeChannels
@@ -17,8 +18,17 @@ internal class SupabaseConversationRemoteDataSource(
     private val channels: SharedRealtimeChannels,
 ) : ConversationRemoteDataSource {
 
-    override suspend fun fetchMyConversations(): List<ConversationPreviewDto> =
-        supabase.postgrest.rpc("get_my_conversations").decodeList<ConversationPreviewDto>()
+    override suspend fun fetchMyConversations(before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto> =
+        supabase.postgrest
+            .rpc(
+                "get_my_conversations",
+                buildJsonObject {
+                    put("p_before_activity_at", before?.lastActivityAt?.toString())
+                    put("p_before_id", before?.id)
+                    put("p_limit", limit)
+                },
+            )
+            .decodeList<ConversationPreviewDto>()
 
     override suspend fun fetchConversation(conversationId: String): ConversationPreviewDto? =
         supabase.postgrest

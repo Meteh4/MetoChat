@@ -9,8 +9,9 @@ import kotlinx.coroutines.flow.Flow
 public interface UserRepository {
 
     /**
-     * Profile of the signed-in user. Emits `null` while signed out or when the profile cannot be
-     * loaded, and re-emits whenever the session changes.
+     * Profile of the signed-in user, stored on the device (shown offline too) and refreshed while
+     * online. Emits `null` while signed out and until the profile is stored for the first time;
+     * re-emits whenever the session or the stored profile changes.
      */
     public fun observeCurrentUserProfile(): Flow<UserProfile?>
 

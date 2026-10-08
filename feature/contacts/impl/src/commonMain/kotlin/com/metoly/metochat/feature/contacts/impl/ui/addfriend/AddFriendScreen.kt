@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
@@ -50,6 +51,9 @@ import com.metoly.metochat.core.domain.validation.UsernameValidator
 import com.metoly.metochat.core.model.validation.UsernameValidationError
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.ui.effect.OnTextEdited
+import com.metoly.metochat.core.ui.paging.LoadMoreFooter
+import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.user.UserListItemPlaceholder
 import com.metoly.metochat.feature.contacts.impl.resources.Res
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_action_clear
@@ -77,6 +81,8 @@ import org.koin.compose.viewmodel.koinViewModel
 private const val PLACEHOLDER_COUNT = 3
 private const val CONTENT_TYPE_PLACEHOLDER = "placeholder"
 private const val CONTENT_TYPE_REQUEST = "request"
+private const val CONTENT_TYPE_LOAD_MORE = "load_more"
+private const val KEY_LOAD_MORE = "load_more"
 
 /** "@" plus the longest valid username. */
 private val NicknameInputTransformation: InputTransformation = InputTransformation.maxLength(UsernameValidator.MAX_LENGTH + 1)
@@ -130,10 +136,7 @@ internal fun AddFriendScreen(
             onAction = onAction,
         )
         Spacer(Modifier.height(MetoSpacing.xl))
-        IncomingRequestsSection(
-            incomingRequests = state.incomingRequests,
-            onRespond = { requestId, accept -> onAction(AddFriendAction.RespondClicked(requestId, accept)) },
-        )
+        IncomingRequestsSection(incomingRequests = state.incomingRequests, onAction = onAction)
     }
 }
 
@@ -207,7 +210,7 @@ private fun ClearTextButton(state: TextFieldState) {
 @Composable
 private fun ColumnScope.IncomingRequestsSection(
     incomingRequests: IncomingRequestsUiState,
-    onRespond: (requestId: String, accept: Boolean) -> Unit,
+    onAction: (AddFriendAction) -> Unit,
 ) {
     Text(
         text = stringResource(Res.string.add_friend_incoming_title),
@@ -222,8 +225,16 @@ private fun ColumnScope.IncomingRequestsSection(
         )
         return
     }
+    val listState = rememberLazyListState()
+    LoadMoreNearEnd(
+        listState = listState,
+        canLoadMore = incomingRequests.canLoadMore && !incomingRequests.isLoading,
+        status = incomingRequests.loadMoreStatus,
+        onLoadMore = { onAction(AddFriendAction.LoadMoreRequests) },
+    )
     LazyColumn(
         modifier = Modifier.weight(1f).fillMaxWidth(),
+        state = listState,
         contentPadding = PaddingValues(bottom = MetoSpacing.xxxl),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {
@@ -244,9 +255,18 @@ private fun ColumnScope.IncomingRequestsSection(
             ) { request ->
                 IncomingRequestItem(
                     request = request,
-                    onRespond = { accept -> onRespond(request.id, accept) },
+                    onRespond = { accept -> onAction(AddFriendAction.RespondClicked(request.id, accept)) },
                     modifier = Modifier.fillMaxWidth().animateItem(),
                 )
+            }
+            if (incomingRequests.loadMoreStatus != LoadMoreStatus.Idle) {
+                item(key = KEY_LOAD_MORE, contentType = CONTENT_TYPE_LOAD_MORE) {
+                    LoadMoreFooter(
+                        status = incomingRequests.loadMoreStatus,
+                        onRetry = { onAction(AddFriendAction.RetryLoadMoreRequests) },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
             }
         }
     }

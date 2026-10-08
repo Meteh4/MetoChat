@@ -10,6 +10,14 @@ import org.koin.dsl.module
 
 public val conversationsFeatureModule: Module = module {
     // Explicit: the time zone keeps its default (the device's), which viewModelOf would not.
-    viewModel { ConversationsViewModel(observeConversations = get(), observeOnlineUsers = get(), clock = get()) }
+    viewModel {
+        ConversationsViewModel(
+            observeConversations = get(),
+            observeOnlineUsers = get(),
+            observeConnectivity = get(),
+            loadMoreConversations = get(),
+            clock = get(),
+        )
+    }
     single<EntryProviderInstaller>(named("conversations")) { ConversationsEntryProviderInstaller() }
 }

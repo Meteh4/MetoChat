@@ -32,11 +32,21 @@ internal interface LocalFileStore {
 
     suspend fun move(from: String, to: String)
 
+    /** Copies [from] (a path or URI) to the path [to], creating its directory. */
+    suspend fun copy(from: String, to: String)
+
     /** Deletes a file or a directory with its contents. Missing files are ignored. */
     suspend fun delete(path: String)
 
-    /** Work directory for the files prepared for one outgoing message (cache, removed after sending). */
+    /**
+     * Work directory for the files of one outgoing message, removed once it is stored or
+     * discarded. Inside [outboxRoot], which is persistent (not a cache): messages waiting for a
+     * connection survive app restarts and the system clearing caches.
+     */
     fun outboxDirectory(clientId: String): String
+
+    /** Parent of every [outboxDirectory]. */
+    fun outboxRoot(): String
 
     /** Directory of downloaded documents (cache). */
     fun downloadsDirectory(): String

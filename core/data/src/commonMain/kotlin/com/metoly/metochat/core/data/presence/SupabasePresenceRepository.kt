@@ -2,6 +2,7 @@ package com.metoly.metochat.core.data.presence
 
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.data.common.signedInUserId
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
 import com.metoly.metochat.core.model.user.UserId
@@ -14,6 +15,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -24,18 +27,23 @@ import kotlinx.coroutines.flow.shareIn
 /**
  * One Presence connection for the whole app, shared by every screen that shows online status.
  * It stays joined while anything collects it and leaves 5 s after the last collector stops
- * (e.g. the app was sent to the background).
+ * (e.g. the app was sent to the background). Offline it shows no one and does not try to connect
+ * (PROJECT_RULES §8.8); it joins again when the connection returns.
  */
 internal class SupabasePresenceRepository(
     remote: PresenceRemoteDataSource,
     sessionRepository: SessionRepository,
+    network: NetworkMonitor,
     applicationScope: CoroutineScope,
 ) : PresenceRepository {
 
     private val log = Logger.withTag("PresenceRepository")
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val onlineUserIds: SharedFlow<Set<UserId>> = sessionRepository.signedInUserId()
+    private val onlineUserIds: SharedFlow<Set<UserId>> = combine(sessionRepository.signedInUserId(), network.isOnline) { userId, online ->
+        userId.takeIf { online }
+    }
+        .distinctUntilChanged()
         .flatMapLatest { userId ->
             if (userId == null) flowOf(NoOneOnline) else onlineUserIdsOf(remote, userId)
         }

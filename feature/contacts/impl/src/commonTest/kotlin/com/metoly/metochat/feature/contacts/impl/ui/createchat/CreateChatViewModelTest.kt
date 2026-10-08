@@ -2,14 +2,25 @@ package com.metoly.metochat.feature.contacts.impl.ui.createchat
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.conversation.usecase.CreateDirectConversationUseCase
+import com.metoly.metochat.core.domain.friend.usecase.LoadMoreFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.contacts.impl.fake.FakeConversationRepository
 import com.metoly.metochat.feature.contacts.impl.fake.FakeFriendRepository
 import com.metoly.metochat.feature.contacts.impl.fake.FakePresenceRepository
+import com.metoly.metochat.feature.contacts.impl.fake.loaded
 import com.metoly.metochat.feature.contacts.impl.fake.profile
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -19,13 +30,6 @@ import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
-import kotlin.test.AfterTest
-import kotlin.test.BeforeTest
-import kotlin.test.Test
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class CreateChatViewModelTest {
@@ -40,7 +44,7 @@ class CreateChatViewModelTest {
     @BeforeTest
     fun setUp() {
         Dispatchers.setMain(dispatcher)
-        friends = FakeFriendRepository().apply { this.friends.value = AppResult.Success(listOf(jane, bob)) }
+        friends = FakeFriendRepository().apply { this.friends.value = loaded(jane, bob) }
         conversations = FakeConversationRepository()
         presence = FakePresenceRepository()
     }
@@ -53,6 +57,7 @@ class CreateChatViewModelTest {
     private fun TestScope.createViewModel(): Pair<CreateChatViewModel, List<CreateChatEffect>> {
         val viewModel = CreateChatViewModel(
             observeFriends = ObserveFriendsUseCase(friends),
+            loadMoreFriends = LoadMoreFriendsUseCase(friends),
             observeOnlineUsers = ObserveOnlineUsersUseCase(presence),
             createDirectConversation = CreateDirectConversationUseCase(conversations),
         )
@@ -99,7 +104,7 @@ class CreateChatViewModelTest {
         viewModel.onAction(CreateChatAction.FriendClicked("jane-id"))
         advanceUntilIdle()
 
-        friends.friends.value = AppResult.Success(listOf(bob))
+        friends.friends.value = loaded(bob)
         advanceUntilIdle()
 
         assertNull(viewModel.state.value.selectedFriendId)
@@ -134,5 +139,45 @@ class CreateChatViewModelTest {
         assertFalse(viewModel.state.value.isCreating)
         assertTrue(viewModel.state.value.canCreate)
         assertEquals(listOf<CreateChatEffect>(CreateChatEffect.ShowCreateError(ConversationError.Network)), effects)
+    }
+
+    @Test
+    fun nextPageIsLoadedOnlyWhileMoreFriendsExist() = runTest(dispatcher) {
+        friends.friends.value = loaded(jane, bob, hasMore = true)
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.canLoadMore)
+
+        viewModel.onAction(CreateChatAction.LoadMore)
+        advanceUntilIdle()
+        assertEquals(1, friends.friendPageLoads)
+
+        friends.friends.value = loaded(jane, bob)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.canLoadMore)
+    }
+
+    @Test
+    fun failedPageLoadWaitsForRetry() = runTest(dispatcher) {
+        friends.friends.value = loaded(jane, bob, hasMore = true)
+        friends.loadMoreResult = AppResult.Failure(FriendError.Network)
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(CreateChatAction.LoadMore)
+        advanceUntilIdle()
+        viewModel.onAction(CreateChatAction.LoadMore)
+        advanceUntilIdle()
+
+        assertEquals(1, friends.friendPageLoads, "No automatic retry after a failure")
+        assertEquals(LoadMoreStatus.Failed, viewModel.state.value.loadMoreStatus)
+        assertEquals(listOf<CreateChatEffect>(CreateChatEffect.ShowFriendsError(FriendError.Network)), effects)
+
+        friends.loadMoreResult = AppResult.Success(Unit)
+        viewModel.onAction(CreateChatAction.RetryLoadMore)
+        advanceUntilIdle()
+
+        assertEquals(2, friends.friendPageLoads)
+        assertEquals(LoadMoreStatus.Idle, viewModel.state.value.loadMoreStatus)
     }
 }

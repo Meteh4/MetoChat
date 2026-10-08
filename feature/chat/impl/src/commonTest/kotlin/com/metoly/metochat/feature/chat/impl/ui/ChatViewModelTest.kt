@@ -1,6 +1,7 @@
 package com.metoly.metochat.feature.chat.impl.ui
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
@@ -32,6 +33,8 @@ import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConnectivityRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMessageRepository
@@ -75,6 +78,7 @@ class ChatViewModelTest {
     private val presence = FakePresenceRepository()
     private val media = FakeMediaRepository()
     private val recorder = FakeVoiceRecorder()
+    private val connectivity = FakeConnectivityRepository()
 
     @BeforeTest
     fun setUp() {
@@ -125,6 +129,7 @@ class ChatViewModelTest {
                 cancelVoiceRecording = CancelVoiceRecordingUseCase(recorder),
                 getPlayableUrl = GetPlayableUrlUseCase(media),
                 getOpenableFile = GetOpenableFileUseCase(media),
+                observeConnectivity = ObserveConnectivityUseCase(connectivity),
             ),
             clock = object : Clock {
                 override fun now(): Instant = now
@@ -217,8 +222,31 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         assertEquals(1, messages.olderLoads)
-        assertFalse(viewModel.state.value.isLoadingOlder)
+        assertEquals(LoadMoreStatus.Failed, viewModel.state.value.loadOlderStatus)
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.Network)), effects)
+
+        // A failure stops automatic loading (no request loop); only an explicit retry asks again.
+        viewModel.onAction(ChatAction.LoadOlderMessages)
+        advanceUntilIdle()
+        assertEquals(1, messages.olderLoads)
+
+        messages.olderResult = AppResult.Success(Unit)
+        viewModel.onAction(ChatAction.RetryLoadOlderMessages)
+        advanceUntilIdle()
+        assertEquals(2, messages.olderLoads)
+        assertEquals(LoadMoreStatus.Idle, viewModel.state.value.loadOlderStatus)
+    }
+
+    @Test
+    fun offlineStateIsShown() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isOffline)
+
+        connectivity.isOnline.value = false
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.isOffline)
     }
 
     @Test

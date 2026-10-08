@@ -20,12 +20,17 @@ Navigation 3, Koin and Supabase.
   - Optimistic sending with upload progress, retry and discard; files in a private Supabase Storage bucket
   - Full-screen photo and video viewer; documents open in the system's default app
   - Location picker and viewer on OpenStreetMap (free: no API key, no billing)
-  - Typing indicator, read receipts, keyset pagination
+  - Typing indicator, read receipts
+- **Pagination & offline first** ([ADR 0004](./docs/adr/0004-offline-first-pagination.md))
+  - Chats, messages, friends and friend requests load page by page (keyset cursors) as you scroll
+  - Everything loaded before is stored on the device (Room) and shown instantly, also offline
+  - Messages written offline are queued and sent when the connection returns, even after a restart
 
 ## Getting started
 
 1. **Supabase:** follow [supabase/README.md](./supabase/README.md) to create the project and apply
-   the auth configuration and migrations.
+   the auth configuration and migrations (`supabase db push` from the repository root; run it again
+   after pulling new migrations, e.g. `20261010120000_pagination.sql`).
 2. **Credentials:** copy `local.properties.example` to `local.properties` and set
    `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. `local.properties` is git-ignored.
    Never use the `service_role` key.
@@ -43,10 +48,12 @@ core/
   common                           AppResult, coroutine helpers, DI qualifiers
   model                            Pure @Serializable domain models (AuthUser, AuthState, AuthError…)
   domain                           Repository interfaces, use cases, validators
-  network                          Supabase client (BuildKonfig credentials, per-platform auth config)
-  data                             Supabase repository implementations and error mapping
+  network                          Supabase client, DTOs, remote data sources
+  database                         Room 3 device database: entities, DAOs (offline cache + outbox)
+  data                             Offline-first repositories (KeysetPager), error mapping, connectivity
   designsystem                     MetoChatTheme (Material 3), icons, reusable components
   navigation                       Navigator, EntryProviderInstaller
+  ui                               Shared composables (avatars, paging footer, offline banner, maps)
 feature/
   auth/{api,impl}                  Routes / sign-in, sign-up, verify email, forgot + reset password
   conversations/{api,impl}         Routes / chats screen (placeholder)

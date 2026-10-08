@@ -3,6 +3,7 @@ package com.metoly.metochat.feature.conversations.impl.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.calculateEndPadding
@@ -13,6 +14,7 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
@@ -38,7 +40,11 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.layout.LocalMetoBottomBarInset
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.ui.paging.LoadMoreFooter
+import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.user.UserListItemPlaceholder
 import com.metoly.metochat.feature.conversations.impl.resources.Res
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_action_add_friend
@@ -61,6 +67,8 @@ import org.koin.compose.viewmodel.koinViewModel
 private const val PLACEHOLDER_COUNT = 5
 private const val CONTENT_TYPE_PLACEHOLDER = "placeholder"
 private const val CONTENT_TYPE_CONVERSATION = "conversation"
+private const val CONTENT_TYPE_LOAD_MORE = "load_more"
+private const val KEY_LOAD_MORE = "load_more"
 
 @Composable
 internal fun ConversationsDestination(
@@ -85,6 +93,7 @@ internal fun ConversationsDestination(
         onConversationClick = onConversationClick,
         onAddFriendClick = onAddFriendClick,
         onCreateChatClick = onCreateChatClick,
+        onAction = viewModel::onAction,
     )
 }
 
@@ -97,23 +106,17 @@ internal fun ConversationsScreen(
     onConversationClick: (conversationId: String) -> Unit,
     onAddFriendClick: () -> Unit,
     onCreateChatClick: () -> Unit,
+    onAction: (ConversationsAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val bottomBarInset = LocalMetoBottomBarInset.current
     Scaffold(
         modifier = modifier,
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(Res.string.conversations_title)) },
-                actions = {
-                    IconButton(onClick = onAddFriendClick) {
-                        Icon(
-                            painter = painterResource(MetoIcons.PersonAdd),
-                            contentDescription = stringResource(Res.string.conversations_action_add_friend),
-                        )
-                    }
-                },
-            )
+            Column {
+                ConversationsTopBar(onAddFriendClick = onAddFriendClick)
+                OfflineBanner(isOffline = state.isOffline)
+            }
         },
         floatingActionButton = {
             FloatingActionButton(
@@ -149,8 +152,11 @@ internal fun ConversationsScreen(
                 ConversationList(
                     isLoading = state.isLoading,
                     conversations = state.conversations,
+                    canLoadMore = state.canLoadMore,
+                    loadMoreStatus = state.loadMoreStatus,
                     contentPadding = contentPadding,
                     onConversationClick = onConversationClick,
+                    onAction = onAction,
                 )
             }
             MetoToastHost(
@@ -164,15 +170,42 @@ internal fun ConversationsScreen(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ConversationsTopBar(onAddFriendClick: () -> Unit) {
+    TopAppBar(
+        title = { Text(stringResource(Res.string.conversations_title)) },
+        actions = {
+            IconButton(onClick = onAddFriendClick) {
+                Icon(
+                    painter = painterResource(MetoIcons.PersonAdd),
+                    contentDescription = stringResource(Res.string.conversations_action_add_friend),
+                )
+            }
+        },
+    )
+}
+
 @Composable
 private fun ConversationList(
     isLoading: Boolean,
     conversations: ImmutableList<ConversationItemUi>,
+    canLoadMore: Boolean,
+    loadMoreStatus: LoadMoreStatus,
     contentPadding: PaddingValues,
     onConversationClick: (conversationId: String) -> Unit,
+    onAction: (ConversationsAction) -> Unit,
 ) {
+    val listState = rememberLazyListState()
+    LoadMoreNearEnd(
+        listState = listState,
+        canLoadMore = canLoadMore && !isLoading,
+        status = loadMoreStatus,
+        onLoadMore = { onAction(ConversationsAction.LoadMore) },
+    )
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
+        state = listState,
         contentPadding = contentPadding,
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {
@@ -192,6 +225,15 @@ private fun ConversationList(
                     onClick = { onConversationClick(conversation.id) },
                     modifier = Modifier.fillMaxWidth().animateItem(),
                 )
+            }
+            if (loadMoreStatus != LoadMoreStatus.Idle) {
+                item(key = KEY_LOAD_MORE, contentType = CONTENT_TYPE_LOAD_MORE) {
+                    LoadMoreFooter(
+                        status = loadMoreStatus,
+                        onRetry = { onAction(ConversationsAction.RetryLoadMore) },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
             }
         }
     }

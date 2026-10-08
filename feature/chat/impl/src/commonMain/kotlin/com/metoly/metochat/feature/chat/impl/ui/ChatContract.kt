@@ -10,6 +10,7 @@ import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
@@ -26,6 +27,8 @@ import kotlinx.serialization.UseSerializers
  * @property attachments picked files that go out with the next send.
  * @property canRecordVoice this device can record voice messages (the mic button is shown).
  * @property openingDocumentKey message whose document is being downloaded to be opened.
+ * @property isOffline the device has no connection: stored messages are shown, new ones wait in
+ *   the outbox and go out when it returns.
  */
 @Immutable
 @Serializable
@@ -37,10 +40,11 @@ internal data class ChatUiState(
     val isLoading: Boolean = true,
     val items: ImmutableList<ChatItemUi> = persistentListOf(),
     val canLoadOlder: Boolean = false,
-    val isLoadingOlder: Boolean = false,
+    val loadOlderStatus: LoadMoreStatus = LoadMoreStatus.Idle,
     val attachments: ImmutableList<StagedAttachmentUi> = persistentListOf(),
     val canRecordVoice: Boolean = false,
     val openingDocumentKey: String? = null,
+    val isOffline: Boolean = false,
 )
 
 @Serializable
@@ -93,6 +97,10 @@ internal sealed interface ChatAction {
 
     @Serializable
     data object LoadOlderMessages : ChatAction
+
+    /** Loading older messages failed; the user asks again. */
+    @Serializable
+    data object RetryLoadOlderMessages : ChatAction
 
     @Serializable
     data class RetryMessage(val clientId: String) : ChatAction

@@ -1,0 +1,91 @@
+package com.metoly.metochat.core.data.fake
+
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.database.LocalTransactions
+import com.metoly.metochat.core.database.dao.MessageDao
+import com.metoly.metochat.core.database.dao.OutboxDao
+import com.metoly.metochat.core.database.dao.PagingStateDao
+import com.metoly.metochat.core.database.entity.MessageEntity
+import com.metoly.metochat.core.database.entity.OutboxEntity
+import com.metoly.metochat.core.database.entity.PagingStateEntity
+import com.metoly.metochat.core.database.entity.TimeKeyRow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.update
+
+/** The `messages` table in memory, answering the queries like SQLite would. */
+internal class FakeMessageDao : MessageDao {
+
+    val rows = MutableStateFlow<Map<String, MessageEntity>>(emptyMap())
+
+    override fun observeNewest(conversationId: String, limit: Int): Flow<List<MessageEntity>> = rows.map { all ->
+        all.values
+            .filter { it.conversationId == conversationId }
+            .sortedWith(compareByDescending<MessageEntity> { it.sentAtMicros }.thenByDescending { it.id })
+            .take(limit)
+    }
+
+    override suspend fun sortKeys(conversationId: String): List<TimeKeyRow> =
+        rows.value.values.filter { it.conversationId == conversationId }.map { TimeKeyRow(id = it.id, micros = it.sentAtMicros) }
+
+    override suspend fun upsert(messages: List<MessageEntity>) {
+        rows.update { current -> current + messages.associateBy { it.id } }
+    }
+
+    override suspend fun delete(ids: List<String>) {
+        rows.update { current -> current - ids.toSet() }
+    }
+}
+
+/** The `outbox` table in memory. */
+internal class FakeOutboxDao : OutboxDao {
+
+    val rows = MutableStateFlow<Map<String, OutboxEntity>>(emptyMap())
+
+    private val oldestFirst = compareBy<OutboxEntity> { it.createdAtMicros }.thenBy { it.clientId }
+
+    override fun observeByConversation(conversationId: String): Flow<List<OutboxEntity>> = rows.map { all ->
+        all.values.filter { it.conversationId == conversationId }.sortedWith(oldestFirst).reversed()
+    }
+
+    override suspend fun all(): List<OutboxEntity> = rows.value.values.sortedWith(oldestFirst)
+
+    override suspend fun get(clientId: String): OutboxEntity? = rows.value[clientId]
+
+    override suspend fun upsert(message: OutboxEntity) {
+        rows.update { current -> current + (message.clientId to message) }
+    }
+
+    override suspend fun delete(clientId: String) {
+        rows.update { current -> current - clientId }
+    }
+}
+
+/** The `paging_state` table in memory. */
+internal class FakePagingStateDao : PagingStateDao {
+
+    val rows = MutableStateFlow<Map<String, PagingStateEntity>>(emptyMap())
+
+    override fun observe(listKey: String): Flow<PagingStateEntity?> = rows.map { it[listKey] }
+
+    override suspend fun get(listKey: String): PagingStateEntity? = rows.value[listKey]
+
+    override suspend fun upsert(state: PagingStateEntity) {
+        rows.update { current -> current + (state.listKey to state) }
+    }
+}
+
+/** Runs the block as it is: the fakes have no transactions (and tests run on one thread). */
+internal object ImmediateTransactions : LocalTransactions {
+    override suspend fun <R> write(block: suspend () -> R): R = block()
+}
+
+internal class FakeLocalDataOwner(userId: String?) : LocalDataOwner {
+    override val userId: MutableStateFlow<String?> = MutableStateFlow(userId)
+}
+
+internal class FakeNetworkMonitor(isOnline: Boolean = true) : NetworkMonitor {
+    override val isOnline: MutableStateFlow<Boolean> = MutableStateFlow(isOnline)
+}

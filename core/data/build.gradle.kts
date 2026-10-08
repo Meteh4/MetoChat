@@ -10,6 +10,9 @@ kotlin {
         commonMain.dependencies {
             api(projects.core.domain)
             implementation(projects.core.network)
+            // Offline-first storage (PROJECT_RULES §8.8): every list is read from the device database.
+            implementation(projects.core.database)
+            implementation(libs.kotlinx.serialization.json)
             implementation(libs.koin.core)
             implementation(libs.kermit)
             // Local files of media messages (reading, compressing photos, cache directories).

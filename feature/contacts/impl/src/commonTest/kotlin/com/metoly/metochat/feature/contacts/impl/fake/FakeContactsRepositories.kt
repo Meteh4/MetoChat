@@ -18,13 +18,14 @@ import com.metoly.metochat.core.model.friend.FriendRequest
 import com.metoly.metochat.core.model.friend.FriendRequestId
 import com.metoly.metochat.core.model.friend.FriendRequestOutcome
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
+import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
-import kotlin.time.Instant
 
 const val MY_USER_ID: String = "me"
 
@@ -45,16 +46,34 @@ class FakeUserRepository(private val users: List<UserProfile> = emptyList()) : U
         AppResult.Success(users.firstOrNull { it.username == username })
 }
 
+fun <T> loaded(vararg items: T, hasMore: Boolean = false): AppResult.Success<PagedList<T>> =
+    AppResult.Success(PagedList(items = items.toList(), hasMore = hasMore, isLoaded = true))
+
 class FakeFriendRepository : FriendRepository {
-    val incomingRequests = MutableStateFlow<AppResult<List<FriendRequest>, FriendError>>(AppResult.Success(emptyList()))
-    val friends = MutableStateFlow<AppResult<List<UserProfile>, FriendError>>(AppResult.Success(emptyList()))
+    val incomingRequests = MutableStateFlow<AppResult<PagedList<FriendRequest>, FriendError>>(loaded())
+    val friends = MutableStateFlow<AppResult<PagedList<UserProfile>, FriendError>>(loaded())
+    var loadMoreResult: EmptyResult<FriendError> = AppResult.Success(Unit)
+    var friendPageLoads = 0
+        private set
+    var requestPageLoads = 0
+        private set
     var sendResult: AppResult<FriendRequestOutcome, FriendError> = AppResult.Success(FriendRequestOutcome.RequestSent)
     var respondResult: EmptyResult<FriendError> = AppResult.Success(Unit)
     val sentTo = mutableListOf<UserId>()
     val responses = mutableListOf<Pair<FriendRequestId, Boolean>>()
 
-    override fun observeIncomingRequests(): Flow<AppResult<List<FriendRequest>, FriendError>> = incomingRequests
-    override fun observeFriends(): Flow<AppResult<List<UserProfile>, FriendError>> = friends
+    override fun observeIncomingRequests(): Flow<AppResult<PagedList<FriendRequest>, FriendError>> = incomingRequests
+    override fun observeFriends(): Flow<AppResult<PagedList<UserProfile>, FriendError>> = friends
+
+    override suspend fun loadMoreIncomingRequests(): EmptyResult<FriendError> {
+        requestPageLoads++
+        return loadMoreResult
+    }
+
+    override suspend fun loadMoreFriends(): EmptyResult<FriendError> {
+        friendPageLoads++
+        return loadMoreResult
+    }
 
     override suspend fun sendFriendRequest(userId: UserId): AppResult<FriendRequestOutcome, FriendError> {
         sentTo += userId
@@ -71,8 +90,10 @@ class FakeConversationRepository : ConversationRepository {
     var createResult: AppResult<ConversationId, ConversationError> = AppResult.Success(ConversationId("conversation-1"))
     val createdWith = mutableListOf<UserId>()
 
-    override fun observeConversations(): Flow<AppResult<List<ConversationPreview>, ConversationError>> =
-        flowOf(AppResult.Success(emptyList()))
+    override fun observeConversations(): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
+        flowOf(AppResult.Success(PagedList(isLoaded = true)))
+
+    override suspend fun loadMoreConversations(): EmptyResult<ConversationError> = AppResult.Success(Unit)
 
     override fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>> =
         flowOf(AppResult.Success(null))

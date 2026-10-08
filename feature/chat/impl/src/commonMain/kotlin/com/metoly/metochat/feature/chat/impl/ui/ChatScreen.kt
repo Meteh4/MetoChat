@@ -41,6 +41,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.RecordingError
+import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.ui.permission.AppPermission
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
@@ -163,6 +164,7 @@ internal fun ChatScreen(
 ) {
     // Stable callbacks: created once per onAction (R-PERF-9), so list rows can skip.
     val onLoadOlder = remember(onAction) { { onAction(ChatAction.LoadOlderMessages) } }
+    val onRetryLoadOlder = remember(onAction) { { onAction(ChatAction.RetryLoadOlderMessages) } }
     val callbacks = remember(onAction, navigation) {
         MessageCallbacks(
             onRetry = { clientId -> onAction(ChatAction.RetryMessage(clientId)) },
@@ -208,6 +210,7 @@ internal fun ChatScreen(
                 .consumeWindowInsets(innerPadding)
                 .imePadding(),
         ) {
+            OfflineBanner(isOffline = state.isOffline)
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 when {
                     state.isUnavailable -> CenteredMessage(stringResource(Res.string.chat_unavailable))
@@ -217,9 +220,10 @@ internal fun ChatScreen(
                             items = state.items,
                             isPeerTyping = state.isPeerTyping,
                             canLoadOlder = state.canLoadOlder,
-                            isLoadingOlder = state.isLoadingOlder,
+                            loadOlderStatus = state.loadOlderStatus,
                             listState = listState,
                             onLoadOlder = onLoadOlder,
+                            onRetryLoadOlder = onRetryLoadOlder,
                             callbacks = callbacks,
                             playback = playback,
                             openingDocumentKey = state.openingDocumentKey,

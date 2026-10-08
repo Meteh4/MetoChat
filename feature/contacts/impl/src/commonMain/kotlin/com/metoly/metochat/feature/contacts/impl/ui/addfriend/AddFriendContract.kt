@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.validation.UsernameValidationError
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.contacts.impl.ui.model.ContactUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -43,6 +44,8 @@ internal enum class OutgoingRequestStatus { NotSent, Sending, Sent }
 internal data class IncomingRequestsUiState(
     val isLoading: Boolean = true,
     val requests: ImmutableList<IncomingRequestUi> = persistentListOf(),
+    val canLoadMore: Boolean = false,
+    val loadMoreStatus: LoadMoreStatus = LoadMoreStatus.Idle,
 )
 
 /** @property isResponding an accept / reject call for this request is in flight. */
@@ -69,6 +72,13 @@ internal sealed interface AddFriendAction {
 
     @Serializable
     data class RespondClicked(val requestId: String, val accept: Boolean) : AddFriendAction
+
+    /** The request list was scrolled near its end. */
+    @Serializable
+    data object LoadMoreRequests : AddFriendAction
+
+    @Serializable
+    data object RetryLoadMoreRequests : AddFriendAction
 }
 
 @Serializable

@@ -1,6 +1,8 @@
 package com.metoly.metochat.core.network.friend
 
+import com.metoly.metochat.core.network.friend.dto.FriendCursorDto
 import com.metoly.metochat.core.network.friend.dto.FriendDto
+import com.metoly.metochat.core.network.friend.dto.FriendRequestCursorDto
 import com.metoly.metochat.core.network.friend.dto.FriendRequestDto
 import com.metoly.metochat.core.network.friend.dto.FriendshipStatusDto
 import kotlinx.coroutines.flow.Flow
@@ -8,9 +10,11 @@ import kotlinx.coroutines.flow.Flow
 /** Friendship RPCs and change notifications. Methods throw Supabase/Ktor exceptions; `core:data` maps them. */
 public interface FriendRemoteDataSource {
 
-    public suspend fun fetchIncomingRequests(): List<FriendRequestDto>
+    /** One page of pending requests addressed to the user, newest first: the first, or the one after [before]. */
+    public suspend fun fetchIncomingRequests(before: FriendRequestCursorDto?, limit: Int): List<FriendRequestDto>
 
-    public suspend fun fetchFriends(): List<FriendDto>
+    /** One page of the user's friends by name: the first, or the one after [after]. */
+    public suspend fun fetchFriends(after: FriendCursorDto?, limit: Int): List<FriendDto>
 
     public suspend fun sendFriendRequest(addresseeId: String): FriendshipStatusDto
 

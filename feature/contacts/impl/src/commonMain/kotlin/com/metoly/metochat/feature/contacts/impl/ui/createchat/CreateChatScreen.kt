@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -25,6 +26,9 @@ import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.ui.paging.LoadMoreFooter
+import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.user.UserListItemPlaceholder
 import com.metoly.metochat.feature.contacts.impl.resources.Res
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_action_create
@@ -42,6 +46,8 @@ import org.koin.compose.viewmodel.koinViewModel
 private const val PLACEHOLDER_COUNT = 5
 private const val CONTENT_TYPE_PLACEHOLDER = "placeholder"
 private const val CONTENT_TYPE_FRIEND = "friend"
+private const val CONTENT_TYPE_LOAD_MORE = "load_more"
+private const val KEY_LOAD_MORE = "load_more"
 
 @Composable
 internal fun CreateChatDestination(
@@ -92,7 +98,7 @@ internal fun CreateChatScreen(
                     modifier = Modifier.align(Alignment.Center),
                 )
             } else {
-                FriendList(state = state, onFriendClick = { onAction(CreateChatAction.FriendClicked(it)) })
+                FriendList(state = state, onAction = onAction)
             }
         }
         Spacer(Modifier.height(MetoSpacing.md))
@@ -107,9 +113,17 @@ internal fun CreateChatScreen(
 }
 
 @Composable
-private fun FriendList(state: CreateChatUiState, onFriendClick: (friendId: String) -> Unit) {
+private fun FriendList(state: CreateChatUiState, onAction: (CreateChatAction) -> Unit) {
+    val listState = rememberLazyListState()
+    LoadMoreNearEnd(
+        listState = listState,
+        canLoadMore = state.canLoadMore && !state.isLoading,
+        status = state.loadMoreStatus,
+        onLoadMore = { onAction(CreateChatAction.LoadMore) },
+    )
     LazyColumn(
         modifier = Modifier.fillMaxWidth(),
+        state = listState,
         contentPadding = PaddingValues(bottom = MetoSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {
@@ -127,9 +141,18 @@ private fun FriendList(state: CreateChatUiState, onFriendClick: (friendId: Strin
                 FriendOptionItem(
                     friend = friend,
                     selected = friend.contact.id == state.selectedFriendId,
-                    onClick = { onFriendClick(friend.contact.id) },
+                    onClick = { onAction(CreateChatAction.FriendClicked(friend.contact.id)) },
                     modifier = Modifier.fillMaxWidth().animateItem(),
                 )
+            }
+            if (state.loadMoreStatus != LoadMoreStatus.Idle) {
+                item(key = KEY_LOAD_MORE, contentType = CONTENT_TYPE_LOAD_MORE) {
+                    LoadMoreFooter(
+                        status = state.loadMoreStatus,
+                        onRetry = { onAction(CreateChatAction.RetryLoadMore) },
+                        modifier = Modifier.animateItem(),
+                    )
+                }
             }
         }
     }

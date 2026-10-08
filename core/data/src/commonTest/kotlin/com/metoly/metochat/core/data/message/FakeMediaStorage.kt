@@ -47,11 +47,17 @@ internal class FakeLocalFileStore : LocalFileStore {
         files[to] = files.remove(from) ?: throw NoSuchElementException(from)
     }
 
+    override suspend fun copy(from: String, to: String) {
+        files[to] = files[from]?.copyOf() ?: throw NoSuchElementException(from)
+    }
+
     override suspend fun delete(path: String) {
         files.keys.removeAll { it == path || it.startsWith("$path/") }
     }
 
-    override fun outboxDirectory(clientId: String): String = "cache/outbox/$clientId"
+    override fun outboxDirectory(clientId: String): String = "${outboxRoot()}/$clientId"
+
+    override fun outboxRoot(): String = "files/outbox"
 
     override fun downloadsDirectory(): String = "cache/downloads"
 

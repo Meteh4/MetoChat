@@ -20,6 +20,8 @@ import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.ui.paging.LoadMoreController
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
@@ -81,12 +83,19 @@ private sealed interface ConversationState {
     data class Loaded(val preview: ConversationPreview) : ConversationState
 }
 
-/** State that only this screen changes (composer, list paging, document opening). */
+/** State that only this screen changes (composer, document opening). */
 @Serializable
 private data class LocalState(
-    val isLoadingOlder: Boolean = false,
     val attachments: ImmutableList<StagedAttachmentUi> = persistentListOf(),
     val openingDocumentKey: String? = null,
+)
+
+/** [LocalState] with the paging status and connectivity. */
+@Serializable
+private data class ScreenState(
+    val local: LocalState,
+    val loadOlderStatus: LoadMoreStatus,
+    val isOffline: Boolean,
 )
 
 /** The message list part of [ChatUiState]. */
@@ -131,6 +140,19 @@ internal class ChatViewModel(
     /** The voice recording in progress, `null` when not recording. */
     val recording: StateFlow<RecordingUi?> = _recording.asStateFlow()
     private val composerEdits = MutableSharedFlow<Boolean>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    private val olderMessages = LoadMoreController(
+        scope = viewModelScope,
+        load = { useCases.loadOlderMessages(conversationId) },
+        onFailure = { error -> _effects.send(ChatEffect.ShowMessageError(error)) },
+    )
+
+    /** Screen-local state with the paging status and connectivity, which change rarely. */
+    private val screen: Flow<ScreenState> = combine(
+        localState,
+        olderMessages.status,
+        useCases.observeConnectivity().onStart { emit(true) },
+    ) { local, loadOlderStatus, isOnline -> ScreenState(local, loadOlderStatus, isOffline = !isOnline) }
 
     /** Keeps the last good value when a refresh fails, and reports the failure once. */
     private val conversation: Flow<ConversationState> = flow {
@@ -190,8 +212,9 @@ internal class ChatViewModel(
         messages,
         isPeerOnline,
         isPeerTyping,
-        localState,
-    ) { conversation, messages, online, typing, local ->
+        screen,
+    ) { conversation, messages, online, typing, screen ->
+        val local = screen.local
         val loaded = conversation as? ConversationState.Loaded
         val empty = messages.items.isEmpty()
         ChatUiState(
@@ -202,10 +225,11 @@ internal class ChatViewModel(
             isLoading = !messages.isLoaded && empty && conversation !is ConversationState.Unavailable,
             items = messages.items,
             canLoadOlder = messages.canLoadOlder,
-            isLoadingOlder = local.isLoadingOlder,
+            loadOlderStatus = screen.loadOlderStatus,
             attachments = local.attachments,
             canRecordVoice = useCases.startVoiceRecording.isSupported,
             openingDocumentKey = local.openingDocumentKey,
+            isOffline = screen.isOffline,
         )
     }.stateIn(
         viewModelScope,
@@ -232,7 +256,8 @@ internal class ChatViewModel(
             is ChatAction.PrepareAudio -> prepareAudio(action.key, action.source)
             is ChatAction.OpenDocument -> openDocument(action)
             ChatAction.DocumentNotOpenable -> emit(ChatEffect.ShowNoAppForDocument)
-            ChatAction.LoadOlderMessages -> loadOlder()
+            ChatAction.LoadOlderMessages -> olderMessages.loadMore()
+            ChatAction.RetryLoadOlderMessages -> olderMessages.retry()
             is ChatAction.RetryMessage -> useCases.retryMessage(conversationId, ClientMessageId(action.clientId))
             is ChatAction.DeleteMessage -> useCases.discardMessage(conversationId, ClientMessageId(action.clientId))
             is ChatAction.VisibilityChanged -> {
@@ -345,20 +370,6 @@ internal class ChatViewModel(
                 }
             } finally {
                 localState.update { it.copy(openingDocumentKey = null) }
-            }
-        }
-    }
-
-    private fun loadOlder() {
-        if (localState.value.isLoadingOlder) return
-        localState.update { it.copy(isLoadingOlder = true) }
-        viewModelScope.launch {
-            try {
-                useCases.loadOlderMessages(conversationId).onFailure { error ->
-                    _effects.send(ChatEffect.ShowMessageError(error))
-                }
-            } finally {
-                localState.update { it.copy(isLoadingOlder = false) }
             }
         }
     }

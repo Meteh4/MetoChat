@@ -4,24 +4,37 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.common.suspendRunCatching
-import com.metoly.metochat.core.data.common.signedInUserId
+import com.metoly.metochat.core.data.common.retryDelay
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.connectivity.awaitOnline
+import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.media.LocalFileStore
-import com.metoly.metochat.core.domain.auth.repository.SessionRepository
+import com.metoly.metochat.core.data.paging.KeysetPager
+import com.metoly.metochat.core.data.paging.NewestFirst
+import com.metoly.metochat.core.data.paging.PagedLocalSource
+import com.metoly.metochat.core.data.paging.PagerConfig
+import com.metoly.metochat.core.data.paging.PagerEvent
+import com.metoly.metochat.core.data.paging.StoredKey
+import com.metoly.metochat.core.data.paging.TimeKey
+import com.metoly.metochat.core.data.paging.toStoredKey
+import com.metoly.metochat.core.database.LocalTransactions
+import com.metoly.metochat.core.database.dao.MessageDao
+import com.metoly.metochat.core.database.dao.PagingStateDao
+import com.metoly.metochat.core.database.entity.MessageEntity
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
-import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import kotlin.time.Clock
-import kotlin.time.Duration
-import kotlin.time.Duration.Companion.seconds
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -32,14 +45,14 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
@@ -49,68 +62,94 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.io.buffered
-import kotlinx.serialization.Serializable
 
 /**
- * Messages are kept in memory per (user, conversation) for the whole session:
+ * Messages, offline first (PROJECT_RULES §8.5, §8.8):
  *
- * - **Reading** is a live query over a cache: the newest page is refetched on every
- *   `messages_changed` signal and after every (re)join, then merged into the cache, so older pages
- *   loaded by scrolling survive refreshes. See [MessageCache].
+ * - **Reading** is a [KeysetPager] per conversation over the `messages` table: stored messages
+ *   show at once (also offline); the newest page is refetched on every `messages_changed` signal,
+ *   on every (re)join and when the connection returns; older pages are read from the device first
+ *   and fetched once the stored ones run out.
  * - **Sending** is optimistic: the message is shown at once and delivered in [applicationScope]
  *   (it survives leaving the chat) in three steps:
- *   1. *prepare* the files ([MessagePreparer]: compress photos, read video details);
+ *   1. *prepare* the files ([MessagePreparer]: compress photos, copy videos and documents into the
+ *      persistent outbox directory) — works offline;
  *   2. *upload* them to Storage with progress ([OutgoingMessageStatus.Uploading]), at most
  *      [MAX_PARALLEL_UPLOADS] messages at a time, outside the send lock;
  *   3. *store* the message with `send_message`, one at a time per conversation (FIFO lock), so
  *      messages keep the order in which they became ready. Text messages skip steps 1–2 without
  *      suspending, so they keep the exact order the user sent them.
  *
+ *   Steps 2–3 wait for a connection and retry network failures with backoff instead of failing:
+ *   a message written offline stays "sending" and goes out when the device is back online. The
+ *   unconfirmed messages are mirrored into the outbox table ([OutboxWriter]) and resumed after an
+ *   app restart.
+ *
  *   The server deduplicates by client id and objects are immutable, so a retry never stores a
  *   message twice and never re-uploads a file it already has. When the server reports a file as
  *   missing (MC009), the files are uploaded again once. An outgoing message is hidden as soon as
- *   its stored copy is known (PROJECT_RULES §8.5).
+ *   its stored copy is known.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
-internal class SupabaseMessageRepository(
+internal class OfflineFirstMessageRepository(
     private val remote: MessageRemoteDataSource,
     private val media: MediaRemoteDataSource,
     private val preparer: MessagePreparer,
     private val files: LocalFileStore,
-    private val sessionRepository: SessionRepository,
+    private val messages: MessageDao,
+    private val pagingStates: PagingStateDao,
+    private val transactions: LocalTransactions,
+    private val outbox: OutboxWriter,
+    private val owner: LocalDataOwner,
+    private val network: NetworkMonitor,
     private val applicationScope: CoroutineScope,
     private val clock: Clock,
     private val newClientId: () -> String = { Uuid.random().toString() },
 ) : MessageRepository {
 
-    /**
-     * How far the delivery of one unconfirmed message got.
-     *
-     * @property plan `null` until the files are prepared.
-     * @property uploadedPaths files already in Storage.
-     * @property committing `send_message` is running; the message can no longer be discarded.
-     */
-    @Serializable
-    private data class Delivery(
-        val draft: MessageDraft,
-        val plan: DeliveryPlan? = null,
-        val uploadedPaths: Set<String> = emptySet(),
-        val committing: Boolean = false,
-    )
-
-    private class ConversationStore(val userId: String, val conversationId: ConversationId) {
-        val cache = MutableStateFlow(MessageCache())
+    private inner class ConversationStore(val userId: String, val conversationId: ConversationId) {
 
         /** Unconfirmed messages, newest first. */
         val outgoing = MutableStateFlow<List<OutgoingMessage>>(emptyList())
-        val watchers = MutableStateFlow(0)
-        val olderMutex = Mutex()
 
         /** Fair (FIFO) lock: one `send_message` at a time keeps the user's order on the server. */
         val sendMutex = Mutex()
 
         val deliveries = MutableStateFlow<Map<ClientMessageId, Delivery>>(emptyMap())
         val jobs = MutableStateFlow<Map<ClientMessageId, Job>>(emptyMap())
+
+        val pager: KeysetPager<MessageEntity, TimeKey> = KeysetPager(
+            listKey = LIST_KEY_PREFIX + conversationId.value,
+            config = PagerConfig(
+                pageSize = PAGE_SIZE,
+                maxStoredItems = MAX_STORED,
+                resetOnGap = true,
+                // Messages never change once stored.
+                revalidateStoredPages = false,
+                // The user's own messages are stored when confirmed, possibly during a refresh.
+                keepItemsAheadOfFirstPage = true,
+            ),
+            local = StoredMessages(conversationId.value),
+            pagingStates = pagingStates,
+            transactions = transactions,
+            keyOf = MessageEntity::timeKey,
+            idOf = MessageEntity::id,
+            order = NewestFirst,
+            keySerializer = TimeKey.serializer(),
+            applicationScope = applicationScope,
+        ) { before, limit ->
+            remote.fetchMessages(conversationId.value, before?.toMessageCursor(), limit).map { it.toDomain().toEntity() }
+        }
+    }
+
+    private inner class StoredMessages(private val conversationId: String) : PagedLocalSource<MessageEntity, TimeKey> {
+        override fun observeFirst(limit: Int): Flow<List<MessageEntity>> = messages.observeNewest(conversationId, limit)
+
+        override suspend fun storedKeys(): List<StoredKey<TimeKey>> = messages.sortKeys(conversationId).map { it.toStoredKey() }
+
+        override suspend fun upsert(items: List<MessageEntity>) = messages.upsert(items)
+
+        override suspend fun delete(ids: List<String>) = messages.delete(ids)
     }
 
     private val log = Logger.withTag("MessageRepository")
@@ -120,44 +159,42 @@ internal class SupabaseMessageRepository(
     private val uploadPermits = Semaphore(MAX_PARALLEL_UPLOADS)
 
     init {
-        // Nothing of a previous user survives a sign-out or an account switch.
         applicationScope.launch {
-            sessionRepository.signedInUserId().collect { userId ->
-                stores.update { current -> current.filterValues { it.userId == userId } }
+            var resumedFor: String? = null
+            owner.userId.collect { userId ->
+                // Nothing of a previous user survives a sign-out or an account switch.
+                val dropped = stores.getAndUpdate { current -> current.filterValues { it.userId == userId } }
+                    .values.filter { it.userId != userId }
+                for (store in dropped) store.jobs.value.values.forEach { it.cancel() }
+
+                if (userId == null) {
+                    resumedFor = null
+                } else if (resumedFor != userId) {
+                    resumedFor = userId
+                    suspendRunCatching { resumeOutbox(userId) }.onFailure { log.e(it) { "Resuming the outbox failed" } }
+                }
             }
         }
     }
 
     override fun observeMessages(conversationId: ConversationId): Flow<AppResult<MessageTimeline, MessageError>> =
-        sessionRepository.signedInUserId().flatMapLatest { userId ->
+        owner.userId.flatMapLatest { userId ->
             if (userId == null) emptyFlow() else watch(store(userId, conversationId))
         }
 
     override suspend fun loadOlderMessages(conversationId: ConversationId): EmptyResult<MessageError> {
-        val userId = currentUserId() ?: return AppResult.Failure(MessageError.SessionExpired)
-        val store = store(userId, conversationId)
-        // A load is already running; its result covers this request.
-        if (!store.olderMutex.tryLock()) return AppResult.Success(Unit)
-        try {
-            val cache = store.cache.value
-            val oldest = cache.messages.lastOrNull()
-            if (!cache.isLoaded || !cache.hasOlder || oldest == null) return AppResult.Success(Unit)
-
-            val page = suspendRunCatching {
-                remote.fetchMessages(conversationId.value, before = oldest.toCursor(), limit = PAGE_SIZE)
-            }.getOrElse { error ->
+        val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        return suspendRunCatching { store(userId, conversationId).pager.loadMore(network.isOnline.value) }.fold(
+            onSuccess = { AppResult.Success(Unit) },
+            onFailure = { error ->
                 log.w(error) { "Loading older messages failed" }
-                return AppResult.Failure(error.toMessageError())
-            }
-            store.cache.update { it.appendOlder(oldest.id, page.map { dto -> dto.toDomain() }, PAGE_SIZE) }
-            return AppResult.Success(Unit)
-        } finally {
-            store.olderMutex.unlock()
-        }
+                AppResult.Failure(error.toMessageError())
+            },
+        )
     }
 
     override fun sendMessage(conversationId: ConversationId, draft: MessageDraft) {
-        val userId = currentUserId()
+        val userId = owner.userId.value
         if (userId == null) {
             log.w { "Message dropped: nobody is signed in" }
             return
@@ -174,6 +211,7 @@ internal class SupabaseMessageRepository(
         )
         store.deliveries.update { it + (clientId to Delivery(draft = draft, plan = plan)) }
         store.outgoing.update { listOf(message) + it }
+        persist(store, clientId)
         deliver(store, clientId)
     }
 
@@ -191,7 +229,9 @@ internal class SupabaseMessageRepository(
                     current.filterNot { it.clientId == clientId }
             }
         }
-        if (retried) deliver(store, clientId)
+        if (!retried) return
+        persist(store, clientId)
+        deliver(store, clientId)
     }
 
     override fun discardMessage(conversationId: ConversationId, clientId: ClientMessageId) {
@@ -209,53 +249,56 @@ internal class SupabaseMessageRepository(
         val delivery = discarded ?: return
         store.jobs.value[clientId]?.cancel()
         store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
+        outbox.remove(store.userId, clientId)
         applicationScope.launch { cleanUp(clientId, delivery, deleteUploads = true) }
     }
 
-    private fun watch(store: ConversationStore): Flow<AppResult<MessageTimeline, MessageError>> = channelFlow {
-        store.watchers.update { it + 1 }
-        try {
+    private fun watch(store: ConversationStore): Flow<AppResult<MessageTimeline, MessageError>> =
+        channelFlow<AppResult<MessageTimeline, MessageError>> {
+            val stored = MutableStateFlow<PagedList<Message>?>(null)
             launch {
-                remote.messageChanges(store.conversationId.value)
-                    .catch { error -> log.w(error) { "Live message updates unavailable" } }
-                    .onStart { emit(Unit) }
-                    // A newer signal restarts the refresh (and its retries).
-                    .collectLatest { refreshWithRetry(store) { error -> send(AppResult.Failure(error)) } }
+                combine(stored.filterNotNull(), store.outgoing) { list, outgoing -> timelineOf(store.userId, list, outgoing) }
+                    .distinctUntilChanged()
+                    .collect { timeline -> send(AppResult.Success(timeline)) }
             }
-            combine(store.cache, store.outgoing) { cache, outgoing -> timelineOf(store.userId, cache, outgoing) }
-                .distinctUntilChanged()
-                .collect { timeline -> send(AppResult.Success(timeline)) }
-        } finally {
-            if (store.watchers.updateAndGet { it - 1 } == 0) {
-                store.cache.update { it.detached(PAGE_SIZE) }
+            store.pager
+                .observe(changes = remote.messageChanges(store.conversationId.value), isOnline = network.isOnline, isFatal = ::isFatal)
+                .decoded()
+                .collect { event ->
+                    when (event) {
+                        is PagerEvent.Loaded -> stored.value = event.list
+                        is PagerEvent.RefreshFailed -> send(AppResult.Failure(event.error.toMessageError()))
+                    }
+                }
+        }
+
+    /** Decodes the stored rows; messages never change, so rows decoded for the previous emission are reused. */
+    private fun Flow<PagerEvent<MessageEntity>>.decoded(): Flow<PagerEvent<Message>> = flow {
+        var known: Map<String, Message> = emptyMap()
+        collect { event ->
+            when (event) {
+                is PagerEvent.RefreshFailed -> emit(event)
+                is PagerEvent.Loaded -> {
+                    val next = HashMap<String, Message>(event.list.items.size)
+                    val items = event.list.items.map { row -> (known[row.id] ?: row.toDomain()).also { next[row.id] = it } }
+                    known = next
+                    emit(PagerEvent.Loaded(PagedList(items, event.list.hasMore, event.list.isLoaded)))
+                }
             }
         }
     }
 
-    /**
-     * Refreshes until it succeeds, with exponential backoff, so the chat recovers even when
-     * Realtime cannot deliver signals. Only the first failure of a streak is reported.
-     */
-    private suspend fun refreshWithRetry(store: ConversationStore, onFirstFailure: suspend (MessageError) -> Unit) {
-        var attempt = 0
-        while (true) {
-            val error = refreshNewest(store) ?: return
-            if (attempt == 0) onFirstFailure(error)
-            if (error == MessageError.ConversationNotFound || error == MessageError.SessionExpired) return
-            delay(retryDelay(attempt++))
+    /** Shows and resumes the messages a previous app run left unconfirmed, oldest first. */
+    private suspend fun resumeOutbox(userId: String) {
+        for (record in outbox.readAll()) {
+            val message = record.message
+            val store = store(userId, message.conversationId)
+            val clientId = message.clientId
+            if (clientId in store.deliveries.value) continue
+            store.deliveries.update { it + (clientId to record.delivery) }
+            store.outgoing.update { current -> (current + message).sortedByDescending { it.createdAt } }
+            if (message.status !is OutgoingMessageStatus.Failed) deliver(store, clientId)
         }
-    }
-
-    /** Returns `null` on success. */
-    private suspend fun refreshNewest(store: ConversationStore): MessageError? {
-        val page = suspendRunCatching {
-            remote.fetchMessages(store.conversationId.value, before = null, limit = PAGE_SIZE)
-        }.getOrElse { error ->
-            log.w(error) { "Refreshing messages failed" }
-            return error.toMessageError()
-        }
-        store.cache.update { it.mergeNewest(page.map { dto -> dto.toDomain() }, PAGE_SIZE) }
-        return null
     }
 
     private fun deliver(store: ConversationStore, clientId: ClientMessageId) {
@@ -289,6 +332,7 @@ internal class SupabaseMessageRepository(
                 // Storage lost a file (or an upload never finished): upload everything again.
                 log.w(error) { "The server is missing an uploaded file; uploading again" }
                 store.updateDelivery(clientId) { it.copy(uploadedPaths = emptySet(), committing = false) }
+                persist(store, clientId)
             }
         }
     }
@@ -299,6 +343,7 @@ internal class SupabaseMessageRepository(
         val plan = preparer.prepare(draft, remoteFolder = folder, workDirectory = files.outboxDirectory(clientId.value))
         if (!store.updateDelivery(clientId) { it.copy(plan = plan) }) return null
         store.updateOutgoing(clientId) { it.copy(content = plan.content) }
+        persist(store, clientId)
         return plan
     }
 
@@ -318,15 +363,20 @@ internal class SupabaseMessageRepository(
         }
 
         report(done)
+        network.awaitOnline()
         uploadPermits.withPermit {
             for (file in pending) {
                 if (!files.exists(file.localUri)) throw MessagePreparationException(MessageError.FileUnreadable)
                 val before = done
-                files.open(file.localUri).buffered().use { source ->
-                    media.upload(file.remotePath, source, file.sizeBytes, file.contentType) { sent -> report(before + sent) }
+                withNetworkRetry {
+                    // Reopened on every attempt: an interrupted upload starts the file again.
+                    files.open(file.localUri).buffered().use { source ->
+                        media.upload(file.remotePath, source, file.sizeBytes, file.contentType) { sent -> report(before + sent) }
+                    }
                 }
                 done += file.sizeBytes
                 store.updateDelivery(clientId) { it.copy(uploadedPaths = it.uploadedPaths + file.remotePath) }
+                persist(store, clientId)
             }
         }
         store.updateOutgoing(clientId) { it.copy(status = OutgoingMessageStatus.Sending) }
@@ -334,20 +384,54 @@ internal class SupabaseMessageRepository(
 
     private suspend fun commit(store: ConversationStore, clientId: ClientMessageId, plan: DeliveryPlan) {
         store.sendMutex.withLock {
-            // From here on the message cannot be discarded: the server may store it any moment.
-            if (!store.updateDelivery(clientId) { it.copy(committing = true) }) return
-            val stored = remote.sendMessage(store.conversationId.value, clientId.value, plan.request)
-            // Cache first: the timeline never shows the message twice or not at all.
-            store.cache.update { it.insert(stored.toDomain()) }
+            // Retried inside the lock: later messages wait, so the order survives connection losses.
+            val stored = withNetworkRetry {
+                // From here on the message cannot be discarded: the server may store it any moment.
+                if (!store.updateDelivery(clientId) { it.copy(committing = true) }) return
+                persist(store, clientId)
+                remote.sendMessage(store.conversationId.value, clientId.value, plan.request)
+            }
+            // Stored first: the timeline never shows the message twice or not at all.
+            store.pager.insert(listOf(stored.toDomain().toEntity()))
             store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
             store.deliveries.update { it - clientId }
+            outbox.remove(store.userId, clientId)
         }
         withContext(NonCancellable) { deleteScratchFiles(clientId, plan) }
     }
 
+    /**
+     * Runs [block] once the device is online, again after every network failure (with backoff,
+     * waiting for the connection each time). Other failures are thrown.
+     */
+    private suspend inline fun <T> withNetworkRetry(block: () -> T): T {
+        var attempt = 0
+        while (true) {
+            network.awaitOnline()
+            try {
+                return block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                if (error.toMessageError() != MessageError.Network) throw error
+                log.w(error) { "No connection to the server; retrying" }
+                delay(retryDelay(attempt++))
+            }
+        }
+    }
+
     private fun fail(store: ConversationStore, clientId: ClientMessageId, error: MessageError) {
+        // The server rejected it (or it never got there): it may be discarded again.
         store.updateDelivery(clientId) { it.copy(committing = false) }
         store.updateOutgoing(clientId) { it.copy(status = OutgoingMessageStatus.Failed(error)) }
+        persist(store, clientId)
+    }
+
+    /** Mirrors the current state of [clientId] into the outbox. */
+    private fun persist(store: ConversationStore, clientId: ClientMessageId) {
+        val delivery = store.deliveries.value[clientId] ?: return
+        val message = store.outgoing.value.firstOrNull { it.clientId == clientId } ?: return
+        outbox.save(store.userId, OutboxRecord(message, delivery))
     }
 
     /** Removes what a discarded message left behind. Best effort: failures are only logged. */
@@ -392,19 +476,25 @@ internal class SupabaseMessageRepository(
     }
 
     private fun existingStore(conversationId: ConversationId): ConversationStore? {
-        val userId = currentUserId() ?: return null
+        val userId = owner.userId.value ?: return null
         return stores.value[storeKey(userId, conversationId)]
     }
 
-    private fun currentUserId(): String? = (sessionRepository.authState.value as? AuthState.SignedIn)?.user?.id
-
     private fun storeKey(userId: String, conversationId: ConversationId): String = "$userId/${conversationId.value}"
+
+    private fun isFatal(error: Throwable): Boolean {
+        val reason = error.toMessageError()
+        return reason == MessageError.ConversationNotFound || reason == MessageError.SessionExpired
+    }
 
     internal companion object {
         /** Page size of `get_messages` (PROJECT_RULES §8.4: 30–50). */
         const val PAGE_SIZE: Int = 50
 
-        private val MAX_RETRY_DELAY: Duration = 30.seconds
+        /** Messages kept on the device per conversation while it is not open. */
+        const val MAX_STORED: Int = 1_000
+
+        const val LIST_KEY_PREFIX: String = "messages:"
 
         /** Messages uploading files at the same time (all conversations). */
         const val MAX_PARALLEL_UPLOADS: Int = 2
@@ -412,25 +502,23 @@ internal class SupabaseMessageRepository(
         /** One normal attempt plus one after re-uploading files the server reported missing. */
         private const val MAX_COMMIT_ATTEMPTS = 2
         private const val PERCENT = 100
-
-        fun retryDelay(attempt: Int): Duration = (2.seconds * (1 shl attempt.coerceAtMost(4))).coerceAtMost(MAX_RETRY_DELAY)
     }
 }
 
-/** Joins the cache and the unconfirmed messages into what the user sees. */
-internal fun timelineOf(viewerId: String, cache: MessageCache, outgoing: List<OutgoingMessage>): MessageTimeline {
+/** Joins the stored messages and the unconfirmed ones into what the user sees. */
+internal fun timelineOf(viewerId: String, stored: PagedList<Message>, outgoing: List<OutgoingMessage>): MessageTimeline {
     val visibleOutgoing = if (outgoing.isEmpty()) {
         outgoing
     } else {
         val confirmed = HashSet<ClientMessageId>()
-        for (message in cache.messages) if (message.senderId.value == viewerId) confirmed += message.clientId
+        for (message in stored.items) if (message.senderId.value == viewerId) confirmed += message.clientId
         outgoing.filterNot { it.clientId in confirmed }
     }
     return MessageTimeline(
         viewerId = UserId(viewerId),
-        messages = cache.messages,
+        messages = stored.items,
         outgoing = visibleOutgoing,
-        hasOlderMessages = cache.isLoaded && cache.hasOlder,
-        isLoaded = cache.isLoaded,
+        hasOlderMessages = stored.hasMore,
+        isLoaded = stored.isLoaded,
     )
 }

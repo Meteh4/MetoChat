@@ -11,10 +11,14 @@ import com.metoly.metochat.core.domain.auth.usecase.SignInWithProviderUseCase
 import com.metoly.metochat.core.domain.auth.usecase.SignOutUseCase
 import com.metoly.metochat.core.domain.auth.usecase.SignUpWithEmailUseCase
 import com.metoly.metochat.core.domain.auth.usecase.VerifySignUpCodeUseCase
+import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.CreateDirectConversationUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.LoadMoreConversationsUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
+import com.metoly.metochat.core.domain.friend.usecase.LoadMoreFriendsUseCase
+import com.metoly.metochat.core.domain.friend.usecase.LoadMoreIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
 import com.metoly.metochat.core.domain.location.usecase.DescribeLocationUseCase
 import com.metoly.metochat.core.domain.location.usecase.GetCurrentLocationUseCase
@@ -57,12 +61,16 @@ public val domainModule: Module = module {
     factoryOf(::ObserveCurrentUserProfileUseCase)
     factoryOf(::SearchUserByUsernameUseCase)
     factoryOf(::ObserveIncomingFriendRequestsUseCase)
+    factoryOf(::LoadMoreIncomingFriendRequestsUseCase)
     factoryOf(::ObserveFriendsUseCase)
+    factoryOf(::LoadMoreFriendsUseCase)
     factoryOf(::SendFriendRequestUseCase)
     factoryOf(::RespondToFriendRequestUseCase)
     factoryOf(::ObserveConversationsUseCase)
+    factoryOf(::LoadMoreConversationsUseCase)
     factoryOf(::CreateDirectConversationUseCase)
     factoryOf(::ObserveOnlineUsersUseCase)
+    factoryOf(::ObserveConnectivityUseCase)
 
     factoryOf(::ObserveConversationUseCase)
     factoryOf(::MarkConversationReadUseCase)
