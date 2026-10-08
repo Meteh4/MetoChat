@@ -1,0 +1,79 @@
+@file:UseSerializers(ImmutableListSerializer::class)
+
+package com.metoly.metochat.feature.chat.impl.ui.model
+
+import androidx.compose.runtime.Immutable
+import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
+import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.message.MessageDraft
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.UseSerializers
+
+@Serializable
+internal enum class AttachmentKind { Image, Video, Document }
+
+/** A picked file waiting above the composer until the user sends (or removes) it. */
+@Immutable
+@Serializable
+internal data class StagedAttachmentUi(val file: LocalFile, val kind: AttachmentKind) {
+    val key: String get() = file.uri
+}
+
+/**
+ * A voice recording in progress.
+ *
+ * @property levels recent input levels (0..1), oldest first, for the live meter.
+ */
+@Immutable
+@Serializable
+internal data class RecordingUi(val elapsedMillis: Long, val levels: ImmutableList<Float>)
+
+/**
+ * How a file from the photo & video picker is sent: by its type, or by its extension when the
+ * platform reports none. Files from the document picker are always sent as documents.
+ */
+internal fun mediaKindOf(file: LocalFile): AttachmentKind {
+    val type = file.mimeType?.substringBefore('/')?.lowercase()
+    val extension = file.name.substringAfterLast('.', missingDelimiterValue = "").lowercase()
+    return when {
+        type == "image" -> AttachmentKind.Image
+        type == "video" -> AttachmentKind.Video
+        type == null && extension in IMAGE_EXTENSIONS -> AttachmentKind.Image
+        type == null && extension in VIDEO_EXTENSIONS -> AttachmentKind.Video
+        else -> AttachmentKind.Document
+    }
+}
+
+/**
+ * The messages that sending [attachments] with [text] creates, in sending order: all photos as
+ * one message (an album when there are several), then every video and document as a message of
+ * its own. [text] becomes the caption of the first message, or a text message without files.
+ */
+internal fun buildDrafts(attachments: List<StagedAttachmentUi>, text: String): List<MessageDraft> {
+    val caption = text.trim().ifEmpty { null }
+    if (attachments.isEmpty()) return if (caption == null) emptyList() else listOf(MessageDraft.Text(text))
+
+    val drafts = ArrayList<MessageDraft>()
+    val images = attachments.filter { it.kind == AttachmentKind.Image }.map { it.file }
+    if (images.isNotEmpty()) drafts += MessageDraft.Images(files = images, caption = null)
+    attachments.forEach { attachment ->
+        when (attachment.kind) {
+            AttachmentKind.Image -> Unit
+            AttachmentKind.Video -> drafts += MessageDraft.Video(file = attachment.file, caption = null)
+            AttachmentKind.Document -> drafts += MessageDraft.Document(file = attachment.file, caption = null)
+        }
+    }
+    if (caption != null) drafts[0] = drafts[0].withCaption(caption)
+    return drafts
+}
+
+private fun MessageDraft.withCaption(caption: String): MessageDraft = when (this) {
+    is MessageDraft.Images -> copy(caption = caption)
+    is MessageDraft.Video -> copy(caption = caption)
+    is MessageDraft.Document -> copy(caption = caption)
+    is MessageDraft.Text, is MessageDraft.VoiceNote, is MessageDraft.Location -> this
+}
+
+private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp")
+private val VIDEO_EXTENSIONS = setOf("mp4", "m4v", "mov", "webm", "3gp", "mkv")

@@ -169,7 +169,8 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 | `friendships` | One row per pair: `requester_id`, `addressee_id`, `status` (`pending` / `accepted` / `declined`). | Select: own rows only. No direct writes. |
 | `conversations` | A chat (`kind` direct / group, `created_at`, `last_message_at`). | Select: participants only. No direct writes. |
 | `conversation_participants` | Members of each conversation, with each member's read cursor `last_read_at` (every message up to it has been seen). | Select: members of your conversations. No direct writes. |
-| `messages` | Text messages (`sender_id`, `client_id`, `body` up to 4000 characters, `created_at`). `(sender_id, client_id)` is unique, so a retried send is stored once. | Select: participants only. No direct writes. |
+| `messages` | One row per message: `sender_id`, `client_id`, `kind` (`text`, `image`, `multi_image`, `video`, `audio`, `document`, `location`), `body` (text, or the optional caption of photos / videos / documents, up to 4000 characters), `latitude` / `longitude` / `location_label` for locations, `created_at`. `(sender_id, client_id)` is unique, so a retried send is stored once. | Select: participants only. No direct writes. |
+| `message_attachments` | One row per file of a message, ordered by `position`: Storage path, MIME type and size (taken from Storage, not from the app), original file name, width / height, duration, video thumbnail path, voice waveform. | Select: participants only. No direct writes. |
 
 All writes go through `security definer` RPCs that enforce the rules atomically (no self-friendship, chats only between friends, one direct chat per pair):
 
@@ -179,12 +180,22 @@ All writes go through `security definer` RPCs that enforce the rules atomically 
 | `respond_to_friend_request(p_request_id, p_accept)` | Add friend sheet, incoming requests |
 | `get_incoming_friend_requests()` / `get_friends()` | Add friend / Create chat sheets |
 | `create_direct_conversation(p_friend_id)` | Create chat sheet. Returns the existing chat if there already is one. |
-| `get_my_conversations(p_conversation_id?)` | Chats tab and chat header: peer, last message, unread count (capped at 100), peer's read cursor |
-| `send_message(p_conversation_id, p_client_id, p_body)` | Chat screen. Idempotent per client id. |
+| `get_my_conversations(p_conversation_id?)` | Chats tab and chat header: peer, last message (with kind, attachment count, file name, duration), unread count (capped at 100), peer's read cursor |
+| `send_message(p_conversation_id, p_client_id, p_kind, p_body?, p_attachments = '[]', p_location?)` | Chat screen and location picker. Idempotent per client id. Verifies that every attachment was uploaded into the message's own folder. |
 | `get_messages(p_conversation_id, p_before_created_at?, p_before_id?, p_limit = 50)` | Chat screen, keyset pagination (newest first) |
 | `mark_conversation_read(p_conversation_id, p_last_message_id)` | Chat screen, while visible. Never moves the cursor back. |
 
-Domain errors use custom SQLSTATE codes (`MC001` user not found … `MC401` not authenticated) that the app maps to typed errors.
+Domain errors use custom SQLSTATE codes (`MC001` user not found … `MC401` not authenticated) that the app maps to typed errors. `MC008` means an invalid message; media messages add `MC009` (an attachment is not in Storage; the app uploads it again and retries).
+
+**Storage.** Photos, videos, voice messages and documents are stored in the **private** bucket `chat-media` (50 MB per file, the free-plan limit), created by `20261009120000_media_messages.sql`:
+
+| Path | Who may read | Who may upload | Who may delete |
+|---|---|---|---|
+| `<conversation_id>/<sender_id>/<client_id>/<index>.<ext>` | Participants of the conversation | The user `<sender_id>`, if they are a participant | The sender, while no message references the file |
+
+Objects are never overwritten. The app shows photos through authenticated URLs and plays videos and voice messages through signed URLs (6 h). See [ADR 0003](../docs/adr/0003-media-messages.md).
+
+**Maps.** Location messages use OpenStreetMap tiles and the public Nominatim geocoder directly from the app. They are free and need no key and no Supabase configuration.
 
 **Realtime.** Everything runs on **private** channels authorized by RLS policies on `realtime.messages` (Realtime Authorization):
 
@@ -214,6 +225,10 @@ Broadcast payloads are only refresh signals; the app re-reads through the RPCs a
 | Chats / friends never load; Logcat shows `PGRST202 Could not find the function public.get_…` or "Database schema is out of date" | The `20261008120000_social_graph_and_conversations.sql` migration has not been applied | Run `supabase db push`, or open Dashboard > SQL Editor > New query, paste the **whole** file and click Run. If it still fails right after applying, run `notify pgrst, 'reload schema';` once. |
 | Opening a chat shows *Something went wrong* / Logcat shows `PGRST202 … public.send_message` or `get_messages` | The `20261008200000_messaging.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
 | Messages only appear after reopening the chat; typing is never shown | Realtime Authorization for the `conversation:` / `inbox:` topics is missing, or private channels are not allowed | Apply the messaging migration (it creates the policies). Realtime > Settings: private channels must be allowed. Database broadcasts are private, so a public channel would receive nothing. |
+| Sending a photo, video, voice message, document or location fails; Logcat shows `PGRST202 … public.send_message` with `p_kind`, or `Bucket not found` | The `20261009120000_media_messages.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
+| Uploads fail with `new row violates row-level security policy` | The Storage policies of `chat-media` are missing, or the user is not a participant of the chat | Apply the media migration. Storage > Policies must list the three `chat-media` policies on `storage.objects`. |
+| Uploading a large video fails with `Payload too large` / 413 | The file is larger than 50 MB (bucket and free-plan limit) | Expected. The app rejects files over 50 MB before uploading; send a shorter video. |
+| Maps stay grey / place names never load | No internet access, or OpenStreetMap blocked the request (policy violation or rate limit) | Check the connection. The app sends an identifying User-Agent and at most one geocoding request per second; do not change `AppHttpIdentity` to a generic value. |
 | Nobody is ever shown online | Realtime Authorization policies missing, or "Allow public access" rejects private channels | Apply the migration (it creates the `online-users` policies). Realtime > Settings: private channels must be allowed. |
 | The sign-up email contains a **link instead of a code** | The "Confirm signup" template still uses the default `{{ .ConfirmationURL }}`. On free-tier projects created after 3 June 2026 the template cannot be edited without custom SMTP. | Set up custom SMTP (section 2), then Authentication > Emails > **Confirm signup**: replace the body with `templates/confirmation.html` (must contain `{{ .Token }}`). Do the same for **Reset password** with `templates/recovery.html`. |
 | Clicking the link confirms the account, but the page does not open | Verification happens on Supabase before the redirect. The redirect to `metochat://auth-callback` only opens on a phone with the app installed, not in a desktop browser. | Nothing is broken: the account is confirmed and sign-in works. Switch to codes as described above. |

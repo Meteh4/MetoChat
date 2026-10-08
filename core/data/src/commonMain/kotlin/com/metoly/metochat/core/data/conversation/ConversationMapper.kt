@@ -4,9 +4,11 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.LastMessagePreview
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
+import com.metoly.metochat.core.network.message.dto.MessageKindDto
 
 internal fun ConversationPreviewDto.toDomain(): ConversationPreview = ConversationPreview(
     id = ConversationId(conversationId),
@@ -29,7 +31,23 @@ private fun ConversationPreviewDto.lastMessagePreview(): LastMessagePreview? {
     return LastMessagePreview(
         id = MessageId(id),
         senderId = UserId(senderId),
+        kind = messageKindOf(lastMessageKind),
         text = lastMessageBody.orEmpty(),
         sentAt = sentAt,
+        attachmentCount = lastMessageAttachmentCount.coerceAtLeast(0),
+        fileName = lastMessageFileName,
+        durationMillis = lastMessageDurationMs,
     )
+}
+
+/** A `public.message_kind` value; `null` (servers before media messages) means text. */
+internal fun messageKindOf(value: String?): MessageKind = when (value) {
+    null, MessageKindDto.TEXT -> MessageKind.Text
+    MessageKindDto.IMAGE -> MessageKind.Image
+    MessageKindDto.MULTI_IMAGE -> MessageKind.MultiImage
+    MessageKindDto.VIDEO -> MessageKind.Video
+    MessageKindDto.AUDIO -> MessageKind.Audio
+    MessageKindDto.DOCUMENT -> MessageKind.Document
+    MessageKindDto.LOCATION -> MessageKind.Location
+    else -> MessageKind.Unsupported
 }

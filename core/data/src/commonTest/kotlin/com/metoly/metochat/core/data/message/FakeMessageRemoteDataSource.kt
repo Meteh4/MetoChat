@@ -7,8 +7,10 @@ import com.metoly.metochat.core.model.auth.AuthError
 import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.auth.AuthUser
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
+import com.metoly.metochat.core.network.message.dto.AttachmentDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
+import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
@@ -29,6 +31,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     val stored = mutableListOf<MessageDto>()
     val changes = MutableSharedFlow<Unit>()
     val sentClientIds = mutableListOf<String>()
+    val sentRequests = mutableListOf<SendMessageRequestDto>()
     var fetchCount = 0
     var fetchError: Throwable? = null
     var sendError: Throwable? = null
@@ -55,18 +58,35 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
             .take(limit)
     }
 
-    override suspend fun sendMessage(conversationId: String, clientId: String, body: String): MessageDto {
+    override suspend fun sendMessage(conversationId: String, clientId: String, request: SendMessageRequestDto): MessageDto {
         sendGate?.await()
         sendError?.let { throw it }
         sentClientIds += clientId
+        sentRequests += request
         stored.firstOrNull { it.clientId == clientId }?.let { return it }
         return MessageDto(
             id = uuid(stored.size + 1),
             conversationId = conversationId,
             senderId = ME,
             clientId = clientId,
-            body = body,
+            kind = request.kind,
+            body = request.body,
+            latitude = request.location?.latitude,
+            longitude = request.location?.longitude,
+            locationLabel = request.location?.label,
             createdAt = Instant.fromEpochSeconds(clock++),
+            attachments = request.attachments.mapIndexed { index, attachment ->
+                AttachmentDto(
+                    position = index,
+                    storagePath = attachment.path,
+                    fileName = attachment.fileName,
+                    width = attachment.width,
+                    height = attachment.height,
+                    durationMs = attachment.durationMs,
+                    thumbnailPath = attachment.thumbnailPath,
+                    waveform = attachment.waveform,
+                )
+            },
         ).also { stored += it }
     }
 

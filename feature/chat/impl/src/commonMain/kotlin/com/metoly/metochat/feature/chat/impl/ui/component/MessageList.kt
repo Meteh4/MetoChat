@@ -25,8 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.feature.chat.impl.ui.audio.VoicePlayback
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import kotlinx.collections.immutable.ImmutableList
 
@@ -43,9 +45,20 @@ private const val LOAD_OLDER_THRESHOLD = 5
 
 private val ProgressSize = 24.dp
 
+/** Rows are reused only between bubbles of the same side and kind (similar layouts). */
 private fun ChatItemUi.contentType(): String = when (this) {
-    is MessageItemUi -> if (isMine) CONTENT_TYPE_MINE else CONTENT_TYPE_PEER
+    is MessageItemUi -> (if (isMine) CONTENT_TYPE_MINE else CONTENT_TYPE_PEER) + ":" + body.kindName()
     is DaySeparatorUi -> CONTENT_TYPE_DAY
+}
+
+private fun MessageBodyUi.kindName(): String = when (this) {
+    is MessageBodyUi.Text -> "text"
+    is MessageBodyUi.Images -> "images"
+    is MessageBodyUi.Video -> "video"
+    is MessageBodyUi.Audio -> "audio"
+    is MessageBodyUi.Document -> "document"
+    is MessageBodyUi.Location -> "location"
+    MessageBodyUi.Unsupported -> "unsupported"
 }
 
 /**
@@ -60,8 +73,9 @@ internal fun MessageList(
     isLoadingOlder: Boolean,
     listState: LazyListState,
     onLoadOlder: () -> Unit,
-    onRetry: (clientId: String) -> Unit,
-    onDelete: (clientId: String) -> Unit,
+    callbacks: MessageCallbacks,
+    playback: VoicePlayback,
+    openingDocumentKey: String?,
     modifier: Modifier = Modifier,
 ) {
     AutoScrollToNewest(items = items, isPeerTyping = isPeerTyping, listState = listState)
@@ -87,8 +101,9 @@ internal fun MessageList(
             when (item) {
                 is MessageItemUi -> MessageBubble(
                     message = item,
-                    onRetry = onRetry,
-                    onDelete = onDelete,
+                    callbacks = callbacks,
+                    playback = playback,
+                    isOpeningDocument = item.key == openingDocumentKey,
                     modifier = Modifier.animateItem(),
                 )
                 is DaySeparatorUi -> DaySeparator(separator = item, modifier = Modifier.animateItem())

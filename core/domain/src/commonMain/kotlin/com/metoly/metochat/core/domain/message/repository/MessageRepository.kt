@@ -4,7 +4,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
-import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageTimeline
 import kotlinx.coroutines.flow.Flow
@@ -26,15 +26,19 @@ public interface MessageRepository {
     public suspend fun loadOlderMessages(conversationId: ConversationId): EmptyResult<MessageError>
 
     /**
-     * Shows [content] at once as an outgoing message and delivers it in the background. Delivery
-     * continues when the chat is left; a failure marks the message as failed.
-     * [content] must be valid (see `MessageValidator`).
+     * Shows [draft] at once as an outgoing message and delivers it in the background: files are
+     * prepared (photos compressed, video details read) and uploaded with progress, then the message
+     * is stored. Delivery continues when the chat is left; a failure marks the message as failed.
+     * [draft] must be valid (see `MessageDraftValidator`).
      */
-    public fun sendMessage(conversationId: ConversationId, content: MessageContent)
+    public fun sendMessage(conversationId: ConversationId, draft: MessageDraft)
 
-    /** Sends a failed message again (the server stores it at most once). */
+    /** Sends a failed message again (files already uploaded are not uploaded twice). */
     public fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId)
 
-    /** Removes a failed message. */
+    /**
+     * Removes a failed message, or cancels one whose files are still being prepared or uploaded.
+     * A message already handed to the server cannot be cancelled any more.
+     */
     public fun discardMessage(conversationId: ConversationId, clientId: ClientMessageId)
 }

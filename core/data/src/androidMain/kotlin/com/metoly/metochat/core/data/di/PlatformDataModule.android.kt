@@ -1,12 +1,22 @@
 package com.metoly.metochat.core.data.di
 
+import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
 import com.metoly.metochat.core.data.auth.nativesignin.AndroidNativeIdTokenSource
 import com.metoly.metochat.core.data.auth.nativesignin.ForegroundActivityTracker
 import com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource
+import com.metoly.metochat.core.data.location.AndroidDeviceLocationProvider
+import com.metoly.metochat.core.data.location.DeviceLocationProvider
+import com.metoly.metochat.core.data.media.AndroidVideoInspector
+import com.metoly.metochat.core.data.media.VideoInspector
+import com.metoly.metochat.core.data.media.recording.AndroidVoiceRecorder
+import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.network.OAuthClientIds
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import org.koin.android.ext.koin.androidApplication
 import org.koin.android.ext.koin.androidContext
 import org.koin.core.module.Module
+import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
 internal actual val platformDataModule: Module = module {
@@ -20,4 +30,11 @@ internal actual val platformDataModule: Module = module {
             googleWebClientId = get<OAuthClientIds>().googleWebClientId,
         )
     }
+
+    single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
+    single<VideoInspector> { AndroidVideoInspector(androidContext()) }
+    single<VoiceRecorder> {
+        AndroidVoiceRecorder(context = androidContext(), files = get(), scope = get(named(APPLICATION_SCOPE)))
+    }
+    single<DeviceLocationProvider> { AndroidDeviceLocationProvider(androidContext()) }
 }

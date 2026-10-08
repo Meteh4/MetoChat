@@ -6,8 +6,10 @@ import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.validation.MessageValidator
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.location.GeoPoint
+import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.message.ClientMessageId
-import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageTimeline
 import kotlin.test.Test
@@ -19,14 +21,14 @@ import kotlinx.coroutines.flow.emptyFlow
 class SendMessageUseCaseTest {
 
     private class RecordingMessageRepository : MessageRepository {
-        val sent = mutableListOf<MessageContent>()
+        val sent = mutableListOf<MessageDraft>()
 
         override fun observeMessages(conversationId: ConversationId): Flow<AppResult<MessageTimeline, MessageError>> = emptyFlow()
 
         override suspend fun loadOlderMessages(conversationId: ConversationId): EmptyResult<MessageError> = AppResult.Success(Unit)
 
-        override fun sendMessage(conversationId: ConversationId, content: MessageContent) {
-            sent += content
+        override fun sendMessage(conversationId: ConversationId, draft: MessageDraft) {
+            sent += draft
         }
 
         override fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId) = Unit
@@ -41,7 +43,7 @@ class SendMessageUseCaseTest {
     @Test
     fun textIsTrimmedBeforeSending() {
         assertEquals(AppResult.Success(Unit), sendMessage(conversationId, "  Hello \n"))
-        assertEquals(listOf<MessageContent>(MessageContent.Text("Hello")), repository.sent)
+        assertEquals(listOf<MessageDraft>(MessageDraft.Text("Hello")), repository.sent)
     }
 
     @Test
@@ -61,5 +63,21 @@ class SendMessageUseCaseTest {
     @Test
     fun textOfMaximumLengthIsSent() {
         assertEquals(AppResult.Success(Unit), sendMessage(conversationId, "a".repeat(MessageValidator.MAX_LENGTH)))
+    }
+
+    @Test
+    fun blankCaptionIsDroppedBeforeSending() {
+        val photo = LocalFile(uri = "photo.jpg", name = "photo.jpg", sizeBytes = 100, mimeType = "image/jpeg")
+
+        assertEquals(AppResult.Success(Unit), sendMessage(conversationId, MessageDraft.Images(listOf(photo), caption = "  ")))
+        assertEquals(listOf<MessageDraft>(MessageDraft.Images(listOf(photo), caption = null)), repository.sent)
+    }
+
+    @Test
+    fun invalidDraftIsNotSent() {
+        val result = sendMessage(conversationId, MessageDraft.Location(GeoPoint(latitude = 91.0, longitude = 0.0)))
+
+        assertEquals(AppResult.Failure(MessageError.InvalidLocation), result)
+        assertTrue(repository.sent.isEmpty())
     }
 }

@@ -6,8 +6,10 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
 import com.metoly.metochat.di.initKoin
+import com.metoly.metochat.platform.initDesktopPlatform
 
 fun main() {
+    initDesktopPlatform()
     initKoin()
     application {
         Window(

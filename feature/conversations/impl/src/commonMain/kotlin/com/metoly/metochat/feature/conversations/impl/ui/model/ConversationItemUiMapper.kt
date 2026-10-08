@@ -1,7 +1,10 @@
 package com.metoly.metochat.feature.conversations.impl.ui.model
 
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.conversation.LastMessagePreview
+import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -21,8 +24,7 @@ internal fun ConversationPreview.toItemUi(
         fullName = peer.displayName,
         avatarUrl = peer.avatarUrl,
         isOnline = peer.id in onlineUserIds,
-        // Single line in the list: line breaks of the message would only be cut off.
-        lastMessage = message?.text?.replace(LINE_BREAKS, " "),
+        lastMessage = message?.toLastMessageUi(),
         isLastMessageMine = message != null && message.senderId != peer.id,
         timestamp = MetoDateTimeFormatter.listTimestamp(message?.sentAt ?: lastActivityAt, timeZone, today),
         unreadBadge = when {
@@ -32,5 +34,17 @@ internal fun ConversationPreview.toItemUi(
         },
     )
 }
+
+internal fun LastMessagePreview.toLastMessageUi(): LastMessageUi = LastMessageUi(
+    kind = kind,
+    // Single line in the list: line breaks of the message would only be cut off.
+    text = text.replace(LINE_BREAKS, " ").trim(),
+    attachmentCount = attachmentCount,
+    detail = when (kind) {
+        MessageKind.Document -> fileName
+        MessageKind.Audio, MessageKind.Video -> durationMillis?.let(MediaFormatter::duration)
+        MessageKind.Text, MessageKind.Image, MessageKind.MultiImage, MessageKind.Location, MessageKind.Unsupported -> null
+    },
+)
 
 private val LINE_BREAKS = Regex("\\s*[\\r\\n]+\\s*")

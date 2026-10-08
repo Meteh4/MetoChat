@@ -2,6 +2,11 @@ package com.metoly.metochat.feature.chat.impl.ui
 
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
+import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
+import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
+import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
@@ -23,4 +28,9 @@ internal class ChatUseCases(
     val discardMessage: DiscardMessageUseCase,
     val setTyping: SetTypingUseCase,
     val markConversationRead: MarkConversationReadUseCase,
+    val startVoiceRecording: StartVoiceRecordingUseCase,
+    val sendVoiceRecording: SendVoiceRecordingUseCase,
+    val cancelVoiceRecording: CancelVoiceRecordingUseCase,
+    val getPlayableUrl: GetPlayableUrlUseCase,
+    val getOpenableFile: GetOpenableFileUseCase,
 )

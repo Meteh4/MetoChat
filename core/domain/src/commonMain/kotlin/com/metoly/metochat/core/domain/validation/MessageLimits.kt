@@ -1,0 +1,35 @@
+package com.metoly.metochat.core.domain.validation
+
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Duration.Companion.seconds
+
+/**
+ * Limits of media messages. Mirrored by the database (`send_message`, `message_attachments`) and
+ * the `chat-media` Storage bucket (supabase/migrations/20261009120000_media_messages.sql).
+ */
+public object MessageLimits {
+
+    /** Photos of one album message. */
+    public const val MAX_IMAGES: Int = 10
+
+    /** Upload limit of one file (also the Supabase free plan limit). */
+    public const val MAX_FILE_BYTES: Long = 50L * 1024 * 1024
+
+    /** Captions follow the text rules. */
+    public const val MAX_CAPTION_LENGTH: Int = MessageValidator.MAX_LENGTH
+
+    public const val MAX_LOCATION_LABEL_LENGTH: Int = 200
+
+    /** Shorter recordings are discarded (an accidental tap). */
+    public val MIN_VOICE_DURATION: Duration = 1.seconds
+
+    /** Recording stops by itself at this length. */
+    public val MAX_VOICE_DURATION: Duration = 15.minutes
+
+    /** Bars of a voice message waveform. */
+    public const val WAVEFORM_BARS: Int = 48
+
+    /** Longest side of a photo after compression. */
+    public const val MAX_IMAGE_DIMENSION: Int = 2048
+}

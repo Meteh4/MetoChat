@@ -27,5 +27,11 @@
 	<string>$(GOOGLE_IOS_CLIENT_ID)</string>
 	<key>MetoNativeAppleSignIn</key>
 	<string>$(METO_NATIVE_APPLE_SIGN_IN)</string>
+	<key>NSCameraUsageDescription</key>
+	<string>MetoChat uses the camera to take photos you send in chats.</string>
+	<key>NSLocationWhenInUseUsageDescription</key>
+	<string>MetoChat uses your location only when you choose to share it in a chat.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>MetoChat uses the microphone to record voice messages.</string>
 </dict>
 </plist>

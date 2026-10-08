@@ -19,7 +19,8 @@ private const val DEFAULT_MAX_LINES = 6
 /**
  * Multi-line message composer field: a pill-shaped outlined field without a label, growing up to
  * [maxLines] before it scrolls, with the Meto neon glow while focused. The text lives in [state]
- * (R-PERF-10), so typing recomposes nothing but the field.
+ * (R-PERF-10), so typing recomposes nothing but the field. [trailingIcon] holds field actions
+ * (e.g. attaching a file).
  */
 @Composable
 public fun MetoMessageField(
@@ -28,6 +29,7 @@ public fun MetoMessageField(
     modifier: Modifier = Modifier,
     inputTransformation: InputTransformation? = null,
     maxLines: Int = DEFAULT_MAX_LINES,
+    trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val shape = MaterialTheme.shapes.extraLarge
@@ -38,6 +40,7 @@ public fun MetoMessageField(
         state = state,
         modifier = modifier.neonGlow(shape = shape, color = colors.primary, strength = { glowStrength.value }),
         placeholder = { Text(placeholder) },
+        trailingIcon = trailingIcon,
         inputTransformation = inputTransformation,
         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences),
         lineLimits = TextFieldLineLimits.MultiLine(minHeightInLines = 1, maxHeightInLines = maxLines),

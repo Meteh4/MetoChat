@@ -1,15 +1,21 @@
 package com.metoly.metochat.feature.chat.impl.ui
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.time.DateLabel
+import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
+import com.metoly.metochat.feature.chat.impl.ui.audio.VoicePlayback
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
+import io.github.kdroidfilter.composemediaplayer.audio.AudioPlayer
 import kotlinx.collections.immutable.persistentListOf
 
 private val PreviewPeer = ChatPeerUi(title = "Jane Doe", handle = "@jane", avatarUrl = null)
@@ -24,7 +30,7 @@ private fun previewMessage(
 ) = MessageItemUi(
     key = "preview:$id",
     clientId = "client-$id",
-    text = text,
+    body = MessageBodyUi.Text(text),
     time = "14:0$id",
     isMine = isMine,
     status = status,
@@ -37,6 +43,45 @@ private val PreviewItems = persistentListOf<ChatItemUi>(
     previewMessage(7, "This one did not go through", isMine = true, status = MessageStatusUi.Failed),
     previewMessage(6, "On my way 🚀", isMine = true, status = MessageStatusUi.Sending, isFirstInGroup = false),
     previewMessage(5, "Perfect, see you there!", isMine = true, status = MessageStatusUi.Seen, isLastInGroup = false),
+    MessageItemUi(
+        key = "preview:location",
+        clientId = "client-location",
+        body = MessageBodyUi.Location(latitude = 41.2867, longitude = 36.33, label = "Samsun Clock Tower"),
+        time = "14:04",
+        isMine = false,
+        status = null,
+        isFirstInGroup = false,
+        isLastInGroup = true,
+    ),
+    MessageItemUi(
+        key = "preview:voice",
+        clientId = "client-voice",
+        body = MessageBodyUi.Audio(
+            source = MediaSource.Remote("preview/voice.m4a"),
+            durationMillis = 7_000,
+            waveform = persistentListOf(10, 40, 80, 100, 60, 30, 50, 90, 70, 20, 40, 60, 30, 10),
+        ),
+        time = "14:04",
+        isMine = false,
+        status = null,
+        isFirstInGroup = false,
+        isLastInGroup = false,
+    ),
+    MessageItemUi(
+        key = "preview:document",
+        clientId = "client-document",
+        body = MessageBodyUi.Document(
+            source = MediaSource.Remote("preview/menu.pdf"),
+            fileName = "Café menu.pdf",
+            details = "PDF · 1.2 MB",
+            caption = null,
+        ),
+        time = "14:04",
+        isMine = false,
+        status = null,
+        isFirstInGroup = false,
+        isLastInGroup = false,
+    ),
     previewMessage(4, "How about the café at 3?", isMine = false),
     previewMessage(3, "Sure, where?", isMine = false, isFirstInGroup = false, isLastInGroup = false),
     previewMessage(2, "Hey! Want to grab a coffee today?", isMine = true, status = MessageStatusUi.Seen),
@@ -45,10 +90,23 @@ private val PreviewItems = persistentListOf<ChatItemUi>(
     DaySeparatorUi(key = "day:monday", label = DateLabel.Text("Monday, 5 October")),
 )
 
+private val PreviewNavigation = ChatNavigation(onBack = {}, onOpenMedia = {}, onOpenLocation = {}, onPickLocation = {})
+private val PreviewPickers = AttachmentPickers(pickMedia = {}, takePhoto = {}, pickDocuments = {})
+
 @Composable
 private fun ChatPreview(state: ChatUiState, darkTheme: Boolean) {
     MetoChatTheme(darkTheme = darkTheme) {
-        ChatScreen(state = state, toastState = MetoToastState(), onAction = {}, onNavigateBack = {})
+        ChatScreen(
+            state = state,
+            recording = { null },
+            toastState = MetoToastState(),
+            // Never plays in a preview, so no native player is created.
+            playback = remember { VoicePlayback(createPlayer = ::AudioPlayer) },
+            pickers = PreviewPickers,
+            requestMicrophone = {},
+            onAction = {},
+            navigation = PreviewNavigation,
+        )
     }
 }
 
@@ -56,7 +114,14 @@ private fun ChatPreview(state: ChatUiState, darkTheme: Boolean) {
 @Composable
 private fun ChatConversationDarkPreview() {
     ChatPreview(
-        ChatUiState(peer = PreviewPeer, isPeerOnline = true, isPeerTyping = true, isLoading = false, items = PreviewItems),
+        ChatUiState(
+            peer = PreviewPeer,
+            isPeerOnline = true,
+            isPeerTyping = true,
+            isLoading = false,
+            items = PreviewItems,
+            canRecordVoice = true,
+        ),
         darkTheme = true,
     )
 }

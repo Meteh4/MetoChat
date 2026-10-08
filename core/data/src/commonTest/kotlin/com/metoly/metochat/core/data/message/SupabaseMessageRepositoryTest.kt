@@ -4,11 +4,16 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.getOrNull
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.CONVERSATION
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.location.GeoPoint
+import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -20,6 +25,7 @@ import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
@@ -30,6 +36,8 @@ class SupabaseMessageRepositoryTest {
 
     private val conversationId = ConversationId(CONVERSATION)
     private val remote = FakeMessageRemoteDataSource()
+    private val media = FakeMediaRemoteDataSource()
+    private val files = FakeLocalFileStore()
     private val results = mutableListOf<AppResult<MessageTimeline, MessageError>>()
 
     private val timelines: List<MessageTimeline>
@@ -41,6 +49,14 @@ class SupabaseMessageRepositoryTest {
         var nextClientId = 0
         return SupabaseMessageRepository(
             remote = remote,
+            media = media,
+            preparer = MessagePreparer(
+                files = files,
+                imageCompressor = PassThroughImageCompressor,
+                videoInspector = FakeVideoInspector(),
+                ioDispatcher = StandardTestDispatcher(testScheduler),
+            ),
+            files = files,
             sessionRepository = FakeSessionRepository(FakeMessageRemoteDataSource.ME),
             applicationScope = backgroundScope,
             clock = object : Clock {
@@ -74,7 +90,7 @@ class SupabaseMessageRepositoryTest {
         val gate = CompletableDeferred<Unit>()
         remote.sendGate = gate
 
-        repository.sendMessage(conversationId, MessageContent.Text("Hello"))
+        repository.sendMessage(conversationId, MessageDraft.Text("Hello"))
         runCurrent()
         assertEquals(OutgoingMessageStatus.Sending, latest.outgoing.single().status)
 
@@ -96,7 +112,7 @@ class SupabaseMessageRepositoryTest {
         val gate = CompletableDeferred<Unit>()
         remote.sendGate = gate
 
-        repeat(3) { index -> repository.sendMessage(conversationId, MessageContent.Text("Message $index")) }
+        repeat(3) { index -> repository.sendMessage(conversationId, MessageDraft.Text("Message $index")) }
         gate.complete(Unit)
         runCurrent()
 
@@ -113,7 +129,7 @@ class SupabaseMessageRepositoryTest {
         observe(repository)
         remote.sendError = HttpRequestTimeoutException("send_message", 10_000)
 
-        repository.sendMessage(conversationId, MessageContent.Text("Hello"))
+        repository.sendMessage(conversationId, MessageDraft.Text("Hello"))
         runCurrent()
         assertEquals(OutgoingMessageStatus.Failed(MessageError.Network), latest.outgoing.single().status)
 
@@ -132,7 +148,7 @@ class SupabaseMessageRepositoryTest {
         val repository = repository()
         observe(repository)
         remote.sendError = HttpRequestTimeoutException("send_message", 10_000)
-        repository.sendMessage(conversationId, MessageContent.Text("Hello"))
+        repository.sendMessage(conversationId, MessageDraft.Text("Hello"))
         runCurrent()
 
         repository.discardMessage(conversationId, ClientMessageId("client-1"))
@@ -204,5 +220,121 @@ class SupabaseMessageRepositoryTest {
         observe(repository)
 
         assertEquals(1, timelines.first().messages.size)
+    }
+
+    @Test
+    fun documentIsUploadedBeforeTheMessageIsStored() = runTest {
+        val repository = repository()
+        observe(repository)
+        files.files["picked/report.pdf"] = ByteArray(1_000)
+        val document = LocalFile(uri = "picked/report.pdf", name = "report.pdf", sizeBytes = 1_000, mimeType = "application/pdf")
+
+        repository.sendMessage(conversationId, MessageDraft.Document(document, caption = "Q3"))
+        runCurrent()
+
+        val path = "$CONVERSATION/${FakeMessageRemoteDataSource.ME}/client-1/0.pdf"
+        assertEquals(listOf(path), media.uploadedPaths)
+        val request = remote.sentRequests.single()
+        assertEquals(MessageKindDto.DOCUMENT, request.kind)
+        assertEquals("Q3", request.body)
+        assertEquals(path, request.attachments.single().path)
+        assertEquals("report.pdf", request.attachments.single().fileName)
+        val content = latest.messages.single().content as MessageContent.Document
+        assertEquals(MediaSource.Remote(path), content.document.source)
+        // The user's own file is not touched.
+        assertTrue(files.exists("picked/report.pdf"))
+    }
+
+    @Test
+    fun uploadProgressIsShownWhileSending() = runTest {
+        val repository = repository()
+        observe(repository)
+        files.files["picked/report.pdf"] = ByteArray(1_000)
+        media.uploadGate = CompletableDeferred()
+
+        repository.sendMessage(conversationId, MessageDraft.Document(LocalFile("picked/report.pdf", "report.pdf", 1_000, null)))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Uploading(0.5f), latest.outgoing.single().status)
+        media.uploadGate?.complete(Unit)
+        runCurrent()
+        assertTrue(latest.outgoing.isEmpty())
+    }
+
+    @Test
+    fun photosAreSentAsAnAlbumAndTheirScratchCopiesRemoved() = runTest {
+        val repository = repository()
+        observe(repository)
+        val photos = (1..3).map { index ->
+            files.files["picked/$index.jpg"] = ByteArray(100) { index.toByte() }
+            LocalFile("picked/$index.jpg", "$index.jpg", 100, "image/jpeg")
+        }
+
+        repository.sendMessage(conversationId, MessageDraft.Images(photos))
+        runCurrent()
+
+        val request = remote.sentRequests.single()
+        assertEquals(MessageKindDto.MULTI_IMAGE, request.kind)
+        assertEquals(listOf("0.jpg", "1.jpg", "2.jpg"), request.attachments.map { it.path.substringAfterLast('/') })
+        assertEquals(3, (latest.messages.single().content as MessageContent.MultiImage).images.size)
+        assertTrue(files.files.keys.none { it.startsWith(files.outboxDirectory("client-1")) })
+    }
+
+    @Test
+    fun locationIsSentWithoutUploads() = runTest {
+        val repository = repository()
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Location(GeoPoint(41.2867, 36.33), "Samsun"))
+        runCurrent()
+
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertEquals(MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun"), latest.messages.single().content)
+    }
+
+    @Test
+    fun missingFileFailsTheMessage() = runTest {
+        val repository = repository()
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Document(LocalFile("picked/gone.pdf", "gone.pdf", 10, null)))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.FileUnreadable), latest.outgoing.single().status)
+        assertTrue(remote.sentRequests.isEmpty())
+    }
+
+    @Test
+    fun discardedMediaMessageDeletesItsUploads() = runTest {
+        val repository = repository()
+        observe(repository)
+        files.files["picked/a.pdf"] = ByteArray(10)
+        remote.sendError = HttpRequestTimeoutException("send_message", 10_000)
+        repository.sendMessage(conversationId, MessageDraft.Document(LocalFile("picked/a.pdf", "a.pdf", 10, null)))
+        runCurrent()
+        assertEquals(1, media.uploadedPaths.size)
+
+        repository.discardMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+
+        assertEquals(media.uploadedPaths, media.deletedPaths)
+        assertTrue(latest.outgoing.isEmpty())
+    }
+
+    @Test
+    fun retryDoesNotUploadFinishedFilesAgain() = runTest {
+        val repository = repository()
+        observe(repository)
+        files.files["picked/a.pdf"] = ByteArray(10)
+        remote.sendError = HttpRequestTimeoutException("send_message", 10_000)
+        repository.sendMessage(conversationId, MessageDraft.Document(LocalFile("picked/a.pdf", "a.pdf", 10, null)))
+        runCurrent()
+
+        remote.sendError = null
+        repository.retryMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+
+        assertEquals(1, media.uploadedPaths.size)
+        assertEquals(1, latest.messages.size)
     }
 }

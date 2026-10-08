@@ -1,12 +1,29 @@
 package com.metoly.metochat.core.data.di
 
+import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
 import com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource
 import com.metoly.metochat.core.data.auth.nativesignin.UnsupportedNativeIdTokenSource
+import com.metoly.metochat.core.data.location.DeviceLocationProvider
+import com.metoly.metochat.core.data.location.UnsupportedDeviceLocationProvider
+import com.metoly.metochat.core.data.media.NoVideoInspector
+import com.metoly.metochat.core.data.media.VideoInspector
+import com.metoly.metochat.core.data.media.recording.JvmVoiceRecorder
+import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import org.koin.core.module.Module
+import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
 // Desktop has no native Google/Apple SDK: OAuth runs in the system browser with a loopback
 // redirect + PKCE (RFC 8252). Embedded web views are deliberately not used (Google blocks them).
 internal actual val platformDataModule: Module = module {
     single<NativeIdTokenSource> { UnsupportedNativeIdTokenSource }
+
+    single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
+    // No video toolkit in the JDK: videos are sent without a thumbnail.
+    single<VideoInspector> { NoVideoInspector }
+    single<VoiceRecorder> { JvmVoiceRecorder(files = get(), scope = get(named(APPLICATION_SCOPE))) }
+    // Desktop computers rarely know where they are: the location picker starts from the map.
+    single<DeviceLocationProvider> { UnsupportedDeviceLocationProvider }
 }

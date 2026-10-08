@@ -1,7 +1,10 @@
 package com.metoly.metochat.feature.chat.impl.ui.model
 
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.location.GeoPoint
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
@@ -9,6 +12,7 @@ import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.time.DateLabel
 import kotlin.test.Test
@@ -84,7 +88,7 @@ class ChatItemsMapperTest {
                 message(2, "peer", "2026-10-08T10:06:00Z"),
                 message(1, "me", "2026-10-08T10:05:00Z"),
             ),
-        ).filterIsInstance<MessageItemUi>()
+        ).mapNotNull { it as? MessageItemUi }
 
         assertEquals(
             listOf(true to true, false to true, true to false, true to true),
@@ -118,7 +122,7 @@ class ChatItemsMapperTest {
             ),
             outgoing = outgoing,
             peerLastReadAt = Instant.parse("2026-10-08T10:02:30Z"),
-        ).filterIsInstance<MessageItemUi>()
+        ).mapNotNull { it as? MessageItemUi }
 
         assertEquals(
             listOf(MessageStatusUi.Failed, MessageStatusUi.Sending, MessageStatusUi.Sent, null, MessageStatusUi.Seen),
@@ -135,5 +139,67 @@ class ChatItemsMapperTest {
 
         assertEquals(items.map { it.key }.toSet().size, items.size)
         assertTrue(items.any { it is DaySeparatorUi })
+    }
+
+    @Test
+    fun uploadProgressIsShownOnTheSendingMessage() {
+        val outgoing = OutgoingMessage(
+            clientId = ClientMessageId("client-9"),
+            conversationId = conversation,
+            content = MessageContent.Text("x"),
+            createdAt = Instant.parse("2026-10-08T10:09:00Z"),
+            status = OutgoingMessageStatus.Uploading(0.4f),
+        )
+
+        val item = build(messages = emptyList(), outgoing = listOf(outgoing)).first() as MessageItemUi
+
+        assertEquals(MessageStatusUi.Sending, item.status)
+        assertEquals(0.4f, item.uploadProgress)
+    }
+
+    @Test
+    fun albumKeepsItsPhotosAndAspectRatios() {
+        val content = MessageContent.MultiImage(
+            images = listOf(
+                ImageAttachment(MediaSource.Remote("a.jpg"), width = 400, height = 200),
+                ImageAttachment(MediaSource.Remote("b.jpg")),
+            ),
+            caption = "Trip",
+        )
+
+        val body = content.toBodyUi() as MessageBodyUi.Images
+
+        assertEquals(listOf(2f, null), body.images.map { it.aspectRatio })
+        assertEquals("Trip", body.caption)
+    }
+
+    @Test
+    fun videoShowsItsLength() {
+        val content = MessageContent.Video(
+            VideoAttachment(MediaSource.Remote("v.mp4"), width = 1080, height = 1920, durationMillis = 65_000),
+        )
+
+        val body = content.toBodyUi() as MessageBodyUi.Video
+
+        assertEquals("1:05", body.durationLabel)
+        assertEquals(1080f / 1920f, body.aspectRatio)
+    }
+
+    @Test
+    fun locationAndUnknownKindsAreMapped() {
+        assertEquals(
+            MessageBodyUi.Location(41.2867, 36.33, "Samsun"),
+            MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun").toBodyUi(),
+        )
+        assertEquals(MessageBodyUi.Unsupported, MessageContent.Unsupported.toBodyUi())
+    }
+
+    @Test
+    fun documentDetailsShowTypeAndSize() {
+        assertEquals("PDF · 1.5 MB", documentDetails("report.pdf", 1_572_864))
+        assertEquals("512 B", documentDetails("README", 512))
+        assertEquals("ZIP", documentDetails("archive.zip", null))
+        assertEquals("", documentDetails(".hidden", null))
+        assertEquals("12 KB", documentDetails("data.verylongextension", 12 * 1_024))
     }
 }

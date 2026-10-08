@@ -21,7 +21,11 @@ public data class ConversationPreviewDto(
     @SerialName("peer_last_read_at") val peerLastReadAt: Instant? = null,
     @SerialName("last_message_id") val lastMessageId: String? = null,
     @SerialName("last_message_sender_id") val lastMessageSenderId: String? = null,
+    @SerialName("last_message_kind") val lastMessageKind: String? = null,
     @SerialName("last_message_body") val lastMessageBody: String? = null,
+    @SerialName("last_message_attachment_count") val lastMessageAttachmentCount: Int = 0,
+    @SerialName("last_message_file_name") val lastMessageFileName: String? = null,
+    @SerialName("last_message_duration_ms") val lastMessageDurationMs: Long? = null,
     @Serializable(with = InstantIso8601Serializer::class)
     @SerialName("last_message_created_at") val lastMessageCreatedAt: Instant? = null,
     @SerialName("unread_count") val unreadCount: Int = 0,

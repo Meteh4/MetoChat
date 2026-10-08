@@ -11,6 +11,8 @@ import io.github.jan.supabase.logging.LogLevel
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.serializer.KotlinXSerializer
+import io.github.jan.supabase.storage.Storage
+import kotlin.time.Duration.Companion.minutes
 import kotlinx.serialization.json.Json
 
 private val log = Logger.withTag("SupabaseClient")
@@ -45,6 +47,10 @@ internal fun createMetoSupabaseClient(): SupabaseClient {
         }
         install(Postgrest)
         install(Realtime)
+        install(Storage) {
+            // Up to 50 MB per file on mobile networks (the default is 2 minutes).
+            transferTimeout = 10.minutes
+        }
     }
 }
 

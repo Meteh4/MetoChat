@@ -3,6 +3,11 @@ package com.metoly.metochat.feature.chat.impl.ui
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
+import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
+import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
+import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
@@ -11,20 +16,28 @@ import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
+import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMessageRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakePresenceRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeTypingRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeVoiceRecorder
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -60,6 +73,8 @@ class ChatViewModelTest {
     private val messages = FakeMessageRepository()
     private val typing = FakeTypingRepository()
     private val presence = FakePresenceRepository()
+    private val media = FakeMediaRepository()
+    private val recorder = FakeVoiceRecorder()
 
     @BeforeTest
     fun setUp() {
@@ -105,6 +120,11 @@ class ChatViewModelTest {
                 discardMessage = DiscardMessageUseCase(messages),
                 setTyping = SetTypingUseCase(typing),
                 markConversationRead = MarkConversationReadUseCase(conversations),
+                startVoiceRecording = StartVoiceRecordingUseCase(recorder),
+                sendVoiceRecording = SendVoiceRecordingUseCase(recorder, SendMessageUseCase(messages)),
+                cancelVoiceRecording = CancelVoiceRecordingUseCase(recorder),
+                getPlayableUrl = GetPlayableUrlUseCase(media),
+                getOpenableFile = GetOpenableFileUseCase(media),
             ),
             clock = object : Clock {
                 override fun now(): Instant = now
@@ -134,7 +154,7 @@ class ChatViewModelTest {
         assertEquals("Jane Doe", state.peer?.title)
         assertTrue(state.isPeerOnline)
         assertTrue(state.isPeerTyping)
-        assertEquals(listOf(false, true), state.items.filterIsInstance<MessageItemUi>().map { it.isMine })
+        assertEquals(listOf(false, true), state.items.mapNotNull { (it as? MessageItemUi)?.isMine })
     }
 
     @Test
@@ -158,7 +178,7 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.SendMessage("  Hello  "))
         runCurrent()
 
-        assertEquals(listOf<MessageContent>(MessageContent.Text("Hello")), messages.sent)
+        assertEquals(listOf<MessageDraft>(MessageDraft.Text("Hello")), messages.sent)
         assertEquals(listOf(true, false), typing.signals)
         assertTrue(effects.isEmpty())
     }
@@ -210,5 +230,186 @@ class ChatViewModelTest {
 
         assertEquals(listOf(ClientMessageId("client-1")), messages.retried)
         assertEquals(listOf(ClientMessageId("client-2")), messages.discarded)
+    }
+
+    private fun photo(n: Int) = LocalFile(uri = "/picked/$n.jpg", name = "$n.jpg", sizeBytes = 1_000, mimeType = "image/jpeg")
+
+    private val video = LocalFile(uri = "/picked/clip.mp4", name = "clip.mp4", sizeBytes = 5_000, mimeType = "video/mp4")
+
+    private val pdf = LocalFile(uri = "/picked/cv.pdf", name = "cv.pdf", sizeBytes = 2_000, mimeType = "application/pdf")
+
+    @Test
+    fun pickedFilesAreSentAsAlbumThenOnePerFileWithTheTextAsFirstCaption() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), video, photo(2)), asDocuments = false))
+        viewModel.onAction(ChatAction.AttachFiles(listOf(pdf), asDocuments = true))
+        runCurrent()
+        assertEquals(4, viewModel.state.value.attachments.size)
+
+        viewModel.onAction(ChatAction.SendMessage(" Holiday "))
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                MessageDraft.Images(listOf(photo(1), photo(2)), caption = "Holiday"),
+                MessageDraft.Video(video),
+                MessageDraft.Document(pdf),
+            ),
+            messages.sent,
+        )
+        assertTrue(viewModel.state.value.attachments.isEmpty())
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun photoPickedAsDocumentIsSentAsAFile() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1)), asDocuments = true))
+        viewModel.onAction(ChatAction.SendMessage(""))
+        runCurrent()
+
+        assertEquals(listOf<MessageDraft>(MessageDraft.Document(photo(1))), messages.sent)
+    }
+
+    @Test
+    fun attachingSkipsDuplicatesAndStopsAtTheLimit() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(ChatAction.AttachFiles(List(8) { photo(it) }, asDocuments = false))
+        viewModel.onAction(ChatAction.AttachFiles(List(5) { photo(it + 6) }, asDocuments = false))
+        runCurrent()
+
+        assertEquals(MessageLimits.MAX_IMAGES, viewModel.state.value.attachments.size)
+        assertEquals((0 until MessageLimits.MAX_IMAGES).map { "/picked/$it.jpg" }, viewModel.state.value.attachments.map { it.key })
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.TooManyFiles(MessageLimits.MAX_IMAGES))), effects)
+    }
+
+    @Test
+    fun tooLargeAndUnreadableFilesAreReported() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val huge = video.copy(uri = "/picked/huge.mp4", sizeBytes = MessageLimits.MAX_FILE_BYTES + 1)
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(huge, video), asDocuments = false, unreadableCount = 1))
+        runCurrent()
+
+        assertEquals(listOf(video.uri), viewModel.state.value.attachments.map { it.key })
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))), effects)
+    }
+
+    @Test
+    fun removedAttachmentIsNotSent() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2)), asDocuments = false))
+
+        viewModel.onAction(ChatAction.RemoveAttachment(photo(1).uri))
+        viewModel.onAction(ChatAction.SendMessage(""))
+        runCurrent()
+
+        assertEquals(listOf<MessageDraft>(MessageDraft.Images(listOf(photo(2)))), messages.sent)
+    }
+
+    @Test
+    fun voiceRecordingIsSentWhenFinished() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(ChatAction.StartRecording)
+        runCurrent()
+        recorder.levels.emit(0.5f)
+        runCurrent()
+        assertEquals(listOf(0.5f), viewModel.recording.value?.levels)
+
+        viewModel.onAction(ChatAction.StopRecording(send = true))
+        runCurrent()
+
+        assertEquals(null, viewModel.recording.value)
+        assertEquals(listOf<MessageDraft>(MessageDraft.VoiceNote(recorder.recording)), messages.sent)
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun tooShortVoiceRecordingIsDiscarded() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        recorder.recording = recorder.recording.copy(durationMillis = 300)
+
+        viewModel.onAction(ChatAction.StartRecording)
+        runCurrent()
+        viewModel.onAction(ChatAction.StopRecording(send = true))
+        runCurrent()
+
+        assertTrue(messages.sent.isEmpty())
+        assertEquals(listOf(recorder.recording), recorder.discarded)
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowRecordingError(RecordingError.TooShort)), effects)
+    }
+
+    @Test
+    fun leavingTheScreenCancelsTheRecording() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        viewModel.onAction(ChatAction.StartRecording)
+        runCurrent()
+        assertTrue(recorder.isRecording)
+
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = false))
+        runCurrent()
+
+        assertFalse(recorder.isRecording)
+        assertTrue(messages.sent.isEmpty())
+    }
+
+    @Test
+    fun deniedMicrophoneIsReported() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(ChatAction.MicrophonePermissionDenied)
+        runCurrent()
+
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowRecordingError(RecordingError.PermissionDenied)), effects)
+    }
+
+    @Test
+    fun voiceMessageIsPlayedFromItsUrl() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(ChatAction.PrepareAudio(key = "m1", source = MediaSource.Remote("c/u/1/0.m4a")))
+        runCurrent()
+
+        assertEquals(listOf<ChatEffect>(ChatEffect.PlayAudio(key = "m1", uri = "https://storage.test/signed")), effects)
+    }
+
+    @Test
+    fun unplayableVoiceMessageIsReported() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        media.playbackResult = AppResult.Failure(MediaError.Network)
+
+        viewModel.onAction(ChatAction.PrepareAudio(key = "m1", source = MediaSource.Remote("c/u/1/0.m4a")))
+        runCurrent()
+
+        assertEquals(listOf<ChatEffect>(ChatEffect.AudioUnavailable(key = "m1", error = MediaError.Network)), effects)
+    }
+
+    @Test
+    fun documentIsDownloadedOnceAndOpened() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val source = MediaSource.Remote("c/u/1/0.pdf")
+
+        viewModel.onAction(ChatAction.OpenDocument(key = "m1", source = source, fileName = "cv.pdf"))
+        viewModel.onAction(ChatAction.OpenDocument(key = "m1", source = source, fileName = "cv.pdf")) // Ignored: already opening.
+        runCurrent()
+
+        assertEquals(listOf("c/u/1/0.pdf"), media.downloads)
+        assertEquals(listOf<ChatEffect>(ChatEffect.OpenFile("/cache/downloads/file.pdf")), effects)
+        assertEquals(null, viewModel.state.value.openingDocumentKey)
+    }
+
+    @Test
+    fun ownDocumentStillOnTheDeviceIsOpenedWithoutDownloading() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(ChatAction.OpenDocument(key = "m1", source = MediaSource.Local("/picked/cv.pdf"), fileName = "cv.pdf"))
+        runCurrent()
+
+        assertTrue(media.downloads.isEmpty())
+        assertEquals(listOf<ChatEffect>(ChatEffect.OpenFile("/picked/cv.pdf")), effects)
     }
 }

@@ -1,0 +1,21 @@
+package com.metoly.metochat.core.ui.permission
+
+import androidx.compose.runtime.Composable
+
+/** Runtime permissions the app asks for, always right before the feature that needs them. */
+public enum class AppPermission {
+    /** Recording voice messages. */
+    Microphone,
+
+    /** Sharing the device's current location. */
+    Location,
+}
+
+/**
+ * Returns a function that asks for [permission] (or reports `true` right away when it is already
+ * granted, or when the platform needs no runtime prompt). [onResult] receives whether the feature
+ * may proceed. Platforms with their own prompt inside the system API (iOS location) report `true`
+ * and let that API prompt.
+ */
+@Composable
+public expect fun rememberPermissionRequest(permission: AppPermission, onResult: (granted: Boolean) -> Unit): () -> Unit

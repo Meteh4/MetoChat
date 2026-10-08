@@ -5,8 +5,8 @@ import SwiftUI
 @main
 struct iOSApp: App {
     init() {
-        // Native Google / Apple sign-in is implemented in Swift and injected into Kotlin.
-        IosKoinInitializerKt.doInitKoin(nativeSignIn: NativeSignInBridge())
+        // Native Google / Apple sign-in and Core Location are implemented in Swift and injected into Kotlin.
+        IosKoinInitializerKt.doInitKoin(nativeSignIn: NativeSignInBridge(), location: LocationBridge())
     }
 
     var body: some Scene {

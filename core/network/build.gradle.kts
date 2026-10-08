@@ -17,6 +17,7 @@ kotlin {
             api(libs.supabase.auth)
             api(libs.supabase.postgrest)
             api(libs.supabase.realtime)
+            api(libs.supabase.storage)
             implementation(libs.koin.core)
             implementation(libs.kermit)
         }

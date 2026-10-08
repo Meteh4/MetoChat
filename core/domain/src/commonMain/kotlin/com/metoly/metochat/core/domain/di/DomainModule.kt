@@ -16,6 +16,14 @@ import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationRead
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
+import com.metoly.metochat.core.domain.location.usecase.DescribeLocationUseCase
+import com.metoly.metochat.core.domain.location.usecase.GetCurrentLocationUseCase
+import com.metoly.metochat.core.domain.location.usecase.SearchPlacesUseCase
+import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
+import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
+import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
@@ -65,4 +73,13 @@ public val domainModule: Module = module {
     factoryOf(::DiscardMessageUseCase)
     factoryOf(::ObserveTypingUsersUseCase)
     factoryOf(::SetTypingUseCase)
+
+    factoryOf(::GetPlayableUrlUseCase)
+    factoryOf(::GetOpenableFileUseCase)
+    factoryOf(::StartVoiceRecordingUseCase)
+    factoryOf(::SendVoiceRecordingUseCase)
+    factoryOf(::CancelVoiceRecordingUseCase)
+    factoryOf(::GetCurrentLocationUseCase)
+    factoryOf(::DescribeLocationUseCase)
+    factoryOf(::SearchPlacesUseCase)
 }

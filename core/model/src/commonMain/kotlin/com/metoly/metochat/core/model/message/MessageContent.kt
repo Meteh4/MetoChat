@@ -1,11 +1,53 @@
 package com.metoly.metochat.core.model.message
 
+import com.metoly.metochat.core.model.location.GeoPoint
 import kotlinx.serialization.Serializable
 
-/** What a message carries. New kinds (images, files, ...) are added as new subtypes. */
+/**
+ * What a message carries. Each subtype matches one `public.message_kind` of the database; a new
+ * kind is added as a new subtype (and older app versions show it as [Unsupported]).
+ */
 @Serializable
 public sealed interface MessageContent {
 
     @Serializable
     public data class Text(val body: String) : MessageContent
+
+    @Serializable
+    public data class Image(val image: ImageAttachment, val caption: String? = null) : MessageContent
+
+    /** An album of 2..10 photos. */
+    @Serializable
+    public data class MultiImage(val images: List<ImageAttachment>, val caption: String? = null) : MessageContent
+
+    @Serializable
+    public data class Video(val video: VideoAttachment, val caption: String? = null) : MessageContent
+
+    /** A voice message (no caption). */
+    @Serializable
+    public data class Audio(val audio: AudioAttachment) : MessageContent
+
+    @Serializable
+    public data class Document(val document: DocumentAttachment, val caption: String? = null) : MessageContent
+
+    /** A shared location; [label] is a place name or address. */
+    @Serializable
+    public data class Location(val point: GeoPoint, val label: String? = null) : MessageContent
+
+    /** A kind this app version does not know yet. */
+    @Serializable
+    public data object Unsupported : MessageContent
 }
+
+/** The [MessageKind] of this content. */
+public val MessageContent.kind: MessageKind
+    get() = when (this) {
+        is MessageContent.Text -> MessageKind.Text
+        is MessageContent.Image -> MessageKind.Image
+        is MessageContent.MultiImage -> MessageKind.MultiImage
+        is MessageContent.Video -> MessageKind.Video
+        is MessageContent.Audio -> MessageKind.Audio
+        is MessageContent.Document -> MessageKind.Document
+        is MessageContent.Location -> MessageKind.Location
+        MessageContent.Unsupported -> MessageKind.Unsupported
+    }

@@ -10,9 +10,29 @@ public sealed interface MessageError {
     @Serializable
     public data object Blank : MessageError
 
-    /** The text is longer than the allowed maximum. */
+    /** The text (or caption) is longer than the allowed maximum. */
     @Serializable
     public data class TooLong(val maxLength: Int) : MessageError
+
+    /** More files than one message can carry (e.g. more than 10 photos). */
+    @Serializable
+    public data class TooManyFiles(val maxCount: Int) : MessageError
+
+    /** A file is bigger than the upload limit. */
+    @Serializable
+    public data class FileTooLarge(val maxBytes: Long) : MessageError
+
+    /** A file has the wrong type for the message (e.g. a PDF picked as a photo). */
+    @Serializable
+    public data object UnsupportedFile : MessageError
+
+    /** A file could not be read (deleted meanwhile, no access, or corrupt). */
+    @Serializable
+    public data object FileUnreadable : MessageError
+
+    /** A location outside the valid coordinate range. */
+    @Serializable
+    public data object InvalidLocation : MessageError
 
     /** The conversation does not exist or the user is not a participant (anymore). */
     @Serializable

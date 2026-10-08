@@ -5,9 +5,14 @@ package com.metoly.metochat.feature.chat.impl.ui
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
+import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
@@ -18,6 +23,9 @@ import kotlinx.serialization.UseSerializers
  * @property isUnavailable the conversation does not exist or the user left it.
  * @property isLoading no messages to show yet (first load).
  * @property items newest first.
+ * @property attachments picked files that go out with the next send.
+ * @property canRecordVoice this device can record voice messages (the mic button is shown).
+ * @property openingDocumentKey message whose document is being downloaded to be opened.
  */
 @Immutable
 @Serializable
@@ -30,17 +38,58 @@ internal data class ChatUiState(
     val items: ImmutableList<ChatItemUi> = persistentListOf(),
     val canLoadOlder: Boolean = false,
     val isLoadingOlder: Boolean = false,
+    val attachments: ImmutableList<StagedAttachmentUi> = persistentListOf(),
+    val canRecordVoice: Boolean = false,
+    val openingDocumentKey: String? = null,
 )
 
 @Serializable
 internal sealed interface ChatAction {
 
+    /** Sends the staged attachments (with [text] as caption) or a text message. */
     @Serializable
     data class SendMessage(val text: String) : ChatAction
 
     /** The composer text changed (not stored: R-PERF-10); drives the typing indicator. */
     @Serializable
     data class InputChanged(val hasText: Boolean) : ChatAction
+
+    /**
+     * Files picked by the user. [asDocuments]: from the document picker (sent as files even when
+     * they are photos). [unreadableCount] files could not be read and were left out.
+     */
+    @Serializable
+    data class AttachFiles(
+        val files: List<LocalFile>,
+        val asDocuments: Boolean,
+        val unreadableCount: Int = 0,
+    ) : ChatAction
+
+    @Serializable
+    data class RemoveAttachment(val key: String) : ChatAction
+
+    /** Start recording a voice message; the microphone permission is already granted. */
+    @Serializable
+    data object StartRecording : ChatAction
+
+    /** Finish the recording: send it, or throw it away. */
+    @Serializable
+    data class StopRecording(val send: Boolean) : ChatAction
+
+    @Serializable
+    data object MicrophonePermissionDenied : ChatAction
+
+    /** Play the voice message of message [key]: its URL arrives as [ChatEffect.PlayAudio]. */
+    @Serializable
+    data class PrepareAudio(val key: String, val source: MediaSource) : ChatAction
+
+    /** Open the document of message [key] in another app (downloading it first if needed). */
+    @Serializable
+    data class OpenDocument(val key: String, val source: MediaSource, val fileName: String) : ChatAction
+
+    /** No app on the device could open a document. */
+    @Serializable
+    data object DocumentNotOpenable : ChatAction
 
     @Serializable
     data object LoadOlderMessages : ChatAction
@@ -64,4 +113,25 @@ internal sealed interface ChatEffect {
 
     @Serializable
     data class ShowConversationError(val error: ConversationError) : ChatEffect
+
+    @Serializable
+    data class ShowRecordingError(val error: RecordingError) : ChatEffect
+
+    @Serializable
+    data class ShowMediaError(val error: MediaError) : ChatEffect
+
+    @Serializable
+    data object ShowNoAppForDocument : ChatEffect
+
+    /** The voice message of message [key] cannot be played. */
+    @Serializable
+    data class AudioUnavailable(val key: String, val error: MediaError) : ChatEffect
+
+    /** Start playing the voice message of message [key] from [uri]. */
+    @Serializable
+    data class PlayAudio(val key: String, val uri: String) : ChatEffect
+
+    /** Open the local file at [path] with the default app. */
+    @Serializable
+    data class OpenFile(val path: String) : ChatEffect
 }

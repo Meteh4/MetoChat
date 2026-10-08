@@ -92,6 +92,9 @@ MetoChat is a real-time chat application built with **Kotlin Multiplatform + Com
 | HTTP engine | Ktor Client (per-platform engine) | `io.ktor:*` |
 | DI | **Koin** (BOM) | `io.insert-koin:*` |
 | Images | **Coil 3** | `io.coil-kt.coil3:*` |
+| Files & pickers | **FileKit** (pickers, camera, file I/O, image compression, open with default app) | `io.github.vinceglb:filekit-*` |
+| Video & audio playback | **ComposeMediaPlayer** | `io.github.kdroidfilter:composemediaplayer*` |
+| Maps & geocoding | **OpenStreetMap** tiles + Nominatim (free, no SDK — see §8.7) | — |
 | Glass / blur effects | Haze (`haze`, `haze-blur`, `haze-blur-materials`) — `core:designsystem` only | `dev.chrisbanes.haze:*` |
 | Serialization | kotlinx.serialization | `org.jetbrains.kotlinx:kotlinx-serialization-json` |
 | Concurrency | kotlinx.coroutines | `org.jetbrains.kotlinx:kotlinx-coroutines-*` |
@@ -625,7 +628,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 ### 8.3 Database schema & migrations
 
 - The schema is versioned via the **Supabase CLI** as SQL migration files under `supabase/migrations/`. Manual schema changes through the dashboard are **forbidden**.
-- Core tables: `profiles`, `friendships`, `conversations`, `conversation_participants`, `messages`. Read receipts are a per-participant cursor (`conversation_participants.last_read_at`) instead of a `message_reads` table ([ADR 0002](docs/adr/0002-messaging-architecture.md)).
+- Core tables: `profiles`, `friendships`, `conversations`, `conversation_participants`, `messages` (with a `kind` enum and location columns), `message_attachments` (one row per file, [ADR 0003](docs/adr/0003-media-messages.md)). Read receipts are a per-participant cursor (`conversation_participants.last_read_at`) instead of a `message_reads` table ([ADR 0002](docs/adr/0002-messaging-architecture.md)).
 - **Row Level Security (RLS) MUST be enabled on every table.** Users can only read and write conversations and messages they participate in.
 - Frequently queried columns MUST be indexed: `messages(conversation_id, created_at desc, id)`, `conversation_participants(user_id)`.
 - Multi-step operations with side effects (e.g. "create conversation + add participants") MUST NOT be done as sequential client requests; they are done atomically via a **Postgres RPC function** (`postgrest.rpc`).
@@ -650,10 +653,24 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 
 ### 8.6 Storage
 
-- Buckets: `avatars` (public), `attachments` (private, RLS-protected).
-- Private files are displayed through **time-limited signed URLs** (`createSignedUrl`).
-- Images are resized/compressed on the client before upload (max 1920px on the long edge).
-- File path layout: `attachments/{conversation_id}/{message_id}/{file_name}`.
+- Buckets: `avatars` (public), `chat-media` (private, 50 MB per file, RLS-protected) — [ADR 0003](docs/adr/0003-media-messages.md).
+- Object path layout: `chat-media/{conversation_id}/{sender_id}/{client_id}/{index}.{ext}`. Object names never contain user input (the original file name is stored in `message_attachments.file_name`); extensions are reduced to `[a-z0-9]{1,8}`.
+- Objects are **immutable**: upload with `upsert = false`, never update. A path therefore always means the same bytes and may be cached forever.
+- Storage RLS: participants read every file of their conversations; users upload only into their own `{sender_id}` folder of a conversation they belong to; senders delete only their own files that no message references.
+- Files are uploaded **first**; the message is then committed through the `send_message` RPC, which verifies that every referenced object exists in that message's folder and takes size and MIME type from Storage metadata, never from the client.
+- Private images are loaded through the **authenticated Storage URL + `Authorization` header** (stable Coil cache keys). Time-limited **signed URLs** (`createSignedUrl`, 6 h, cached) are used only where headers cannot be sent (video/audio players).
+- Photos are compressed on the client before upload: oriented, max **2048 px** on the long edge, JPEG (PNG keeps transparency, GIF is sent untouched), metadata (EXIF/GPS) stripped.
+- Uploads run on the application scope with bounded parallelism, report progress, survive leaving the screen, and are idempotent on retry (same paths, already uploaded files are skipped).
+
+### 8.7 Maps & geocoding (OpenStreetMap, free only)
+
+> Paid map SDKs and APIs that need a billing account (Google Maps, Mapbox, …) are **forbidden**. Maps use OpenStreetMap data and must respect its usage policies.
+
+- Map tiles: `tile.openstreetmap.org`, drawn by the `OsmMap` / `OsmStaticMap` composables in `core:ui` and loaded through Coil (cached). Every map shows the **"© OpenStreetMap contributors"** attribution. Tiles are never prefetched or bulk-downloaded.
+- Geocoding (place search, reverse lookup): public **Nominatim**, only inside `core:network`, at most **1 request per second** (serialized client), results cached. Search runs on explicit submit only — **no autocomplete / search-as-you-type**. Reverse lookups are debounced until the map is idle.
+- Every request to an OpenStreetMap service sends the identifying `User-Agent` (and `Referer` for tiles) from `AppHttpIdentity`; generic library user agents are blocked by the policies.
+- Device location uses platform APIs without proprietary services (Android `LocationManager`, iOS `CLLocationManager`); permissions are requested at the moment of use.
+- If usage outgrows the public servers, switch to a self-hosted or another free/OSM-based provider behind the existing `LocationRepository` — UI code must not change.
 
 ---
 
@@ -690,7 +707,7 @@ val dataModule = module {
 |---|---|
 | **R-IMG-1** | Images are loaded **only with Coil 3** (`io.coil-kt.coil3:coil-compose` + `coil-network-ktor3`). |
 | **R-IMG-2** | There is **a single `ImageLoader`** app-wide, set up in `:shared` via `setSingletonImageLoaderFactory`. Memory cache (~25% of app memory) and disk cache (~100 MB) are configured. |
-| **R-IMG-3** | Supabase Storage images use the supabase-kt `coil3-integration`. |
+| **R-IMG-3** | Supabase Storage images are requested with the domain model `MediaSource` (`Remote(path)` / `Local(uri)`); the app-wide `StoredMediaInterceptor` in `:shared` turns remote paths into authenticated Storage requests. supabase-kt types never reach UI modules ([ADR 0003](docs/adr/0003-media-messages.md)). |
 | **R-IMG-4** | `AsyncImage` in list items MUST have a **fixed size** (`Modifier.size(...)`) so Coil resolves the target size accordingly and avoids full-resolution decoding. |
 | **R-IMG-5** | `ImageRequest` objects MUST NOT be recreated on every recomposition; use `remember(url) { … }` when needed. For simple cases `model = url` is sufficient. |
 | **R-IMG-6** | Every image MUST have a placeholder/error state and a meaningful English `contentDescription` (`null` if decorative). |

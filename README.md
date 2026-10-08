@@ -11,9 +11,16 @@ Navigation 3, Koin and Supabase.
   - Email + password sign-up with a 6-digit email verification code (resend with cooldown)
   - Email + password sign-in (unconfirmed accounts are sent to the verification step)
   - Forgot password: email code + new password
-  - Google and Apple sign-in (browser OAuth with PKCE)
+  - Native Google and Apple sign-in (Credential Manager / GoogleSignIn-iOS / AuthenticationServices), browser OAuth as fallback
   - Live password requirements, field-level validation, persistent sessions with auto refresh
-- **Chats**: placeholder screen with sign out (in progress)
+- **Home**: Chats, Groups and Profile tabs (Navigation 3), friends (add friend, requests) and new chats
+- **Chats**: live chat list (last message preview, unread badge, typing, online status, seen ticks)
+- **Messaging** ([ADR 0002](./docs/adr/0002-messaging-architecture.md), [ADR 0003](./docs/adr/0003-media-messages.md))
+  - Text, photos and albums (up to 10), videos, voice messages (with waveform), documents and locations
+  - Optimistic sending with upload progress, retry and discard; files in a private Supabase Storage bucket
+  - Full-screen photo and video viewer; documents open in the system's default app
+  - Location picker and viewer on OpenStreetMap (free: no API key, no billing)
+  - Typing indicator, read receipts, keyset pagination
 
 ## Getting started
 

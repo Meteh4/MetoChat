@@ -1,13 +1,16 @@
 package com.metoly.metochat.feature.chat.impl.ui.model
 
+import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -19,12 +22,13 @@ private class Entry(
     val key: String,
     val clientId: String,
     val senderKey: String,
-    val text: String,
+    val body: MessageBodyUi,
     val sentAt: Instant,
     val date: LocalDate,
     val time: String,
     val isMine: Boolean,
     val status: MessageStatusUi?,
+    val uploadProgress: Float?,
 )
 
 /**
@@ -48,13 +52,14 @@ internal fun buildChatItems(
             key = "$viewer:${message.clientId.value}",
             clientId = message.clientId.value,
             senderKey = viewer,
-            text = message.content.displayText(),
+            body = message.content.toBodyUi(),
             sentAt = message.createdAt,
             isMine = true,
             status = when (message.status) {
-                OutgoingMessageStatus.Sending -> MessageStatusUi.Sending
+                OutgoingMessageStatus.Sending, is OutgoingMessageStatus.Uploading -> MessageStatusUi.Sending
                 is OutgoingMessageStatus.Failed -> MessageStatusUi.Failed
             },
+            uploadProgress = (message.status as? OutgoingMessageStatus.Uploading)?.progress,
             timeZone = timeZone,
         )
     }
@@ -64,7 +69,7 @@ internal fun buildChatItems(
             key = "${message.senderId.value}:${message.clientId.value}",
             clientId = message.clientId.value,
             senderKey = message.senderId.value,
-            text = message.content.displayText(),
+            body = message.content.toBodyUi(),
             sentAt = message.sentAt,
             isMine = isMine,
             status = when {
@@ -72,6 +77,7 @@ internal fun buildChatItems(
                 peerLastReadAt != null && message.sentAt <= peerLastReadAt -> MessageStatusUi.Seen
                 else -> MessageStatusUi.Sent
             },
+            uploadProgress = null,
             timeZone = timeZone,
         )
     }
@@ -86,10 +92,11 @@ internal fun buildChatItems(
             items += MessageItemUi(
                 key = entry.key,
                 clientId = entry.clientId,
-                text = entry.text,
+                body = entry.body,
                 time = entry.time,
                 isMine = entry.isMine,
                 status = entry.status,
+                uploadProgress = entry.uploadProgress,
                 isFirstInGroup = older == null || !isSameGroup(older = older, newer = entry),
                 isLastInGroup = newer == null || !isSameGroup(older = entry, newer = newer),
             )
@@ -108,21 +115,23 @@ private fun entry(
     key: String,
     clientId: String,
     senderKey: String,
-    text: String,
+    body: MessageBodyUi,
     sentAt: Instant,
     isMine: Boolean,
     status: MessageStatusUi?,
+    uploadProgress: Float?,
     timeZone: TimeZone,
 ): Entry = Entry(
     key = key,
     clientId = clientId,
     senderKey = senderKey,
-    text = text,
+    body = body,
     sentAt = sentAt,
     date = MetoDateTimeFormatter.localDate(sentAt, timeZone),
     time = MetoDateTimeFormatter.time(sentAt, timeZone),
     isMine = isMine,
     status = status,
+    uploadProgress = uploadProgress,
 )
 
 private fun isSameGroup(older: Entry, newer: Entry): Boolean =
@@ -130,6 +139,45 @@ private fun isSameGroup(older: Entry, newer: Entry): Boolean =
         older.date == newer.date &&
         (newer.sentAt - older.sentAt).absoluteValue <= MessageGroupWindow
 
-private fun MessageContent.displayText(): String = when (this) {
-    is MessageContent.Text -> body
+internal fun MessageContent.toBodyUi(): MessageBodyUi = when (this) {
+    is MessageContent.Text -> MessageBodyUi.Text(body)
+    is MessageContent.Image -> MessageBodyUi.Images(persistentListOf(image.toImageUi()), caption)
+    is MessageContent.MultiImage -> MessageBodyUi.Images(images.map { it.toImageUi() }.toImmutableList(), caption)
+    is MessageContent.Video -> MessageBodyUi.Video(
+        source = video.source,
+        thumbnail = video.thumbnail,
+        aspectRatio = aspectRatio(video.width, video.height),
+        durationLabel = video.durationMillis?.let(MediaFormatter::duration),
+        caption = caption,
+    )
+    is MessageContent.Audio -> MessageBodyUi.Audio(
+        source = audio.source,
+        durationMillis = audio.durationMillis,
+        waveform = audio.waveform.toImmutableList(),
+    )
+    is MessageContent.Document -> MessageBodyUi.Document(
+        source = document.source,
+        fileName = document.fileName,
+        details = documentDetails(document.fileName, document.sizeBytes),
+        caption = caption,
+    )
+    is MessageContent.Location -> MessageBodyUi.Location(point.latitude, point.longitude, label)
+    MessageContent.Unsupported -> MessageBodyUi.Unsupported
 }
+
+private fun ImageAttachment.toImageUi(): ImageUi = ImageUi(source = source, aspectRatio = aspectRatio(width, height))
+
+private fun aspectRatio(width: Int?, height: Int?): Float? =
+    if (width != null && height != null && width > 0 && height > 0) width.toFloat() / height else null
+
+/** "PDF · 1.2 MB"; parts that are unknown are left out. */
+internal fun documentDetails(fileName: String, sizeBytes: Long?): String {
+    val dot = fileName.lastIndexOf('.')
+    val extension = if (dot > 0 && dot < fileName.lastIndex) fileName.substring(dot + 1).uppercase() else null
+    return listOfNotNull(
+        extension?.takeIf { it.length <= MAX_EXTENSION_LABEL_LENGTH },
+        sizeBytes?.takeIf { it >= 0 }?.let(MediaFormatter::fileSize),
+    ).joinToString(separator = " · ")
+}
+
+private const val MAX_EXTENSION_LABEL_LENGTH = 5

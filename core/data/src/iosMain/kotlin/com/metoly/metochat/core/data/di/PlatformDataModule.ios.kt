@@ -1,8 +1,22 @@
 package com.metoly.metochat.core.data.di
 
+import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
+import com.metoly.metochat.core.data.media.IosVideoInspector
+import com.metoly.metochat.core.data.media.VideoInspector
+import com.metoly.metochat.core.data.media.recording.IosVoiceRecorder
+import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import org.koin.core.module.Module
+import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
-// The iOS NativeIdTokenSource wraps Swift code (AuthenticationServices + GoogleSignIn SDK) and is
-// therefore bound by the `:shared` framework entry point (`initKoin(nativeSignIn:)`), not here.
-internal actual val platformDataModule: Module = module { }
+// The NativeIdTokenSource and the DeviceLocationProvider wrap Swift code (AuthenticationServices,
+// GoogleSignIn SDK, Core Location delegates) and are therefore bound by the `:shared` framework
+// entry point (`initKoin(nativeSignIn:location:)`), not here.
+internal actual val platformDataModule: Module = module {
+    single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
+    single<VideoInspector> { IosVideoInspector() }
+    single<VoiceRecorder> { IosVoiceRecorder(files = get(), scope = get(named(APPLICATION_SCOPE))) }
+}

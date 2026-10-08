@@ -1,0 +1,33 @@
+package com.metoly.metochat.core.model.message
+
+import com.metoly.metochat.core.model.location.GeoPoint
+import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.RecordedAudio
+import kotlinx.serialization.Serializable
+
+/**
+ * A message the user wants to send, as composed on the device. The data layer turns it into
+ * [MessageContent] (compressing photos, reading video details, uploading files).
+ */
+@Serializable
+public sealed interface MessageDraft {
+
+    @Serializable
+    public data class Text(val text: String) : MessageDraft
+
+    /** One photo becomes an [MessageContent.Image], 2..10 photos an [MessageContent.MultiImage]. */
+    @Serializable
+    public data class Images(val files: List<LocalFile>, val caption: String? = null) : MessageDraft
+
+    @Serializable
+    public data class Video(val file: LocalFile, val caption: String? = null) : MessageDraft
+
+    @Serializable
+    public data class Document(val file: LocalFile, val caption: String? = null) : MessageDraft
+
+    @Serializable
+    public data class VoiceNote(val recording: RecordedAudio) : MessageDraft
+
+    @Serializable
+    public data class Location(val point: GeoPoint, val label: String? = null) : MessageDraft
+}

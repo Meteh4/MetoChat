@@ -8,6 +8,9 @@ import kotlinx.serialization.Serializable
 /**
  * A message of the signed-in user that the server has not confirmed yet.
  *
+ * Media point to files on this device ([com.metoly.metochat.core.model.media.MediaSource.Local])
+ * until the server has stored the message.
+ *
  * @property createdAt device time when the user pressed send; only used for display.
  */
 @Serializable
@@ -23,8 +26,17 @@ public data class OutgoingMessage(
 @Serializable
 public sealed interface OutgoingMessageStatus {
 
+    /** Being prepared (e.g. photos compressed) or handed to the server. */
     @Serializable
     public data object Sending : OutgoingMessageStatus
+
+    /**
+     * Files are being uploaded.
+     *
+     * @property progress 0..1 over all files of the message.
+     */
+    @Serializable
+    public data class Uploading(val progress: Float) : OutgoingMessageStatus
 
     /** Not delivered; the user can retry or discard it. */
     @Serializable

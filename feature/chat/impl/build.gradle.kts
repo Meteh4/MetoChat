@@ -6,6 +6,13 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(projects.feature.chat.api)
+            // Photos and video thumbnails in bubbles and the viewer.
+            implementation(libs.coil.compose)
+            // Photo, video and document pickers, the camera, opening files in other apps.
+            implementation(libs.filekit.dialogs.compose)
+            // Video playback (viewer) and voice message playback.
+            implementation(libs.composeMediaPlayer)
+            implementation(libs.composeMediaPlayer.audio)
         }
     }
 }

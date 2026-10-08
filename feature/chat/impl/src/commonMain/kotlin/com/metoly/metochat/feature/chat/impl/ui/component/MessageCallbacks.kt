@@ -1,0 +1,19 @@
+package com.metoly.metochat.feature.chat.impl.ui.component
+
+import androidx.compose.runtime.Immutable
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.feature.chat.api.MediaViewerItem
+
+/**
+ * What a tap inside a message does. One instance per screen (created with `remember`), so
+ * bubbles receive a single stable parameter instead of many lambdas (R-PERF-9).
+ */
+@Immutable
+internal class MessageCallbacks(
+    val onRetry: (clientId: String) -> Unit,
+    val onDelete: (clientId: String) -> Unit,
+    val onOpenMedia: (items: List<MediaViewerItem>, index: Int) -> Unit,
+    val onOpenDocument: (key: String, source: MediaSource, fileName: String) -> Unit,
+    val onOpenLocation: (latitude: Double, longitude: Double, label: String?) -> Unit,
+    val onPrepareAudio: (key: String, source: MediaSource) -> Unit,
+)

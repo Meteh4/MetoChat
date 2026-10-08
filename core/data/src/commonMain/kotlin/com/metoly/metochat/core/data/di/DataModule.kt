@@ -5,7 +5,15 @@ import com.metoly.metochat.core.data.auth.ExternalAuthErrorBus
 import com.metoly.metochat.core.data.auth.SupabaseAuthCallbackHandler
 import com.metoly.metochat.core.data.auth.SupabaseAuthRepository
 import com.metoly.metochat.core.data.conversation.SupabaseConversationRepository
+import com.metoly.metochat.core.data.common.deviceLanguageTag
 import com.metoly.metochat.core.data.friend.SupabaseFriendRepository
+import com.metoly.metochat.core.data.location.OsmLocationRepository
+import com.metoly.metochat.core.data.media.FileKitImageCompressor
+import com.metoly.metochat.core.data.media.FileKitLocalFileStore
+import com.metoly.metochat.core.data.media.ImageCompressor
+import com.metoly.metochat.core.data.media.LocalFileStore
+import com.metoly.metochat.core.data.media.SupabaseMediaRepository
+import com.metoly.metochat.core.data.message.MessagePreparer
 import com.metoly.metochat.core.data.message.SupabaseMessageRepository
 import com.metoly.metochat.core.data.message.SupabaseTypingRepository
 import com.metoly.metochat.core.data.presence.SupabasePresenceRepository
@@ -17,6 +25,8 @@ import com.metoly.metochat.core.domain.auth.repository.SessionRepository
 import com.metoly.metochat.core.domain.auth.repository.SocialAuthRepository
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
 import com.metoly.metochat.core.domain.friend.repository.FriendRepository
+import com.metoly.metochat.core.domain.location.repository.LocationRepository
+import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
@@ -67,9 +77,28 @@ public val dataModule: Module = module {
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
     }
+    single<LocalFileStore> { FileKitLocalFileStore() }
+    single<ImageCompressor> { FileKitImageCompressor() }
+    single {
+        MessagePreparer(
+            files = get(),
+            imageCompressor = get(),
+            videoInspector = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
+    }
+    single<MediaRepository> {
+        SupabaseMediaRepository(remote = get(), files = get(), clock = get(), ioDispatcher = get(named(IO_DISPATCHER)))
+    }
+    single<LocationRepository> {
+        OsmLocationRepository(device = get(), geocoding = get(), languageTag = ::deviceLanguageTag)
+    }
     single<MessageRepository> {
         SupabaseMessageRepository(
             remote = get(),
+            media = get(),
+            preparer = get(),
+            files = get(),
             sessionRepository = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
             clock = get(),

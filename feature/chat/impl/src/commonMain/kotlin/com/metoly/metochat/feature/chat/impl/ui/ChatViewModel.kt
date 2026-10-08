@@ -9,24 +9,37 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.onFailure
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.domain.message.TypingTimings
+import com.metoly.metochat.core.domain.validation.MessageDraftValidator
+import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
+import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
+import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import com.metoly.metochat.feature.chat.impl.ui.model.buildChatItems
+import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
+import com.metoly.metochat.feature.chat.impl.ui.model.mediaKindOf
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.typing.toTypingSignals
 import kotlin.time.Clock
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -34,6 +47,7 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -47,6 +61,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 import kotlinx.serialization.Serializable
@@ -66,6 +81,14 @@ private sealed interface ConversationState {
     data class Loaded(val preview: ConversationPreview) : ConversationState
 }
 
+/** State that only this screen changes (composer, list paging, document opening). */
+@Serializable
+private data class LocalState(
+    val isLoadingOlder: Boolean = false,
+    val attachments: ImmutableList<StagedAttachmentUi> = persistentListOf(),
+    val openingDocumentKey: String? = null,
+)
+
 /** The message list part of [ChatUiState]. */
 @Serializable
 private data class MessagesState(
@@ -81,6 +104,10 @@ private data class MessagesState(
  *
  * Messages are marked as read only while the screen is visible, and the composer text never
  * enters the state (R-PERF-10): only "has text" edits arrive, to drive the typing indicator.
+ *
+ * Picked files wait in [ChatUiState.attachments] until sent. A voice recording in progress is
+ * published separately in [recording] (it changes ten times per second and must not rebuild the
+ * whole screen state).
  */
 @OptIn(ExperimentalCoroutinesApi::class, FlowPreview::class)
 internal class ChatViewModel(
@@ -97,7 +124,12 @@ internal class ChatViewModel(
     val effects: Flow<ChatEffect> = _effects.receiveAsFlow()
 
     private val isVisible = MutableStateFlow(false)
-    private val isLoadingOlder = MutableStateFlow(false)
+    private val localState = MutableStateFlow(LocalState())
+    private val _recording = MutableStateFlow<RecordingUi?>(null)
+    private var recordingJob: Job? = null
+
+    /** The voice recording in progress, `null` when not recording. */
+    val recording: StateFlow<RecordingUi?> = _recording.asStateFlow()
     private val composerEdits = MutableSharedFlow<Boolean>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** Keeps the last good value when a refresh fails, and reports the failure once. */
@@ -158,8 +190,8 @@ internal class ChatViewModel(
         messages,
         isPeerOnline,
         isPeerTyping,
-        isLoadingOlder,
-    ) { conversation, messages, online, typing, loadingOlder ->
+        localState,
+    ) { conversation, messages, online, typing, local ->
         val loaded = conversation as? ConversationState.Loaded
         val empty = messages.items.isEmpty()
         ChatUiState(
@@ -170,9 +202,16 @@ internal class ChatViewModel(
             isLoading = !messages.isLoaded && empty && conversation !is ConversationState.Unavailable,
             items = messages.items,
             canLoadOlder = messages.canLoadOlder,
-            isLoadingOlder = loadingOlder,
+            isLoadingOlder = local.isLoadingOlder,
+            attachments = local.attachments,
+            canRecordVoice = useCases.startVoiceRecording.isSupported,
+            openingDocumentKey = local.openingDocumentKey,
         )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ChatUiState())
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        ChatUiState(canRecordVoice = useCases.startVoiceRecording.isSupported),
+    )
 
     init {
         markAsReadWhileVisible()
@@ -183,35 +222,149 @@ internal class ChatViewModel(
         when (action) {
             is ChatAction.SendMessage -> send(action.text)
             is ChatAction.InputChanged -> composerEdits.tryEmit(action.hasText)
+            is ChatAction.AttachFiles -> attach(action)
+            is ChatAction.RemoveAttachment -> localState.update { local ->
+                local.copy(attachments = local.attachments.filterNot { it.key == action.key }.toImmutableList())
+            }
+            ChatAction.StartRecording -> startRecording()
+            is ChatAction.StopRecording -> stopRecording(send = action.send)
+            ChatAction.MicrophonePermissionDenied -> emit(ChatEffect.ShowRecordingError(RecordingError.PermissionDenied))
+            is ChatAction.PrepareAudio -> prepareAudio(action.key, action.source)
+            is ChatAction.OpenDocument -> openDocument(action)
+            ChatAction.DocumentNotOpenable -> emit(ChatEffect.ShowNoAppForDocument)
             ChatAction.LoadOlderMessages -> loadOlder()
             is ChatAction.RetryMessage -> useCases.retryMessage(conversationId, ClientMessageId(action.clientId))
             is ChatAction.DeleteMessage -> useCases.discardMessage(conversationId, ClientMessageId(action.clientId))
             is ChatAction.VisibilityChanged -> {
                 isVisible.value = action.isVisible
-                if (!action.isVisible) composerEdits.tryEmit(false)
+                if (!action.isVisible) {
+                    composerEdits.tryEmit(false)
+                    // Leaving the screen (or the app) never records or sends behind the user's back.
+                    stopRecording(send = false)
+                }
             }
         }
     }
 
+    /**
+     * Sends the staged files (photos as one album, every video and document on its own, [text] as
+     * the caption of the first) or [text] alone. Everything is validated before anything is sent,
+     * so a send never goes out half.
+     */
     private fun send(text: String) {
-        when (val result = useCases.sendMessage(conversationId, text)) {
-            is AppResult.Success -> composerEdits.tryEmit(false)
-            is AppResult.Failure -> viewModelScope.launch { _effects.send(ChatEffect.ShowMessageError(result.error)) }
+        val drafts = buildDrafts(localState.value.attachments, text)
+            .map(MessageDraftValidator::normalize)
+        if (drafts.isEmpty()) {
+            emit(ChatEffect.ShowMessageError(MessageError.Blank))
+            return
+        }
+        drafts.firstNotNullOfOrNull(MessageDraftValidator::validate)?.let { error ->
+            emit(ChatEffect.ShowMessageError(error))
+            return
+        }
+        drafts.forEach { draft ->
+            useCases.sendMessage(conversationId, draft).onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+        }
+        localState.update { it.copy(attachments = persistentListOf()) }
+        composerEdits.tryEmit(false)
+    }
+
+    /** Stages picked files, leaving out duplicates, files over the size limit and any beyond the count limit. */
+    private fun attach(action: ChatAction.AttachFiles) {
+        var problem: MessageError? = if (action.unreadableCount > 0) MessageError.FileUnreadable else null
+        localState.update { local ->
+            val current = local.attachments
+            val (tooLarge, fitting) = action.files.partition { it.sizeBytes > MessageLimits.MAX_FILE_BYTES }
+            if (tooLarge.isNotEmpty()) problem = MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES)
+            val fresh = fitting.filter { file -> current.none { it.key == file.uri } }.distinctBy { it.uri }
+            val room = (MessageLimits.MAX_IMAGES - current.size).coerceAtLeast(0)
+            if (fresh.size > room) problem = MessageError.TooManyFiles(MessageLimits.MAX_IMAGES)
+            val added = fresh.take(room).map { file ->
+                StagedAttachmentUi(file = file, kind = if (action.asDocuments) AttachmentKind.Document else mediaKindOf(file))
+            }
+            local.copy(attachments = (current + added).toImmutableList())
+        }
+        problem?.let { emit(ChatEffect.ShowMessageError(it)) }
+    }
+
+    private fun startRecording() {
+        if (recordingJob?.isActive == true) return
+        recordingJob = viewModelScope.launch {
+            useCases.startVoiceRecording().onFailure { error ->
+                emit(ChatEffect.ShowRecordingError(error))
+                return@launch
+            }
+            val startedAt = clock.now()
+            val levels = ArrayDeque<Float>(RECORDING_LEVELS)
+            _recording.value = RecordingUi(elapsedMillis = 0, levels = persistentListOf())
+            useCases.startVoiceRecording.levels.collect { level ->
+                if (levels.size == RECORDING_LEVELS) levels.removeFirst()
+                levels.addLast(level)
+                val elapsed = clock.now() - startedAt
+                _recording.value = RecordingUi(elapsedMillis = elapsed.inWholeMilliseconds, levels = levels.toImmutableList())
+                if (elapsed >= MessageLimits.MAX_VOICE_DURATION) stopRecording(send = true)
+            }
+        }
+    }
+
+    /** Ends the recording; does nothing when not recording. */
+    private fun stopRecording(send: Boolean) {
+        val job = recordingJob ?: return
+        recordingJob = null
+        _recording.value = null
+        viewModelScope.launch {
+            // Stops reading levels; when called from the level collector itself, it ends there.
+            job.cancelAndJoin()
+            if (send) {
+                useCases.sendVoiceRecording(conversationId).onFailure { error ->
+                    emit(ChatEffect.ShowRecordingError(error))
+                }
+            } else {
+                useCases.cancelVoiceRecording()
+            }
+        }
+    }
+
+    private fun prepareAudio(key: String, source: MediaSource) {
+        viewModelScope.launch {
+            when (val result = useCases.getPlayableUrl(source)) {
+                is AppResult.Success -> emit(ChatEffect.PlayAudio(key = key, uri = result.data))
+                is AppResult.Failure -> emit(ChatEffect.AudioUnavailable(key = key, error = result.error))
+            }
+        }
+    }
+
+    private fun openDocument(action: ChatAction.OpenDocument) {
+        if (localState.value.openingDocumentKey != null) return
+        localState.update { it.copy(openingDocumentKey = action.key) }
+        viewModelScope.launch {
+            try {
+                when (val result = useCases.getOpenableFile(action.source, action.fileName)) {
+                    is AppResult.Success -> emit(ChatEffect.OpenFile(result.data))
+                    is AppResult.Failure -> emit(ChatEffect.ShowMediaError(result.error))
+                }
+            } finally {
+                localState.update { it.copy(openingDocumentKey = null) }
+            }
         }
     }
 
     private fun loadOlder() {
-        if (isLoadingOlder.value) return
-        isLoadingOlder.value = true
+        if (localState.value.isLoadingOlder) return
+        localState.update { it.copy(isLoadingOlder = true) }
         viewModelScope.launch {
             try {
                 useCases.loadOlderMessages(conversationId).onFailure { error ->
                     _effects.send(ChatEffect.ShowMessageError(error))
                 }
             } finally {
-                isLoadingOlder.value = false
+                localState.update { it.copy(isLoadingOlder = false) }
             }
         }
+    }
+
+    private fun emit(effect: ChatEffect) {
+        _effects.trySend(effect)
     }
 
     /**
@@ -256,5 +409,8 @@ internal class ChatViewModel(
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L
         const val MARK_READ_DEBOUNCE_MILLIS = 300L
+
+        /** Level bars of the live recording meter. */
+        const val RECORDING_LEVELS = 32
     }
 }

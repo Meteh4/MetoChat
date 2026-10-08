@@ -4,8 +4,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
+import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationItemUi
+import com.metoly.metochat.feature.conversations.impl.ui.model.LastMessageUi
 import kotlinx.collections.immutable.persistentListOf
 
 private val PreviewConversations = persistentListOf(
@@ -15,7 +17,7 @@ private val PreviewConversations = persistentListOf(
         fullName = "Jane Doe",
         avatarUrl = null,
         isOnline = true,
-        lastMessage = "See you at the café at 3!",
+        lastMessage = LastMessageUi(kind = MessageKind.Text, text = "See you at the café at 3!"),
         timestamp = DateLabel.Text("14:05"),
         unreadBadge = "2",
     ),
@@ -25,7 +27,7 @@ private val PreviewConversations = persistentListOf(
         fullName = "Mehmet Yılmaz",
         avatarUrl = null,
         isOnline = false,
-        lastMessage = "Thanks, talk soon",
+        lastMessage = LastMessageUi(kind = MessageKind.Audio, text = "", detail = "0:07"),
         isLastMessageMine = true,
         timestamp = DateLabel.Yesterday,
     ),
@@ -35,7 +37,17 @@ private val PreviewConversations = persistentListOf(
         fullName = null,
         avatarUrl = null,
         isOnline = true,
+        lastMessage = LastMessageUi(kind = MessageKind.MultiImage, text = "", attachmentCount = 3),
         timestamp = DateLabel.Text("Mon"),
+    ),
+    ConversationItemUi(
+        id = "4",
+        nickname = "@zeynep",
+        fullName = "Zeynep Kaya",
+        avatarUrl = null,
+        isOnline = false,
+        lastMessage = LastMessageUi(kind = MessageKind.Document, text = "", detail = "Invoice-October.pdf"),
+        timestamp = DateLabel.Text("5 Oct"),
     ),
 )
 
