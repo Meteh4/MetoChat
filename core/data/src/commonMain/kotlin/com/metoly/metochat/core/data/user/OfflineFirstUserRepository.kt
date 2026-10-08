@@ -40,9 +40,9 @@ internal class OfflineFirstUserRepository(
     override fun observeCurrentUserProfile(): Flow<UserProfile?> =
         owner.userId.flatMapLatest { userId ->
             if (userId == null) {
-                flowOf(null)
+                flowOf<UserProfile?>(null)
             } else {
-                channelFlow {
+                channelFlow<UserProfile?> {
                     launch {
                         network.isOnline.collectLatest { online -> if (online) refreshProfile(userId) }
                     }

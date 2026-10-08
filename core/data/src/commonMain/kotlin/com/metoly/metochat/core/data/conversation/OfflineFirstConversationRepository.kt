@@ -112,7 +112,7 @@ internal class OfflineFirstConversationRepository(
     override fun observeConversations(): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
         owner.userId.flatMapLatest { userId ->
             if (userId == null) {
-                emptyFlow()
+                emptyFlow<AppResult<PagedList<ConversationPreview>, ConversationError>>()
             } else {
                 pagers[userId]
                     .observe(changes = remote.conversationChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
@@ -133,7 +133,7 @@ internal class OfflineFirstConversationRepository(
 
     override fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>> =
         owner.userId.flatMapLatest { userId ->
-            if (userId == null) emptyFlow() else watchConversation(userId, id)
+            if (userId == null) emptyFlow<AppResult<ConversationPreview?, ConversationError>>() else watchConversation(userId, id)
         }
 
     private fun watchConversation(
