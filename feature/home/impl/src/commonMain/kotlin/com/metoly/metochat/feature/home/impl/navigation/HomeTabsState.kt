@@ -36,9 +36,10 @@ internal class HomeTabsState(openedTabs: List<HomeTab>) {
     }
 
     companion object {
-        val Saver: Saver<HomeTabsState, String> = listSaver(
-            save = { state -> state.backStack.map(HomeTab::name) },
-            restore = { names -> HomeTabsState(names.map(HomeTab::valueOf)) },
+        /** Saves the opened tabs, in stack order, as their names. */
+        val Saver: Saver<HomeTabsState, Any> = listSaver(
+            save = { state -> state.backStack.map { tab -> tab.name } },
+            restore = { names -> HomeTabsState(names.map { name -> HomeTab.valueOf(name) }) },
         )
     }
 }
