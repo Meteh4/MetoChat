@@ -31,6 +31,19 @@ supabase db push        # applies supabase/migrations (run it again after pullin
 supabase config push    # applies the auth settings from config.toml
 ```
 
+Run these from the repository root (the folder that contains `supabase/`). `db push` compares the files in
+`supabase/migrations` with the history table `supabase_migrations.schema_migrations` of the linked project and
+applies only the missing ones, in file-name order. Check first with `supabase migration list` and
+`supabase db push --dry-run`.
+
+> **Migration applied by hand earlier?** If you ran a migration in the SQL Editor, the history table does not know
+> it and `db push` fails with "already exists". Mark it as applied, then push again:
+> `supabase migration repair --status applied 20261004120000`.
+
+> **`config push` overwrites the dashboard.** It replaces the project's auth settings with `config.toml`, where
+> Google and Apple are `enabled = false`. If you configured providers in the dashboard, do not run it (or set the
+> providers up in `config.toml` first).
+
 If you prefer the dashboard, apply the same values by hand:
 
 | Setting | Where | Value |
