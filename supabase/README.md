@@ -1,6 +1,6 @@
 # Supabase backend
 
-MetoChat uses Supabase for authentication and (later) the whole backend. Everything here is versioned;
+MetoChat uses Supabase for its whole backend: authentication, database, RPCs and Realtime. Everything here is versioned;
 changing the schema through the dashboard is forbidden (see `PROJECT_RULES.md` §8.3).
 
 ```
@@ -168,7 +168,8 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 | `profiles` | Public profile per user (`username`, `display_name`, `avatar_url`). Created by the `on_auth_user_created` trigger from the sign-up metadata (`display_name`, or `full_name` / `name` from OAuth), which also generates a unique `username` (`^[a-z0-9_]{3,20}$`). | Select: signed-in users. Update: own row only. No client inserts/deletes. |
 | `friendships` | One row per pair: `requester_id`, `addressee_id`, `status` (`pending` / `accepted` / `declined`). | Select: own rows only. No direct writes. |
 | `conversations` | A chat (`kind` direct / group, `created_at`, `last_message_at`). | Select: participants only. No direct writes. |
-| `conversation_participants` | Members of each conversation. | Select: members of your conversations. No direct writes. |
+| `conversation_participants` | Members of each conversation, with each member's read cursor `last_read_at` (every message up to it has been seen). | Select: members of your conversations. No direct writes. |
+| `messages` | Text messages (`sender_id`, `client_id`, `body` up to 4000 characters, `created_at`). `(sender_id, client_id)` is unique, so a retried send is stored once. | Select: participants only. No direct writes. |
 
 All writes go through `security definer` RPCs that enforce the rules atomically (no self-friendship, chats only between friends, one direct chat per pair):
 
@@ -178,11 +179,22 @@ All writes go through `security definer` RPCs that enforce the rules atomically 
 | `respond_to_friend_request(p_request_id, p_accept)` | Add friend sheet, incoming requests |
 | `get_incoming_friend_requests()` / `get_friends()` | Add friend / Create chat sheets |
 | `create_direct_conversation(p_friend_id)` | Create chat sheet. Returns the existing chat if there already is one. |
-| `get_my_conversations()` | Chats tab |
+| `get_my_conversations(p_conversation_id?)` | Chats tab and chat header: peer, last message, unread count (capped at 100), peer's read cursor |
+| `send_message(p_conversation_id, p_client_id, p_body)` | Chat screen. Idempotent per client id. |
+| `get_messages(p_conversation_id, p_before_created_at?, p_before_id?, p_limit = 50)` | Chat screen, keyset pagination (newest first) |
+| `mark_conversation_read(p_conversation_id, p_last_message_id)` | Chat screen, while visible. Never moves the cursor back. |
 
 Domain errors use custom SQLSTATE codes (`MC001` user not found … `MC401` not authenticated) that the app maps to typed errors.
 
-**Realtime.** `friendships` and `conversation_participants` are in the `supabase_realtime` publication; the app treats their change events only as refresh signals and re-reads through the RPCs. Online status uses the **private** Presence channel `online-users`, allowed for signed-in users by the policies on `realtime.messages` (Realtime Authorization).
+**Realtime.** Everything runs on **private** channels authorized by RLS policies on `realtime.messages` (Realtime Authorization):
+
+| Channel | Events | Who may join |
+|---|---|---|
+| `online-users` | Presence (online status) | Signed-in users |
+| `conversation:<id>` | `messages_changed` (sent by a trigger via `realtime.send`), `typing` (sent by clients) | Participants |
+| `inbox:<user_id>` | `conversations_changed` (new message, new chat, read cursor moved) | That user only |
+
+Broadcast payloads are only refresh signals; the app re-reads through the RPCs above. `friendships` stays in the `supabase_realtime` publication (Postgres Changes as refresh signals). See [ADR 0002](../docs/adr/0002-messaging-architecture.md) for the design.
 
 ## 5. Auth flows implemented in the app
 
@@ -200,6 +212,8 @@ Domain errors use custom SQLSTATE codes (`MC001` user not found … `MC401` not 
 | Symptom | Cause | Fix |
 |---|---|---|
 | Chats / friends never load; Logcat shows `PGRST202 Could not find the function public.get_…` or "Database schema is out of date" | The `20261008120000_social_graph_and_conversations.sql` migration has not been applied | Run `supabase db push`, or open Dashboard > SQL Editor > New query, paste the **whole** file and click Run. If it still fails right after applying, run `notify pgrst, 'reload schema';` once. |
+| Opening a chat shows *Something went wrong* / Logcat shows `PGRST202 … public.send_message` or `get_messages` | The `20261008200000_messaging.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
+| Messages only appear after reopening the chat; typing is never shown | Realtime Authorization for the `conversation:` / `inbox:` topics is missing, or private channels are not allowed | Apply the messaging migration (it creates the policies). Realtime > Settings: private channels must be allowed. Database broadcasts are private, so a public channel would receive nothing. |
 | Nobody is ever shown online | Realtime Authorization policies missing, or "Allow public access" rejects private channels | Apply the migration (it creates the `online-users` policies). Realtime > Settings: private channels must be allowed. |
 | The sign-up email contains a **link instead of a code** | The "Confirm signup" template still uses the default `{{ .ConfirmationURL }}`. On free-tier projects created after 3 June 2026 the template cannot be edited without custom SMTP. | Set up custom SMTP (section 2), then Authentication > Emails > **Confirm signup**: replace the body with `templates/confirmation.html` (must contain `{{ .Token }}`). Do the same for **Reset password** with `templates/recovery.html`. |
 | Clicking the link confirms the account, but the page does not open | Verification happens on Supabase before the redirect. The redirect to `metochat://auth-callback` only opens on a phone with the app installed, not in a desktop browser. | Nothing is broken: the account is confirmed and sign-in works. Switch to codes as described above. |

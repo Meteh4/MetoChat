@@ -1,5 +1,24 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="chat_title">Chat</string>
-    <string name="chat_coming_soon">Messages are coming soon</string>
+    <string name="chat_navigate_back">Navigate back</string>
+    <string name="chat_status_typing">typing…</string>
+    <string name="chat_status_online">Online</string>
+    <string name="chat_typing_indicator_description">Typing</string>
+    <string name="chat_input_placeholder">Message</string>
+    <string name="chat_action_send">Send</string>
+    <string name="chat_action_scroll_to_bottom">Jump to the latest message</string>
+    <string name="chat_message_sending">Sending</string>
+    <string name="chat_message_sent">Sent</string>
+    <string name="chat_message_seen">Seen</string>
+    <string name="chat_message_failed">Not sent. Tap for options.</string>
+    <string name="chat_message_retry">Try again</string>
+    <string name="chat_message_delete">Delete</string>
+    <string name="chat_empty">No messages yet. Say hello!</string>
+    <string name="chat_unavailable">This chat is not available.</string>
+    <string name="chat_error_network">Couldn\'t reach the server. Check your connection.</string>
+    <string name="chat_error_session_expired">Your session has expired. Please sign in again.</string>
+    <string name="chat_error_conversation_not_found">This chat is not available.</string>
+    <string name="chat_error_blank">A message can\'t be empty.</string>
+    <string name="chat_error_too_long">A message can have at most %1$d characters.</string>
+    <string name="chat_error_unknown">Something went wrong. Please try again.</string>
 </resources>

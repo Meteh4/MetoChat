@@ -2,7 +2,8 @@ package com.metoly.metochat.core.data.common
 
 /**
  * Custom SQLSTATE codes raised by the database RPCs.
- * Source of truth: `supabase/migrations/20261008120000_social_graph_and_conversations.sql`.
+ * Source of truth: `supabase/migrations/20261008120000_social_graph_and_conversations.sql` (MC001–MC006,
+ * MC401) and `supabase/migrations/20261008200000_messaging.sql` (MC007, MC008).
  */
 internal object RemoteErrorCodes {
     const val USER_NOT_FOUND: String = "MC001"
@@ -11,5 +12,7 @@ internal object RemoteErrorCodes {
     const val REQUEST_ALREADY_SENT: String = "MC004"
     const val REQUEST_NOT_FOUND: String = "MC005"
     const val NOT_FRIENDS: String = "MC006"
+    const val CONVERSATION_NOT_FOUND: String = "MC007"
+    const val INVALID_MESSAGE: String = "MC008"
     const val NOT_AUTHENTICATED: String = "MC401"
 }

@@ -4,13 +4,39 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
+import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationItemUi
 import kotlinx.collections.immutable.persistentListOf
 
 private val PreviewConversations = persistentListOf(
-    ConversationItemUi(id = "1", nickname = "@jane", fullName = "Jane Doe", avatarUrl = null, isOnline = true),
-    ConversationItemUi(id = "2", nickname = "@mehmet", fullName = "Mehmet Yılmaz", avatarUrl = null, isOnline = false),
-    ConversationItemUi(id = "3", nickname = "@alex_k", fullName = null, avatarUrl = null, isOnline = true),
+    ConversationItemUi(
+        id = "1",
+        nickname = "@jane",
+        fullName = "Jane Doe",
+        avatarUrl = null,
+        isOnline = true,
+        lastMessage = "See you at the café at 3!",
+        timestamp = DateLabel.Text("14:05"),
+        unreadBadge = "2",
+    ),
+    ConversationItemUi(
+        id = "2",
+        nickname = "@mehmet",
+        fullName = "Mehmet Yılmaz",
+        avatarUrl = null,
+        isOnline = false,
+        lastMessage = "Thanks, talk soon",
+        isLastMessageMine = true,
+        timestamp = DateLabel.Yesterday,
+    ),
+    ConversationItemUi(
+        id = "3",
+        nickname = "@alex_k",
+        fullName = null,
+        avatarUrl = null,
+        isOnline = true,
+        timestamp = DateLabel.Text("Mon"),
+    ),
 )
 
 @Composable

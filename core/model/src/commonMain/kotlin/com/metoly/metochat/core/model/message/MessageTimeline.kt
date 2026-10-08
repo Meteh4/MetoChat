@@ -1,0 +1,23 @@
+package com.metoly.metochat.core.model.message
+
+import com.metoly.metochat.core.model.user.UserId
+import kotlinx.serialization.Serializable
+
+/**
+ * Everything known about the messages of one conversation.
+ *
+ * @property viewerId the signed-in user the timeline belongs to (tells own messages apart).
+ * @property messages stored messages, newest first.
+ * @property outgoing own messages not confirmed by the server yet, newest first. Never contains a
+ * message that is already in [messages].
+ * @property hasOlderMessages whether older messages can still be loaded.
+ * @property isLoaded false until the newest messages have been fetched once.
+ */
+@Serializable
+public data class MessageTimeline(
+    val viewerId: UserId,
+    val messages: List<Message> = emptyList(),
+    val outgoing: List<OutgoingMessage> = emptyList(),
+    val hasOlderMessages: Boolean = false,
+    val isLoaded: Boolean = false,
+)

@@ -6,6 +6,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.feature.conversations.impl.ui.model.toItemUi
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.channels.Channel
@@ -16,6 +17,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.datetime.TimeZone
+import kotlin.time.Clock
 
 /**
  * Live chat list. Conversations and presence are both realtime streams combined into one
@@ -25,6 +28,8 @@ import kotlinx.coroutines.flow.stateIn
 internal class ConversationsViewModel(
     observeConversations: ObserveConversationsUseCase,
     observeOnlineUsers: ObserveOnlineUsersUseCase,
+    private val clock: Clock,
+    private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
 ) : ViewModel() {
 
     private val _effects = Channel<ConversationsEffect>(Channel.BUFFERED)
@@ -49,9 +54,11 @@ internal class ConversationsViewModel(
 
     val state: StateFlow<ConversationsUiState> =
         combine(conversations, observeOnlineUsers()) { previews, onlineUserIds ->
+            val zone = timeZone()
+            val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
             ConversationsUiState(
                 isLoading = false,
-                conversations = previews.map { it.toItemUi(onlineUserIds) }.toImmutableList(),
+                conversations = previews.map { it.toItemUi(onlineUserIds, zone, today) }.toImmutableList(),
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ConversationsUiState())
 

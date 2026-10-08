@@ -1,0 +1,26 @@
+package com.metoly.metochat.feature.chat.impl.ui
+
+import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
+import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
+import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
+import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
+
+/** Everything the chat screen can do, grouped to keep the ViewModel constructor readable. */
+internal class ChatUseCases(
+    val observeConversation: ObserveConversationUseCase,
+    val observeMessages: ObserveMessagesUseCase,
+    val observeTypingUsers: ObserveTypingUsersUseCase,
+    val observeOnlineUsers: ObserveOnlineUsersUseCase,
+    val loadOlderMessages: LoadOlderMessagesUseCase,
+    val sendMessage: SendMessageUseCase,
+    val retryMessage: RetryMessageUseCase,
+    val discardMessage: DiscardMessageUseCase,
+    val setTyping: SetTypingUseCase,
+    val markConversationRead: MarkConversationReadUseCase,
+)

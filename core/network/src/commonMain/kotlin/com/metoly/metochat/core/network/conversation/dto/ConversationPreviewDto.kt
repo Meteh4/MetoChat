@@ -5,7 +5,7 @@ import kotlin.time.Instant
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** Row returned by the `get_my_conversations()` RPC. */
+/** Row returned by the `get_my_conversations(p_conversation_id)` RPC. */
 @Serializable
 public data class ConversationPreviewDto(
     @SerialName("conversation_id") val conversationId: String,
@@ -17,4 +17,12 @@ public data class ConversationPreviewDto(
     @SerialName("peer_username") val peerUsername: String,
     @SerialName("peer_display_name") val peerDisplayName: String? = null,
     @SerialName("peer_avatar_url") val peerAvatarUrl: String? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("peer_last_read_at") val peerLastReadAt: Instant? = null,
+    @SerialName("last_message_id") val lastMessageId: String? = null,
+    @SerialName("last_message_sender_id") val lastMessageSenderId: String? = null,
+    @SerialName("last_message_body") val lastMessageBody: String? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("last_message_created_at") val lastMessageCreatedAt: Instant? = null,
+    @SerialName("unread_count") val unreadCount: Int = 0,
 )

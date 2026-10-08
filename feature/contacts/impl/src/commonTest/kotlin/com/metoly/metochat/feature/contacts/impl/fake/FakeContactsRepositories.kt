@@ -17,6 +17,7 @@ import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.friend.FriendRequest
 import com.metoly.metochat.core.model.friend.FriendRequestId
 import com.metoly.metochat.core.model.friend.FriendRequestOutcome
+import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import kotlinx.coroutines.flow.Flow
@@ -73,10 +74,16 @@ class FakeConversationRepository : ConversationRepository {
     override fun observeConversations(): Flow<AppResult<List<ConversationPreview>, ConversationError>> =
         flowOf(AppResult.Success(emptyList()))
 
+    override fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>> =
+        flowOf(AppResult.Success(null))
+
     override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> {
         createdWith += friendId
         return createResult
     }
+
+    override suspend fun markAsRead(conversationId: ConversationId, lastMessageId: MessageId): EmptyResult<ConversationError> =
+        AppResult.Success(Unit)
 }
 
 class FakePresenceRepository : PresenceRepository {

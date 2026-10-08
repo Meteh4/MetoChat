@@ -625,7 +625,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 ### 8.3 Database schema & migrations
 
 - The schema is versioned via the **Supabase CLI** as SQL migration files under `supabase/migrations/`. Manual schema changes through the dashboard are **forbidden**.
-- Core tables: `profiles`, `conversations`, `conversation_participants`, `messages`, `message_reads`.
+- Core tables: `profiles`, `friendships`, `conversations`, `conversation_participants`, `messages`. Read receipts are a per-participant cursor (`conversation_participants.last_read_at`) instead of a `message_reads` table ([ADR 0002](docs/adr/0002-messaging-architecture.md)).
 - **Row Level Security (RLS) MUST be enabled on every table.** Users can only read and write conversations and messages they participate in.
 - Frequently queried columns MUST be indexed: `messages(conversation_id, created_at desc, id)`, `conversation_participants(user_id)`.
 - Multi-step operations with side effects (e.g. "create conversation + add participants") MUST NOT be done as sequential client requests; they are done atomically via a **Postgres RPC function** (`postgrest.rpc`).
@@ -639,12 +639,12 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 
 ### 8.5 Realtime
 
-- Each chat screen subscribes **only** to its own channel (`realtime.channel("conversation:$id")`).
+- Each chat screen subscribes **only** to its own conversation channel (`conversation:$id`), plus the app-wide shared `inbox:$userId` channel that the chat list already holds.
 - Channels are opened inside `callbackFlow` / `flow { }` and **MUST** be released with `finally { withContext(NonCancellable) { realtime.removeChannel(channel) } }` (`removeChannel` unsubscribes *and* frees the topic); the subscription ends when the screen is left (`WhileSubscribed(5_000)`).
-- supabase-kt returns the **existing** channel when a topic is reused, so every Postgres Changes collection uses a **unique topic** (`"$prefix:${Uuid.random()}"`). All `postgresChangeFlow`s are registered **before** `subscribe()`.
+- supabase-kt returns the **existing** channel when a topic is reused. Therefore every Postgres Changes collection uses a **unique topic** (`"$prefix:${Uuid.random()}"`), with all `postgresChangeFlow`s registered **before** `subscribe()`. Private Broadcast topics have fixed names (authorization is per topic), so they are shared through the reference-counted `SharedRealtimeChannels` pool and never joined twice.
 - Lists (chats, friends, friend requests) are **live queries**: Postgres Changes events are only *invalidation signals* (conflated) that trigger a refetch through a `security definer` RPC; the list is also refetched after every (re)`SUBSCRIBED`, so nothing is missed while disconnected. Event payloads are never trusted as data.
 - Online status uses one **private** Presence channel (`online-users`, protected by Realtime Authorization policies), shared app-wide by the `PresenceRepository` (`shareIn(applicationScope, WhileSubscribed)`), re-`track`ed on every reconnect, with exponential-backoff retry.
-- The typing indicator uses **Broadcast**, online status uses **Presence**, and new messages use **Postgres Changes**.
+- The typing indicator uses client **Broadcast**, online status uses **Presence**, and new messages / chat list changes use **database Broadcast** (`realtime.send` from triggers, private channels `conversation:<id>` and `inbox:<uid>`). Signal payloads are refresh hints only; data is always re-read through RLS-protected RPCs ([ADR 0002](docs/adr/0002-messaging-architecture.md)). Postgres Changes remains acceptable for low-traffic lists (e.g. `friendships`).
 - Typing events are rate-limited with `debounce`/`throttle` (e.g. at most 1 event per 2 seconds).
 - Sent messages appear instantly via **optimistic updates** and are reconciled with the server response / Realtime event through a `client_id`, so no duplicates appear.
 

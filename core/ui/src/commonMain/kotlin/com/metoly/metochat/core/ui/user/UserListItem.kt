@@ -21,6 +21,7 @@ import com.metoly.metochat.core.ui.avatar.MetoAvatar
  * @param nickname shown as the title, e.g. "@jane".
  * @param fullName optional second line.
  * @param isOnline `null` hides the status dot.
+ * @param supportingContent replaces the [fullName] line, e.g. with a message preview.
  */
 @Composable
 public fun UserListItem(
@@ -29,6 +30,7 @@ public fun UserListItem(
     avatarUrl: String?,
     modifier: Modifier = Modifier,
     isOnline: Boolean? = null,
+    supportingContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable RowScope.() -> Unit)? = null,
 ) {
     Row(
@@ -44,7 +46,9 @@ public fun UserListItem(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (fullName != null) {
+            if (supportingContent != null) {
+                supportingContent()
+            } else if (fullName != null) {
                 Text(
                     text = fullName,
                     style = MaterialTheme.typography.bodyMedium,

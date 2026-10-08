@@ -12,11 +12,20 @@ import com.metoly.metochat.core.domain.auth.usecase.SignOutUseCase
 import com.metoly.metochat.core.domain.auth.usecase.SignUpWithEmailUseCase
 import com.metoly.metochat.core.domain.auth.usecase.VerifySignUpCodeUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.CreateDirectConversationUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
+import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
+import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.SearchUserByUsernameUseCase
@@ -46,4 +55,14 @@ public val domainModule: Module = module {
     factoryOf(::ObserveConversationsUseCase)
     factoryOf(::CreateDirectConversationUseCase)
     factoryOf(::ObserveOnlineUsersUseCase)
+
+    factoryOf(::ObserveConversationUseCase)
+    factoryOf(::MarkConversationReadUseCase)
+    factoryOf(::ObserveMessagesUseCase)
+    factoryOf(::LoadOlderMessagesUseCase)
+    factoryOf(::SendMessageUseCase)
+    factoryOf(::RetryMessageUseCase)
+    factoryOf(::DiscardMessageUseCase)
+    factoryOf(::ObserveTypingUsersUseCase)
+    factoryOf(::SetTypingUseCase)
 }

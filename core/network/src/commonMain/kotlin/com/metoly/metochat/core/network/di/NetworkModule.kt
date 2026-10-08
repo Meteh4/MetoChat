@@ -6,9 +6,14 @@ import com.metoly.metochat.core.network.conversation.SupabaseConversationRemoteD
 import com.metoly.metochat.core.network.createMetoSupabaseClient
 import com.metoly.metochat.core.network.friend.FriendRemoteDataSource
 import com.metoly.metochat.core.network.friend.SupabaseFriendRemoteDataSource
+import com.metoly.metochat.core.network.message.MessageRemoteDataSource
+import com.metoly.metochat.core.network.message.SupabaseMessageRemoteDataSource
+import com.metoly.metochat.core.network.message.SupabaseTypingRemoteDataSource
+import com.metoly.metochat.core.network.message.TypingRemoteDataSource
 import com.metoly.metochat.core.network.oAuthClientIdsFromBuildConfig
 import com.metoly.metochat.core.network.presence.PresenceRemoteDataSource
 import com.metoly.metochat.core.network.presence.SupabasePresenceRemoteDataSource
+import com.metoly.metochat.core.network.realtime.SharedRealtimeChannels
 import com.metoly.metochat.core.network.user.SupabaseUserRemoteDataSource
 import com.metoly.metochat.core.network.user.UserRemoteDataSource
 import io.github.jan.supabase.SupabaseClient
@@ -24,8 +29,12 @@ public val networkModule: Module = module {
     single<Auth> { get<SupabaseClient>().auth }
     single<OAuthClientIds> { oAuthClientIdsFromBuildConfig() }
 
+    singleOf(::SharedRealtimeChannels)
+
     singleOf(::SupabaseUserRemoteDataSource) { bind<UserRemoteDataSource>() }
     singleOf(::SupabaseFriendRemoteDataSource) { bind<FriendRemoteDataSource>() }
     singleOf(::SupabaseConversationRemoteDataSource) { bind<ConversationRemoteDataSource>() }
     singleOf(::SupabasePresenceRemoteDataSource) { bind<PresenceRemoteDataSource>() }
+    singleOf(::SupabaseMessageRemoteDataSource) { bind<MessageRemoteDataSource>() }
+    singleOf(::SupabaseTypingRemoteDataSource) { bind<TypingRemoteDataSource>() }
 }

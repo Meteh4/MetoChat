@@ -1,0 +1,214 @@
+package com.metoly.metochat.feature.chat.impl.ui
+
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
+import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
+import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
+import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMessageRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakePresenceRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeTypingRepository
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.datetime.TimeZone
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ChatViewModelTest {
+
+    private val dispatcher = StandardTestDispatcher()
+    private val conversationId = ConversationId("conversation")
+    private val jane = UserProfile(id = UserId("jane"), username = "jane", displayName = "Jane Doe")
+    private val now = Instant.parse("2026-10-08T12:00:00Z")
+
+    private val conversations = FakeConversationRepository()
+    private val messages = FakeMessageRepository()
+    private val typing = FakeTypingRepository()
+    private val presence = FakePresenceRepository()
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun preview(unreadCount: Int = 0) = ConversationPreview(
+        id = conversationId,
+        peer = jane,
+        lastActivityAt = now,
+        unreadCount = unreadCount,
+    )
+
+    private fun message(n: Int, sender: String = "jane") = Message(
+        id = MessageId("id-$n"),
+        clientId = ClientMessageId("client-$n"),
+        conversationId = conversationId,
+        senderId = UserId(sender),
+        content = MessageContent.Text("Message $n"),
+        sentAt = Instant.fromEpochSeconds(now.epochSeconds - 60 + n),
+    )
+
+    private fun timeline(vararg items: Message, hasOlder: Boolean = false) = AppResult.Success(
+        MessageTimeline(viewerId = UserId("me"), messages = items.toList(), hasOlderMessages = hasOlder, isLoaded = true),
+    )
+
+    private fun TestScope.createViewModel(): Pair<ChatViewModel, List<ChatEffect>> {
+        val viewModel = ChatViewModel(
+            conversationId = conversationId,
+            useCases = ChatUseCases(
+                observeConversation = ObserveConversationUseCase(conversations),
+                observeMessages = ObserveMessagesUseCase(messages),
+                observeTypingUsers = ObserveTypingUsersUseCase(typing),
+                observeOnlineUsers = ObserveOnlineUsersUseCase(presence),
+                loadOlderMessages = LoadOlderMessagesUseCase(messages),
+                sendMessage = SendMessageUseCase(messages),
+                retryMessage = RetryMessageUseCase(messages),
+                discardMessage = DiscardMessageUseCase(messages),
+                setTyping = SetTypingUseCase(typing),
+                markConversationRead = MarkConversationReadUseCase(conversations),
+            ),
+            clock = object : Clock {
+                override fun now(): Instant = now
+            },
+            timeZone = { TimeZone.UTC },
+            mappingDispatcher = dispatcher,
+        )
+        val effects = mutableListOf<ChatEffect>()
+        backgroundScope.launch { viewModel.state.collect {} }
+        backgroundScope.launch { viewModel.effects.collect { effects += it } }
+        return viewModel to effects
+    }
+
+    @Test
+    fun showsPeerMessagesAndLiveStatus() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        assertTrue(viewModel.state.value.isLoading)
+
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline(message(2), message(1, sender = "me")))
+        presence.online.value = setOf(jane.id)
+        typing.typingUserIds.value = setOf(jane.id)
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertFalse(state.isLoading)
+        assertEquals("Jane Doe", state.peer?.title)
+        assertTrue(state.isPeerOnline)
+        assertTrue(state.isPeerTyping)
+        assertEquals(listOf(false, true), state.items.filterIsInstance<MessageItemUi>().map { it.isMine })
+    }
+
+    @Test
+    fun missingConversationIsUnavailable() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+
+        conversations.conversation.value = AppResult.Success(null)
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.isUnavailable)
+    }
+
+    @Test
+    fun sendingTrimsTheTextAndStopsTyping() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.InputChanged(hasText = true))
+        runCurrent()
+        viewModel.onAction(ChatAction.SendMessage("  Hello  "))
+        runCurrent()
+
+        assertEquals(listOf<MessageContent>(MessageContent.Text("Hello")), messages.sent)
+        assertEquals(listOf(true, false), typing.signals)
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun blankMessageShowsAnError() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(ChatAction.SendMessage("   "))
+        advanceUntilIdle()
+
+        assertTrue(messages.sent.isEmpty())
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.Blank)), effects)
+    }
+
+    @Test
+    fun unreadMessagesAreMarkedAsReadOnlyWhileVisible() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview(unreadCount = 2))
+        messages.timeline.emit(timeline(message(2), message(1)))
+        advanceUntilIdle()
+        assertTrue(conversations.markedAsRead.isEmpty())
+
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
+        advanceTimeBy(1.seconds)
+
+        assertEquals(listOf(MessageId("id-2")), conversations.markedAsRead)
+    }
+
+    @Test
+    fun failedLoadOfOlderMessagesIsReported() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        messages.olderResult = AppResult.Failure(MessageError.Network)
+
+        viewModel.onAction(ChatAction.LoadOlderMessages)
+        advanceUntilIdle()
+
+        assertEquals(1, messages.olderLoads)
+        assertFalse(viewModel.state.value.isLoadingOlder)
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.Network)), effects)
+    }
+
+    @Test
+    fun retryAndDeleteGoToTheRepository() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+
+        viewModel.onAction(ChatAction.RetryMessage("client-1"))
+        viewModel.onAction(ChatAction.DeleteMessage("client-2"))
+
+        assertEquals(listOf(ClientMessageId("client-1")), messages.retried)
+        assertEquals(listOf(ClientMessageId("client-2")), messages.discarded)
+    }
+}

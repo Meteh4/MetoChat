@@ -9,14 +9,17 @@ import com.metoly.metochat.core.designsystem.resources.ic_chat_bubble
 import com.metoly.metochat.core.designsystem.resources.ic_check
 import com.metoly.metochat.core.designsystem.resources.ic_check_circle
 import com.metoly.metochat.core.designsystem.resources.ic_close
+import com.metoly.metochat.core.designsystem.resources.ic_done_all
 import com.metoly.metochat.core.designsystem.resources.ic_error
 import com.metoly.metochat.core.designsystem.resources.ic_groups
+import com.metoly.metochat.core.designsystem.resources.ic_keyboard_arrow_down
 import com.metoly.metochat.core.designsystem.resources.ic_lock
 import com.metoly.metochat.core.designsystem.resources.ic_logout
 import com.metoly.metochat.core.designsystem.resources.ic_mail
 import com.metoly.metochat.core.designsystem.resources.ic_person
 import com.metoly.metochat.core.designsystem.resources.ic_person_add
 import com.metoly.metochat.core.designsystem.resources.ic_radio_unchecked
+import com.metoly.metochat.core.designsystem.resources.ic_schedule
 import com.metoly.metochat.core.designsystem.resources.ic_search
 import com.metoly.metochat.core.designsystem.resources.ic_send
 import com.metoly.metochat.core.designsystem.resources.ic_visibility
@@ -36,14 +39,17 @@ public object MetoIcons {
     public val Check: DrawableResource get() = Res.drawable.ic_check
     public val CheckCircle: DrawableResource get() = Res.drawable.ic_check_circle
     public val Close: DrawableResource get() = Res.drawable.ic_close
+    public val DoneAll: DrawableResource get() = Res.drawable.ic_done_all
     public val Error: DrawableResource get() = Res.drawable.ic_error
     public val Groups: DrawableResource get() = Res.drawable.ic_groups
+    public val KeyboardArrowDown: DrawableResource get() = Res.drawable.ic_keyboard_arrow_down
     public val Lock: DrawableResource get() = Res.drawable.ic_lock
     public val Logout: DrawableResource get() = Res.drawable.ic_logout
     public val Mail: DrawableResource get() = Res.drawable.ic_mail
     public val Person: DrawableResource get() = Res.drawable.ic_person
     public val PersonAdd: DrawableResource get() = Res.drawable.ic_person_add
     public val RadioUnchecked: DrawableResource get() = Res.drawable.ic_radio_unchecked
+    public val Schedule: DrawableResource get() = Res.drawable.ic_schedule
     public val Search: DrawableResource get() = Res.drawable.ic_search
     public val Send: DrawableResource get() = Res.drawable.ic_send
     public val Visibility: DrawableResource get() = Res.drawable.ic_visibility
