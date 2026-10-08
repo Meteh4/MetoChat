@@ -3,8 +3,8 @@ package com.metoly.metochat.core.network.media
 import com.metoly.metochat.core.network.SupabaseCredentials
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
+import io.github.jan.supabase.exceptions.RestException
 import io.github.jan.supabase.storage.BucketApi
-import io.github.jan.supabase.storage.StorageRestException
 import io.github.jan.supabase.storage.UploadData
 import io.github.jan.supabase.storage.UploadStatus
 import io.github.jan.supabase.storage.storage
@@ -49,19 +49,26 @@ internal class SupabaseMediaRemoteDataSource(private val supabase: SupabaseClien
                     is UploadStatus.Success -> onProgress(size)
                 }
             }
-        } catch (error: StorageRestException) {
-            if (!error.isDuplicate()) throw error
+        } catch (error: RestException) {
+            // An earlier attempt stored the file but its response was lost: objects never change, so it is done.
+            if (error.toStorageError() != StorageError.AlreadyExists) throw error.toStorageException(path)
             onProgress(size)
         }
     }
 
-    override suspend fun signedUrl(path: String, expiresIn: Duration): String = bucket.createSignedUrl(path, expiresIn)
+    override suspend fun signedUrl(path: String, expiresIn: Duration): String = try {
+        bucket.createSignedUrl(path, expiresIn)
+    } catch (error: RestException) {
+        throw error.toStorageException(path, badRequestMeansNotFound = true)
+    }
 
     override suspend fun download(path: String, destination: RawSink) {
         try {
             // The streaming download writes whatever the server answers, so a missing file is ruled out first.
-            if (!bucket.exists(path)) throw StoredFileNotFoundException(path)
+            if (!bucket.exists(path)) throw StorageRejectedException(StorageRejectedException.Reason.NotFound, path)
             bucket.downloadAuthenticated(path, destination.asByteWriteChannel())
+        } catch (error: RestException) {
+            throw error.toStorageException(path, badRequestMeansNotFound = true)
         } finally {
             // Normally already closed by the channel; closing again is a no-op.
             runCatching { destination.close() }
@@ -72,13 +79,7 @@ internal class SupabaseMediaRemoteDataSource(private val supabase: SupabaseClien
         if (paths.isNotEmpty()) bucket.delete(paths)
     }
 
-    private fun StorageRestException.isDuplicate(): Boolean =
-        statusCode == HTTP_CONFLICT || code.equals(DUPLICATE, ignoreCase = true) ||
-            message?.contains(DUPLICATE, ignoreCase = true) == true
-
     private companion object {
         const val API_KEY_HEADER = "apikey"
-        const val HTTP_CONFLICT = 409
-        const val DUPLICATE = "Duplicate"
     }
 }

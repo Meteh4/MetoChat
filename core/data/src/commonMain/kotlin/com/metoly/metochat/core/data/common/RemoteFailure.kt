@@ -3,6 +3,7 @@ package com.metoly.metochat.core.data.common
 import co.touchlab.kermit.Logger
 import io.github.jan.supabase.exceptions.HttpRequestException
 import io.github.jan.supabase.exceptions.RestException
+import io.github.jan.supabase.exceptions.UnauthorizedRestException
 import io.github.jan.supabase.postgrest.exception.PostgrestRestException
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlinx.serialization.Serializable
@@ -30,6 +31,8 @@ internal sealed interface RemoteFailure {
 
 internal fun Throwable.toRemoteFailure(): RemoteFailure = when (this) {
     is PostgrestRestException -> postgrestFailure(code = code, statusCode = statusCode)
+    // Some services report 401 inside a 400 response; supabase-kt still uses this type.
+    is UnauthorizedRestException -> RemoteFailure.SessionExpired
     is RestException -> if (statusCode == HTTP_UNAUTHORIZED) RemoteFailure.SessionExpired else RemoteFailure.Unknown
     is HttpRequestTimeoutException, is HttpRequestException -> RemoteFailure.Network
     else -> RemoteFailure.Unknown

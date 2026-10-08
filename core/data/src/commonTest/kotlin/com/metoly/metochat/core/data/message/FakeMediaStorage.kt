@@ -5,7 +5,7 @@ import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.media.VideoDetails
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
-import com.metoly.metochat.core.network.media.StoredFileNotFoundException
+import com.metoly.metochat.core.network.media.StorageRejectedException
 import kotlin.time.Duration
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.io.Buffer
@@ -87,7 +87,7 @@ internal class FakeMediaRemoteDataSource : MediaRemoteDataSource {
     override suspend fun signedUrl(path: String, expiresIn: Duration): String = "https://storage.test/signed/$path"
 
     override suspend fun download(path: String, destination: RawSink) {
-        val bytes = objects[path] ?: throw StoredFileNotFoundException(path)
+        val bytes = objects[path] ?: throw StorageRejectedException(StorageRejectedException.Reason.NotFound, path)
         destination.use { it.write(Buffer().apply { write(bytes) }, bytes.size.toLong()) }
     }
 

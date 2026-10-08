@@ -3,16 +3,14 @@ package com.metoly.metochat.core.data.media
 import com.metoly.metochat.core.data.common.RemoteFailure
 import com.metoly.metochat.core.data.common.toRemoteFailure
 import com.metoly.metochat.core.model.media.MediaError
-import com.metoly.metochat.core.network.media.StoredFileNotFoundException
-import io.github.jan.supabase.storage.StorageRestException
+import com.metoly.metochat.core.network.media.StorageRejectedException
 
-private const val HTTP_BAD_REQUEST = 400
-private const val HTTP_NOT_FOUND = 404
-
-internal fun Throwable.toMediaError(): MediaError = when {
-    this is StoredFileNotFoundException -> MediaError.NotFound
-    // Storage answers 400 "not found" for objects the user may not read.
-    this is StorageRestException && (statusCode == HTTP_NOT_FOUND || statusCode == HTTP_BAD_REQUEST) -> MediaError.NotFound
+internal fun Throwable.toMediaError(): MediaError = when (this) {
+    is StorageRejectedException -> when (reason) {
+        StorageRejectedException.Reason.NotFound -> MediaError.NotFound
+        StorageRejectedException.Reason.Unauthorized -> MediaError.SessionExpired
+        StorageRejectedException.Reason.TooLarge, StorageRejectedException.Reason.UnsupportedType -> MediaError.Unknown
+    }
     else -> when (toRemoteFailure()) {
         RemoteFailure.SessionExpired -> MediaError.SessionExpired
         RemoteFailure.Network -> MediaError.Network
