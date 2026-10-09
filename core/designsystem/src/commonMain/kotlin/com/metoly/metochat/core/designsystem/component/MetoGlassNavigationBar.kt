@@ -1,7 +1,8 @@
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateColorAsState
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.ui.graphics.Color
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
@@ -47,7 +48,6 @@ import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.decoration.glassLens
 import com.metoly.metochat.core.designsystem.haptics.HapticOnNewValue
-import com.metoly.metochat.core.designsystem.haptics.selectionChanged
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import kotlin.math.roundToInt
 import org.jetbrains.compose.resources.DrawableResource
@@ -117,7 +117,7 @@ public fun MetoGlassNavigationBar(
             itemCount = itemCount,
             modifier = modifier
                 .navigationBarsPadding()
-                .padding(horizontal = BAR_HORIZONTAL_INSET, bottom = BAR_BOTTOM_INSET)
+                .padding(horizontal = BAR_HORIZONTAL_INSET).padding(bottom = BAR_BOTTOM_INSET)
                 .fillMaxWidth()
                 .height(BAR_HEIGHT)
                 .clip(CircleShape)
@@ -201,7 +201,7 @@ public fun RowScope.MetoGlassNavigationBarItem(
         } else {
             MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = UNSELECTED_ALPHA)
         },
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec<Color>(),
         label = "NavigationItemColor",
     )
 
