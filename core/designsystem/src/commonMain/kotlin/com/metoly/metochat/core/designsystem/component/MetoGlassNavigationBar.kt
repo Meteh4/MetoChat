@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LocalContentColor
@@ -57,7 +58,8 @@ import dev.chrisbanes.haze.hazeSource
 // iOS 26 tab bar metrics (measured from FabBar / Apple HIG / the iOS 26 UI Kit)
 // ---------------------------------------------------------------------------
 private val BAR_HEIGHT: Dp = 62.dp
-private val BAR_HORIZONTAL_INSET: Dp = 21.dp
+/** Width of one tab cell. The bar is as wide as its cells, so tighter cells make a narrower bar. */
+private val BAR_CELL_WIDTH: Dp = 84.dp
 private val BAR_BOTTOM_INSET: Dp = 21.dp
 
 /** Gap between the lens and the bar's edge, and between the lens and its tab cell. */
@@ -174,35 +176,40 @@ public fun MetoGlassNavigationBar(
         Box(
             modifier = modifier
                 .navigationBarsPadding()
-                .padding(horizontal = BAR_HORIZONTAL_INSET)
                 .padding(bottom = BAR_BOTTOM_INSET)
-                .fillMaxWidth()
-                .height(BAR_HEIGHT)
-                .onSizeChanged { size -> lens.updateBarSize(size.width.toFloat(), size.height.toFloat()) }
-                .metoNavigationGestures(
-                    lens = lens,
-                    itemCount = itemCount,
-                    selectedIndex = selectedState,
-                    onSelect = onSelectState,
-                    haptics = haptics,
-                    touch = touch,
-                )
-                .selectableGroup(),
+                .fillMaxWidth(),
+            contentAlignment = Alignment.Center,
         ) {
-            BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { scaleX = barScale.value; scaleY = barScale.value }) {
-                Box(modifier = Modifier.fillMaxSize().clip(CircleShape).then(glass.modifier).then(border))
-                BarLayers(
-                    lens = lens,
-                    itemCount = itemCount,
-                    lensSource = if (glassComposed) lensSource else Modifier,
-                    lensGlass = if (glassComposed) lensGlass else null,
-                    lensIdle = lensIdle,
-                    lensFade = glassFade,
-                    lensPress = lensPress,
-                    unselectedColor = unselectedColor,
-                    selectedColor = colors.primary,
-                    content = content,
-                )
+            Box(
+                modifier = Modifier
+                    .width(BAR_CELL_WIDTH * itemCount)
+                    .height(BAR_HEIGHT)
+                    .onSizeChanged { size -> lens.updateBarSize(size.width.toFloat(), size.height.toFloat()) }
+                    .metoNavigationGestures(
+                        lens = lens,
+                        itemCount = itemCount,
+                        selectedIndex = selectedState,
+                        onSelect = onSelectState,
+                        haptics = haptics,
+                        touch = touch,
+                    )
+                    .selectableGroup(),
+            ) {
+                BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { scaleX = barScale.value; scaleY = barScale.value }) {
+                    Box(modifier = Modifier.fillMaxSize().clip(CircleShape).then(glass.modifier).then(border))
+                    BarLayers(
+                        lens = lens,
+                        itemCount = itemCount,
+                        lensSource = if (glassComposed) lensSource else Modifier,
+                        lensGlass = if (glassComposed) lensGlass else null,
+                        lensIdle = lensIdle,
+                        lensFade = glassFade,
+                        lensPress = lensPress,
+                        unselectedColor = unselectedColor,
+                        selectedColor = colors.primary,
+                        content = content,
+                    )
+                }
             }
         }
     }
