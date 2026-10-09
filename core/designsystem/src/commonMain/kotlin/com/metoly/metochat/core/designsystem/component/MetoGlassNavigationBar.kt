@@ -38,8 +38,10 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.decoration.GlassKind
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
@@ -117,16 +119,18 @@ public fun MetoGlassNavigationBar(
     val backdrop = LocalMetoBackdropState.current
     val haptics = rememberMetoHaptics()
     val insetPx = with(LocalDensity.current) { LENS_INSET.toPx() }
-    val lens = rememberMetoLensState(selectedIndex, itemCount, insetPx)
-    val selectedState = rememberUpdatedState(selectedIndex)
+    // A selection outside the tabs (fewer tabs now, or a stale index) is clamped to the nearest tab.
+    val selected = selectedIndex.coerceIn(0, itemCount - 1)
+    val lens = rememberMetoLensState(selected, itemCount, insetPx)
+    val selectedState = rememberUpdatedState(selected)
     val onSelectState = rememberUpdatedState(onSelect)
     val touch = remember { MutableInteractionSource() }
     val barScale = rememberBarPressScale(touch)
 
     // Selection made outside the bar (a system back, a deep link): the lens travels to it. While a
     // finger drags the lens, the selection follows the lens and needs no animation of its own.
-    LaunchedEffect(selectedIndex) {
-        if (!lens.isDragging) lens.settleTo(selectedIndex.toFloat())
+    LaunchedEffect(selected) {
+        if (!lens.isDragging) lens.settleTo(selected.toFloat())
     }
 
     // Regular glass for the bar container. Liquid glass keeps its lit rim for the edge definition
@@ -153,7 +157,12 @@ public fun MetoGlassNavigationBar(
     val lensActive by lens.isActive
     val unselectedColor = colors.onSurfaceVariant.copy(alpha = UNSELECTED_ALPHA)
 
-    CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
+    // Tab positions are indices from the left, so the bar keeps left-to-right layout: a right-to-left
+    // Row would reverse the tabs against the lens geometry.
+    CompositionLocalProvider(
+        LocalContentColor provides colors.onSurface,
+        LocalLayoutDirection provides LayoutDirection.Ltr,
+    ) {
         // No clip here: the lens swells past the bar's edges, so only the container is clipped.
         Box(
             modifier = modifier
@@ -173,7 +182,7 @@ public fun MetoGlassNavigationBar(
                 )
                 .selectableGroup(),
         ) {
-            BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { scaleX = barScale; scaleY = barScale }) {
+            BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { scaleX = barScale.value; scaleY = barScale.value }) {
                 Box(modifier = Modifier.fillMaxSize().clip(CircleShape).then(glass.modifier).then(border))
                 BarLayers(
                     lens = lens,
@@ -267,6 +276,9 @@ private fun BoxWithConstraintsScope.LensWindow(
     color: Color,
     content: @Composable RowScope.() -> Unit,
 ) {
+    // Read here, in the outer scope: inside the Box below, maxWidth has no implicit receiver.
+    val barWidth = maxWidth
+    val barHeight = maxHeight
     Box(
         modifier = Modifier
             .align(Alignment.CenterStart)
@@ -277,7 +289,7 @@ private fun BoxWithConstraintsScope.LensWindow(
     ) {
         Row(
             modifier = Modifier
-                .requiredSize(maxWidth, maxHeight)
+                .requiredSize(barWidth, barHeight)
                 .graphicsLayer {
                     // The window's origin is the lens' origin; move the bar's tabs back by it.
                     translationX = -(lens.insetPx + lens.position * lens.cellPx)

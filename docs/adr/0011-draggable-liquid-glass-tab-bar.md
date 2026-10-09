@@ -61,7 +61,11 @@ draggable glass thumb is driven from pointer input.
    response uses `fastSpatialSpec()` instead of an explicit spring (R-MOT-1). Lens position,
    velocity and press are read only in draw and layer lambdas, so moving the lens does not
    recompose the bar (R-MOT-4, R-PERF-5).
-11. **Fallbacks.** When `glassLens` returns `null` (no backdrop, or a renderer that Haze does not
+11. **Edge cases.** The selection is clamped to `0 until itemCount`, so a stale index cannot park the
+    lens outside the bar. The bar lays itself out left-to-right even under a right-to-left locale,
+    because tab positions are indices from the left. Apple Health's search-tab split and bar
+    collapse are not part of this bar.
+12. **Fallbacks.** When `glassLens` returns `null` (no backdrop, or a renderer that Haze does not
    support), the lens is a translucent primary disc. The container keeps the frosted or opaque fallbacks of ADR 0010.
    Haze stays inside `core:designsystem` (`MetoGlass.kt` is the only file that opts in to
    `ExperimentalHazeApi`).
