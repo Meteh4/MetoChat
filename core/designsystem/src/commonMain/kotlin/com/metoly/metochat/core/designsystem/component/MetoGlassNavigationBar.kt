@@ -1,9 +1,13 @@
 package com.metoly.metochat.core.designsystem.component
 
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.BoxWithConstraintsScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -12,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LocalContentColor
@@ -20,14 +25,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -39,7 +46,6 @@ import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.decoration.glassLens
 import com.metoly.metochat.core.designsystem.decoration.glassPressScale
-import com.metoly.metochat.core.designsystem.decoration.isGlassRenderingSupported
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import dev.chrisbanes.haze.HazeSourceSelection
 import dev.chrisbanes.haze.hazeSource
@@ -59,30 +65,36 @@ private val LENS_INSET: Dp = 4.dp
  * swollen it is about 70dp, so it rises past the bar's edges as the iOS 26 lens does.
  */
 private const val LENS_PRESSED_SCALE = 1.3f
+
+/**
+ * The whole bar swells slightly under any touch, the way iOS 26 answers a press. An estimate
+ * tuned by eye, not measured from Apple's bar: adjust it on a device.
+ */
+private const val BAR_PRESSED_SCALE = 1.04f
 private const val FALLBACK_LENS_ALPHA = 0.15f
 private const val BORDER_ALPHA = 0.2f
 private val BORDER_WIDTH: Dp = 2.dp
 private const val UNSELECTED_ALPHA = 0.6f
 
 /**
- * Z-order of the tab content. The lens refracts everything captured at this order or above the
- * backdrop, so the icons under the lens are refracted together with the backdrop.
+ * Z-order of the lens' tab window. Only the lens refracts it, so it is captured above the
+ * backdrop and the bar's container, which samples the backdrop alone.
  */
-private const val BAR_CONTENT_Z = 1f
+private const val LENS_WINDOW_Z = 1f
 
-/** The bar's own container blurs the backdrop only, never the icons it holds. */
+/** The bar's own container blurs the backdrop only, never the tabs it holds. */
 private val BACKDROP_ONLY: HazeSourceSelection =
-    HazeSourceSelection.All.where { source -> source.zIndex < BAR_CONTENT_Z }
+    HazeSourceSelection.All.where { source -> source.zIndex < LENS_WINDOW_Z }
 
 /**
  * Floating liquid-glass navigation bar matching the iOS 26 tab bar.
  *
  * A capsule-shaped glass container [BAR_HEIGHT] tall, inset from each screen edge and above the
- * navigation bar. The selection is a clear glass lens that the user can drag between tabs: it
- * follows the finger, swells past the bar's edges and lights up under the finger, stretches as it
- * moves, and springs onto the nearest tab on release. The lens refracts the tab icons beneath it
- * as well as the backdrop. The selected colour is drawn only inside the lens, so it is revealed
- * as the lens passes over a tab.
+ * navigation bar. The selection is a lens that the user can drag between tabs: it follows the
+ * finger, swells past the bar's edges, and springs onto the nearest tab on release. While it is
+ * active it is clear liquid glass that refracts the tab under it, drawn in the primary colour; at
+ * rest it is a plain tinted disc, so an idle bar does no blur work. Any touch on the bar swells the
+ * bar itself slightly. Tabs outside the lens keep the unselected colour.
  *
  * Tabs are placed in [content] as [MetoGlassNavigationBarItem]s; they share the width equally.
  *
@@ -108,6 +120,8 @@ public fun MetoGlassNavigationBar(
     val lens = rememberMetoLensState(selectedIndex, itemCount, insetPx)
     val selectedState = rememberUpdatedState(selectedIndex)
     val onSelectState = rememberUpdatedState(onSelect)
+    val touch = remember { MutableInteractionSource() }
+    val barScale = rememberBarPressScale(touch)
 
     // Selection made outside the bar (a system back, a deep link): the lens travels to it. While a
     // finger drags the lens, the selection follows the lens and needs no animation of its own.
@@ -124,24 +138,20 @@ public fun MetoGlassNavigationBar(
         withRim = true,
         sourceSelection = BACKDROP_ONLY,
     )
-    val border = if (glass.kind == GlassKind.Liquid) {
-        Modifier
-    } else {
-        Modifier.border(width = BORDER_WIDTH, color = colors.onSurface.copy(alpha = BORDER_ALPHA), shape = CircleShape)
-    }
+    val border = barBorder(glass.kind, colors.onSurface)
 
-    // The lens: clear liquid glass where it can be drawn, a tinted disc elsewhere.
-    val lensFill = glassLens(backdrop, lens.interactionSource)
-        ?: Modifier.background(colors.primary.copy(alpha = FALLBACK_LENS_ALPHA), CircleShape)
+    // The lens while active: clear glass over a window of the tabs. Without liquid glass, or at
+    // rest, the lens is a tinted disc and the window only shows the selected tab in its colour.
+    val lensGlass = glassLens(backdrop, lens.interactionSource)
+    val lensSource = if (backdrop != null && lensGlass != null) {
+        Modifier.hazeSource(backdrop.hazeState, zIndex = LENS_WINDOW_Z)
+    } else {
+        Modifier
+    }
+    val lensIdle = Modifier.background(colors.primary.copy(alpha = FALLBACK_LENS_ALPHA), CircleShape)
     val lensPress = glassPressScale(lens.interactionSource, pressedScale = LENS_PRESSED_SCALE)
+    val lensActive by lens.isActive
     val unselectedColor = colors.onSurfaceVariant.copy(alpha = UNSELECTED_ALPHA)
-
-    // The tab row is a blur source of its own, above the backdrop, so the lens can refract it.
-    val contentSource = if (backdrop != null && isGlassRenderingSupported) {
-        Modifier.hazeSource(backdrop.hazeState, zIndex = BAR_CONTENT_Z)
-    } else {
-        Modifier
-    }
 
     CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
         // No clip here: the lens swells past the bar's edges, so only the container is clipped.
@@ -159,83 +169,136 @@ public fun MetoGlassNavigationBar(
                     selectedIndex = selectedState,
                     onSelect = onSelectState,
                     haptics = haptics,
+                    touch = touch,
                 )
                 .selectableGroup(),
         ) {
-            Box(modifier = Modifier.fillMaxSize().clip(CircleShape).then(glass.modifier).then(border))
-            BarLayers(
-                lens = lens,
-                itemCount = itemCount,
-                contentSource = contentSource,
-                lensFill = lensFill,
-                lensPress = lensPress,
-                unselectedColor = unselectedColor,
-                selectedColor = colors.primary,
-                content = content,
-            )
+            BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { scaleX = barScale; scaleY = barScale }) {
+                Box(modifier = Modifier.fillMaxSize().clip(CircleShape).then(glass.modifier).then(border))
+                BarLayers(
+                    lens = lens,
+                    itemCount = itemCount,
+                    lensWindowFill = if (lensActive && lensGlass != null) lensSource else lensIdle,
+                    lensGlass = if (lensActive) lensGlass else null,
+                    lensPress = lensPress,
+                    unselectedColor = unselectedColor,
+                    selectedColor = colors.primary,
+                    content = content,
+                )
+            }
         }
     }
 }
 
+/** The bar's touch response: it swells while any touch presses it, with the motion scheme's fast spring. */
+@Composable
+private fun rememberBarPressScale(touch: MutableInteractionSource): State<Float> {
+    val pressed by touch.collectIsPressedAsState()
+    return animateFloatAsState(
+        targetValue = if (pressed) BAR_PRESSED_SCALE else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+    )
+}
+
+/** Frosted and opaque bars get a subtle outline; liquid glass gets its lit rim instead. */
+private fun barBorder(kind: GlassKind, color: Color): Modifier =
+    if (kind == GlassKind.Liquid) {
+        Modifier
+    } else {
+        Modifier.border(width = BORDER_WIDTH, color = color.copy(alpha = BORDER_ALPHA), shape = CircleShape)
+    }
+
 /**
  * The layers of the bar, drawn in order:
- * 1. the unselected tabs, the source the lens refracts;
- * 2. the lens, clear glass that refracts the tabs and the backdrop beneath it;
- * 3. the selected-colour tabs, clipped to the lens and scaled about its centre with it, so the
- *    accent icon sits exactly where the lens magnifies the tab.
+ * 1. the unselected tabs, shown everywhere outside the lens;
+ * 2. the lens window: the selected-colour tabs, clipped to the lens and laid out so that the tab
+ *    under the lens sits exactly where it is drawn. While the lens is active it is the source the
+ *    glass refracts; at rest it sits on the tinted disc;
+ * 3. the lens glass, while it is active.
  */
 @Composable
-private fun BoxScope.BarLayers(
+@Suppress("LongParameterList") // Each is a distinct layer input of the bar; a holder would only hide them.
+private fun BoxWithConstraintsScope.BarLayers(
     lens: MetoLensState,
     itemCount: Int,
-    contentSource: Modifier,
-    lensFill: Modifier,
+    lensWindowFill: Modifier,
+    lensGlass: Modifier?,
     lensPress: State<Float>,
     unselectedColor: Color,
     selectedColor: Color,
     content: @Composable RowScope.() -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxSize().then(contentSource),
+        modifier = Modifier.fillMaxSize().drawWithContent {
+            // Unselected tabs show everywhere except under the lens, which shows the selected ones.
+            val rect = lens.lensRect(lens.lensScaleX(lensPress.value), lens.lensScaleY(lensPress.value))
+            clipToRect(rect, ClipOp.Difference) { drawContent() }
+        },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CompositionLocalProvider(LocalContentColor provides unselectedColor) { content() }
     }
 
+    LensWindow(
+        lens = lens,
+        itemCount = itemCount,
+        lensPress = lensPress,
+        fill = lensWindowFill,
+        color = selectedColor,
+        content = content,
+    )
+
+    lensGlass?.let { glassModifier ->
+        Box(modifier = Modifier.align(Alignment.CenterStart).lensGeometry(lens, itemCount, lensPress).then(glassModifier))
+    }
+}
+
+/**
+ * The lens' own window onto the tabs: the selected colour, laid out with the whole bar and clipped
+ * to the lens. Its children are placed so that the bar's tabs line up with the lens geometry.
+ * [clearAndSetSemantics] hides the copy from accessibility, since the unselected row is announced.
+ */
+@Composable
+private fun BoxWithConstraintsScope.LensWindow(
+    lens: MetoLensState,
+    itemCount: Int,
+    lensPress: State<Float>,
+    fill: Modifier,
+    color: Color,
+    content: @Composable RowScope.() -> Unit,
+) {
     Box(
         modifier = Modifier
             .align(Alignment.CenterStart)
-            .fillMaxHeight()
-            .padding(vertical = LENS_INSET)
-            .fillMaxWidth(1f / itemCount)
-            .padding(horizontal = LENS_INSET)
-            .graphicsLayer {
-                translationX = lens.position * lens.cellPx
-                val press = lensPress.value
-                scaleX = lens.lensScaleX(press)
-                scaleY = lens.lensScaleY(press)
-            }
-            .then(lensFill),
-    )
-
-    // Announced once, by the unselected layer.
-    Row(
-        modifier = Modifier
-            .fillMaxSize()
-            .clearAndSetSemantics { }
-            .graphicsLayer {
-                val press = lensPress.value
-                scaleX = lens.lensScaleX(press)
-                scaleY = lens.lensScaleY(press)
-                val width = lens.barWidthPx
-                transformOrigin = TransformOrigin(if (width > 0f) lens.centerXPx / width else 0.5f, 0.5f)
-            }
-            .drawWithContent {
-                // Unscaled rectangle: the layer scales it along with the tabs.
-                clipToRect(lens.lensRect(scaleX = 1f, scaleY = 1f), ClipOp.Intersect) { drawContent() }
-            },
-        verticalAlignment = Alignment.CenterVertically,
+            .lensGeometry(lens, itemCount, lensPress)
+            .clipToBounds()
+            .then(fill)
+            .clearAndSetSemantics { },
     ) {
-        CompositionLocalProvider(LocalContentColor provides selectedColor) { content() }
+        Row(
+            modifier = Modifier
+                .requiredSize(maxWidth, maxHeight)
+                .graphicsLayer {
+                    // The window's origin is the lens' origin; move the bar's tabs back by it.
+                    translationX = -(lens.insetPx + lens.position * lens.cellPx)
+                    translationY = -lens.insetPx
+                },
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            CompositionLocalProvider(LocalContentColor provides color) { content() }
+        }
     }
 }
+
+/** Places a lens-sized box on the lens' cell, scaled and translated with the lens. */
+private fun Modifier.lensGeometry(lens: MetoLensState, itemCount: Int, lensPress: State<Float>): Modifier =
+    fillMaxHeight()
+        .padding(vertical = LENS_INSET)
+        .fillMaxWidth(1f / itemCount)
+        .padding(horizontal = LENS_INSET)
+        .graphicsLayer {
+            translationX = lens.position * lens.cellPx
+            val press = lensPress.value
+            scaleX = lens.lensScaleX(press)
+            scaleY = lens.lensScaleY(press)
+        }

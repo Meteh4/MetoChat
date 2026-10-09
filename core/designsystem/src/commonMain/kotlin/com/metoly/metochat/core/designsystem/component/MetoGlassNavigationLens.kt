@@ -7,6 +7,8 @@ import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -16,6 +18,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlin.math.abs
@@ -47,6 +50,17 @@ internal class MetoLensState(
     private val barHeight = mutableFloatStateOf(0f)
     private var settleJob: Job? = null
     private var currentPress: PressInteraction.Press? = null
+    private val pressedFlag = mutableStateOf(false)
+    private val settling = mutableStateOf(false)
+
+    /** Counts settle animations, so a cancelled one cannot clear the flag of its successor. */
+    private var settleToken = 0
+
+    /**
+     * True while the lens is pressed, dragged or settling. Only then is it drawn as glass; at rest it
+     * is a plain tinted disc, so the bar does no blur work while idle.
+     */
+    val isActive: State<Boolean> = derivedStateOf { pressedFlag.value || dragging.value || settling.value }
 
     /** Whether a finger is moving the lens. Plain read: never used by composition. */
     val isDragging: Boolean get() = dragging.value
@@ -106,8 +120,14 @@ internal class MetoLensState(
     /** Animates the lens to [target] with the theme's spatial spring, starting at [initialVelocity]. */
     fun settleTo(target: Float, initialVelocity: Float = settle.velocity) {
         cancelSettle()
+        val token = ++settleToken
+        settling.value = true
         settleJob = scope.launch {
-            settle.animateTo(target, settleSpec, initialVelocity)
+            try {
+                settle.animateTo(target, settleSpec, initialVelocity)
+            } finally {
+                if (token == settleToken) settling.value = false
+            }
         }
     }
 
@@ -134,10 +154,18 @@ internal class MetoLensState(
         cancelSettle()
         val from = dragPosition.floatValue
         val releaseVelocity = dragVelocity.floatValue
-        settleJob = scope.launch {
-            settle.snapTo(from)
-            dragging.value = false
-            settle.animateTo(target, settleSpec, releaseVelocity)
+        val token = ++settleToken
+        settling.value = true
+        // UNDISPATCHED: the snap and the end of the drag happen in this frame, so a tap that
+        // cancels the settle right after the release cannot leave the lens stuck in its drag.
+        settleJob = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                settle.snapTo(from)
+                dragging.value = false
+                settle.animateTo(target, settleSpec, releaseVelocity)
+            } finally {
+                if (token == settleToken) settling.value = false
+            }
         }
     }
 
@@ -146,6 +174,7 @@ internal class MetoLensState(
         release()
         val pressed = PressInteraction.Press(local)
         currentPress = pressed
+        pressedFlag.value = true
         interactionSource.tryEmit(pressed)
     }
 
@@ -153,6 +182,7 @@ internal class MetoLensState(
     fun release() {
         currentPress?.let { interactionSource.tryEmit(PressInteraction.Release(it)) }
         currentPress = null
+        pressedFlag.value = false
     }
 
     private fun stretch(): Float =

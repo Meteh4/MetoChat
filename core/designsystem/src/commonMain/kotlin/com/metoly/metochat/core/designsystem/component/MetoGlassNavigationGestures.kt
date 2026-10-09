@@ -2,6 +2,8 @@ package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -20,6 +22,7 @@ import kotlin.math.roundToInt
  *   lens covers is selected as it changes, with a selection haptic, and the lens springs onto the
  *   nearest tab when the finger lifts, carrying its release velocity.
  * - A touch inside the lens lights it up and swells it while it lasts.
+ * - Any touch on the bar emits a press on [touch], which the bar uses to swell itself.
  *
  * Only the lens and the bar's glass are touched here; the tab items have no pointer input of their
  * own, which keeps taps and drags from competing.
@@ -30,11 +33,15 @@ internal fun Modifier.metoNavigationGestures(
     selectedIndex: State<Int>,
     onSelect: State<(Int) -> Unit>,
     haptics: MetoHaptics,
-): Modifier = pointerInput(lens, itemCount, haptics) {
+    touch: MutableInteractionSource,
+): Modifier = pointerInput(lens, itemCount, haptics, touch) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false)
         val cell = lens.cellPx
         if (cell <= 0f) return@awaitEachGesture
+        // Any touch on the bar presses the bar itself, so the whole bar answers the finger.
+        val touchPress = PressInteraction.Press(down.position)
+        touch.tryEmit(touchPress)
         val lastIndex = itemCount - 1
         val halfLens = (cell - 2f * lens.insetPx) / 2f
         val touchSlop = viewConfiguration.touchSlop
@@ -83,6 +90,7 @@ internal fun Modifier.metoNavigationGestures(
         }
 
         lens.release()
+        touch.tryEmit(PressInteraction.Release(touchPress))
         if (dragging) {
             lens.endDrag(lastSelection.toFloat())
         } else {
