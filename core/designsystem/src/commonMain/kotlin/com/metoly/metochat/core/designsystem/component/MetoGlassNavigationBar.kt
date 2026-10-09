@@ -24,6 +24,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -154,6 +155,14 @@ public fun MetoGlassNavigationBar(
     val lensIdle = Modifier.background(colors.primary.copy(alpha = FALLBACK_LENS_ALPHA), CircleShape)
     val lensPress = glassPressScale(lens.interactionSource, pressedScale = LENS_PRESSED_SCALE)
     val lensActive by lens.isActive
+    // Glass fades in and out rather than switching, so the lens does not cut between the two looks.
+    // The glass is only composed while it is visible, so an idle bar does no blur work.
+    val lensGlassOn = lensActive && lensGlass != null
+    val glassFade = animateFloatAsState(
+        targetValue = if (lensGlassOn) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+    )
+    val glassComposed by remember { derivedStateOf { glassFade.value > 0f } }
     val unselectedColor = colors.onSurfaceVariant.copy(alpha = UNSELECTED_ALPHA)
 
     // Tab positions are indices from the left, so the bar keeps left-to-right layout: a right-to-left
@@ -186,9 +195,10 @@ public fun MetoGlassNavigationBar(
                 BarLayers(
                     lens = lens,
                     itemCount = itemCount,
-                    lensSource = if (lensActive && lensGlass != null) lensSource else Modifier,
-                    lensGlass = if (lensActive) lensGlass else null,
-                    lensIdle = if (lensActive && lensGlass != null) null else lensIdle,
+                    lensSource = if (glassComposed && lensGlass != null) lensSource else Modifier,
+                    lensGlass = if (glassComposed) lensGlass else null,
+                    lensIdle = lensIdle,
+                    lensFade = glassFade,
                     lensPress = lensPress,
                     unselectedColor = unselectedColor,
                     selectedColor = colors.primary,
@@ -232,7 +242,8 @@ private fun BoxWithConstraintsScope.BarLayers(
     itemCount: Int,
     lensSource: Modifier,
     lensGlass: Modifier?,
-    lensIdle: Modifier?,
+    lensIdle: Modifier,
+    lensFade: State<Float>,
     lensPress: State<Float>,
     unselectedColor: Color,
     selectedColor: Color,
@@ -249,9 +260,13 @@ private fun BoxWithConstraintsScope.BarLayers(
         CompositionLocalProvider(LocalContentColor provides unselectedColor) { content() }
     }
 
-    lensIdle?.let { tint ->
-        Box(modifier = Modifier.align(Alignment.CenterStart).lensGeometry(lens, itemCount, lensPress).then(tint))
-    }
+    Box(
+        modifier = Modifier
+            .align(Alignment.CenterStart)
+            .lensGeometry(lens, itemCount, lensPress)
+            .graphicsLayer { alpha = 1f - lensFade.value }
+            .then(lensIdle),
+    )
 
     LensWindow(
         lens = lens,
@@ -262,7 +277,13 @@ private fun BoxWithConstraintsScope.BarLayers(
     )
 
     lensGlass?.let { glass ->
-        Box(modifier = Modifier.align(Alignment.CenterStart).lensGeometry(lens, itemCount, lensPress).then(glass))
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterStart)
+                .lensGeometry(lens, itemCount, lensPress)
+                .graphicsLayer { alpha = lensFade.value }
+                .then(glass),
+        )
     }
 }
 

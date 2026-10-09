@@ -43,11 +43,15 @@ draggable glass thumb is driven from pointer input.
 6. **Stretch.** The lens stretches along the direction of motion (up to 12%, squeezed 6% in height)
    in proportion to its velocity, read from the drag while the finger is down and from the settle
    animation afterwards. The stretch is continuous through the release.
-7. **Active and idle lens.** The lens is glass only while it is pressed, dragged or settling
+7. **Edge-only glass.** The lens optics set `depth = 0` and `refractionProfile = Edge(28dp)`. The
+   boundary refracts and fades to zero 28dp inward, and the centre is not diffused. Clear's default
+   diffusion layer is removed, so the centre stays sharp.
+8. **Active and idle lens.** The lens is glass only while it is pressed, dragged or settling
    (`MetoLensState.isActive`). At rest it is a tinted primary disc, so an idle bar does no blur work.
-   The state changes twice per interaction, so the bar recomposes only then; lens movement is read
-   in layer lambdas only.
-8. **Colour under the lens.** Tabs outside the lens keep the unselected colour: the unselected row is
+   The glass fades in and out with the motion scheme's effects spec. It is composed only while its
+   alpha is above zero, so the bar recomposes only when that crosses zero; lens movement is read in
+   layer lambdas only.
+9. **Colour under the lens.** Tabs outside the lens keep the unselected colour: the unselected row is
    clipped to the lens rectangle (`ClipOp.Difference`). Inside the lens, the selected colour is
    shown by a lens window: a copy of the whole tab row, in the primary colour, laid out at the bar's
    own tab positions (no translation, so no offset) and clipped to the lens. While the lens is
@@ -55,17 +59,17 @@ draggable glass thumb is driven from pointer input.
    therefore refracts the primary-coloured tab, not the unselected one. The container samples only
    the backdrop (`All.where { zIndex < 1 }`). The window has cleared semantics, so each tab is
    announced once.
-9. **Bar touch.** Any touch on the bar presses it, and the whole bar swells to 1.04 with the
+10. **Bar touch.** Any touch on the bar presses it, and the whole bar swells to 1.04 with the
    motion scheme's fast spring. This value is an estimate tuned by eye, not measured from Apple.
-10. **Motion.** The settle spring is `MaterialTheme.motionScheme.defaultSpatialSpec()`. The press
+11. **Motion.** The settle spring is `MaterialTheme.motionScheme.defaultSpatialSpec()`. The press
    response uses `fastSpatialSpec()` instead of an explicit spring (R-MOT-1). Lens position,
    velocity and press are read only in draw and layer lambdas, so moving the lens does not
    recompose the bar (R-MOT-4, R-PERF-5).
-11. **Edge cases.** The selection is clamped to `0 until itemCount`, so a stale index cannot park the
+12. **Edge cases.** The selection is clamped to `0 until itemCount`, so a stale index cannot park the
     lens outside the bar. The bar lays itself out left-to-right even under a right-to-left locale,
     because tab positions are indices from the left. Apple Health's search-tab split and bar
     collapse are not part of this bar.
-12. **Fallbacks.** When `glassLens` returns `null` (no backdrop, or a renderer that Haze does not
+13. **Fallbacks.** When `glassLens` returns `null` (no backdrop, or a renderer that Haze does not
    support), the lens is a translucent primary disc. The container keeps the frosted or opaque fallbacks of ADR 0010.
    Haze stays inside `core:designsystem` (`MetoGlass.kt` is the only file that opts in to
    `ExperimentalHazeApi`).

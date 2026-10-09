@@ -25,6 +25,7 @@ import dev.chrisbanes.haze.glass.GlassDefaults
 import dev.chrisbanes.haze.glass.GlassOptics
 import dev.chrisbanes.haze.glass.GlassStyle
 import dev.chrisbanes.haze.glass.OpticalSizeValue
+import dev.chrisbanes.haze.glass.RefractionProfile
 import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.glass.material3.material3
 
@@ -151,6 +152,17 @@ internal fun glassLens(backdrop: MetoBackdropState?, interactionSource: Interact
 @OptIn(ExperimentalHazeApi::class)
 private val TabLensStyle: GlassStyle = GlassStyle.clear then GlassStyle {
     shape(CircleShape)
+    // Edge-only optics: the boundary refracts and the centre stays sharp. Depth 0 removes the
+    // diffusion layer that Clear applies everywhere; refraction decays to zero over 28dp inward.
+    optics(
+        refractionStrength = 0.85f,
+        refractionHeightFraction = 0.35f,
+        refractionDisplacement = 56.dp,
+        depth = 0f,
+        blurRadius = 0.dp,
+        refractionDetailIntensity = 0.76f,
+        refractionProfile = RefractionProfile.Edge(28.dp),
+    )
     // No interaction lighting: the lens does not show a light spot under the finger. It still
     // deepens its refraction and white point while pressed.
     pressed {
