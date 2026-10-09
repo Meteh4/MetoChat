@@ -333,7 +333,8 @@ internal fun ChatScreen(
                             playback = playback,
                             openingDocumentKey = state.openingDocumentKey,
                             peerName = peerName,
-                            highlightedKey = highlightedKey,
+                            // The long-pressed message stays tinted while its actions are open.
+                            highlightedKey = highlightedKey ?: state.messageActions?.key,
                         )
                         if (state.items.isEmpty() && !state.isPeerTyping) {
                             CenteredMessage(stringResource(Res.string.chat_empty))

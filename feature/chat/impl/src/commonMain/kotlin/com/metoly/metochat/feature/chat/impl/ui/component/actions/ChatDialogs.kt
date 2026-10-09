@@ -1,14 +1,22 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.actions
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat_body
@@ -96,7 +104,20 @@ internal fun ChatDeletionDialog(
                 enabled = !isDeleting,
                 colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
             ) {
-                Text(stringResource(Res.string.chat_delete_chat_confirm))
+                val motion = MaterialTheme.motionScheme
+                // The label gives way to a spinner while the chat is being deleted.
+                AnimatedContent(
+                    targetState = isDeleting,
+                    transitionSpec = { fadeIn(motion.fastEffectsSpec()).togetherWith(fadeOut(motion.fastEffectsSpec())) },
+                    contentAlignment = Alignment.Center,
+                    label = "deleteChatConfirm",
+                ) { deleting ->
+                    if (deleting) {
+                        CircularProgressIndicator(color = MaterialTheme.colorScheme.error, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    } else {
+                        Text(stringResource(Res.string.chat_delete_chat_confirm))
+                    }
+                }
             }
         },
         dismissButton = {

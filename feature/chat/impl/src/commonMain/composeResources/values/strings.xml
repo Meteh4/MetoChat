@@ -77,7 +77,6 @@
     <string name="chat_actions_react">React with %1$s</string>
     <string name="chat_actions_remove_reaction">Remove your %1$s reaction</string>
     <string name="chat_copied">Copied</string>
-    <string name="chat_reaction_count">%1$s %2$d</string>
     <string name="chat_delete_message_title">Delete message?</string>
     <string name="chat_delete_message_for_me">Delete for me</string>
     <string name="chat_delete_message_for_everyone">Delete for everyone</string>

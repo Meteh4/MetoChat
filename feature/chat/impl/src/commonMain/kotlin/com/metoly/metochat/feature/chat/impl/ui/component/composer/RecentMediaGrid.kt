@@ -76,6 +76,11 @@ import org.jetbrains.compose.resources.stringResource
 internal val RecentMediaCellMinSize = 88.dp
 internal val RecentMediaCellSpacing = 2.dp
 private val SelectionBadgeSize = 22.dp
+private val SelectionBadgeBorder = 1.5.dp
+private val VideoIconSize = 14.dp
+private val ProgressSize = 24.dp
+private val ProgressStroke = 2.dp
+private val BadgeRowSpacing = 2.dp
 private val AccessIconSize = 48.dp
 private const val PLACEHOLDER_COUNT = 8
 
@@ -83,6 +88,9 @@ private const val PLACEHOLDER_COUNT = 8
 private const val SELECTED_SCALE = 0.88f
 private const val SELECTED_TINT_ALPHA = 0.18f
 private const val BADGE_ENTER_SCALE = 0.4f
+private const val IMPORTING_SCRIM_ALPHA = 0.35f
+private const val BADGE_FILL_ALPHA = 0.2f
+private const val VIDEO_SCRIM_ALPHA = 0.55f
 
 /**
  * The recent photos of the attachment panel, newest first. Tapping one stages it as an
@@ -203,8 +211,8 @@ private fun RecentMediaCell(
             exit = fadeOut(motion.fastEffectsSpec()),
             modifier = Modifier.matchParentSize(),
         ) {
-            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.35f)), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = Color.White, strokeWidth = 2.dp, modifier = Modifier.size(24.dp))
+            Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = IMPORTING_SCRIM_ALPHA)), contentAlignment = Alignment.Center) {
+                CircularProgressIndicator(color = Color.White, strokeWidth = ProgressStroke, modifier = Modifier.size(ProgressSize))
             }
         }
     }
@@ -231,7 +239,7 @@ private fun SelectionBadge(number: Int, modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .size(SelectionBadgeSize)
                     .background(MaterialTheme.colorScheme.primary, CircleShape)
-                    .border(1.5.dp, Color.White, CircleShape),
+                    .border(SelectionBadgeBorder, Color.White, CircleShape),
                 contentAlignment = Alignment.Center,
             ) {
                 Text(text = shown.toString(), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimary)
@@ -240,8 +248,8 @@ private fun SelectionBadge(number: Int, modifier: Modifier = Modifier) {
             Box(
                 modifier = Modifier
                     .size(SelectionBadgeSize)
-                    .background(Color.Black.copy(alpha = 0.2f), CircleShape)
-                    .border(1.5.dp, Color.White, CircleShape),
+                    .background(Color.Black.copy(alpha = BADGE_FILL_ALPHA), CircleShape)
+                    .border(SelectionBadgeBorder, Color.White, CircleShape),
             )
         }
     }
@@ -252,12 +260,12 @@ private fun VideoBadge(duration: String?, modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))))
-            .padding(horizontal = MetoSpacing.xs, vertical = 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
+            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = VIDEO_SCRIM_ALPHA))))
+            .padding(horizontal = MetoSpacing.xs, vertical = MetoSpacing.xxs),
+        horizontalArrangement = Arrangement.spacedBy(BadgeRowSpacing),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Icon(painter = painterResource(MetoIcons.Videocam), contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
+        Icon(painter = painterResource(MetoIcons.Videocam), contentDescription = null, tint = Color.White, modifier = Modifier.size(VideoIconSize))
         if (duration != null) Text(text = duration, style = MaterialTheme.typography.labelSmall, color = Color.White)
     }
 }

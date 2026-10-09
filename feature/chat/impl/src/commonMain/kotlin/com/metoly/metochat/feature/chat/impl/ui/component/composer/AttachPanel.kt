@@ -75,6 +75,7 @@ private val DefaultPanelHeight = 280.dp
 private val MinPanelHeight = 220.dp
 private val ChoiceIconSize = 56.dp
 private val ChoiceWidth = 76.dp
+/** Close to the system keyboard's slide, which the panel replaces (an explicit spec, R-MOT-1). */
 private const val ANIMATION_MILLIS = 250
 
 /** Delay between the attachment choices popping in, one after another. */

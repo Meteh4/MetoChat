@@ -2,14 +2,21 @@ package com.metoly.metochat.core.designsystem.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 
 /**
  * MetoChat Material 3 theme.
  *
+ * Motion uses the expressive Material scheme: components and app animations take their specs
+ * from `MaterialTheme.motionScheme` (PROJECT_RULES §11.4).
+ *
  * @param dynamicColor uses Material You wallpaper colors on Android 12+. Off by default to keep the brand.
  */
+// The opt-in covers versions where the expressive motion scheme is still experimental.
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 public fun MetoChatTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -20,6 +27,7 @@ public fun MetoChatTheme(
     val colorScheme = dynamicScheme ?: if (darkTheme) DarkColorScheme else LightColorScheme
     MaterialTheme(
         colorScheme = colorScheme,
+        motionScheme = MotionScheme.expressive(),
         typography = metoTypography(),
         content = content,
     )

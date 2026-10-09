@@ -1,5 +1,13 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,6 +44,7 @@ internal val MediaBubbleWidth = 260.dp
 internal const val SECONDARY_CONTENT_ALPHA = 0.7f
 private const val SCRIM_ALPHA = 0.45f
 private val StatusIconSize = 14.dp
+private const val STATUS_ENTER_SCALE = 0.5f
 private val ProgressSize = 48.dp
 
 /** "Edited", the time and (for own messages) delivery state, at the bottom end of a bubble. */
@@ -46,7 +55,13 @@ internal fun MessageMeta(time: String, status: MessageStatusUi?, isEdited: Boole
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (isEdited) {
+        val motion = MaterialTheme.motionScheme
+        // Shown as is when the row appears; slides in when the message is edited on screen.
+        AnimatedVisibility(
+            visible = isEdited,
+            enter = expandHorizontally(motion.fastSpatialSpec(), expandFrom = Alignment.End) + fadeIn(motion.fastEffectsSpec()),
+            exit = shrinkHorizontally(motion.fastSpatialSpec(), shrinkTowards = Alignment.End) + fadeOut(motion.fastEffectsSpec()),
+        ) {
             Text(
                 text = stringResource(Res.string.chat_message_edited),
                 style = MaterialTheme.typography.labelSmall,
@@ -55,7 +70,20 @@ internal fun MessageMeta(time: String, status: MessageStatusUi?, isEdited: Boole
             )
         }
         Text(text = time, style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = SECONDARY_CONTENT_ALPHA))
-        status?.let { StatusIcon(status = it, tint = color) }
+        if (status != null) {
+            // Sending → sent → seen: each new tick pops in over the previous one.
+            AnimatedContent(
+                targetState = status,
+                transitionSpec = {
+                    (scaleIn(motion.fastSpatialSpec(), initialScale = STATUS_ENTER_SCALE) + fadeIn(motion.fastEffectsSpec()))
+                        .togetherWith(fadeOut(motion.fastEffectsSpec()))
+                },
+                contentAlignment = Alignment.Center,
+                label = "messageStatus",
+            ) { shown ->
+                StatusIcon(status = shown, tint = color)
+            }
+        }
     }
 }
 

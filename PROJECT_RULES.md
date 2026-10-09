@@ -779,6 +779,29 @@ val dataModule = module {
 - Side effects happen only through `LaunchedEffect`, `DisposableEffect`, `rememberCoroutineScope`, with **correct keys**.
 - Flow collection: `collectAsStateWithLifecycle()` is mandatory; `collectAsState()` is **forbidden**.
 
+### 11.4 Motion
+
+> Every state change the user can see is animated: nothing pops in, jumps or disappears abruptly. Motion explains what happened; it never delays the user.
+
+| ID | Rule |
+|---|---|
+| **R-MOT-1** | `MetoChatTheme` uses `MotionScheme.expressive()`. Animation specs come from **`MaterialTheme.motionScheme`**: `fast/default/slowSpatialSpec()` for movement, size and scale; `fast/default/slowEffectsSpec()` for alpha and colour. Explicit `spring()` / `tween()` specs are allowed only for continuous animations (`infiniteRepeatable`: typing dots, decorative rotation) and for motion that follows something outside the theme (e.g. the software keyboard's slide); they are documented where they appear. Older explicit specs move to the motion scheme when their file is touched. |
+| **R-MOT-2** | Appearing / disappearing content uses `AnimatedVisibility` (expand + fade); swapped content (icons, numbers, states) uses `AnimatedContent` with a meaningful `transitionSpec` (scale + fade for icons, vertical slide for counts); size changes use `animateContentSize`; colours use `animateColorAsState`. `Crossfade` is used only for whole-screen content. |
+| **R-MOT-3** | Lazy rows **never replay** animations when they scroll into view or are reused: rely on `AnimatedVisibility` / `AnimatedContent` (which do not animate their initial state), `Modifier.animateItem()` for inserted / removed rows, and entrance animations only for things created while visible (decided once, in `remember`). Entrance state for a lazy item's children is hoisted out of the lazy list. |
+| **R-MOT-4** | Animated values are read in the layer / draw phase (`graphicsLayer { }`, `drawBehind { }`, `offset { }`), never in composition (R-PERF-5). `Animatable`s that drive one-shot entrances live in `remember` and start in a keyed `LaunchedEffect`. |
+| **R-MOT-5** | Staggered entrances (rows of choices, quick reactions) use a delay of **30–40 ms** per item and finish within the spatial spec; selection feedback (numbered checks, pressed scale) uses the fast spatial spec. |
+| **R-MOT-6** | Gestures settle with the spatial spec (e.g. swipe-to-reply springs back); a long press gives haptic feedback plus a brief press-in of the pressed element. |
+
+### 11.5 Device access & permissions
+
+| ID | Rule |
+|---|---|
+| **R-PERM-1** | Runtime permissions are requested **only at the moment of use**, after an explicit user action (`rememberPermissionRequest(AppPermission.…)` in `core:ui`). Screens never prompt on open. |
+| **R-PERM-2** | Before asking, the UI explains the benefit in place (e.g. the recent photos card with **Allow access**). After a refusal the UI offers **Open settings** (`rememberAppSettingsOpener`) instead of asking again, and the app re-checks access when it returns to the foreground. |
+| **R-PERM-3** | Partial grants (Android 14+ selected photos, iOS limited library) are first-class: show what was shared and offer to change it (`rememberPhotoSelectionEditor`). |
+| **R-PERM-4** | Every feature behind a permission keeps a **permission-free fallback** (system photo picker, document picker). Android photo / video permissions require the Play Console declaration ([ADR 0006](docs/adr/0006-recent-media-grid.md)); removing them must leave the app fully usable. |
+| **R-PERM-5** | Device libraries are reached through domain ports (`DeviceMediaLibrary`) implemented per platform in `core:data`; platforms without the capability provide an `Unsupported…` implementation and the UI hides the feature. Previews are loaded through Coil models (`DeviceMediaThumbnail`), never decoded at full size. |
+
 ---
 
 ## 12. Performance & Recomposition Rules
@@ -956,6 +979,8 @@ The following list must be ticked in every PR description:
 - [ ] Recomposition counts were checked with Layout Inspector (section 12.3 targets).
 - [ ] No hard-coded text/colors/dimensions; Compose Resources and theme tokens are used.
 - [ ] Light/dark `@Preview`s were added.
+- [ ] Visible state changes are animated with `MaterialTheme.motionScheme` specs and do not replay on scroll (R-MOT-*).
+- [ ] Permissions are asked at the moment of use, with an explanation, a settings path after refusal, and a permission-free fallback (R-PERM-*).
 
 **Quality**
 - [ ] Unit tests were added/updated; `allTests` is green.

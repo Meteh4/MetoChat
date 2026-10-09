@@ -1,7 +1,6 @@
 package com.metoly.metochat.feature.chat.impl.ui.component
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -78,6 +77,7 @@ internal fun SwipeToReply(
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val scope = rememberCoroutineScope()
     val offset = remember { Animatable(0f) }
+    val settleSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val currentOnReply by rememberUpdatedState(onReply)
     // Raw finger travel; the shown offset resists beyond the threshold.
     val travel = remember { floatArrayOf(0f) }
@@ -101,7 +101,7 @@ internal fun SwipeToReply(
             onDragStopped = {
                 if (travel[0] >= threshold) currentOnReply()
                 travel[0] = 0f
-                offset.animateTo(0f, spring())
+                offset.animateTo(0f, settleSpec)
             },
         ),
     ) {

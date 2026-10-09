@@ -1,11 +1,17 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.composer
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.Crossfade
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,6 +25,7 @@ import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.MotionScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -108,10 +115,11 @@ internal fun ChatComposer(
             peerName = peerName,
             onCancel = actions.onCancelMode,
         )
+        val motion = MaterialTheme.motionScheme
         AnimatedVisibility(
             visible = attachments.isNotEmpty() && !isRecording && editing == null,
-            enter = expandVertically(),
-            exit = shrinkVertically(),
+            enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+            exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
         ) {
             StagedAttachments(
                 attachments = attachments,
@@ -170,7 +178,13 @@ internal fun ChatComposer(
                     editing != null -> ComposerIcon.Save
                     else -> ComposerIcon.Send
                 }
-                Crossfade(targetState = icon, label = "composerButton") { current ->
+                // The new icon pops in as the old one shrinks away.
+                AnimatedContent(
+                    targetState = icon,
+                    transitionSpec = { iconSwap(motion) },
+                    contentAlignment = Alignment.Center,
+                    label = "composerButton",
+                ) { current ->
                     Icon(
                         painter = painterResource(
                             when (current) {
@@ -196,6 +210,14 @@ internal fun ChatComposer(
 
 private enum class ComposerIcon { Mic, Send, Save }
 
+private const val ICON_SWAP_SCALE = 0.5f
+
+/** One icon replacing another in the same button. */
+private fun iconSwap(motion: MotionScheme): ContentTransform =
+    (scaleIn(motion.fastSpatialSpec(), initialScale = ICON_SWAP_SCALE) + fadeIn(motion.fastEffectsSpec()))
+        .togetherWith(scaleOut(motion.fastSpatialSpec(), targetScale = ICON_SWAP_SCALE) + fadeOut(motion.fastEffectsSpec()))
+        .using(SizeTransform(clip = false))
+
 /** What the composer reports; one stable instance per screen (R-PERF-9). */
 @Immutable
 internal class ComposerActions(
@@ -215,8 +237,14 @@ internal class ComposerActions(
 
 @Composable
 private fun AttachButton(isPanelOpen: Boolean, onClick: () -> Unit) {
+    val motion = MaterialTheme.motionScheme
     IconButton(onClick = onClick) {
-        Crossfade(targetState = isPanelOpen, label = "attachButton") { open ->
+        AnimatedContent(
+            targetState = isPanelOpen,
+            transitionSpec = { iconSwap(motion) },
+            contentAlignment = Alignment.Center,
+            label = "attachButton",
+        ) { open ->
             Icon(
                 painter = painterResource(if (open) MetoIcons.Keyboard else MetoIcons.AttachFile),
                 contentDescription = stringResource(if (open) Res.string.chat_attach_keyboard else Res.string.chat_action_attach),
@@ -231,35 +259,59 @@ private fun ComposerModeBar(mode: ComposerModeUi, peerName: String, onCancel: ()
     // Keeps showing the last quote while the bar collapses (plain holder: not state, no recomposition).
     val lastMode = remember { arrayOfNulls<ComposerModeUi>(1) }
     if (mode != ComposerModeUi.Compose) lastMode[0] = mode
+    val motion = MaterialTheme.motionScheme
     AnimatedVisibility(
         visible = mode != ComposerModeUi.Compose,
-        enter = expandVertically() + fadeIn(),
-        exit = shrinkVertically() + fadeOut(),
+        enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+        exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
     ) {
-        val current = lastMode[0] ?: return@AnimatedVisibility
-        val (quote, title) = when (current) {
-            is ComposerModeUi.Replying -> current.reply to stringResource(
-                Res.string.chat_composer_replying_to,
-                if (current.reply.isFromMe) stringResource(Res.string.chat_reply_you) else peerName,
-            )
-            is ComposerModeUi.Editing -> current.original to stringResource(Res.string.chat_composer_editing)
-            ComposerModeUi.Compose -> return@AnimatedVisibility
+        val shownMode = lastMode[0] ?: return@AnimatedVisibility
+        // Replying to another message (or switching to editing) slides the new quote in.
+        AnimatedContent(
+            targetState = shownMode,
+            contentKey = { it.quoteKey() },
+            transitionSpec = {
+                (slideInVertically(motion.defaultSpatialSpec()) { height -> height / 2 } + fadeIn(motion.defaultEffectsSpec()))
+                    .togetherWith(fadeOut(motion.fastEffectsSpec()))
+                    .using(SizeTransform(clip = false))
+            },
+            label = "composerMode",
+        ) { current ->
+            ComposerModeRow(mode = current, peerName = peerName, onCancel = onCancel)
         }
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = MetoSpacing.md, end = MetoSpacing.xs, top = MetoSpacing.sm),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            ReplyQuote(
-                reply = quote,
-                peerName = peerName,
-                accent = MaterialTheme.colorScheme.primary,
-                container = MaterialTheme.colorScheme.surfaceContainerHigh,
-                title = title,
-                modifier = Modifier.weight(1f),
-            )
-            IconButton(onClick = onCancel) {
-                Icon(painter = painterResource(MetoIcons.Close), contentDescription = stringResource(Res.string.chat_composer_cancel))
-            }
+    }
+}
+
+private fun ComposerModeUi.quoteKey(): String = when (this) {
+    is ComposerModeUi.Replying -> "reply:${reply.messageId}"
+    is ComposerModeUi.Editing -> "edit:$messageId"
+    ComposerModeUi.Compose -> "compose"
+}
+
+@Composable
+private fun ComposerModeRow(mode: ComposerModeUi, peerName: String, onCancel: () -> Unit) {
+    val (quote, title) = when (mode) {
+        is ComposerModeUi.Replying -> mode.reply to stringResource(
+            Res.string.chat_composer_replying_to,
+            if (mode.reply.isFromMe) stringResource(Res.string.chat_reply_you) else peerName,
+        )
+        is ComposerModeUi.Editing -> mode.original to stringResource(Res.string.chat_composer_editing)
+        ComposerModeUi.Compose -> return
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = MetoSpacing.md, end = MetoSpacing.xs, top = MetoSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ReplyQuote(
+            reply = quote,
+            peerName = peerName,
+            accent = MaterialTheme.colorScheme.primary,
+            container = MaterialTheme.colorScheme.surfaceContainerHigh,
+            title = title,
+            modifier = Modifier.weight(1f),
+        )
+        IconButton(onClick = onCancel) {
+            Icon(painter = painterResource(MetoIcons.Close), contentDescription = stringResource(Res.string.chat_composer_cancel))
         }
     }
 }

@@ -103,6 +103,8 @@ private sealed interface ConversationState {
  * State that only this screen changes (composer, document opening, message and chat actions).
  *
  * @property replyTo what the next message quotes; set together with [ComposerModeUi.Replying].
+ * @property recentMedia the recent photos of the attachment panel.
+ * @property importingRecentMedia recent photos being prepared before they are staged.
  */
 @Serializable
 private data class LocalState(

@@ -1,6 +1,14 @@
 package com.metoly.metochat.feature.chat.impl.ui.component
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,15 +26,20 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
@@ -59,12 +72,17 @@ import com.metoly.metochat.feature.chat.impl.ui.component.bubble.VoiceMessage
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private const val MAX_WIDTH_FRACTION = 0.8f
 private const val SENDING_ALPHA = 0.7f
 private const val HIGHLIGHT_ALPHA = 0.18f
+
+/** A long-pressed bubble dips to this scale and springs back. */
+private const val PRESSED_SCALE = 0.96f
+private const val REACTIONS_ENTER_SCALE = 0.5f
 private const val QUOTE_ALPHA = 0.12f
 private val ReactionOverlap = 6.dp
 private val DeletedIconSize = 16.dp
@@ -100,8 +118,12 @@ private fun bubbleShape(isMine: Boolean, isFirstInGroup: Boolean): RoundedCorner
  * - A failed own message opens Retry / Delete when tapped, and a sending one with files can be
  *   cancelled.
  *
+ * Motion: the bubble resizes smoothly when it is edited or deleted, reactions and the failure
+ * note expand in, and a long press briefly presses the bubble in. Nothing animates when a row
+ * merely scrolls into view.
+ *
  * @param peerName shown on quotes of the peer's messages.
- * @param isHighlighted briefly tinted after jumping to it from a quote.
+ * @param isHighlighted tinted while its actions are open, and briefly after jumping to it from a quote.
  */
 @Composable
 internal fun MessageBubble(
@@ -114,6 +136,7 @@ internal fun MessageBubble(
     modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
     val isFailed = message.status == MessageStatusUi.Failed
     val isSending = message.status == MessageStatusUi.Sending
     val isActive = message.body != MessageBodyUi.Deleted && message.body != MessageBodyUi.Unsupported
@@ -121,16 +144,27 @@ internal fun MessageBubble(
     val content = if (message.isMine) colors.onPrimary else colors.onSurface
     var isMenuOpen by remember { mutableStateOf(false) }
     val longPressHaptic = rememberLongPressHaptic()
-    val onLongPress = remember(message.key, callbacks, longPressHaptic) {
+    val scope = rememberCoroutineScope()
+    val pressScale = remember { Animatable(1f) }
+    val pressSpec by rememberUpdatedState(motion.fastSpatialSpec<Float>())
+    val onLongPress = remember(message.key, callbacks, longPressHaptic, scope) {
         {
             longPressHaptic()
             callbacks.onOpenActions(message.key)
+            scope.launch {
+                pressScale.animateTo(PRESSED_SCALE, pressSpec)
+                pressScale.animateTo(1f, pressSpec)
+            }
+            Unit
         }
     }
+    // A message deleted while on screen fades to its placeholder; one already deleted is just shown.
+    val wasDeleted = remember { message.body is MessageBodyUi.Deleted }
     val onReply = remember(message.key, callbacks) { { callbacks.onReply(message.key) } }
     val longPressLabel = stringResource(Res.string.chat_message_long_press_label)
     val highlight by animateColorAsState(
         targetValue = if (isHighlighted) colors.primary.copy(alpha = HIGHLIGHT_ALPHA) else Color.Transparent,
+        animationSpec = motion.defaultEffectsSpec(),
         label = "highlight",
     )
 
@@ -159,6 +193,11 @@ internal fun MessageBubble(
                         color = if (isSending && message.body is MessageBodyUi.Text) container.copy(alpha = SENDING_ALPHA) else container,
                         contentColor = content,
                         modifier = Modifier
+                            .graphicsLayer {
+                                scaleX = pressScale.value
+                                scaleY = pressScale.value
+                            }
+                            .animateContentSize(motion.defaultSpatialSpec())
                             .longPressAnywhere(enabled = true, onLongPress = onLongPress)
                             .semantics {
                                 onLongClick(label = longPressLabel) {
@@ -193,21 +232,35 @@ internal fun MessageBubble(
                                 // A failed message only opens its menu.
                                 interactive = !isFailed,
                                 contentColor = content,
+                                fadesInDeletion = !wasDeleted,
                             )
                         }
                     }
-                    if (message.reactions.isNotEmpty()) {
+                    AnimatedVisibility(
+                        visible = message.reactions.isNotEmpty(),
+                        enter = expandVertically(motion.fastSpatialSpec(), expandFrom = Alignment.Top) +
+                            scaleIn(
+                                motion.fastSpatialSpec(),
+                                initialScale = REACTIONS_ENTER_SCALE,
+                                transformOrigin = TransformOrigin(if (message.isMine) 1f else 0f, 0f),
+                            ) +
+                            fadeIn(motion.fastEffectsSpec()),
+                        exit = shrinkVertically(motion.fastSpatialSpec(), shrinkTowards = Alignment.Top) + fadeOut(motion.fastEffectsSpec()),
+                        // Overlaps the bubble edge a little, like a sticker.
+                        modifier = Modifier.offset(y = -ReactionOverlap),
+                    ) {
                         ReactionChips(
                             reactions = message.reactions,
                             enabled = message.messageId != null,
                             onToggle = { emoji -> message.messageId?.let { callbacks.onToggleReaction(it, emoji) } },
-                            // Overlaps the bubble edge a little, like a sticker.
-                            modifier = Modifier
-                                .offset(y = -ReactionOverlap)
-                                .padding(horizontal = MetoSpacing.sm),
+                            modifier = Modifier.padding(horizontal = MetoSpacing.sm),
                         )
                     }
-                    if (isFailed) {
+                    AnimatedVisibility(
+                        visible = isFailed,
+                        enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                        exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                    ) {
                         Text(
                             text = stringResource(Res.string.chat_message_failed),
                             style = MaterialTheme.typography.labelSmall,
@@ -292,6 +345,7 @@ private fun BubbleBody(
     isOpeningDocument: Boolean,
     interactive: Boolean,
     contentColor: Color,
+    fadesInDeletion: Boolean,
 ) {
     val isSending = message.status == MessageStatusUi.Sending
     val onCancel = { callbacks.onDelete(message.clientId) }
@@ -369,23 +423,7 @@ private fun BubbleBody(
             )
         }
 
-        MessageBodyUi.Deleted -> Column(modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)) {
-            Row(horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs), verticalAlignment = Alignment.CenterVertically) {
-                Icon(
-                    painter = painterResource(MetoIcons.Block),
-                    contentDescription = null,
-                    tint = contentColor.copy(alpha = SECONDARY_CONTENT_ALPHA),
-                    modifier = Modifier.size(DeletedIconSize),
-                )
-                Text(
-                    text = stringResource(if (message.isMine) Res.string.chat_message_deleted_mine else Res.string.chat_message_deleted_peer),
-                    style = MaterialTheme.typography.bodyMedium,
-                    fontStyle = FontStyle.Italic,
-                    color = contentColor.copy(alpha = SECONDARY_CONTENT_ALPHA),
-                )
-            }
-            MessageMeta(message.time, null, false, contentColor, Modifier.align(Alignment.End))
-        }
+        MessageBodyUi.Deleted -> DeletedBody(message.isMine, message.time, contentColor, fadesIn = fadesInDeletion)
 
         MessageBodyUi.Unsupported -> Column(modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)) {
             Text(
@@ -427,4 +465,35 @@ private fun Caption(caption: String?) {
         style = MaterialTheme.typography.bodyLarge,
         modifier = Modifier.padding(start = MetoSpacing.sm, end = MetoSpacing.sm, top = MetoSpacing.xs),
     )
+}
+
+/** "This message was deleted"; [fadesIn] when the message was deleted while on screen (read once). */
+@Composable
+private fun DeletedBody(isMine: Boolean, time: String, contentColor: Color, fadesIn: Boolean) {
+    val alpha = remember { Animatable(if (fadesIn) 0f else 1f) }
+    val spec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
+    LaunchedEffect(alpha) {
+        if (alpha.value < 1f) alpha.animateTo(1f, spec)
+    }
+    Column(
+        modifier = Modifier
+            .graphicsLayer { this.alpha = alpha.value }
+            .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm),
+    ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs), verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                painter = painterResource(MetoIcons.Block),
+                contentDescription = null,
+                tint = contentColor.copy(alpha = SECONDARY_CONTENT_ALPHA),
+                modifier = Modifier.size(DeletedIconSize),
+            )
+            Text(
+                text = stringResource(if (isMine) Res.string.chat_message_deleted_mine else Res.string.chat_message_deleted_peer),
+                style = MaterialTheme.typography.bodyMedium,
+                fontStyle = FontStyle.Italic,
+                color = contentColor.copy(alpha = SECONDARY_CONTENT_ALPHA),
+            )
+        }
+        MessageMeta(time, null, false, contentColor, Modifier.align(Alignment.End))
+    }
 }

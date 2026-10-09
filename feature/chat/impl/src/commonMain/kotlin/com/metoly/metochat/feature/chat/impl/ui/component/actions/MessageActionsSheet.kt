@@ -1,6 +1,10 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.actions
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,10 +25,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -43,6 +51,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_actions_remove_react
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_reply
 import com.metoly.metochat.feature.chat.impl.ui.ChatAction
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
@@ -51,6 +60,12 @@ import org.jetbrains.compose.resources.stringResource
 
 private val EmojiButtonSize = 48.dp
 private val EmojiSize = 24.sp
+
+/** The quick reactions pop in one after another as the sheet rises. */
+private const val EMOJI_STAGGER_MILLIS = 30L
+private const val EMOJI_ENTER_SCALE = 0.4f
+private const val EMOJI_SELECTED_SCALE = 1.12f
+private const val EMOJI_PRESSED_SCALE = 0.85f
 
 /**
  * What can be done with a long-pressed message: one-tap reactions on top, then Reply, Copy, Edit
@@ -85,9 +100,10 @@ internal fun MessageActionsSheet(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    actions.reactions.forEach { emoji ->
+                    actions.reactions.forEachIndexed { index, emoji ->
                         EmojiButton(
                             emoji = emoji,
+                            index = index,
                             isSelected = emoji == actions.selectedReaction,
                             onClick = { closeThen(ChatAction.ToggleReaction(messageId, emoji)) },
                         )
@@ -121,14 +137,42 @@ internal fun MessageActionsSheet(
     }
 }
 
+/** [index]: position in the row, for the staggered entrance. */
 @Composable
-private fun EmojiButton(emoji: String, isSelected: Boolean, onClick: () -> Unit) {
+private fun EmojiButton(emoji: String, index: Int, isSelected: Boolean, onClick: () -> Unit) {
     val description = stringResource(if (isSelected) Res.string.chat_actions_remove_reaction else Res.string.chat_actions_react, emoji)
+    val motion = MaterialTheme.motionScheme
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val appearance = remember { Animatable(0f) }
+    val appearanceSpec = motion.fastSpatialSpec<Float>()
+    LaunchedEffect(appearance) {
+        delay(index * EMOJI_STAGGER_MILLIS)
+        appearance.animateTo(1f, appearanceSpec)
+    }
+    val scale by animateFloatAsState(
+        targetValue = when {
+            isPressed -> EMOJI_PRESSED_SCALE
+            isSelected -> EMOJI_SELECTED_SCALE
+            else -> 1f
+        },
+        animationSpec = motion.fastSpatialSpec(),
+        label = "emojiScale",
+    )
     Surface(
         onClick = onClick,
         shape = CircleShape,
         color = if (isSelected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh,
+        interactionSource = interactionSource,
         modifier = Modifier
+            // Animated values are read in the layer phase only.
+            .graphicsLayer {
+                val progress = appearance.value
+                val entrance = EMOJI_ENTER_SCALE + (1f - EMOJI_ENTER_SCALE) * progress
+                scaleX = entrance * scale
+                scaleY = entrance * scale
+                alpha = progress.coerceIn(0f, 1f)
+            }
             .size(EmojiButtonSize)
             .semantics {
                 contentDescription = description
