@@ -34,8 +34,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -259,7 +262,7 @@ private fun BoxWithConstraintsScope.BarLayers(
         modifier = Modifier.fillMaxSize().drawWithContent {
             // Unselected tabs show everywhere except under the lens, which shows the selected ones.
             val rect = lens.lensRect(lens.lensScaleX(lensPress.value), lens.lensScaleY(lensPress.value))
-            clipToRect(rect, ClipOp.Difference) { drawContent() }
+            clipPath(lensOval(rect), ClipOp.Difference) { drawContent() }
         },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -320,13 +323,16 @@ private fun BoxWithConstraintsScope.LensWindow(
             }
             .drawWithContent {
                 // Unscaled rectangle: the layer scales it along with the tabs.
-                clipToRect(lens.lensRect(scaleX = 1f, scaleY = 1f), ClipOp.Intersect) { drawContent() }
+                clipPath(lensOval(lens.lensRect(scaleX = 1f, scaleY = 1f)), ClipOp.Intersect) { drawContent() }
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
         CompositionLocalProvider(LocalContentColor provides color) { content() }
     }
 }
+
+/** The lens outline: an oval filling [rect], the same shape as the glass and the lens tint. */
+private fun lensOval(rect: Rect): Path = Path().apply { addOval(rect) }
 
 /** Places a lens-sized box on the lens' cell, scaled and translated with the lens. */
 private fun Modifier.lensGeometry(lens: MetoLensState, itemCount: Int, lensPress: State<Float>): Modifier =
