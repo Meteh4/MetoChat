@@ -6,6 +6,7 @@ import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -121,6 +122,21 @@ internal fun glassFill(
             kind = GlassKind.Liquid,
         )
     }
+}
+
+/**
+ * The clear liquid-glass lens of the bottom bar's selection while it is touched or travels (the
+ * iOS 26 tab bar "droplet"): `GlassStyle.clear` with its lit rim, refracting [backdrop] strongly
+ * at the edges. `null` where liquid glass cannot be drawn (no backdrop, Android below 13); the
+ * caller then draws a plain translucent lens.
+ */
+@OptIn(ExperimentalHazeApi::class)
+@Composable
+internal fun glassLens(backdrop: MetoBackdropState?): Modifier? {
+    if (backdrop == null || !isGlassRenderingSupported) return null
+    val input = remember(backdrop) { HazeInput.Sources(backdrop.hazeState) }
+    val style = remember { GlassStyle.clear.then { shape(CircleShape) } }
+    return Modifier.hazeGlass(input = input, style = style)
 }
 
 /**

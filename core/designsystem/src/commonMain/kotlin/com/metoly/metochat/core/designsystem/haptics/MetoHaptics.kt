@@ -42,6 +42,11 @@ public class MetoHaptics internal constructor(private val feedback: HapticFeedba
         feedback.performHapticFeedback(HapticFeedbackType.ToggleOff)
     }
 
+    /** A drag moved the selection onto another choice, e.g. sliding across the bottom bar. */
+    public fun selectionChanged() {
+        feedback.performHapticFeedback(HapticFeedbackType.SegmentTick)
+    }
+
     /** A state was turned on or off, e.g. a reaction given or taken back. */
     public fun toggled(isOn: Boolean) {
         feedback.performHapticFeedback(if (isOn) HapticFeedbackType.ToggleOn else HapticFeedbackType.ToggleOff)
