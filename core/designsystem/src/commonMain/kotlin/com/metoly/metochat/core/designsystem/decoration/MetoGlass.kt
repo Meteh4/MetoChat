@@ -139,13 +139,21 @@ internal fun glassFill(
  */
 @OptIn(ExperimentalHazeApi::class)
 @Composable
-internal fun glassLens(backdrop: MetoBackdropState?, interactionSource: InteractionSource): Modifier? {
+internal fun glassLens(
+    backdrop: MetoBackdropState?,
+    interactionSource: InteractionSource,
+    opacity: Float = 1f,
+): Modifier? {
     if (backdrop == null || !isGlassRenderingSupported) return null
     // Every source, so the lens refracts the bar's own content as well as the backdrop.
     val input = remember(backdrop) {
         HazeInput.Sources(backdrop.hazeState, selection = HazeSourceSelection.All)
     }
-    return Modifier.hazeGlass(input = input, style = TabLensStyle, interactionSource = interactionSource)
+    // Haze applies the style's alpha to the whole glass, so the lens can fade in and out with it.
+    val style = remember(opacity) {
+        if (opacity >= 1f) TabLensStyle else TabLensStyle then GlassStyle { alpha(opacity.coerceIn(0f, 1f)) }
+    }
+    return Modifier.hazeGlass(input = input, style = style, interactionSource = interactionSource)
 }
 
 /** The tab bar lens: clear glass with the same interactive response as other glass controls. */

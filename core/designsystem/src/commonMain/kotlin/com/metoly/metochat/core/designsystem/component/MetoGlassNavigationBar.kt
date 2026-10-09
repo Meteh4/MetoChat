@@ -48,6 +48,7 @@ import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.decoration.glassLens
 import com.metoly.metochat.core.designsystem.decoration.glassPressScale
+import com.metoly.metochat.core.designsystem.decoration.isGlassRenderingSupported
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import dev.chrisbanes.haze.HazeSourceSelection
 import dev.chrisbanes.haze.hazeSource
@@ -144,25 +145,23 @@ public fun MetoGlassNavigationBar(
     )
     val border = barBorder(glass.kind, colors.onSurface)
 
-    // The lens while active: clear glass over a window of the tabs. Without liquid glass, or at
-    // rest, the lens is a tinted disc and the window only shows the selected tab in its colour.
-    val lensGlass = glassLens(backdrop, lens.interactionSource)
-    val lensSource = if (backdrop != null && lensGlass != null) {
+    val lensIdle = Modifier.background(colors.primary.copy(alpha = FALLBACK_LENS_ALPHA), CircleShape)
+    val lensPress = glassPressScale(lens.interactionSource, pressedScale = LENS_PRESSED_SCALE)
+    val lensActive by lens.isActive
+    // The glass fades with the lens. Its opacity is animated and applied through the Haze style, so
+    // the glass is composed only while it is visible: an idle bar does no blur work.
+    val glassAvailable = backdrop != null && isGlassRenderingSupported
+    val glassFade = animateFloatAsState(
+        targetValue = if (lensActive && glassAvailable) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+    )
+    val glassComposed by remember { derivedStateOf { glassFade.value > 0f } }
+    val lensGlass = glassLens(backdrop, lens.interactionSource, opacity = glassFade.value)
+    val lensSource = if (backdrop != null && glassAvailable) {
         Modifier.hazeSource(backdrop.hazeState, zIndex = LENS_WINDOW_Z)
     } else {
         Modifier
     }
-    val lensIdle = Modifier.background(colors.primary.copy(alpha = FALLBACK_LENS_ALPHA), CircleShape)
-    val lensPress = glassPressScale(lens.interactionSource, pressedScale = LENS_PRESSED_SCALE)
-    val lensActive by lens.isActive
-    // Glass fades in and out rather than switching, so the lens does not cut between the two looks.
-    // The glass is only composed while it is visible, so an idle bar does no blur work.
-    val lensGlassOn = lensActive && lensGlass != null
-    val glassFade = animateFloatAsState(
-        targetValue = if (lensGlassOn) 1f else 0f,
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-    )
-    val glassComposed by remember { derivedStateOf { glassFade.value > 0f } }
     val unselectedColor = colors.onSurfaceVariant.copy(alpha = UNSELECTED_ALPHA)
 
     // Tab positions are indices from the left, so the bar keeps left-to-right layout: a right-to-left
@@ -195,7 +194,7 @@ public fun MetoGlassNavigationBar(
                 BarLayers(
                     lens = lens,
                     itemCount = itemCount,
-                    lensSource = if (glassComposed && lensGlass != null) lensSource else Modifier,
+                    lensSource = if (glassComposed) lensSource else Modifier,
                     lensGlass = if (glassComposed) lensGlass else null,
                     lensIdle = lensIdle,
                     lensFade = glassFade,
@@ -281,7 +280,6 @@ private fun BoxWithConstraintsScope.BarLayers(
             modifier = Modifier
                 .align(Alignment.CenterStart)
                 .lensGeometry(lens, itemCount, lensPress)
-                .graphicsLayer { alpha = lensFade.value }
                 .then(glass),
         )
     }

@@ -48,9 +48,10 @@ draggable glass thumb is driven from pointer input.
    diffusion layer is removed, so the centre stays sharp.
 8. **Active and idle lens.** The lens is glass only while it is pressed, dragged or settling
    (`MetoLensState.isActive`). At rest it is a tinted primary disc, so an idle bar does no blur work.
-   The glass fades in and out with the motion scheme's effects spec. It is composed only while its
-   alpha is above zero, so the bar recomposes only when that crosses zero; lens movement is read in
-   layer lambdas only.
+   The glass fades in and out with the motion scheme's effects spec, through Haze's style alpha
+   (`GlassStyle.alpha`), which Haze applies to the whole glass. The fade is animated, so the bar
+   recomposes once per frame while it runs. The glass is composed only while its opacity is above
+   zero. Lens movement is still read in layer lambdas only.
 9. **Colour under the lens.** Tabs outside the lens keep the unselected colour: the unselected row is
    clipped to the lens rectangle (`ClipOp.Difference`). Inside the lens, the selected colour is
    shown by a lens window: a copy of the whole tab row, in the primary colour, laid out at the bar's
