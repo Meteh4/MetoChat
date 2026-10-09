@@ -60,6 +60,12 @@ internal class MetoLensState(
     /** Width of one tab, in pixels. */
     val cellPx: Float get() = barWidth.floatValue / itemCount
 
+    /** Width of the whole bar, in pixels. */
+    val barWidthPx: Float get() = barWidth.floatValue
+
+    /** Horizontal centre of the lens along the bar, in pixels. */
+    val centerXPx: Float get() = (position + 0.5f) * cellPx
+
     /** Stores the bar size measured in the layout phase. */
     fun updateBarSize(width: Float, height: Float) {
         barWidth.floatValue = width

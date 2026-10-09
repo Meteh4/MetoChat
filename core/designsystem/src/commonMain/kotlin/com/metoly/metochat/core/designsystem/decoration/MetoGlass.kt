@@ -18,6 +18,7 @@ import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.HazeSourceSelection
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.materials.HazeMaterials
 import dev.chrisbanes.haze.glass.GlassDefaults
@@ -68,6 +69,8 @@ internal class GlassFill(val modifier: Modifier, val kind: GlassKind)
  *   while keeping the refraction. For glass with text over busy content.
  * @param interactionSource Pass the clickable's source to light the glass under the finger when
  *   touched; pair it with [glassPressScale].
+ * @param sourceSelection Which captured sources the glass samples. The bottom bar excludes its own
+ *   content layer, so its container never blurs the icons it holds.
  * @param withRim Keeps Glass's lit rim (a specular line over a dark edge). Only the bottom bar
  *   has one; frosted and opaque glass draw no rim either way.
  */
@@ -82,16 +85,21 @@ internal fun glassFill(
     fullyBlurred: Boolean = false,
     interactionSource: InteractionSource? = null,
     withRim: Boolean = false,
+    sourceSelection: HazeSourceSelection = HazeSourceSelection.Behind,
 ): GlassFill = when {
     backdrop == null -> GlassFill(Modifier.background(opaqueColor), GlassKind.Opaque)
     !isGlassRenderingSupported -> {
-        val input = remember(backdrop) { HazeInput.Sources(backdrop.hazeState) }
+        val input = remember(backdrop, sourceSelection) {
+            HazeInput.Sources(backdrop.hazeState, selection = sourceSelection)
+        }
         val material = HazeMaterials.thin(containerColor = tint?.compositeOver(containerColor) ?: containerColor)
         val style = remember(material) { material.then { blurRadius(FrostedBlurRadius) } }
         GlassFill(modifier = Modifier.hazeBlur(input = input, style = style), kind = GlassKind.Frosted)
     }
     else -> {
-        val input = remember(backdrop) { HazeInput.Sources(backdrop.hazeState) }
+        val input = remember(backdrop, sourceSelection) {
+            HazeInput.Sources(backdrop.hazeState, selection = sourceSelection)
+        }
         val material = GlassStyle.regular.material3(containerColor = containerColor, tint = tint)
         val isInteractive = interactionSource != null
         val style = remember(material, shape, isInteractive, fullyBlurred, withRim) {
@@ -132,7 +140,10 @@ internal fun glassFill(
 @Composable
 internal fun glassLens(backdrop: MetoBackdropState?, interactionSource: InteractionSource): Modifier? {
     if (backdrop == null || !isGlassRenderingSupported) return null
-    val input = remember(backdrop) { HazeInput.Sources(backdrop.hazeState) }
+    // Every source, so the lens refracts the bar's own content as well as the backdrop.
+    val input = remember(backdrop) {
+        HazeInput.Sources(backdrop.hazeState, selection = HazeSourceSelection.All)
+    }
     return Modifier.hazeGlass(input = input, style = TabLensStyle, interactionSource = interactionSource)
 }
 

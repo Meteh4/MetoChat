@@ -37,21 +37,26 @@ draggable glass thumb is driven from pointer input.
    switches among the places without haptics, so that feedback was removed.
 5. **Refraction and press.** The lens is `GlassStyle.clear` (Haze's refraction at its edges). A
    touch inside it uses Haze's interactive response: light gathers under the finger, refraction
-   deepens (×1.08) and the white point rises (+0.04). Its size grows with `glassPressScale`
-   (1.08). The lens scale is applied by the bar's own `graphicsLayer`, so the reveal clip below
-   follows it exactly.
+   deepens and the white point rises. Its size grows with `glassPressScale` to 1.3×: at rest the
+   lens is 54dp tall inside the 62dp bar, and under the finger it is about 70dp, so it rises past
+   the bar's edges. The bar's container is clipped, but the lens and the tab layers are not.
 6. **Stretch.** The lens stretches along the direction of motion (up to 12%, squeezed 6% in height)
    in proportion to its velocity, read from the drag while the finger is down and from the settle
    animation afterwards. The stretch is continuous through the release.
-7. **Colour reveal.** The tab row is drawn twice. The unselected layer is clipped with
-   `ClipOp.Difference` around the lens rectangle, and the primary-colour layer with
-   `ClipOp.Intersect`. The selected colour therefore appears exactly inside the lens while it moves.
-   The second layer has cleared semantics, so each tab is announced once.
-8. **Motion.** The settle spring is `MaterialTheme.motionScheme.defaultSpatialSpec()`. The press
+7. **Content under the lens.** The tab row is a Haze source (`zIndex = 1`), above the backdrop
+   (`zIndex = 0`). The lens samples every source (`HazeSourceSelection.All`), so the icons beneath it
+   are refracted together with the backdrop. The bar's container samples only the backdrop
+   (`All.where { zIndex < 1 }`), so it never blurs its own icons. Without liquid glass, no source is
+   declared and the lens is the plain disc.
+8. **Colour reveal.** The primary-colour tab row is drawn above the lens, clipped to the lens
+   rectangle, and scaled about the lens centre with the lens, so the selected icon sits exactly
+   where the lens magnifies it. The unscaled rectangle is used inside the layer, since the layer
+   scales it. This layer has cleared semantics, so each tab is announced once.
+9. **Motion.** The settle spring is `MaterialTheme.motionScheme.defaultSpatialSpec()`. The press
    response uses `fastSpatialSpec()` instead of an explicit spring (R-MOT-1). Lens position,
    velocity and press are read only in draw and layer lambdas, so moving the lens does not
    recompose the bar (R-MOT-4, R-PERF-5).
-9. **Fallbacks.** When `glassLens` returns `null` (no backdrop, or a renderer that Haze does not
+10. **Fallbacks.** When `glassLens` returns `null` (no backdrop, or a renderer that Haze does not
    support), the lens is a translucent primary disc. The container keeps the frosted or opaque fallbacks of ADR 0010.
    Haze stays inside `core:designsystem` (`MetoGlass.kt` is the only file that opts in to
    `ExperimentalHazeApi`).
@@ -63,8 +68,11 @@ draggable glass thumb is driven from pointer input.
   caller.
 - Haze Glass is experimental, and its interactive response may change between releases. Changes
   stay in `MetoGlass.kt` and the `MetoGlassNavigation*` files.
-- Each frame of a drag draws two tab rows, the lens glass and the bar glass. Measure it on a
-  low-end Android 13 device before release (PROJECT_RULES §12.3, ADR 0010).
+- Each frame of a drag draws two tab rows, the lens glass and the bar glass, and the tab row is
+  captured as a source. Measure it on a low-end Android 13 device before release (PROJECT_RULES
+  §12.3, ADR 0010).
+- Visual result is not verified here. The look of the swollen lens over the icons needs review on
+  a device.
 - The press response now uses the motion scheme's fast spatial spring, which is slightly stiffer
   than the explicit spring it replaces. The same change applies to every glass control that uses
   `glassPressScale`.
