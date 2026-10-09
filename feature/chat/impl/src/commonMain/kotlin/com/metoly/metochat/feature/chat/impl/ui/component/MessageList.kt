@@ -9,11 +9,18 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -28,6 +35,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 
 private const val KEY_TYPING = "typing"
 private const val KEY_LOADING_OLDER = "loading_older"
@@ -56,6 +65,39 @@ private fun MessageBodyUi.kindName(): String = when (this) {
 }
 
 /**
+ * Inserted, removed and moved rows animate their placement and fade out, but **do not fade in**:
+ * a row that appears while the list scrolls to it (`animateScrollToItem(0)` after sending) can
+ * keep the alpha of its fade-in at 0 and stay invisible, leaving an empty gap until it is
+ * recomposed. New rows are introduced by the scroll that brings them into view instead.
+ */
+private fun LazyItemScope.rowAnimation(): Modifier = Modifier.animateItem(fadeInSpec = null)
+
+/**
+ * The newest message the list has already followed (or shown on opening). Saved with the screen
+ * (hoisted out of [MessageList], which leaves composition while the chat loads), so coming back
+ * to the chat (from the media viewer, another app, a configuration change) keeps the reading
+ * position instead of treating the newest message as a new one and jumping to it.
+ *
+ * Not snapshot state: it is read and written only by [AutoScrollToNewest]'s effect.
+ */
+@Stable
+internal class MessageListFollowState(followedKey: String? = null) {
+
+    internal var followedKey: String? = followedKey
+
+    companion object {
+        val Saver: Saver<MessageListFollowState, String> = Saver(
+            save = { it.followedKey },
+            restore = { MessageListFollowState(it) },
+        )
+    }
+}
+
+@Composable
+internal fun rememberMessageListFollowState(): MessageListFollowState =
+    rememberSaveable(saver = MessageListFollowState.Saver) { MessageListFollowState() }
+
+/**
  * The conversation, newest at the bottom (`reverseLayout`, index 0 = newest). Rows are keyed, so
  * a new message composes one row and leaves the others untouched (PROJECT_RULES §12.3).
  */
@@ -66,6 +108,7 @@ internal fun MessageList(
     canLoadOlder: Boolean,
     loadOlderStatus: LoadMoreStatus,
     listState: LazyListState,
+    followState: MessageListFollowState,
     onLoadOlder: () -> Unit,
     onRetryLoadOlder: () -> Unit,
     callbacks: MessageCallbacks,
@@ -75,7 +118,7 @@ internal fun MessageList(
     highlightedKey: String?,
     modifier: Modifier = Modifier,
 ) {
-    AutoScrollToNewest(items = items, isPeerTyping = isPeerTyping, listState = listState)
+    AutoScrollToNewest(items = items, isPeerTyping = isPeerTyping, listState = listState, followState = followState)
     // Index 0 is the newest message, so the end of the list is the oldest loaded one.
     LoadMoreNearEnd(
         listState = listState,
@@ -92,7 +135,7 @@ internal fun MessageList(
     ) {
         if (isPeerTyping) {
             item(key = KEY_TYPING, contentType = CONTENT_TYPE_TYPING) {
-                TypingIndicator(modifier = Modifier.animateItem())
+                TypingIndicator(modifier = rowAnimation())
             }
         }
         items(items = items, key = { it.key }, contentType = { it.contentType() }) { item ->
@@ -104,9 +147,9 @@ internal fun MessageList(
                     callbacks = callbacks,
                     playback = playback,
                     isOpeningDocument = item.key == openingDocumentKey,
-                    modifier = Modifier.animateItem(),
+                    modifier = rowAnimation(),
                 )
-                is DaySeparatorUi -> DaySeparator(separator = item, modifier = Modifier.animateItem())
+                is DaySeparatorUi -> DaySeparator(separator = item, modifier = rowAnimation())
             }
         }
         if (loadOlderStatus != LoadMoreStatus.Idle) {
@@ -122,21 +165,38 @@ internal fun MessageList(
  * the bottom, or the new message is their own, scrolls to it. Otherwise the position is kept, so
  * reading older messages is never interrupted.
  *
+ * Only a **change** of the newest message counts ([followState] remembers the last one, also
+ * while the chat is out of composition): when the chat is opened, or shown again after the media
+ * viewer or another app, the list stays where the user left it.
+ *
  * The list keeps its first visible row when a row is inserted below it, so "was at the bottom"
  * means index 0 before the new row is laid out, or 1 after.
  */
 @Composable
-private fun AutoScrollToNewest(items: ImmutableList<ChatItemUi>, isPeerTyping: Boolean, listState: LazyListState) {
+private fun AutoScrollToNewest(
+    items: ImmutableList<ChatItemUi>,
+    isPeerTyping: Boolean,
+    listState: LazyListState,
+    followState: MessageListFollowState,
+) {
     val newest = items.firstOrNull()
     val newestKey = newest?.key
     val isOwnMessage = (newest as? MessageItemUi)?.isMine == true
     LaunchedEffect(newestKey) {
-        if (newestKey != null && (isOwnMessage || listState.firstVisibleItemIndex <= 1)) {
-            listState.animateScrollToItem(0)
-        }
+        // An empty list (still loading, or cleared) keeps the last followed message.
+        if (newestKey == null) return@LaunchedEffect
+        val previousKey = followState.followedKey
+        followState.followedKey = newestKey
+        if (previousKey == null || previousKey == newestKey) return@LaunchedEffect
+        if (isOwnMessage || listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
     }
-    LaunchedEffect(isPeerTyping) {
-        if (isPeerTyping && listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
+    val currentIsPeerTyping by rememberUpdatedState(isPeerTyping)
+    LaunchedEffect(listState) {
+        // Skips the value on entering composition: only the bubble appearing now is followed.
+        snapshotFlow { currentIsPeerTyping }
+            .drop(1)
+            .filter { it }
+            .collect { if (listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0) }
     }
 }
 

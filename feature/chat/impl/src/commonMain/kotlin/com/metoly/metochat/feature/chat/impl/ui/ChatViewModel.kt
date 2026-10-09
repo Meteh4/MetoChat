@@ -191,16 +191,18 @@ internal class ChatViewModel(
         useCases.observeConnectivity().onStart { emit(true) },
     ) { local, loadOlderStatus, isOnline -> ScreenState(local, loadOlderStatus, isOffline = !isOnline) }
 
-    /** Keeps the last good value when a refresh fails, and reports the failure once. */
-    private val conversation: Flow<ConversationState> = flow {
-        emit(ConversationState.Loading)
+    /**
+     * Keeps the last good value when a refresh fails, and reports the failure once. A state flow,
+     * so the value survives the pause while the screen is away (see [state]).
+     */
+    private val conversation: StateFlow<ConversationState> = flow {
         useCases.observeConversation(conversationId).collect { result ->
             when (result) {
                 is AppResult.Success -> emit(result.data?.let { ConversationState.Loaded(it) } ?: ConversationState.Unavailable)
                 is AppResult.Failure -> _effects.send(ChatEffect.ShowConversationError(result.error))
             }
         }
-    }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ConversationState.Loading)
 
     private val timeline: SharedFlow<MessageTimeline> = flow {
         useCases.observeMessages(conversationId).collect { result ->
@@ -213,7 +215,13 @@ internal class ChatViewModel(
 
     private val peerLastReadAt = conversation.map { (it as? ConversationState.Loaded)?.preview?.peerLastReadAt }.distinctUntilChanged()
 
-    private val messages: Flow<MessagesState> = combine(timeline, peerLastReadAt) { timeline, readAt ->
+    /**
+     * A state flow rather than `onStart { emit(MessagesState()) }`: when the streams restart after
+     * the screen was away (media viewer, app in the background), the chat keeps showing its
+     * messages instead of flashing the loading placeholder, which would also recreate the list
+     * and lose the reading position.
+     */
+    private val messages: StateFlow<MessagesState> = combine(timeline, peerLastReadAt) { timeline, readAt ->
         val zone = timeZone()
         MessagesState(
             isLoaded = timeline.isLoaded,
@@ -227,7 +235,7 @@ internal class ChatViewModel(
         )
     }
         .flowOn(mappingDispatcher)
-        .onStart { emit(MessagesState()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), MessagesState())
 
     private val peerId: Flow<UserId?> = conversation.map { (it as? ConversationState.Loaded)?.preview?.peer?.id }.distinctUntilChanged()
 
@@ -237,7 +245,7 @@ internal class ChatViewModel(
         } else {
             useCases.observeOnlineUsers().map { online -> id in online }
         }
-    }.distinctUntilChanged().onStart { emit(false) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
 
     private val isPeerTyping: Flow<Boolean> = useCases.observeTypingUsers(conversationId)
         .map { it.isNotEmpty() }

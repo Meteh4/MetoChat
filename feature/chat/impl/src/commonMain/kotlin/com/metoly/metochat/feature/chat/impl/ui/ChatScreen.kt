@@ -85,6 +85,7 @@ import com.metoly.metochat.feature.chat.impl.ui.audio.rememberAudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageCallbacks
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageList
+import com.metoly.metochat.feature.chat.impl.ui.component.MessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListPlaceholder
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
@@ -93,6 +94,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.composer.AttachPanel
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.AttachPanelState
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerActions
+import com.metoly.metochat.feature.chat.impl.ui.component.rememberMessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import io.github.vinceglb.filekit.FileKit
@@ -207,6 +209,7 @@ internal fun ChatScreen(
     navigation: ChatNavigation,
     modifier: Modifier = Modifier,
     listState: LazyListState = rememberLazyListState(),
+    followState: MessageListFollowState = rememberMessageListFollowState(),
     composerState: TextFieldState = rememberTextFieldState(),
     composerFocus: FocusRequester = remember { FocusRequester() },
 ) {
@@ -327,6 +330,7 @@ internal fun ChatScreen(
                             canLoadOlder = state.canLoadOlder,
                             loadOlderStatus = state.loadOlderStatus,
                             listState = listState,
+                            followState = followState,
                             onLoadOlder = onLoadOlder,
                             onRetryLoadOlder = onRetryLoadOlder,
                             callbacks = callbacks,

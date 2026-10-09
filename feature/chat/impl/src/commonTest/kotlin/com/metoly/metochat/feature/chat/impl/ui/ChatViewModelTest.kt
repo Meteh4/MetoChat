@@ -92,6 +92,11 @@ import kotlinx.datetime.TimeZone
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModelTest {
 
+    private companion object {
+        /** Longer than the view model's stop timeout. */
+        const val STOPPED_FOR_MILLIS = 10_000L
+    }
+
     private val dispatcher = StandardTestDispatcher()
     private val conversationId = ConversationId("conversation")
     private val jane = UserProfile(id = UserId("jane"), username = "jane", displayName = "Jane Doe")
@@ -136,7 +141,7 @@ class ChatViewModelTest {
         MessageTimeline(viewerId = UserId("me"), messages = items.toList(), hasOlderMessages = hasOlder, isLoaded = true),
     )
 
-    private fun TestScope.createViewModel(): Pair<ChatViewModel, List<ChatEffect>> {
+    private fun TestScope.createViewModel(collectState: Boolean = true): Pair<ChatViewModel, List<ChatEffect>> {
         val viewModel = ChatViewModel(
             conversationId = conversationId,
             useCases = ChatUseCases(
@@ -173,9 +178,32 @@ class ChatViewModelTest {
             mappingDispatcher = dispatcher,
         )
         val effects = mutableListOf<ChatEffect>()
-        backgroundScope.launch { viewModel.state.collect {} }
+        if (collectState) backgroundScope.launch { viewModel.state.collect {} }
         backgroundScope.launch { viewModel.effects.collect { effects += it } }
         return viewModel to effects
+    }
+
+    @Test
+    fun comingBackAfterThePauseKeepsTheMessagesWithoutALoadingFlash() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(collectState = false)
+        val screen = backgroundScope.launch { viewModel.state.collect {} }
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline(message(2), message(1, sender = "me")))
+        presence.online.value = setOf(jane.id)
+        advanceUntilIdle()
+        val before = viewModel.state.value
+
+        // The media viewer (or another app) was in front long enough for the streams to stop.
+        screen.cancel()
+        advanceTimeBy(STOPPED_FOR_MILLIS)
+        runCurrent()
+        val seen = mutableListOf<ChatUiState>()
+        backgroundScope.launch { viewModel.state.collect { seen += it } }
+        advanceUntilIdle()
+
+        // Never the placeholder: it would recreate the list and lose the reading position.
+        assertTrue(seen.none { it.isLoading || it.items.isEmpty() || it.peer == null || !it.isPeerOnline })
+        assertEquals(before.items, viewModel.state.value.items)
     }
 
     @Test
