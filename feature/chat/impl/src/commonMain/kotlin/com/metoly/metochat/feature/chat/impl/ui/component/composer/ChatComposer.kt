@@ -13,7 +13,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -70,13 +69,14 @@ import org.jetbrains.compose.resources.stringResource
 private val MessageInputTransformation: InputTransformation = InputTransformation.maxLength(MessageValidator.MAX_LENGTH)
 
 /**
- * Message field, attachments and the send / record button.
+ * The glass message field, with the quoted message, the picked files and the attach and
+ * send / record buttons all inside it. It floats over the message list (which shows through).
  *
  * - The text stays in [state] (R-PERF-10): typing recomposes only this composable, and
  *   [ComposerActions.onHasTextChanged] reports edits (for the typing indicator) without putting
  *   the text into the ViewModel state.
- * - Picked files show above the field; the text becomes their caption.
- * - While replying or editing ([mode]), the quoted / edited message shows above the field with a
+ * - Picked files show above the text; the text becomes their caption.
+ * - While replying or editing ([mode]), the quoted / edited message shows above the text with a
  *   button that cancels it. Editing sends with a check mark and never records.
  * - The attach button opens the [AttachPanel] under the composer (in place of the keyboard), and
  *   turns into a keyboard button that brings the keyboard back.
@@ -110,55 +110,54 @@ internal fun ChatComposer(
             .collect { text -> currentOnHasTextChanged(text.isNotBlank()) }
     }
 
-    Column(modifier = modifier) {
-        ComposerModeBar(
-            mode = if (isRecording) ComposerModeUi.Compose else mode,
-            peerName = peerName,
-            onCancel = actions.onCancelMode,
-        )
-        val motion = MaterialTheme.motionScheme
-        AnimatedVisibility(
-            visible = attachments.isNotEmpty() && !isRecording && editing == null,
-            enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
-            exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
-        ) {
-            StagedAttachments(
-                attachments = attachments,
-                onRemove = actions.onRemoveAttachment,
-                modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.sm),
-            )
-        }
-        Row(
-            modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm),
-            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-            verticalAlignment = Alignment.Bottom,
-        ) {
-            if (isRecording) {
-                RecordingBar(
-                    recording = recording,
-                    onCancel = { actions.onStopRecording(false) },
-                    modifier = Modifier.weight(1f),
+    val motion = MaterialTheme.motionScheme
+    MetoMessageField(
+        state = state,
+        placeholder = stringResource(
+            if (attachments.isEmpty() || editing != null) Res.string.chat_input_placeholder else Res.string.chat_input_caption_placeholder,
+        ),
+        inputTransformation = MessageInputTransformation,
+        header = {
+            Column {
+                ComposerModeBar(
+                    mode = if (isRecording) ComposerModeUi.Compose else mode,
+                    peerName = peerName,
+                    onCancel = actions.onCancelMode,
                 )
-            } else {
-                MetoMessageField(
-                    state = state,
-                    placeholder = stringResource(
-                        if (attachments.isEmpty() || editing != null) Res.string.chat_input_placeholder else Res.string.chat_input_caption_placeholder,
-                    ),
-                    inputTransformation = MessageInputTransformation,
-                    trailingIcon = if (editing != null) {
-                        null
-                    } else {
-                        { AttachButton(isPanelOpen = isAttachPanelOpen, onClick = actions.onToggleAttachPanel) }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .focusRequester(focusRequester)
-                        .onFocusChanged { focus -> if (focus.isFocused || focus.hasFocus) actions.onFieldFocused() },
-                )
+                AnimatedVisibility(
+                    visible = attachments.isNotEmpty() && !isRecording && editing == null,
+                    enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                    exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
+                ) {
+                    StagedAttachments(
+                        attachments = attachments,
+                        onRemove = actions.onRemoveAttachment,
+                        modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.md),
+                    )
+                }
             }
+        },
+        replacement = if (isRecording) {
+            { RecordingBar(recording = recording, onCancel = { actions.onStopRecording(false) }) }
+        } else {
+            null
+        },
+        trailingIcon = if (editing != null || isRecording) {
+            null
+        } else {
+            { AttachButton(isPanelOpen = isAttachPanelOpen, onClick = actions.onToggleAttachPanel) }
+        },
+        action = {
             val showMic = canRecordVoice && editing == null && !hasText && attachments.isEmpty() && !isRecording
-            FilledIconButton(
+            ComposerButton(
+                icon = when {
+                    showMic -> ComposerIcon.Mic
+                    editing != null -> ComposerIcon.Save
+                    else -> ComposerIcon.Send
+                },
+                isRecording = isRecording,
+                // An emptied caption is a valid edit (it removes the caption).
+                enabled = isRecording || showMic || hasText || attachments.isNotEmpty() || editing?.isCaption == true,
                 onClick = {
                     when {
                         isRecording -> actions.onStopRecording(true)
@@ -169,42 +168,43 @@ internal fun ChatComposer(
                         }
                     }
                 },
-                // An emptied caption is a valid edit (it removes the caption).
-                enabled = isRecording || showMic || hasText || attachments.isNotEmpty() || editing?.isCaption == true,
-                // Centers the 40dp button on the 56dp single-line field while the field grows upwards.
-                modifier = Modifier.padding(bottom = MetoSpacing.sm),
-            ) {
-                val icon = when {
-                    showMic -> ComposerIcon.Mic
-                    editing != null -> ComposerIcon.Save
-                    else -> ComposerIcon.Send
-                }
-                // The new icon pops in as the old one shrinks away.
-                AnimatedContent(
-                    targetState = icon,
-                    transitionSpec = { iconSwap(motion) },
-                    contentAlignment = Alignment.Center,
-                    label = "composerButton",
-                ) { current ->
-                    Icon(
-                        painter = painterResource(
-                            when (current) {
-                                ComposerIcon.Mic -> MetoIcons.Mic
-                                ComposerIcon.Save -> MetoIcons.Check
-                                ComposerIcon.Send -> MetoIcons.Send
-                            },
-                        ),
-                        contentDescription = stringResource(
-                            when {
-                                current == ComposerIcon.Mic -> Res.string.chat_action_record
-                                isRecording -> Res.string.chat_recording_send
-                                current == ComposerIcon.Save -> Res.string.chat_action_save_edit
-                                else -> Res.string.chat_action_send
-                            },
-                        ),
-                    )
-                }
-            }
+            )
+        },
+        modifier = modifier
+            .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)
+            .focusRequester(focusRequester)
+            .onFocusChanged { focus -> if (focus.isFocused || focus.hasFocus) actions.onFieldFocused() },
+    )
+}
+
+/** Send, record or save, inside the field's end cap; the new icon pops in as the old one shrinks away. */
+@Composable
+private fun ComposerButton(icon: ComposerIcon, isRecording: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    val motion = MaterialTheme.motionScheme
+    FilledIconButton(onClick = onClick, enabled = enabled) {
+        AnimatedContent(
+            targetState = icon,
+            transitionSpec = { iconSwap(motion) },
+            contentAlignment = Alignment.Center,
+            label = "composerButton",
+        ) { current ->
+            Icon(
+                painter = painterResource(
+                    when (current) {
+                        ComposerIcon.Mic -> MetoIcons.Mic
+                        ComposerIcon.Save -> MetoIcons.Check
+                        ComposerIcon.Send -> MetoIcons.Send
+                    },
+                ),
+                contentDescription = stringResource(
+                    when {
+                        current == ComposerIcon.Mic -> Res.string.chat_action_record
+                        isRecording -> Res.string.chat_recording_send
+                        current == ComposerIcon.Save -> Res.string.chat_action_save_edit
+                        else -> Res.string.chat_action_send
+                    },
+                ),
+            )
         }
     }
 }

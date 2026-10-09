@@ -179,21 +179,21 @@ internal fun MediaReplyBar(
             state = state,
             placeholder = stringResource(Res.string.media_viewer_reply_placeholder),
             inputTransformation = ReplyInputTransformation,
+            action = {
+                FilledIconButton(
+                    onClick = {
+                        onSend(state.text.toString())
+                        state.clearText()
+                    },
+                    enabled = hasText,
+                ) {
+                    Icon(
+                        painter = painterResource(MetoIcons.Send),
+                        contentDescription = stringResource(Res.string.media_viewer_reply_send),
+                    )
+                }
+            },
             modifier = Modifier.weight(1f),
         )
-        FilledIconButton(
-            onClick = {
-                onSend(state.text.toString())
-                state.clearText()
-            },
-            enabled = hasText,
-            // Centers the button on the single-line field while the field grows upwards.
-            modifier = Modifier.padding(start = MetoSpacing.sm, bottom = MetoSpacing.sm),
-        ) {
-            Icon(
-                painter = painterResource(MetoIcons.Send),
-                contentDescription = stringResource(Res.string.media_viewer_reply_send),
-            )
-        }
     }
 }

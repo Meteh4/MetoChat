@@ -20,13 +20,14 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -36,6 +37,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.style.TextAlign
@@ -45,9 +48,13 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.designsystem.component.MetoGlassFab
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
+import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
+import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.conversation.ConversationError
@@ -319,53 +326,74 @@ internal fun ChatScreen(
                 .imePadding(),
         ) {
             OfflineBanner(isOffline = state.isOffline)
+            // The list runs on under the floating glass composer, which blurs it; its bottom
+            // padding follows the composer's height in the layout phase only.
+            val chatBackdrop = rememberMetoBackdropState()
+            var composerHeight by remember { mutableIntStateOf(0) }
+            val density = LocalDensity.current
+            val composerInset = remember(density) { { with(density) { composerHeight.toDp() } } }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                when {
-                    state.isUnavailable -> CenteredMessage(stringResource(Res.string.chat_unavailable))
-                    state.isLoading -> MessageListPlaceholder()
-                    else -> {
-                        MessageList(
-                            items = state.items,
-                            isPeerTyping = state.isPeerTyping,
-                            canLoadOlder = state.canLoadOlder,
-                            loadOlderStatus = state.loadOlderStatus,
-                            listState = listState,
-                            followState = followState,
-                            onLoadOlder = onLoadOlder,
-                            onRetryLoadOlder = onRetryLoadOlder,
-                            callbacks = callbacks,
-                            playback = playback,
-                            openingDocumentKey = state.openingDocumentKey,
-                            peerName = peerName,
-                            // The long-pressed message stays tinted while its actions are open.
-                            highlightedKey = highlightedKey ?: state.messageActions?.key,
-                        )
-                        if (state.items.isEmpty() && !state.isPeerTyping) {
-                            CenteredMessage(stringResource(Res.string.chat_empty))
+                Box(modifier = Modifier.fillMaxSize().metoBackdropSource(chatBackdrop)) {
+                    when {
+                        state.isUnavailable -> CenteredMessage(stringResource(Res.string.chat_unavailable))
+                        state.isLoading -> MessageListPlaceholder()
+                        else -> {
+                            MessageList(
+                                items = state.items,
+                                isPeerTyping = state.isPeerTyping,
+                                canLoadOlder = state.canLoadOlder,
+                                loadOlderStatus = state.loadOlderStatus,
+                                listState = listState,
+                                followState = followState,
+                                onLoadOlder = onLoadOlder,
+                                onRetryLoadOlder = onRetryLoadOlder,
+                                callbacks = callbacks,
+                                playback = playback,
+                                openingDocumentKey = state.openingDocumentKey,
+                                peerName = peerName,
+                                // The long-pressed message stays tinted while its actions are open.
+                                highlightedKey = highlightedKey ?: state.messageActions?.key,
+                                bottomInset = composerInset,
+                            )
+                            if (state.items.isEmpty() && !state.isPeerTyping) {
+                                CenteredMessage(stringResource(Res.string.chat_empty))
+                            }
                         }
-                        ScrollToBottomButton(listState = listState, modifier = Modifier.align(Alignment.BottomEnd))
                     }
                 }
-                MetoToastHost(
-                    state = toastState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(MetoSpacing.md),
-                )
+                CompositionLocalProvider(LocalMetoBackdropState provides chatBackdrop) {
+                    Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                        Box(modifier = Modifier.fillMaxWidth()) {
+                            MetoToastHost(
+                                state = toastState,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(MetoSpacing.md),
+                            )
+                            if (!state.isUnavailable && !state.isLoading) {
+                                ScrollToBottomButton(listState = listState, modifier = Modifier.align(Alignment.BottomEnd))
+                            }
+                        }
+                        if (!state.isUnavailable) {
+                            ChatComposer(
+                                state = composerState,
+                                attachments = state.attachments,
+                                canRecordVoice = state.canRecordVoice,
+                                recording = recording,
+                                mode = state.composerMode,
+                                peerName = peerName,
+                                isAttachPanelOpen = isAttachPanelOpen,
+                                focusRequester = composerFocus,
+                                actions = composerActions,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .onSizeChanged { size -> composerHeight = size.height },
+                            )
+                        }
+                    }
+                }
             }
             if (!state.isUnavailable) {
-                ChatComposer(
-                    state = composerState,
-                    attachments = state.attachments,
-                    canRecordVoice = state.canRecordVoice,
-                    recording = recording,
-                    mode = state.composerMode,
-                    peerName = peerName,
-                    isAttachPanelOpen = isAttachPanelOpen,
-                    focusRequester = composerFocus,
-                    actions = composerActions,
-                    modifier = Modifier.fillMaxWidth(),
-                )
                 AttachPanel(
                     state = attachPanel,
                     pickers = pickers,
@@ -431,9 +459,10 @@ private fun ScrollToBottomButton(listState: LazyListState, modifier: Modifier = 
         visible = isVisible,
         enter = fadeIn() + scaleIn(),
         exit = fadeOut() + scaleOut(),
-        modifier = modifier.padding(MetoSpacing.lg),
+        modifier = modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm),
     ) {
-        SmallFloatingActionButton(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
+        // Colored glass: the messages scrolling under it show through.
+        MetoGlassFab(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
             Icon(
                 painter = painterResource(MetoIcons.KeyboardArrowDown),
                 contentDescription = stringResource(Res.string.chat_action_scroll_to_bottom),

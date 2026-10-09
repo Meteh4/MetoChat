@@ -10,17 +10,20 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -38,7 +41,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.drawOutline
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -74,6 +82,20 @@ import org.jetbrains.compose.resources.stringResource
 private val DefaultPanelHeight = 280.dp
 private val MinPanelHeight = 220.dp
 private val ChoiceIconSize = 56.dp
+
+/** Space around the section boxes, and between the boxes and what is inside them. */
+private val SectionMargin = MetoSpacing.sm
+private val SectionPadding = MetoSpacing.sm
+private val SectionGap = MetoSpacing.sm
+
+/** A spacer row: with the grid's spacing on both sides it makes padding, gap, padding. */
+private val SectionGapRowHeight = SectionPadding * 2 + SectionGap - RecentMediaCellSpacing * 2
+
+private const val KEY_CHOICES = "choices"
+private const val KEY_SECTION_GAP = "sectionGap"
+
+/** The recent photos section starts after the choices and the gap row. */
+private const val RECENT_SECTION_START = 2
 /** Close to the system keyboard's slide, which the panel replaces (an explicit spec, R-MOT-1). */
 private const val ANIMATION_MILLIS = 250
 
@@ -97,7 +119,7 @@ internal enum class AttachPanelState {
 
 /**
  * The attachment choices (gallery, camera, document, audio, location) and the recent photos of the
- * device, opened from the composer in place of the keyboard, like other messengers: it takes the
+ * device, each in its own rounded box, opened from the composer in place of the keyboard, like other messengers: it takes the
  * keyboard's height, so the message list and the field do not jump when one replaces the other.
  *
  * - Opening while the keyboard is up: the panel is at full height at once and the keyboard
@@ -196,14 +218,22 @@ internal fun AttachPanel(
                 onChosen()
                 action()
             }
+            val gridState = rememberLazyGridState()
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(RecentMediaCellMinSize),
+                state = gridState,
                 horizontalArrangement = Arrangement.spacedBy(RecentMediaCellSpacing),
                 verticalArrangement = Arrangement.spacedBy(RecentMediaCellSpacing),
-                contentPadding = PaddingValues(bottom = MetoSpacing.sm),
-                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(SectionMargin + SectionPadding),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .sectionBoxes(
+                        state = gridState,
+                        shape = MaterialTheme.shapes.large,
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    ),
             ) {
-                item(key = "choices", span = { GridItemSpan(maxLineSpan) }, contentType = "choices") {
+                item(key = KEY_CHOICES, span = { GridItemSpan(maxLineSpan) }, contentType = KEY_CHOICES) {
                     AttachChoices(
                         pickers = pickers,
                         appearance = choiceAppearance,
@@ -213,6 +243,11 @@ internal fun AttachPanel(
                         onPickAudio = { choose(pickers.pickAudio) },
                         onPickLocation = { choose(onPickLocation) },
                     )
+                }
+                if (recentMedia != RecentMediaUi.Hidden) {
+                    item(key = KEY_SECTION_GAP, span = { GridItemSpan(maxLineSpan) }, contentType = KEY_SECTION_GAP) {
+                        Spacer(modifier = Modifier.height(SectionGapRowHeight))
+                    }
                 }
                 recentMediaItems(
                     recent = recentMedia,
@@ -239,7 +274,7 @@ private fun AttachChoices(
 ) {
     // Equal shares of the width, so five choices fit narrow phones too.
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.lg),
+        modifier = Modifier.fillMaxWidth().padding(vertical = MetoSpacing.xs),
         verticalAlignment = Alignment.Top,
     ) {
         val choice = Modifier.weight(1f)
@@ -280,7 +315,7 @@ private fun AttachChoice(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
     ) {
-        Surface(shape = CircleShape, color = color, contentColor = MetoAttachmentColors.OnAttachment) {
+        Surface(shape = MaterialTheme.shapes.large, color = color, contentColor = MetoAttachmentColors.OnAttachment) {
             Box(modifier = Modifier.size(ChoiceIconSize), contentAlignment = Alignment.Center) {
                 Icon(painter = painterResource(icon), contentDescription = null)
             }
@@ -293,5 +328,47 @@ private fun AttachChoice(
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
         )
+    }
+}
+
+/**
+ * Draws a rounded box behind each section of the panel's grid: the attachment choices, and the
+ * recent photos (all rows after the gap row). A section scrolled partly out of view runs on past
+ * the edge. Reads the grid's layout while drawing only, so scrolling never recomposes.
+ */
+private fun Modifier.sectionBoxes(state: LazyGridState, shape: Shape, color: Color): Modifier = drawBehind {
+    val info = state.layoutInfo
+    val items = info.visibleItemsInfo
+    if (items.isEmpty()) return@drawBehind
+    val padding = SectionPadding.toPx()
+    val left = SectionMargin.toPx()
+    val width = size.width - 2 * left
+    // Item offsets start after the top content padding; the viewport starts before it.
+    val shift = -info.viewportStartOffset.toFloat()
+    val beyond = size.height
+
+    fun drawBox(top: Float, bottom: Float) {
+        if (bottom <= top || width <= 0f) return
+        val outline = shape.createOutline(Size(width, bottom - top), layoutDirection, this)
+        translate(left = left, top = top) { drawOutline(outline, color) }
+    }
+
+    items.firstOrNull { it.key == KEY_CHOICES }?.let { choices ->
+        val top = choices.offset.y + shift
+        drawBox(top - padding, top + choices.size.height + padding)
+    }
+    val recent = items.filter { it.index >= RECENT_SECTION_START }
+    if (recent.isNotEmpty()) {
+        val top = if (recent.any { it.index == RECENT_SECTION_START }) {
+            recent.minOf { it.offset.y } + shift - padding
+        } else {
+            -beyond
+        }
+        val bottom = if (recent.any { it.index == info.totalItemsCount - 1 }) {
+            recent.maxOf { it.offset.y + it.size.height } + shift + padding
+        } else {
+            size.height + beyond
+        }
+        drawBox(top, bottom)
     }
 }

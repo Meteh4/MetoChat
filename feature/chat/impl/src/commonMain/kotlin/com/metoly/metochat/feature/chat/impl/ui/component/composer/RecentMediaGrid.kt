@@ -37,6 +37,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
@@ -74,7 +75,7 @@ import org.jetbrains.compose.resources.stringResource
 
 /** Minimum cell width: four columns on phones, more on wide windows. */
 internal val RecentMediaCellMinSize = 88.dp
-internal val RecentMediaCellSpacing = 2.dp
+internal val RecentMediaCellSpacing = 4.dp
 private val SelectionBadgeSize = 22.dp
 private val SelectionBadgeBorder = 1.5.dp
 private val VideoIconSize = 14.dp
@@ -108,7 +109,7 @@ internal fun LazyGridScope.recentMediaItems(
     when (recent) {
         RecentMediaUi.Hidden -> Unit
         RecentMediaUi.Loading -> items(PLACEHOLDER_COUNT, key = { "placeholder:$it" }, contentType = { "placeholder" }) {
-            MetoShimmer(modifier = Modifier.animateItem().aspectRatio(1f))
+            MetoShimmer(modifier = Modifier.animateItem().aspectRatio(1f).clip(MaterialTheme.shapes.small))
         }
         is RecentMediaUi.NeedsAccess -> item(key = "access", span = { GridItemSpan(maxLineSpan) }, contentType = "access") {
             RecentMediaAccess(isDenied = recent.isDenied, access = access, modifier = Modifier.animateItem())
@@ -174,7 +175,8 @@ private fun RecentMediaCell(
     Box(
         modifier = modifier
             .aspectRatio(1f)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clip(MaterialTheme.shapes.small)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
             .toggleable(value = isSelected, enabled = !isImporting, role = Role.Checkbox, onValueChange = { onToggle(item.id) })
             .semantics {
                 contentDescription = description
@@ -276,7 +278,8 @@ private fun ShowAllTile(onClick: () -> Unit, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .aspectRatio(1f)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .clip(MaterialTheme.shapes.small)
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(MetoSpacing.xs),
         horizontalAlignment = Alignment.CenterHorizontally,

@@ -49,6 +49,9 @@ internal class GlassFill(val modifier: Modifier, val kind: GlassKind)
  *
  * @param shape The surface outline, so refraction and the rim follow it. Clip with the same
  *   shape for the content.
+ * @param containerColor The glass color (Material 3 container color; the frosted tint).
+ * @param tint An extra liquid-glass tint, for glass that keeps a strong color (frosted glass is
+ *   already tinted with [containerColor]).
  * @param interactionSource Pass the clickable's source to light and press the glass when touched.
  */
 @OptIn(ExperimentalHazeApi::class)
@@ -58,6 +61,7 @@ internal fun glassFill(
     shape: RoundedCornerShape?,
     opaqueColor: Color,
     containerColor: Color = MaterialTheme.colorScheme.surface,
+    tint: Color? = null,
     interactionSource: InteractionSource? = null,
 ): GlassFill = when {
     backdrop == null -> GlassFill(Modifier.background(opaqueColor), GlassKind.Opaque)
@@ -70,7 +74,7 @@ internal fun glassFill(
     }
     else -> {
         val input = remember(backdrop) { HazeInput.Sources(backdrop.hazeState) }
-        val material = GlassStyle.regular.material3(containerColor = containerColor)
+        val material = GlassStyle.regular.material3(containerColor = containerColor, tint = tint)
         val isInteractive = interactionSource != null
         val style = remember(material, shape, isInteractive) {
             material.then {

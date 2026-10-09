@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -48,7 +49,7 @@ private const val MIN_LEVEL = 0.08f
 private const val BLINK_MILLIS = 600
 
 /**
- * Shown instead of the message field while recording: cancel, a blinking dot, the elapsed time
+ * Shown inside the message field, in place of the text, while recording: cancel, a blinking dot, the elapsed time
  * and a live input meter. [recording] is read by the timer and the meter only, so the ten
  * updates per second never recompose the rest of the screen.
  */
@@ -57,9 +58,9 @@ internal fun RecordingBar(recording: () -> RecordingUi?, onCancel: () -> Unit, m
     val description = stringResource(Res.string.chat_recording_description)
     Row(
         modifier = modifier
+            .fillMaxWidth()
             .heightIn(min = BarHeight)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.extraLarge)
-            .padding(end = MetoSpacing.lg)
+            .padding(start = MetoSpacing.xs, end = MetoSpacing.sm)
             .semantics { contentDescription = description },
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,

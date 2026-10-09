@@ -17,12 +17,15 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -98,8 +101,23 @@ internal fun rememberMessageListFollowState(): MessageListFollowState =
     rememberSaveable(saver = MessageListFollowState.Saver) { MessageListFollowState() }
 
 /**
+ * The list's padding, plus [bottomInset] at the bottom for what floats over the list (the
+ * composer). [bottomInset] is read only while the list measures, so a growing composer relays
+ * the list out without recomposing it.
+ */
+@Stable
+private class MessageListPadding(private val bottomInset: () -> Dp) : PaddingValues {
+    override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = MetoSpacing.lg
+    override fun calculateTopPadding(): Dp = MetoSpacing.sm
+    override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = MetoSpacing.lg
+    override fun calculateBottomPadding(): Dp = MetoSpacing.sm + bottomInset()
+}
+
+/**
  * The conversation, newest at the bottom (`reverseLayout`, index 0 = newest). Rows are keyed, so
  * a new message composes one row and leaves the others untouched (PROJECT_RULES §12.3).
+ *
+ * @param bottomInset The height of what floats over the bottom of the list, e.g. the composer.
  */
 @Composable
 internal fun MessageList(
@@ -117,7 +135,9 @@ internal fun MessageList(
     peerName: String,
     highlightedKey: String?,
     modifier: Modifier = Modifier,
+    bottomInset: () -> Dp = { 0.dp },
 ) {
+    val contentPadding = remember(bottomInset) { MessageListPadding(bottomInset) }
     AutoScrollToNewest(items = items, isPeerTyping = isPeerTyping, listState = listState, followState = followState)
     // Index 0 is the newest message, so the end of the list is the oldest loaded one.
     LoadMoreNearEnd(
@@ -131,7 +151,7 @@ internal fun MessageList(
         modifier = modifier.fillMaxSize(),
         state = listState,
         reverseLayout = true,
-        contentPadding = PaddingValues(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm),
+        contentPadding = contentPadding,
     ) {
         if (isPeerTyping) {
             item(key = KEY_TYPING, contentType = CONTENT_TYPE_TYPING) {
