@@ -2,9 +2,10 @@ package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
-import androidx.compose.foundation.background
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -51,12 +52,11 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.metoly.metochat.core.designsystem.decoration.GlassKind
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoOverlayBackdropState
+import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.blur.hazeBlur
-import dev.chrisbanes.haze.blur.materials.HazeMaterials
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
@@ -69,8 +69,9 @@ import org.jetbrains.compose.resources.stringResource
  * The app's menu: a stack of frosted-glass pills, [MetoSpacing.xxs] apart, that pops out of its
  * anchor (the parent layout of this call, like Material's `DropdownMenu`).
  *
- * The pills blur whatever lies under them ([LocalMetoOverlayBackdropState], else
- * [LocalMetoBackdropState]); without a backdrop they are opaque. The menu opens below the anchor
+ * The pills are Material 3 liquid glass (frosted blur where that cannot be drawn) over whatever
+ * lies under them ([LocalMetoOverlayBackdropState], else [LocalMetoBackdropState]); without a
+ * backdrop they are opaque. The menu opens below the anchor
  * (above it when there is no room), lines up with the anchor's nearer window edge, and the pills
  * spring out one after another, starting with the one next to the anchor.
  *
@@ -240,12 +241,16 @@ private fun MenuPill(
             ),
         )
     }
-    val fill = if (backdrop != null) {
-        val input = remember(backdrop) { HazeInput.Sources(backdrop.hazeState) }
-        Modifier.hazeBlur(input = input, style = HazeMaterials.thin(containerColor = colors.surface))
-    } else {
-        Modifier.background(colors.surfaceContainerHigh)
-    }
+    val interactionSource = remember { MutableInteractionSource() }
+    val fill = glassFill(
+        backdrop = backdrop,
+        shape = CircleShape,
+        opaqueColor = colors.surfaceContainerHigh,
+        interactionSource = interactionSource,
+    )
+    // Liquid glass draws its own lit rim and answers a press itself (light and a slight squeeze).
+    val isLiquid = fill.kind == GlassKind.Liquid
+    val rimModifier = if (isLiquid) Modifier else Modifier.border(width = RimWidth, brush = rim, shape = CircleShape)
     val label = if (item.labelRes != null) stringResource(item.labelRes) else item.labelText.orEmpty()
     val contentColor = if (item.isDestructive) colors.error else colors.onSurface
 
@@ -253,9 +258,15 @@ private fun MenuPill(
         Row(
             modifier = modifier
                 .clip(CircleShape)
-                .then(fill)
-                .border(width = RimWidth, brush = rim, shape = CircleShape)
-                .clickable(enabled = enabled && item.enabled, role = Role.Button, onClick = onClick)
+                .then(fill.modifier)
+                .then(rimModifier)
+                .clickable(
+                    interactionSource = interactionSource,
+                    indication = if (isLiquid) null else LocalIndication.current,
+                    enabled = enabled && item.enabled,
+                    role = Role.Button,
+                    onClick = onClick,
+                )
                 .heightIn(min = PillMinHeight)
                 .padding(horizontal = PillHorizontalPadding)
                 .alpha(if (item.enabled) 1f else DISABLED_ALPHA),

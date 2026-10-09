@@ -3,7 +3,6 @@ package com.metoly.metochat.core.designsystem.component
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -23,7 +22,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,10 +42,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.blur.hazeBlur
-import dev.chrisbanes.haze.blur.materials.HazeMaterials
 import kotlin.math.PI
 import kotlin.math.acos
 import kotlin.math.asin
@@ -65,7 +61,8 @@ private const val UNSELECTED_SCALE = 0.98f
 /**
  * Floating frosted-glass pill navigation bar (WrapChat style).
  *
- * It blurs the nearest [LocalMetoBackdropState] (falls back to an opaque container without one).
+ * It is Material 3 liquid glass over the nearest [LocalMetoBackdropState] (frosted blur where
+ * liquid glass cannot be drawn, an opaque container without a backdrop).
  * Under the selected item it draws a soft primary glow and, along the pill's top edge, a gradient
  * dash; both spring to the new item. Animated values are read only while drawing, so changing
  * the selection never recomposes the bar's content.
@@ -86,12 +83,7 @@ public fun MetoGlassNavigationBar(
         animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
         label = "SelectedNavigationItem",
     )
-    val glass = if (backdrop != null) {
-        val input = remember(backdrop) { HazeInput.Sources(backdrop.hazeState) }
-        Modifier.hazeBlur(input = input, style = HazeMaterials.thin())
-    } else {
-        Modifier.background(colors.surfaceContainer)
-    }
+    val glass = glassFill(backdrop = backdrop, shape = CircleShape, opaqueColor = colors.surfaceContainer)
 
     CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
         Row(
@@ -100,7 +92,7 @@ public fun MetoGlassNavigationBar(
                 .padding(bottom = MetoSpacing.sm)
                 .fillMaxWidth(BAR_WIDTH_FRACTION)
                 .clip(CircleShape)
-                .then(glass)
+                .then(glass.modifier)
                 .border(width = 2.dp, color = colors.onSurface.copy(alpha = BORDER_ALPHA), shape = CircleShape)
                 .selectionGlow(animatedIndex, itemCount, colors.primary)
                 .selectionDash(animatedIndex, itemCount, colors.primary)
