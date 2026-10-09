@@ -1,6 +1,7 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.composer
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.SizeTransform
@@ -12,7 +13,6 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
-import androidx.compose.animation.using
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -213,8 +213,11 @@ private enum class ComposerIcon { Mic, Send, Save }
 
 private const val ICON_SWAP_SCALE = 0.5f
 
-/** One icon replacing another in the same button. */
-private fun iconSwap(motion: MotionScheme): ContentTransform =
+/**
+ * One icon replacing another in the same button. An extension of the transition scope because
+ * `using` is only available there.
+ */
+private fun AnimatedContentTransitionScope<*>.iconSwap(motion: MotionScheme): ContentTransform =
     (scaleIn(motion.fastSpatialSpec(), initialScale = ICON_SWAP_SCALE) + fadeIn(motion.fastEffectsSpec()))
         .togetherWith(scaleOut(motion.fastSpatialSpec(), targetScale = ICON_SWAP_SCALE) + fadeOut(motion.fastEffectsSpec()))
         .using(SizeTransform(clip = false))
