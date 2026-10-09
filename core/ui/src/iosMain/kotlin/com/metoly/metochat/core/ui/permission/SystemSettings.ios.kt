@@ -6,6 +6,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import platform.Foundation.NSURL
 import platform.Photos.PHPhotoLibrary
+// presentLimitedLibraryPickerFromViewController is a PhotosUI category member of PHPhotoLibrary.
+import platform.PhotosUI.*
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationOpenSettingsURLString
 import platform.UIKit.UIViewController
