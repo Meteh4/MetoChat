@@ -31,7 +31,8 @@ draggable glass thumb is driven from pointer input.
 3. **Drag and selection.** While a finger drags, the lens follows it and the selection changes when
    the lens crosses into another tab. Each change plays `MetoHaptics.selectionChanged()` (R-FB-2:
    "a drag moved the selection onto another choice"). On release the lens springs to the nearest tab
-   with the release velocity. A tap selects the tab under the finger, including the current one,
+   with the release velocity. A tap on another tab makes the lens travel there as if dragged: it is pressed (swells, glass on) for
+   the whole trip and lets go on arrival. A tap selects the tab under the finger, including the current one,
    which scrolls it to the top (R-FB-8).
 4. **No haptic on a tap.** The previous bar played a haptic on every tab switch. R-FB-2 lists tab
    switches among the places without haptics, so that feedback was removed.

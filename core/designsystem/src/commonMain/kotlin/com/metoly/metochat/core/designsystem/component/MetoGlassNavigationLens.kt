@@ -49,6 +49,7 @@ internal class MetoLensState(
     private val barWidth = mutableFloatStateOf(0f)
     private val barHeight = mutableFloatStateOf(0f)
     private var settleJob: Job? = null
+    private var travelling = false
     private var currentPress: PressInteraction.Press? = null
     private val pressedFlag = mutableStateOf(false)
     private val settling = mutableStateOf(false)
@@ -115,6 +116,47 @@ internal class MetoLensState(
     fun cancelSettle() {
         settleJob?.cancel()
         settleJob = null
+        // Invalidates the cancelled animation, so its end cannot clear whatever comes next.
+        settleToken++
+        settling.value = false
+        endTravel()
+    }
+
+    /**
+     * A tap on a far tab: the lens travels there as if dragged. It swells and stretches on the way,
+     * and lets go when it arrives, so the tap reads as the same motion as a drag.
+     */
+    fun travelTo(target: Float) {
+        cancelSettle()
+        val token = ++settleToken
+        settling.value = true
+        pressAtCentre()
+        travelling = true
+        settleJob = scope.launch {
+            try {
+                settle.animateTo(target, settleSpec, settle.velocity)
+            } finally {
+                if (token == settleToken) {
+                    settling.value = false
+                    endTravel()
+                }
+            }
+        }
+    }
+
+    /** Presses the lens at its centre, as a finger would hold it. */
+    private fun pressAtCentre() {
+        val halfWidth = (cellPx - 2f * insetPx) / 2f
+        val halfHeight = (barHeight.floatValue - 2f * insetPx) / 2f
+        press(Offset(halfWidth, halfHeight))
+    }
+
+    /** Lets go of the press that [travelTo] started, if it is still the one held. */
+    private fun endTravel() {
+        if (travelling) {
+            travelling = false
+            release()
+        }
     }
 
     /** Animates the lens to [target] with the theme's spatial spring, starting at [initialVelocity]. */

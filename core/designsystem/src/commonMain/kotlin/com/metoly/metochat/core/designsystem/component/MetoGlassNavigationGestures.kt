@@ -95,7 +95,12 @@ internal fun Modifier.metoNavigationGestures(
             lens.endDrag(lastSelection.toFloat())
         } else {
             val tapped = (down.position.x / cell).toInt().coerceIn(0, lastIndex)
-            lens.settleTo(tapped.toFloat())
+            // A tap on another tab travels there like a drag; a tap on the current tab stays put.
+            if (abs(tapped - lens.position) > 0.5f) {
+                lens.travelTo(tapped.toFloat())
+            } else {
+                lens.settleTo(tapped.toFloat())
+            }
             onSelect.value(tapped)
         }
     }
