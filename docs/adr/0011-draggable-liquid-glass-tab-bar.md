@@ -58,10 +58,10 @@ draggable glass thumb is driven from pointer input.
 9. **Colour under the lens.** Tabs outside the lens keep the unselected colour: the unselected row is
    clipped to the lens rectangle (`ClipOp.Difference`). Inside the lens, the selected colour is
    shown by a lens window: a copy of the whole tab row, in the primary colour, laid out at the bar's
-   own tab positions (no translation, so no offset) and clipped to the lens. While the lens is
-   active, that window is the Haze source (`zIndex = 1`), and the glass refracts it. The lens
-   therefore refracts the primary-coloured tab, not the unselected one. The container samples only
-   the backdrop (`All.where { zIndex < 1 }`). The window has cleared semantics, so each tab is
+   own tab positions (no translation, so no offset) and clipped to the lens. The window is drawn
+   sharp on top of the glass and is not a Haze source, so the glass never repeats the tabs. The
+   glass refracts only the content behind the bar, at its edge. The container samples only the
+   backdrop (`All.where { zIndex < 1 }`). The window has cleared semantics, so each tab is
    announced once.
 10. **Bar touch.** Any touch on the bar presses it, and the whole bar swells to 1.04 with the
    motion scheme's fast spring. This value is an estimate tuned by eye, not measured from Apple.

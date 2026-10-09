@@ -52,7 +52,6 @@ import com.metoly.metochat.core.designsystem.decoration.glassPressScale
 import com.metoly.metochat.core.designsystem.decoration.isGlassRenderingSupported
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import dev.chrisbanes.haze.HazeSourceSelection
-import dev.chrisbanes.haze.hazeSource
 
 // ---------------------------------------------------------------------------
 // iOS 26 tab bar metrics (measured from FabBar / Apple HIG / the iOS 26 UI Kit)
@@ -81,15 +80,9 @@ private const val BORDER_ALPHA = 0.2f
 private val BORDER_WIDTH: Dp = 2.dp
 private const val UNSELECTED_ALPHA = 0.6f
 
-/**
- * Z-order of the lens' tab window. Only the lens refracts it, so it is captured above the
- * backdrop and the bar's container, which samples the backdrop alone.
- */
-private const val LENS_WINDOW_Z = 1f
-
 /** The bar's own container blurs the backdrop only, never the tabs it holds. */
 private val BACKDROP_ONLY: HazeSourceSelection =
-    HazeSourceSelection.All.where { source -> source.zIndex < LENS_WINDOW_Z }
+    HazeSourceSelection.All.where { source -> source.zIndex < 1f }
 
 /**
  * Floating liquid-glass navigation bar matching the iOS 26 tab bar.
@@ -159,11 +152,6 @@ public fun MetoGlassNavigationBar(
     )
     val glassComposed by remember { derivedStateOf { glassFade.value > 0f } }
     val lensGlass = glassLens(backdrop, lens.interactionSource, opacity = glassFade.value)
-    val lensSource = if (backdrop != null && glassAvailable) {
-        Modifier.hazeSource(backdrop.hazeState, zIndex = LENS_WINDOW_Z)
-    } else {
-        Modifier
-    }
     val unselectedColor = colors.onSurfaceVariant.copy(alpha = UNSELECTED_ALPHA)
 
     // Tab positions are indices from the left, so the bar keeps left-to-right layout: a right-to-left
@@ -200,7 +188,6 @@ public fun MetoGlassNavigationBar(
                     BarLayers(
                         lens = lens,
                         itemCount = itemCount,
-                        lensSource = if (glassComposed) lensSource else Modifier,
                         lensGlass = if (glassComposed) lensGlass else null,
                         lensIdle = lensIdle,
                         lensFade = glassFade,
@@ -237,16 +224,15 @@ private fun barBorder(kind: GlassKind, color: Color): Modifier =
  * The layers of the bar, drawn in order:
  * 1. the unselected tabs, shown everywhere outside the lens;
  * 2. the lens tint, at rest only;
- * 3. the lens window: the selected-colour tabs, drawn at their bar positions and clipped to the
- *    lens. While the lens is active the window is the source the glass refracts;
- * 4. the lens glass, while it is active.
+ * 3. the lens glass, while it is active. It refracts the content behind the bar only, at its edge;
+ * 4. the lens window: the selected-colour tabs, drawn sharp on top of the glass and clipped to the
+ *    lens. They are not a Haze source, so the glass never repeats them.
  */
 @Composable
 @Suppress("LongParameterList") // Each is a distinct layer input of the bar; a holder would only hide them.
 private fun BoxWithConstraintsScope.BarLayers(
     lens: MetoLensState,
     itemCount: Int,
-    lensSource: Modifier,
     lensGlass: Modifier?,
     lensIdle: Modifier,
     lensFade: State<Float>,
@@ -274,14 +260,6 @@ private fun BoxWithConstraintsScope.BarLayers(
             .then(lensIdle),
     )
 
-    LensWindow(
-        lens = lens,
-        lensPress = lensPress,
-        source = lensSource,
-        color = selectedColor,
-        content = content,
-    )
-
     lensGlass?.let { glass ->
         Box(
             modifier = Modifier
@@ -290,6 +268,13 @@ private fun BoxWithConstraintsScope.BarLayers(
                 .then(glass),
         )
     }
+
+    LensWindow(
+        lens = lens,
+        lensPress = lensPress,
+        color = selectedColor,
+        content = content,
+    )
 }
 
 /**
@@ -302,14 +287,12 @@ private fun BoxWithConstraintsScope.BarLayers(
 private fun BoxWithConstraintsScope.LensWindow(
     lens: MetoLensState,
     lensPress: State<Float>,
-    source: Modifier,
     color: Color,
     content: @Composable RowScope.() -> Unit,
 ) {
     Row(
         modifier = Modifier
             .fillMaxSize()
-            .then(source)
             .clearAndSetSemantics { }
             .graphicsLayer {
                 val press = lensPress.value
