@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
 import com.metoly.metochat.core.domain.auth.usecase.ObserveAuthStateUseCase
+import com.metoly.metochat.core.domain.connectivity.usecase.SetAppInForegroundUseCase
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -18,7 +19,10 @@ import kotlinx.coroutines.flow.stateIn
  * auth ViewModel, and returning later (signing out) starts from fresh state. The stores survive
  * configuration changes because this ViewModel does.
  */
-internal class AppViewModel(observeAuthState: ObserveAuthStateUseCase) : ViewModel() {
+internal class AppViewModel(
+    observeAuthState: ObserveAuthStateUseCase,
+    private val setAppInForeground: SetAppInForegroundUseCase,
+) : ViewModel() {
 
     private val authState = observeAuthState()
 
@@ -28,6 +32,11 @@ internal class AppViewModel(observeAuthState: ObserveAuthStateUseCase) : ViewMod
         .stateIn(viewModelScope, SharingStarted.Eagerly, authState.value.toRootState())
 
     private val graphOwners = mutableMapOf<RootState, GraphViewModelStoreOwner>()
+
+    /** Called when the app enters (`true`) or leaves (`false`) the foreground. */
+    fun onForegroundChanged(isInForeground: Boolean) {
+        setAppInForeground(isInForeground)
+    }
 
     fun graphViewModelStoreOwner(root: RootState): ViewModelStoreOwner =
         graphOwners.getOrPut(root) { GraphViewModelStoreOwner() }

@@ -2,136 +2,177 @@ package com.metoly.metochat.core.network.realtime
 
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.suspendRunCatching
-import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.realtime.RealtimeChannel
 import io.github.jan.supabase.realtime.broadcast.BroadcastPayload
-import io.github.jan.supabase.realtime.channel
-import io.github.jan.supabase.realtime.realtime
+import io.github.jan.supabase.realtime.broadcast.RealtimeBroadcast
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.channels.ProducerScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.buffer
-import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonElement
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.seconds
 
 /**
  * Reference-counted pool of **private Broadcast** channels.
  *
- * supabase-kt keeps one channel per topic, so two independent collectors of the same topic would
- * tear down each other's subscription. Here every topic is joined once, while at least one flow
- * created by [observe] is collected, and left when the last one stops. (Channels that carry
- * Postgres Changes cannot be shared like this, because their filters are fixed at join time; see
- * [tableChangeSignals].)
+ * supabase-kt keeps one channel per topic, so independent users of a topic (the messages and the
+ * typing indicator of a chat) share one channel here. A topic is held through
+ * [RealtimeChannelSupervisor], which replaces the channel whenever it stops being joined, while at
+ * least one flow of the pool is collected, and for [linger] after the last one stops: leaving a
+ * chat and opening it again (or a screen that pauses its flows for a moment) reuses the joined
+ * channel instead of leaving and joining again.
  *
- * Joining is owned by the pool, not by a collector, so cancelling one collector never interrupts
- * a join another collector is waiting for. The socket rejoins every channel after reconnecting;
- * collectors observe that through [RealtimeChannel.status].
+ * Users never see the channels themselves: events are relayed from whichever channel is current,
+ * so a replacement is invisible to them, apart from the signal [signals] emits on every join.
+ * (Channels that carry Postgres Changes cannot be shared like this, because their filters are
+ * fixed at join time; see [tableChangeSignals].)
  *
  * Requires Realtime Authorization policies on `realtime.messages` for each topic.
  */
-internal class SharedRealtimeChannels(private val supabase: SupabaseClient) {
+internal class SharedRealtimeChannels(
+    private val supervisor: RealtimeChannelSupervisor,
+    private val linger: Duration = DEFAULT_LINGER,
+) {
 
-    private class Entry(val channel: RealtimeChannel, val joining: Job) {
+    private class Entry(val topic: BroadcastTopic) {
         var users: Int = 0
+        var holder: Job? = null
+        var stopping: Job? = null
+
+        /** Events of the current channel. Only users collecting at the time receive them. */
+        val broadcasts = MutableSharedFlow<RealtimeBroadcast>(extraBufferCapacity = BROADCAST_BUFFER)
+
+        /** How many times a channel of the topic joined. */
+        val joins = MutableStateFlow(0L)
+
+        /** The channel that joined last (it may have left since; check its status). */
+        val joined = MutableStateFlow<RealtimeChannel?>(null)
     }
 
     private val log = Logger.withTag("SharedRealtimeChannels")
 
-    /** Lives as long as the Supabase client (Koin single); only runs short join calls. */
+    /** Lives as long as the Supabase client (Koin single). */
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val lock = Mutex()
     private val entries = HashMap<String, Entry>()
 
-    /**
-     * Holds the channel [channelId] while collected and runs [block] with it. [block] usually
-     * launches collectors of the channel's flows and returns; the flow completes only when
-     * cancelled.
-     */
-    fun <T> observe(channelId: String, block: suspend ProducerScope<T>.(RealtimeChannel) -> Unit): Flow<T> =
-        channelFlow {
-            val channel = acquire(channelId)
-            try {
-                block(channel)
-                awaitCancellation()
-            } finally {
-                withContext(NonCancellable) { release(channelId) }
-            }
-        }
+    /** The JSON payloads of every [event] broadcast on [topic], while collected. */
+    fun broadcasts(topic: BroadcastTopic, event: String): Flow<JsonElement> = held(topic) { entry ->
+        entry.broadcasts
+            .filter { it.event == event }
+            .mapNotNull { (it.payload as? BroadcastPayload.Json)?.value }
+    }
 
     /**
-     * Emits [Unit] for every [event] broadcast on [channelId] and whenever the channel becomes
-     * SUBSCRIBED (events are not replayed after a reconnection, so callers refetch on each
-     * signal). Signals are conflated. [accept] filters events by their JSON payload.
+     * Emits [Unit] for every [event] broadcast on [topic] and every time a channel of the topic
+     * joins (also at once when it is joined already). Events are not replayed after a reconnection
+     * or a replaced channel, so callers refetch on each signal. Signals are conflated. [accept]
+     * filters events by their JSON payload.
      */
     fun signals(
-        channelId: String,
+        topic: BroadcastTopic,
         event: String,
         accept: (JsonElement) -> Boolean = { true },
-    ): Flow<Unit> = observe<Unit>(channelId) { channel ->
-        launch {
-            channel.broadcastFlow(event).collect { broadcast ->
-                val payload = (broadcast.payload as? BroadcastPayload.Json)?.value
-                if (payload == null || accept(payload)) send(Unit)
-            }
-        }
-        launch {
-            channel.status
-                .filter { it == RealtimeChannel.Status.SUBSCRIBED }
-                .collect { send(Unit) }
-        }
+    ): Flow<Unit> = held(topic) { entry ->
+        merge(
+            entry.joins.filter { it > 0 }.map { },
+            entry.broadcasts
+                .filter { broadcast ->
+                    val payload = (broadcast.payload as? BroadcastPayload.Json)?.value
+                    broadcast.event == event && (payload == null || accept(payload))
+                }
+                .map { },
+        )
     }.buffer(Channel.CONFLATED)
 
     /**
-     * Broadcasts [payload] as [event] on [channelId] if the channel is held by a collector and
-     * currently joined. Returns whether it was handed to the socket. Never falls back to HTTP:
-     * the callers' signals are ephemeral and worthless when late.
+     * Broadcasts [payload] as [event] on [topic] if the topic is held and its channel currently
+     * joined. Returns whether it was handed to the socket. Never falls back to HTTP: the callers'
+     * signals are ephemeral and worthless when late.
      */
-    suspend fun broadcastIfJoined(channelId: String, event: String, payload: JsonElement): Boolean {
-        val channel = lock.withLock { entries[channelId]?.channel }
+    suspend fun broadcastIfJoined(topic: BroadcastTopic, event: String, payload: JsonElement): Boolean {
+        val channel = lock.withLock { entries[topic.name]?.joined?.value }
             ?.takeIf { it.status.value == RealtimeChannel.Status.SUBSCRIBED }
             ?: return false
         return suspendRunCatching { channel.broadcast(event, BroadcastPayload.Json(payload)) }
-            .onFailure { error -> log.w(error) { "Broadcast of '$event' on '$channelId' failed" } }
+            .onFailure { error -> log.w(error) { "Broadcast of '$event' on '${topic.name}' failed" } }
             .isSuccess
     }
 
-    private suspend fun acquire(channelId: String): RealtimeChannel = lock.withLock {
-        val entry = entries.getOrPut(channelId) {
-            val channel = supabase.realtime.channel(channelId) { isPrivate = true }
-            val joining = scope.launch {
-                suspendRunCatching { channel.subscribe() }
-                    .onFailure { error -> log.w(error) { "Joining '$channelId' failed" } }
-            }
-            Entry(channel, joining)
+    /** Holds [topic] while the returned flow is collected. */
+    private fun <T> held(topic: BroadcastTopic, content: (Entry) -> Flow<T>): Flow<T> = flow {
+        val entry = acquire(topic)
+        try {
+            emitAll(content(entry))
+        } finally {
+            withContext(NonCancellable) { release(entry) }
         }
-        entry.users++
-        entry.channel
     }
 
-    private suspend fun release(channelId: String) {
-        lock.withLock {
-            val entry = entries[channelId] ?: return
-            entry.users--
-            if (entry.users > 0) return
-            entries.remove(channelId)
-            entry.joining.cancel()
-            // Inside the lock: until removed, supabase-kt would hand this channel to a new acquire.
-            suspendRunCatching {
-                val status = entry.channel.status.value
-                if (status == RealtimeChannel.Status.SUBSCRIBING) entry.channel.unsubscribe()
-                supabase.realtime.removeChannel(entry.channel)
-            }.onFailure { error -> log.w(error) { "Leaving '$channelId' failed" } }
+    private suspend fun acquire(topic: BroadcastTopic): Entry = lock.withLock {
+        val entry = entries.getOrPut(topic.name) { Entry(topic) }
+        check(entry.topic == topic) { "Topic '${topic.name}' is used with different events" }
+        entry.users++
+        entry.stopping?.cancel()
+        entry.stopping = null
+        if (entry.holder == null) entry.holder = scope.launch { hold(entry) }
+        entry
+    }
+
+    private suspend fun release(entry: Entry) = lock.withLock {
+        if (--entry.users > 0) return@withLock
+        entry.stopping = scope.launch {
+            delay(linger)
+            lock.withLock {
+                // Acquired again meanwhile (and this job was cancelled too late).
+                if (entry.users > 0) return@withLock
+                entries.remove(entry.topic.name)
+                // Leaving runs in the holder; a new holder of the topic waits for it to finish.
+                entry.holder?.cancel()
+                entry.holder = null
+            }
         }
+    }
+
+    private suspend fun hold(entry: Entry): Nothing = supervisor.hold(
+        channelId = entry.topic.name,
+        configure = { isPrivate = true },
+        attach = { channel ->
+            for (event in entry.topic.events) {
+                // UNDISPATCHED: listening before the channel joins.
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    channel.broadcastFlow(event).collect { entry.broadcasts.emit(it) }
+                }
+            }
+        },
+        onJoined = { channel ->
+            entry.joined.value = channel
+            entry.joins.update { it + 1 }
+        },
+    )
+
+    private companion object {
+        val DEFAULT_LINGER: Duration = 15.seconds
+        const val BROADCAST_BUFFER = 64
     }
 }

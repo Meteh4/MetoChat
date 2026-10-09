@@ -46,7 +46,12 @@ internal fun createMetoSupabaseClient(): SupabaseClient {
             applyPlatformDefaults()
         }
         install(Postgrest)
-        install(Realtime)
+        install(Realtime) {
+            // A channel error only marks the channel unsubscribed; RealtimeChannelSupervisor replaces
+            // it. supabase-kt's own rejoin runs inside its message loop and can stall the socket
+            // (ADR 0007).
+            maxAttempts = 1
+        }
         install(Storage) {
             // Up to 50 MB per file on mobile networks (the default is 2 minutes).
             transferTimeout = 10.minutes

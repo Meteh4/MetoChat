@@ -1,23 +1,19 @@
 package com.metoly.metochat.core.network.presence
 
 import com.metoly.metochat.core.network.presence.dto.OnlinePresenceDto
-import io.github.jan.supabase.SupabaseClient
+import com.metoly.metochat.core.network.realtime.RealtimeChannelSupervisor
 import io.github.jan.supabase.realtime.Presence
 import io.github.jan.supabase.realtime.RealtimeChannel
-import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.presenceChangeFlow
-import io.github.jan.supabase.realtime.realtime
 import io.github.jan.supabase.realtime.track
 import kotlin.uuid.Uuid
-import kotlinx.coroutines.NonCancellable
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
@@ -27,44 +23,47 @@ import kotlinx.serialization.json.jsonPrimitive
  * devices is connected. Requires the Realtime Authorization policies of the
  * `social_graph_and_conversations` migration.
  */
-internal class SupabasePresenceRemoteDataSource(private val supabase: SupabaseClient) : PresenceRemoteDataSource {
+internal class SupabasePresenceRemoteDataSource(
+    private val realtime: RealtimeChannelSupervisor,
+) : PresenceRemoteDataSource {
 
     override fun onlineUserIds(userId: String): Flow<Set<String>> = channelFlow<Set<String>> {
-        val channel = supabase.realtime.channel(ONLINE_USERS_TOPIC) {
-            isPrivate = true
-            presence { key = Uuid.random().toString() }
-        }
-        try {
-            // presence key -> user id; guarded because two collectors update it.
-            val present = mutableMapOf<String, String>()
-            val lock = Mutex()
-            launch {
-                channel.presenceChangeFlow().collect { action ->
-                    val snapshot = lock.withLock {
-                        action.leaves.keys.forEach(present::remove)
-                        action.joins.forEach { (key, presence) -> presence.userId()?.let { present[key] = it } }
-                        present.values.toSet()
-                    }
-                    send(snapshot)
-                }
-            }
-            launch {
-                channel.status.collect { status ->
-                    if (status == RealtimeChannel.Status.SUBSCRIBED) {
-                        // (Re)announce after every join; the server forgets us on disconnect.
-                        channel.track(OnlinePresenceDto(userId = userId))
-                    } else {
-                        // A rejoin delivers the full state again; drop what may be stale.
-                        val hadEntries = lock.withLock { present.isNotEmpty().also { present.clear() } }
-                        if (hadEntries) send(emptySet())
+        val presenceKey = Uuid.random().toString()
+        // presence key -> user id; guarded because two collectors update it.
+        val present = mutableMapOf<String, String>()
+        val lock = Mutex()
+        // Replaced by the supervisor whenever it stops being joined (see RealtimeChannelSupervisor).
+        realtime.hold(
+            channelId = ONLINE_USERS_TOPIC,
+            configure = {
+                isPrivate = true
+                presence { key = presenceKey }
+            },
+            attach = { channel ->
+                launch(start = CoroutineStart.UNDISPATCHED) {
+                    channel.presenceChangeFlow().collect { action ->
+                        val snapshot = lock.withLock {
+                            action.leaves.keys.forEach(present::remove)
+                            action.joins.forEach { (key, presence) -> presence.userId()?.let { present[key] = it } }
+                            present.values.toSet()
+                        }
+                        send(snapshot)
                     }
                 }
-            }
-            channel.subscribe()
-            awaitCancellation()
-        } finally {
-            withContext(NonCancellable) { supabase.realtime.removeChannel(channel) }
-        }
+                launch {
+                    channel.status.collect { status ->
+                        if (status == RealtimeChannel.Status.SUBSCRIBED) {
+                            // (Re)announce after every join; the server forgets us on disconnect.
+                            channel.track(OnlinePresenceDto(userId = userId))
+                        } else {
+                            // A (new) join delivers the full state again; drop what may be stale.
+                            val hadEntries = lock.withLock { present.isNotEmpty().also { present.clear() } }
+                            if (hadEntries) send(emptySet())
+                        }
+                    }
+                }
+            },
+        )
     }.conflate()
 
     private fun Presence.userId(): String? = state[USER_ID_KEY]?.jsonPrimitive?.contentOrNull

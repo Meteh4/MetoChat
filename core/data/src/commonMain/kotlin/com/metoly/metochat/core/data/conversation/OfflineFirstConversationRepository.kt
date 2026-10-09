@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.common.keepListening
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
@@ -37,7 +38,6 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -149,7 +149,7 @@ internal class OfflineFirstConversationRepository(
             network.isOnline.collectLatest { online ->
                 if (!online) return@collectLatest
                 remote.conversationChanges(userId, conversationId = id.value)
-                    .catch { error -> log.w(error) { "Live conversation updates unavailable" } }
+                    .keepListening(log, description = "conversation ${id.value}")
                     .onStart { emit(Unit) }
                     .collectLatest {
                         var attempt = 0

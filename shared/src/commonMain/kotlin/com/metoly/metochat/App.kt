@@ -16,6 +16,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.setSingletonImageLoaderFactory
 import com.metoly.metochat.app.AppViewModel
@@ -48,6 +49,11 @@ public fun App() {
     MetoChatTheme {
         val appViewModel = koinViewModel<AppViewModel>()
         val rootState by appViewModel.rootState.collectAsStateWithLifecycle()
+        // Started = visible: renews live updates after the app was in the background.
+        LifecycleStartEffect(appViewModel) {
+            appViewModel.onForegroundChanged(isInForeground = true)
+            onStopOrDispose { appViewModel.onForegroundChanged(isInForeground = false) }
+        }
         AppToastLayer {
             Crossfade(targetState = rootState, label = "RootState") { root ->
                 when (root) {

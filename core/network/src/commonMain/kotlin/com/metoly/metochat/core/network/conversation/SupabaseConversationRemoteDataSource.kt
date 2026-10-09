@@ -57,7 +57,7 @@ internal class SupabaseConversationRemoteDataSource(
 
     // One shared `inbox:<user>` channel serves the chat list and every open chat screen.
     override fun conversationChanges(userId: String, conversationId: String?): Flow<Unit> = channels.signals(
-        channelId = RealtimeTopics.inbox(userId),
+        topic = RealtimeTopics.inbox(userId),
         event = RealtimeTopics.CONVERSATIONS_CHANGED,
         accept = { payload ->
             conversationId == null ||

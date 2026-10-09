@@ -5,6 +5,7 @@ import com.metoly.metochat.core.network.friend.dto.FriendDto
 import com.metoly.metochat.core.network.friend.dto.FriendRequestCursorDto
 import com.metoly.metochat.core.network.friend.dto.FriendRequestDto
 import com.metoly.metochat.core.network.friend.dto.FriendshipStatusDto
+import com.metoly.metochat.core.network.realtime.RealtimeChannelSupervisor
 import com.metoly.metochat.core.network.realtime.TableFilter
 import com.metoly.metochat.core.network.realtime.tableChangeSignals
 import io.github.jan.supabase.SupabaseClient
@@ -13,7 +14,10 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
-internal class SupabaseFriendRemoteDataSource(private val supabase: SupabaseClient) : FriendRemoteDataSource {
+internal class SupabaseFriendRemoteDataSource(
+    private val supabase: SupabaseClient,
+    private val realtime: RealtimeChannelSupervisor,
+) : FriendRemoteDataSource {
 
     override suspend fun fetchIncomingRequests(before: FriendRequestCursorDto?, limit: Int): List<FriendRequestDto> =
         supabase.postgrest
@@ -55,7 +59,7 @@ internal class SupabaseFriendRemoteDataSource(private val supabase: SupabaseClie
     }
 
     // Both directions: requests we receive and answers to requests we sent.
-    override fun friendshipChanges(userId: String): Flow<Unit> = supabase.tableChangeSignals(
+    override fun friendshipChanges(userId: String): Flow<Unit> = realtime.tableChangeSignals(
         channelPrefix = "friendships",
         table = "friendships",
         filters = listOf(TableFilter("addressee_id", userId), TableFilter("requester_id", userId)),

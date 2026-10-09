@@ -1,16 +1,25 @@
 package com.metoly.metochat.core.network.realtime
 
 /**
+ * A private Broadcast topic and every event the app listens to on it. The pool listens to all of
+ * them from the moment a channel exists, so no event is missed while a second user subscribes.
+ */
+internal data class BroadcastTopic(val name: String, val events: Set<String>)
+
+/**
  * Private Broadcast topics and events. Source of truth for names and access rules:
  * `supabase/migrations/20261008200000_messaging.sql`.
  */
 internal object RealtimeTopics {
 
     /** Per-user topic; the database signals [CONVERSATIONS_CHANGED] when the chat list changes. */
-    fun inbox(userId: String): String = "inbox:$userId"
+    fun inbox(userId: String): BroadcastTopic = BroadcastTopic(name = "inbox:$userId", events = setOf(CONVERSATIONS_CHANGED))
 
     /** Per-conversation topic: database [MESSAGES_CHANGED] signals and client [TYPING] events. */
-    fun conversation(conversationId: String): String = "conversation:$conversationId"
+    fun conversation(conversationId: String): BroadcastTopic = BroadcastTopic(
+        name = "conversation:$conversationId",
+        events = setOf(MESSAGES_CHANGED, TYPING),
+    )
 
     const val CONVERSATIONS_CHANGED: String = "conversations_changed"
     const val MESSAGES_CHANGED: String = "messages_changed"

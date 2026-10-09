@@ -58,9 +58,10 @@ signal can cause one extra fetch at most.
 supabase-kt keeps a single channel object per topic, so two collectors of the same topic would tear
 down each other's subscription. `SharedRealtimeChannels` (core:network) reference-counts private
 Broadcast channels:
-- The first collector joins the topic. The last one leaves it, inside the pool lock (`removeChannel`).
-- The pool owns the join job, so cancelling one collector never interrupts a join that another
-  collector is waiting for.
+- The first collector holds the topic; it is left 15 s after the last one stops.
+- Holding, joining and replacing lost channels belong to `RealtimeChannelSupervisor`, so
+  cancelling one collector never interrupts a join that another collector is waiting for
+  (superseded in detail by [ADR 0007](0007-self-healing-realtime.md)).
 - `broadcastIfJoined` only sends while the channel is `SUBSCRIBED`. Otherwise supabase-kt would fall
   back to a REST call for every typing event.
 

@@ -6,6 +6,7 @@ import com.metoly.metochat.core.data.auth.SupabaseAuthCallbackHandler
 import com.metoly.metochat.core.data.auth.SupabaseAuthRepository
 import com.metoly.metochat.core.data.common.deviceLanguageTag
 import com.metoly.metochat.core.data.connectivity.NetworkConnectivityRepository
+import com.metoly.metochat.core.data.connectivity.RealtimeLiveUpdatesRepository
 import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
 import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
 import com.metoly.metochat.core.data.local.LocalDataOwner
@@ -29,6 +30,7 @@ import com.metoly.metochat.core.domain.auth.repository.PasswordRecoveryRepositor
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
 import com.metoly.metochat.core.domain.auth.repository.SocialAuthRepository
 import com.metoly.metochat.core.domain.connectivity.repository.ConnectivityRepository
+import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
 import com.metoly.metochat.core.domain.friend.repository.FriendRepository
 import com.metoly.metochat.core.domain.location.repository.LocationRepository
@@ -82,6 +84,9 @@ public val dataModule: Module = module {
         )
     }
     single<ConnectivityRepository> { NetworkConnectivityRepository(monitor = get()) }
+    single<LiveUpdatesRepository>(createdAtStart = true) {
+        RealtimeLiveUpdatesRepository(connection = get(), monitor = get(), scope = get(named(APPLICATION_SCOPE)))
+    }
 
     single<UserRepository> {
         OfflineFirstUserRepository(remote = get(), profiles = get(), owner = get(), network = get())

@@ -17,6 +17,8 @@ import com.metoly.metochat.core.network.message.TypingRemoteDataSource
 import com.metoly.metochat.core.network.oAuthClientIdsFromBuildConfig
 import com.metoly.metochat.core.network.presence.PresenceRemoteDataSource
 import com.metoly.metochat.core.network.presence.SupabasePresenceRemoteDataSource
+import com.metoly.metochat.core.network.realtime.RealtimeChannelSupervisor
+import com.metoly.metochat.core.network.realtime.RealtimeConnection
 import com.metoly.metochat.core.network.realtime.SharedRealtimeChannels
 import com.metoly.metochat.core.network.user.SupabaseUserRemoteDataSource
 import com.metoly.metochat.core.network.user.UserRemoteDataSource
@@ -33,7 +35,9 @@ public val networkModule: Module = module {
     single<Auth> { get<SupabaseClient>().auth }
     single<OAuthClientIds> { oAuthClientIdsFromBuildConfig() }
 
-    singleOf(::SharedRealtimeChannels)
+    single { RealtimeChannelSupervisor(supabase = get()) }
+    single<RealtimeConnection> { get<RealtimeChannelSupervisor>() }
+    single { SharedRealtimeChannels(supervisor = get()) }
 
     singleOf(::SupabaseUserRemoteDataSource) { bind<UserRemoteDataSource>() }
     singleOf(::SupabaseFriendRemoteDataSource) { bind<FriendRemoteDataSource>() }

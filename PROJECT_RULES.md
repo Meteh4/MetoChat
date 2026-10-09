@@ -590,7 +590,7 @@ val networkModule = module {
             defaultSerializer = KotlinXSerializer(get<Json>())
             install(Auth)
             install(Postgrest)
-            install(Realtime)
+            install(Realtime) { maxAttempts = 1 } // §8.5, ADR 0007
             install(Storage)
             install(Functions)
         }
@@ -658,8 +658,10 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 ### 8.5 Realtime
 
 - Each chat screen subscribes **only** to its own conversation channel (`conversation:$id`), plus the app-wide shared `inbox:$userId` channel that the chat list already holds.
-- Channels are opened inside `callbackFlow` / `flow { }` and **MUST** be released with `finally { withContext(NonCancellable) { realtime.removeChannel(channel) } }` (`removeChannel` unsubscribes *and* frees the topic); the subscription ends when the screen is left (`WhileSubscribed(5_000)`).
-- supabase-kt returns the **existing** channel when a topic is reused. Therefore every Postgres Changes collection uses a **unique topic** (`"$prefix:${Uuid.random()}"`), with all `postgresChangeFlow`s registered **before** `subscribe()`. Private Broadcast topics have fixed names (authorization is per topic), so they are shared through the reference-counted `SharedRealtimeChannels` pool and never joined twice.
+- Channels are **never** created, subscribed or removed directly: every channel is held through `RealtimeChannelSupervisor.hold` ([ADR 0007](docs/adr/0007-self-healing-realtime.md)). It replaces a channel whenever it stops being joined (closed by the server, a late `phx_close`, an error, a dead socket), leaves it when collection stops, and lets only one holder per topic exist at a time, waiting until the previous channel has left. The subscription ends when the screen is left (`WhileSubscribed(5_000)`).
+- supabase-kt returns the **existing** channel when a topic is reused. Therefore every Postgres Changes collection uses a **unique topic** (`"$prefix:${Uuid.random()}"`, see `tableChangeSignals`), with all `postgresChangeFlow`s registered in `attach`, **before** the channel joins. Private Broadcast topics have fixed names (authorization is per topic), so they are shared through the reference-counted `SharedRealtimeChannels` pool (declared as `BroadcastTopic`s with all their events), which keeps a topic for 15 s after its last user so leaving and reopening a chat reuses the joined channel.
+- `install(Realtime) { maxAttempts = 1 }` is required: supabase-kt's own rejoin after a channel error runs inside its message loop and can stall the whole socket; the supervisor rejoins instead.
+- The app reports its foreground state (`SetAppInForegroundUseCase` from `App`); returning after 10 s in the background, or the network coming back, renews the socket at once (`RealtimeConnection.reconnect`) instead of waiting for the heartbeat. Change signal flows are consumed with `keepListening` (retry with backoff), never with a terminal `catch`.
 - Lists (chats, friends, friend requests, messages) are **live queries**: Realtime events are only *invalidation signals* (conflated) that trigger a refetch of the first page through a `security definer` RPC, written to the device database (R-PAGE-7, §8.8); the first page is also refetched after every (re)`SUBSCRIBED` and when the connection returns, so nothing is missed while disconnected. Event payloads are never trusted as data.
 - Online status uses one **private** Presence channel (`online-users`, protected by Realtime Authorization policies), shared app-wide by the `PresenceRepository` (`shareIn(applicationScope, WhileSubscribed)`), re-`track`ed on every reconnect, with exponential-backoff retry.
 - The typing indicator uses client **Broadcast**, online status uses **Presence**, and new messages / chat list changes use **database Broadcast** (`realtime.send` from triggers, private channels `conversation:<id>` and `inbox:<uid>`). Signal payloads are refresh hints only; data is always re-read through RLS-protected RPCs ([ADR 0002](docs/adr/0002-messaging-architecture.md)). Postgres Changes remains acceptable for low-traffic lists (e.g. `friendships`).

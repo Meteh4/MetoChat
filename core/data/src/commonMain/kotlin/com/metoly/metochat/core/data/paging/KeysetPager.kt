@@ -2,6 +2,7 @@ package com.metoly.metochat.core.data.paging
 
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.common.keepListening
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.local.LocalJson
 import com.metoly.metochat.core.database.LocalTransactions
@@ -14,7 +15,6 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.channelFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
@@ -136,7 +136,7 @@ internal class KeysetPager<T, K>(
                 isOnline.collectLatest { online ->
                     if (!online) return@collectLatest
                     changes
-                        .catch { error -> log.w(error) { "Live updates of $listKey unavailable" } }
+                        .keepListening(log, description = listKey)
                         .onStart { emit(Unit) }
                         // A newer signal restarts the refresh (and its retries).
                         .collectLatest {

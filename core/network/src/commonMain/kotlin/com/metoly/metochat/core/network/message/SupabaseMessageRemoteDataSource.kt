@@ -128,7 +128,7 @@ internal class SupabaseMessageRemoteDataSource(
     }
 
     override fun messageChanges(conversationId: String): Flow<Unit> = channels.signals(
-        channelId = RealtimeTopics.conversation(conversationId),
+        topic = RealtimeTopics.conversation(conversationId),
         event = RealtimeTopics.MESSAGES_CHANGED,
     )
 }

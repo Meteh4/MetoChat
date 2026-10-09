@@ -12,6 +12,7 @@ import com.metoly.metochat.core.domain.auth.usecase.SignOutUseCase
 import com.metoly.metochat.core.domain.auth.usecase.SignUpWithEmailUseCase
 import com.metoly.metochat.core.domain.auth.usecase.VerifySignUpCodeUseCase
 import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
+import com.metoly.metochat.core.domain.connectivity.usecase.SetAppInForegroundUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.CreateDirectConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.LoadMoreConversationsUseCase
@@ -78,6 +79,7 @@ public val domainModule: Module = module {
     factoryOf(::CreateDirectConversationUseCase)
     factoryOf(::ObserveOnlineUsersUseCase)
     factoryOf(::ObserveConnectivityUseCase)
+    factoryOf(::SetAppInForegroundUseCase)
 
     factoryOf(::ObserveConversationUseCase)
     factoryOf(::MarkConversationReadUseCase)
