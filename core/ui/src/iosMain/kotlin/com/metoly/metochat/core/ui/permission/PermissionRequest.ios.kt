@@ -6,6 +6,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 // Wildcard: Objective-C category members of AVAudioSession are Kotlin extensions.
 import platform.AVFAudio.*
+// Wildcard: the Photos authorization constants are top-level values.
+import platform.Photos.*
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
 
@@ -21,8 +23,23 @@ public actual fun rememberPermissionRequest(
                 AppPermission.Microphone -> requestMicrophone { granted -> currentOnResult(granted) }
                 // CoreLocation shows its own prompt when the location is requested.
                 AppPermission.Location -> currentOnResult(true)
+                AppPermission.PhotoLibrary -> requestPhotoLibrary { granted -> currentOnResult(granted) }
             }
         }
+    }
+}
+
+private fun requestPhotoLibrary(onResult: (Boolean) -> Unit) {
+    when (PHPhotoLibrary.authorizationStatusForAccessLevel(PHAccessLevelReadWrite)) {
+        PHAuthorizationStatusAuthorized, PHAuthorizationStatusLimited -> onResult(true)
+        PHAuthorizationStatusNotDetermined -> PHPhotoLibrary.requestAuthorizationForAccessLevel(PHAccessLevelReadWrite) { status ->
+            // The callback arrives on an arbitrary queue.
+            dispatch_async(dispatch_get_main_queue()) {
+                onResult(status == PHAuthorizationStatusAuthorized || status == PHAuthorizationStatusLimited)
+            }
+        }
+        // Denied or restricted: only the Settings app can change it.
+        else -> onResult(false)
     }
 }
 

@@ -10,7 +10,9 @@ import com.metoly.metochat.core.data.location.AndroidDeviceLocationProvider
 import com.metoly.metochat.core.data.location.DeviceLocationProvider
 import com.metoly.metochat.core.data.media.AndroidVideoInspector
 import com.metoly.metochat.core.data.media.VideoInspector
+import com.metoly.metochat.core.data.media.library.AndroidDeviceMediaLibrary
 import com.metoly.metochat.core.data.media.recording.AndroidVoiceRecorder
+import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.network.OAuthClientIds
 import kotlinx.coroutines.CoroutineDispatcher
@@ -40,4 +42,5 @@ internal actual val platformDataModule: Module = module {
         AndroidVoiceRecorder(context = androidContext(), files = get(), scope = get(named(APPLICATION_SCOPE)))
     }
     single<DeviceLocationProvider> { AndroidDeviceLocationProvider(androidContext()) }
+    single<DeviceMediaLibrary> { AndroidDeviceMediaLibrary(context = androidContext(), ioDispatcher = get(named(IO_DISPATCHER))) }
 }

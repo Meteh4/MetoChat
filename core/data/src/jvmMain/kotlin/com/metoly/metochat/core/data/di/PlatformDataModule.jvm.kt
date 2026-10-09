@@ -9,7 +9,9 @@ import com.metoly.metochat.core.data.location.DeviceLocationProvider
 import com.metoly.metochat.core.data.location.UnsupportedDeviceLocationProvider
 import com.metoly.metochat.core.data.media.NoVideoInspector
 import com.metoly.metochat.core.data.media.VideoInspector
+import com.metoly.metochat.core.data.media.library.UnsupportedDeviceMediaLibrary
 import com.metoly.metochat.core.data.media.recording.JvmVoiceRecorder
+import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -29,4 +31,6 @@ internal actual val platformDataModule: Module = module {
     single<VoiceRecorder> { JvmVoiceRecorder(files = get(), scope = get(named(APPLICATION_SCOPE))) }
     // Desktop computers rarely know where they are: the location picker starts from the map.
     single<DeviceLocationProvider> { UnsupportedDeviceLocationProvider }
+    // No shared photo library on desktop: the attachment panel shows no recent photos.
+    single<DeviceMediaLibrary> { UnsupportedDeviceMediaLibrary }
 }

@@ -1,12 +1,14 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.composer
 
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +18,9 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -35,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
@@ -51,8 +57,13 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_attach_document
 import com.metoly.metochat.feature.chat.impl.resources.chat_attach_location
 import com.metoly.metochat.feature.chat.impl.resources.chat_attach_media
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
+import com.metoly.metochat.feature.chat.impl.ui.attachment.PhotoLibraryAccess
+import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
 import kotlin.math.roundToInt
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
@@ -65,6 +76,12 @@ private val MinPanelHeight = 220.dp
 private val ChoiceIconSize = 56.dp
 private val ChoiceWidth = 76.dp
 private const val ANIMATION_MILLIS = 250
+
+/** Delay between the attachment choices popping in, one after another. */
+private const val CHOICE_STAGGER_MILLIS = 35L
+private const val MAX_CHOICES = 4
+private const val CHOICE_ENTER_SCALE = 0.6f
+private val ChoiceEnterOffset = 12.dp
 
 /** How long to wait for the keyboard to take over before the panel closes on its own. */
 private const val KEYBOARD_WAIT_MILLIS = 600L
@@ -79,9 +96,9 @@ internal enum class AttachPanelState {
 }
 
 /**
- * The attachment choices (gallery, camera, document, location), opened from the composer in
- * place of the keyboard, like other messengers: it takes the keyboard's height, so the message
- * list and the field do not jump when one replaces the other.
+ * The attachment choices (gallery, camera, document, location) and the recent photos of the
+ * device, opened from the composer in place of the keyboard, like other messengers: it takes the
+ * keyboard's height, so the message list and the field do not jump when one replaces the other.
  *
  * - Opening while the keyboard is up: the panel is at full height at once and the keyboard
  *   slides away over it. Otherwise it slides in.
@@ -94,6 +111,11 @@ internal enum class AttachPanelState {
 internal fun AttachPanel(
     state: AttachPanelState,
     pickers: AttachmentPickers,
+    recentMedia: RecentMediaUi,
+    selectedRecentMedia: ImmutableList<String>,
+    importingRecentMedia: ImmutableList<String>,
+    photoAccess: PhotoLibraryAccess,
+    onToggleRecentMedia: (id: String) -> Unit,
     onPickLocation: () -> Unit,
     onChosen: () -> Unit,
     onYielded: () -> Unit,
@@ -144,6 +166,18 @@ internal fun AttachPanel(
     val isVisible by remember { derivedStateOf { currentState != AttachPanelState.Closed || progress.value > 0f } }
     if (!isVisible) return
 
+    // Created each time the panel appears; outside the grid, so scrolling does not replay it.
+    val choiceAppearance = remember { List(MAX_CHOICES) { Animatable(0f) } }
+    val choiceSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    LaunchedEffect(Unit) {
+        choiceAppearance.forEachIndexed { index, appearance ->
+            launch {
+                delay(index * CHOICE_STAGGER_MILLIS)
+                appearance.animateTo(1f, choiceSpec)
+            }
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -158,32 +192,83 @@ internal fun AttachPanel(
             },
     ) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxSize()) {
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xl),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.Top,
+            val choose = { action: () -> Unit ->
+                onChosen()
+                action()
+            }
+            LazyVerticalGrid(
+                columns = GridCells.Adaptive(RecentMediaCellMinSize),
+                horizontalArrangement = Arrangement.spacedBy(RecentMediaCellSpacing),
+                verticalArrangement = Arrangement.spacedBy(RecentMediaCellSpacing),
+                contentPadding = PaddingValues(bottom = MetoSpacing.sm),
+                modifier = Modifier.fillMaxSize(),
             ) {
-                val choose = { action: () -> Unit ->
-                    onChosen()
-                    action()
+                item(key = "choices", span = { GridItemSpan(maxLineSpan) }, contentType = "choices") {
+                    AttachChoices(
+                        pickers = pickers,
+                        appearance = choiceAppearance,
+                        onPickMedia = { choose(pickers.pickMedia) },
+                        onTakePhoto = { pickers.takePhoto?.let(choose) },
+                        onPickDocuments = { choose(pickers.pickDocuments) },
+                        onPickLocation = { choose(onPickLocation) },
+                    )
                 }
-                AttachChoice(MetoIcons.Image, Res.string.chat_attach_media, MetoAttachmentColors.Gallery) { choose(pickers.pickMedia) }
-                pickers.takePhoto?.let { takePhoto ->
-                    AttachChoice(MetoIcons.PhotoCamera, Res.string.chat_attach_camera, MetoAttachmentColors.Camera) { choose(takePhoto) }
-                }
-                AttachChoice(MetoIcons.Description, Res.string.chat_attach_document, MetoAttachmentColors.Document) {
-                    choose(pickers.pickDocuments)
-                }
-                AttachChoice(MetoIcons.LocationOn, Res.string.chat_attach_location, MetoAttachmentColors.Location) { choose(onPickLocation) }
+                recentMediaItems(
+                    recent = recentMedia,
+                    selected = selectedRecentMedia,
+                    importing = importingRecentMedia,
+                    access = photoAccess,
+                    onToggle = onToggleRecentMedia,
+                    onShowAll = { choose(pickers.pickMedia) },
+                )
             }
         }
     }
 }
 
 @Composable
-private fun AttachChoice(icon: DrawableResource, label: StringResource, color: Color, onClick: () -> Unit) {
+private fun AttachChoices(
+    pickers: AttachmentPickers,
+    appearance: List<Animatable<Float, AnimationVector1D>>,
+    onPickMedia: () -> Unit,
+    onTakePhoto: () -> Unit,
+    onPickDocuments: () -> Unit,
+    onPickLocation: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.lg),
+        horizontalArrangement = Arrangement.SpaceEvenly,
+        verticalAlignment = Alignment.Top,
+    ) {
+        var index = 0
+        AttachChoice(MetoIcons.Image, Res.string.chat_attach_media, MetoAttachmentColors.Gallery, appearance[index++], onPickMedia)
+        if (pickers.takePhoto != null) {
+            AttachChoice(MetoIcons.PhotoCamera, Res.string.chat_attach_camera, MetoAttachmentColors.Camera, appearance[index++], onTakePhoto)
+        }
+        AttachChoice(MetoIcons.Description, Res.string.chat_attach_document, MetoAttachmentColors.Document, appearance[index++], onPickDocuments)
+        AttachChoice(MetoIcons.LocationOn, Res.string.chat_attach_location, MetoAttachmentColors.Location, appearance[index], onPickLocation)
+    }
+}
+
+/** [appearance] goes from 0 to 1 as the choice pops in (read in the layer phase only). */
+@Composable
+private fun AttachChoice(
+    icon: DrawableResource,
+    label: StringResource,
+    color: Color,
+    appearance: Animatable<Float, AnimationVector1D>,
+    onClick: () -> Unit,
+) {
     Column(
         modifier = Modifier
+            .graphicsLayer {
+                val progress = appearance.value
+                alpha = progress.coerceIn(0f, 1f)
+                val scale = CHOICE_ENTER_SCALE + (1f - CHOICE_ENTER_SCALE) * progress
+                scaleX = scale
+                scaleY = scale
+                translationY = (1f - progress) * ChoiceEnterOffset.toPx()
+            }
             .width(ChoiceWidth)
             .clip(MaterialTheme.shapes.medium)
             .clickable(role = Role.Button, onClick = onClick)

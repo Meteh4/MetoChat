@@ -9,6 +9,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
+import com.metoly.metochat.feature.chat.impl.ui.attachment.PhotoLibraryAccess
 import com.metoly.metochat.feature.chat.impl.ui.audio.VoicePlayback
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
@@ -115,6 +116,7 @@ private val PreviewItems = persistentListOf<ChatItemUi>(
 
 private val PreviewNavigation = ChatNavigation(onBack = {}, onOpenMedia = {}, onOpenLocation = {}, onPickLocation = {})
 private val PreviewPickers = AttachmentPickers(pickMedia = {}, takePhoto = {}, pickDocuments = {})
+private val PreviewPhotoAccess = PhotoLibraryAccess(request = {}, openSettings = {}, editSelection = null)
 
 @Composable
 private fun ChatPreview(state: ChatUiState, darkTheme: Boolean) {
@@ -127,6 +129,7 @@ private fun ChatPreview(state: ChatUiState, darkTheme: Boolean) {
             playback = remember { VoicePlayback(createPlayer = ::AudioPlayer) },
             pickers = PreviewPickers,
             requestMicrophone = {},
+            photoAccess = PreviewPhotoAccess,
             onAction = {},
             navigation = PreviewNavigation,
         )

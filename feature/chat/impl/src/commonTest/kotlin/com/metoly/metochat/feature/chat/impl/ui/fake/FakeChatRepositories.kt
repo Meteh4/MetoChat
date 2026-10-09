@@ -4,6 +4,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.domain.connectivity.repository.ConnectivityRepository
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
+import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
@@ -13,8 +14,11 @@ import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.AuthorizedUrl
+import com.metoly.metochat.core.model.media.DeviceMedia
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaLibraryAccess
+import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.RecordedAudio
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
@@ -178,5 +182,26 @@ class FakeVoiceRecorder : VoiceRecorder {
 
     override suspend fun discard(recording: RecordedAudio) {
         discarded += recording
+    }
+}
+
+class FakeDeviceMediaLibrary : DeviceMediaLibrary {
+    override var isSupported: Boolean = true
+    var access: MediaLibraryAccess = MediaLibraryAccess.Full
+    var items: List<DeviceMedia> = emptyList()
+    var importResult: (DeviceMedia) -> AppResult<LocalFile, MediaLibraryError> = { media ->
+        AppResult.Success(LocalFile(uri = media.id, name = "${media.id}.jpg", sizeBytes = 1_000, mimeType = "image/jpeg"))
+    }
+    val imported = mutableListOf<DeviceMedia>()
+
+    override fun access(): MediaLibraryAccess = access
+
+    override suspend fun recent(limit: Int): AppResult<List<DeviceMedia>, MediaLibraryError> = AppResult.Success(items.take(limit))
+
+    override suspend fun thumbnail(mediaId: String, sizePx: Int): ByteArray? = null
+
+    override suspend fun toLocalFile(media: DeviceMedia): AppResult<LocalFile, MediaLibraryError> {
+        imported += media
+        return importResult(media)
     }
 }

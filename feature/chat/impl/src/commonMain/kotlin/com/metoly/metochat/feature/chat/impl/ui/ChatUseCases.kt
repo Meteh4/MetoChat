@@ -7,6 +7,8 @@ import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationU
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
+import com.metoly.metochat.core.domain.media.usecase.ImportDeviceMediaUseCase
+import com.metoly.metochat.core.domain.media.usecase.LoadRecentDeviceMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
@@ -34,15 +36,22 @@ internal class ChatUseCases(
     val discardMessage: DiscardMessageUseCase,
     val setTyping: SetTypingUseCase,
     val markConversationRead: MarkConversationReadUseCase,
-    val startVoiceRecording: StartVoiceRecordingUseCase,
-    val sendVoiceRecording: SendVoiceRecordingUseCase,
-    val cancelVoiceRecording: CancelVoiceRecordingUseCase,
-    val getPlayableUrl: GetPlayableUrlUseCase,
-    val getOpenableFile: GetOpenableFileUseCase,
     val observeConnectivity: ObserveConnectivityUseCase,
     val editMessage: EditMessageUseCase,
     val deleteMessageForEveryone: DeleteMessageForEveryoneUseCase,
     val deleteMessagesForMe: DeleteMessagesForMeUseCase,
     val setMessageReaction: SetMessageReactionUseCase,
     val deleteConversation: DeleteConversationUseCase,
+    val media: ChatMediaUseCases,
+)
+
+/** Voice messages, received files and the device photo library. */
+internal class ChatMediaUseCases(
+    val startVoiceRecording: StartVoiceRecordingUseCase,
+    val sendVoiceRecording: SendVoiceRecordingUseCase,
+    val cancelVoiceRecording: CancelVoiceRecordingUseCase,
+    val getPlayableUrl: GetPlayableUrlUseCase,
+    val getOpenableFile: GetOpenableFileUseCase,
+    val loadRecentDeviceMedia: LoadRecentDeviceMediaUseCase,
+    val importDeviceMedia: ImportDeviceMediaUseCase,
 )

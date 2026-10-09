@@ -10,6 +10,18 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!--
+        Recent photos in the chat attachment panel (ADR 0006). Asked for only when the user taps
+        "Allow access" there; the system photo picker (no permission) stays available. Android 14+
+        users may share only selected photos (READ_MEDIA_VISUAL_USER_SELECTED).
+        Google Play: these permissions need a "Photo and video permissions" declaration.
+    -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+    <uses-permission
+        android:name="android.permission.READ_EXTERNAL_STORAGE"
+        android:maxSdkVersion="32" />
+    <!--
         No CAMERA permission on purpose: photos are taken by the system camera app
         (ACTION_IMAGE_CAPTURE), which needs no permission unless the app declares CAMERA.
         Files picked or taken are shared through FileKit's own FileProvider.

@@ -116,4 +116,22 @@
     <string name="location_error_unavailable">Your location couldn\'t be determined.</string>
     <string name="location_error_network">Couldn\'t reach the map service. Check your connection.</string>
     <string name="location_error_unknown">Something went wrong. Please try again.</string>
+    <!-- Recent photos in the attachment panel -->
+    <string name="chat_recent_access_title">Your recent photos</string>
+    <string name="chat_recent_access_body">Allow access to send photos and videos from here with one tap. “Photos &amp; videos” works without it.</string>
+    <string name="chat_recent_access_denied_body">Photo access is turned off. You can turn it on in the settings.</string>
+    <string name="chat_recent_access_allow">Allow access</string>
+    <string name="chat_recent_access_settings">Open settings</string>
+    <string name="chat_recent_limited">You shared only some photos.</string>
+    <string name="chat_recent_limited_manage">Manage</string>
+    <string name="chat_recent_empty">No photos or videos yet.</string>
+    <string name="chat_recent_more">All photos</string>
+    <string name="chat_recent_photo">Photo</string>
+    <string name="chat_recent_video">Video, %1$s</string>
+    <string name="chat_recent_video_no_duration">Video</string>
+    <string name="chat_recent_selected">Selected, number %1$d</string>
+    <string name="chat_recent_select_label">Select</string>
+    <string name="chat_recent_unselect_label">Remove</string>
+    <string name="chat_error_library_unavailable">This photo couldn’t be loaded. Check your connection and try again.</string>
+    <string name="chat_error_library_access">Allow access to your photos to send them from here.</string>
 </resources>

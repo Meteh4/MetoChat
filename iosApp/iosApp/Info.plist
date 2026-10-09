@@ -33,5 +33,7 @@
 	<string>MetoChat uses your location only when you choose to share it in a chat.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>MetoChat uses the microphone to record voice messages.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>MetoChat shows your recent photos and videos so you can send them in chats.</string>
 </dict>
 </plist>

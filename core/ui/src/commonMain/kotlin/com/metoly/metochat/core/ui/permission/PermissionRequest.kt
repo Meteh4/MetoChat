@@ -9,6 +9,12 @@ public enum class AppPermission {
 
     /** Sharing the device's current location. */
     Location,
+
+    /**
+     * Reading the photo library (recent photos of the attachment panel). Granted also when the
+     * user shares only some photos (Android 14+, iOS limited access).
+     */
+    PhotoLibrary,
 }
 
 /**

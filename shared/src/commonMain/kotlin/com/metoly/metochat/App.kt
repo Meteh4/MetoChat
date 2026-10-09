@@ -28,6 +28,7 @@ import com.metoly.metochat.core.designsystem.component.MetoToasterDefaults
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.image.createMetoImageLoader
 import com.metoly.metochat.navigation.RootNavigation
@@ -42,7 +43,8 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 public fun App() {
     val mediaRepository = koinInject<MediaRepository>()
-    setSingletonImageLoaderFactory { context -> createMetoImageLoader(context, mediaRepository) }
+    val deviceMediaLibrary = koinInject<DeviceMediaLibrary>()
+    setSingletonImageLoaderFactory { context -> createMetoImageLoader(context, mediaRepository, deviceMediaLibrary) }
     MetoChatTheme {
         val appViewModel = koinViewModel<AppViewModel>()
         val rootState by appViewModel.rootState.collectAsStateWithLifecycle()

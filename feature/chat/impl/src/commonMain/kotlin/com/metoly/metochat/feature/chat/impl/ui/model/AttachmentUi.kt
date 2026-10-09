@@ -13,10 +13,15 @@ import kotlinx.serialization.UseSerializers
 @Serializable
 internal enum class AttachmentKind { Image, Video, Document }
 
-/** A picked file waiting above the composer until the user sends (or removes) it. */
+/**
+ * A picked file waiting above the composer until the user sends (or removes) it.
+ *
+ * @property libraryId the recent photo it was chosen from in the attachment panel (shown as
+ *   selected there), `null` for files from the pickers.
+ */
 @Immutable
 @Serializable
-internal data class StagedAttachmentUi(val file: LocalFile, val kind: AttachmentKind) {
+internal data class StagedAttachmentUi(val file: LocalFile, val kind: AttachmentKind, val libraryId: String? = null) {
     val key: String get() = file.uri
 }
 

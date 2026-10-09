@@ -24,6 +24,7 @@ import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,6 +52,7 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
@@ -62,6 +64,8 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_library_access
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_library_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_no_app_for_file
@@ -74,7 +78,9 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
 import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
+import com.metoly.metochat.feature.chat.impl.ui.attachment.PhotoLibraryAccess
 import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberAttachmentPickers
+import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberPhotoLibraryAccess
 import com.metoly.metochat.feature.chat.impl.ui.audio.VoicePlayback
 import com.metoly.metochat.feature.chat.impl.ui.audio.rememberVoicePlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
@@ -135,6 +141,10 @@ internal fun ChatDestination(
     val requestMicrophone = rememberPermissionRequest(AppPermission.Microphone) { granted ->
         onAction(if (granted) ChatAction.StartRecording else ChatAction.MicrophonePermissionDenied)
     }
+    val photoAccess = rememberPhotoLibraryAccess(
+        onGranted = { onAction(ChatAction.LoadRecentMedia) },
+        onDenied = { onAction(ChatAction.PhotoAccessDenied) },
+    )
     val composerState = rememberTextFieldState()
     val composerFocus = remember { FocusRequester() }
 
@@ -169,6 +179,7 @@ internal fun ChatDestination(
         playback = playback,
         pickers = pickers,
         requestMicrophone = requestMicrophone,
+        photoAccess = photoAccess,
         onAction = onAction,
         navigation = navigation,
         composerState = composerState,
@@ -191,6 +202,7 @@ internal fun ChatScreen(
     playback: VoicePlayback,
     pickers: AttachmentPickers,
     requestMicrophone: () -> Unit,
+    photoAccess: PhotoLibraryAccess,
     onAction: (ChatAction) -> Unit,
     navigation: ChatNavigation,
     modifier: Modifier = Modifier,
@@ -209,6 +221,12 @@ internal fun ChatScreen(
     // Stable callbacks: created once per onAction (R-PERF-9), so list rows can skip.
     val onLoadOlder = remember(onAction) { { onAction(ChatAction.LoadOlderMessages) } }
     val onRetryLoadOlder = remember(onAction) { { onAction(ChatAction.RetryLoadOlderMessages) } }
+    val onToggleRecentMedia = remember(onAction) { { id: String -> onAction(ChatAction.ToggleRecentMedia(id)) } }
+    val isAttachPanelOpen = attachPanel == AttachPanelState.Open
+    // Fresh recent photos each time the panel opens (access is never asked for here).
+    LaunchedEffect(isAttachPanelOpen) {
+        if (isAttachPanelOpen) onAction(ChatAction.LoadRecentMedia)
+    }
     val callbacks = remember(onAction, navigation, scope, listState, toastState, composerFocus) {
         MessageCallbacks(
             onRetry = { clientId -> onAction(ChatAction.RetryMessage(clientId)) },
@@ -338,7 +356,7 @@ internal fun ChatScreen(
                     recording = recording,
                     mode = state.composerMode,
                     peerName = peerName,
-                    isAttachPanelOpen = attachPanel == AttachPanelState.Open,
+                    isAttachPanelOpen = isAttachPanelOpen,
                     focusRequester = composerFocus,
                     actions = composerActions,
                     modifier = Modifier.fillMaxWidth(),
@@ -346,6 +364,11 @@ internal fun ChatScreen(
                 AttachPanel(
                     state = attachPanel,
                     pickers = pickers,
+                    recentMedia = state.recentMedia,
+                    selectedRecentMedia = state.selectedRecentMedia,
+                    importingRecentMedia = state.importingRecentMedia,
+                    photoAccess = photoAccess,
+                    onToggleRecentMedia = onToggleRecentMedia,
                     onPickLocation = navigation.onPickLocation,
                     onChosen = { attachPanel = AttachPanelState.Closed },
                     onYielded = { if (attachPanel == AttachPanelState.YieldingToKeyboard) attachPanel = AttachPanelState.Closed },
@@ -446,6 +469,11 @@ private suspend fun ChatEffect.message(): String = when (this) {
     is ChatEffect.ShowMediaError -> error.message()
     is ChatEffect.AudioUnavailable -> error.message()
     ChatEffect.ShowNoAppForDocument -> getString(Res.string.chat_error_no_app_for_file)
+    is ChatEffect.ShowMediaLibraryError -> when (error) {
+        MediaLibraryError.AccessDenied -> getString(Res.string.chat_error_library_access)
+        MediaLibraryError.Unavailable -> getString(Res.string.chat_error_library_unavailable)
+        MediaLibraryError.Unsupported, MediaLibraryError.Unknown -> getString(Res.string.chat_error_unknown)
+    }
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer, ChatEffect.ChatDeleted -> ""
 }

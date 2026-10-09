@@ -7,6 +7,7 @@ import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageError
@@ -16,6 +17,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
+import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -37,6 +39,11 @@ import kotlinx.serialization.UseSerializers
  * @property messageDeletion the delete confirmation of a message, `null` when closed.
  * @property isDeleteChatDialogVisible the user is asked to confirm deleting the whole chat.
  * @property isDeletingChat the chat is being deleted (the confirmation is disabled meanwhile).
+ * @property recentMedia the recent photos of the attachment panel.
+ * @property selectedRecentMedia recent photos staged as attachments, in staging order (their
+ *   number in the panel).
+ * @property importingRecentMedia recent photos being prepared for staging (e.g. downloaded from
+ *   iCloud).
  */
 @Immutable
 @Serializable
@@ -58,6 +65,9 @@ internal data class ChatUiState(
     val messageDeletion: MessageDeletionUi? = null,
     val isDeleteChatDialogVisible: Boolean = false,
     val isDeletingChat: Boolean = false,
+    val recentMedia: RecentMediaUi = RecentMediaUi.Hidden,
+    val selectedRecentMedia: ImmutableList<String> = persistentListOf(),
+    val importingRecentMedia: ImmutableList<String> = persistentListOf(),
 )
 
 @Serializable
@@ -165,6 +175,18 @@ internal sealed interface ChatAction {
     @Serializable
     data object DismissChatDeletion : ChatAction
 
+    /** The attachment panel opened (or the photo access changed): (re)loads the recent photos. */
+    @Serializable
+    data object LoadRecentMedia : ChatAction
+
+    /** The user refused access to their photos. */
+    @Serializable
+    data object PhotoAccessDenied : ChatAction
+
+    /** Tapping recent photo [id]: stages it as an attachment, or removes it when it is staged. */
+    @Serializable
+    data class ToggleRecentMedia(val id: String) : ChatAction
+
     /** The screen is resumed (`true`) or paused; messages are marked as read only while visible. */
     @Serializable
     data class VisibilityChanged(val isVisible: Boolean) : ChatAction
@@ -187,6 +209,9 @@ internal sealed interface ChatEffect {
 
     @Serializable
     data object ShowNoAppForDocument : ChatEffect
+
+    @Serializable
+    data class ShowMediaLibraryError(val error: MediaLibraryError) : ChatEffect
 
     /** The voice message of message [key] cannot be played. */
     @Serializable
