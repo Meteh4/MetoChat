@@ -61,7 +61,7 @@ private val BAR_HORIZONTAL_INSET: Dp = 21.dp
 private val BAR_BOTTOM_INSET: Dp = 21.dp
 
 /** Gap between the lens and the bar's edge, and between the lens and its tab cell. */
-private val LENS_INSET: Dp = 4.dp
+private val LENS_INSET: Dp = 2.dp
 
 /**
  * The lens swells to this size under the finger. At rest it is 54dp tall inside the 62dp bar;

@@ -161,7 +161,7 @@ internal fun glassLens(
 private val TabLensStyle: GlassStyle = GlassStyle.clear then GlassStyle {
     shape(CircleShape)
     // Edge-only optics: the boundary refracts and the centre stays sharp. Depth 0 removes the
-    // diffusion layer that Clear applies everywhere; refraction decays to zero over 28dp inward.
+    // diffusion layer that Clear applies everywhere; refraction decays to zero over 16dp inward.
     optics(
         refractionStrength = 0.85f,
         refractionHeightFraction = 0.35f,
@@ -169,7 +169,7 @@ private val TabLensStyle: GlassStyle = GlassStyle.clear then GlassStyle {
         depth = 0f,
         blurRadius = 0.dp,
         refractionDetailIntensity = 0.76f,
-        refractionProfile = RefractionProfile.Edge(28.dp),
+        refractionProfile = RefractionProfile.Edge(16.dp),
     )
     // No interaction lighting: the lens does not show a light spot under the finger. It still
     // deepens its refraction and white point while pressed.

@@ -25,7 +25,7 @@ draggable glass thumb is driven from pointer input.
 1. **One gesture owner.** The bar's root handles all touches (`Modifier.metoNavigationGestures`).
    The tab items have no pointer input and only describe themselves to accessibility services
    (`Role.Tab`, `selected`, `onClick`). Taps and drags therefore never compete.
-2. **Lens geometry.** The lens sits one tab cell wide, inset by 4dp, and is positioned in tab cells
+2. **Lens geometry.** The lens sits one tab cell wide, inset by 2dp, and is positioned in tab cells
    (`MetoLensState.position`). A grab offset keeps the point the finger holds under the lens
    constant while dragging, so the lens never jumps under a finger that started on it.
 3. **Drag and selection.** While a finger drags, the lens follows it and the selection changes when
@@ -39,13 +39,13 @@ draggable glass thumb is driven from pointer input.
 5. **Refraction and press.** The lens is `GlassStyle.clear` (Haze's refraction at its edges). A
    touch inside it uses Haze's interactive response: light gathers under the finger, refraction
    deepens and the white point rises. Its size grows with `glassPressScale` to 1.3×: at rest the
-   lens is 54dp tall inside the 62dp bar, and under the finger it is about 70dp, so it rises past
+   lens is 58dp tall inside the 62dp bar, and under the finger it is about 70dp, so it rises past
    the bar's edges. The bar's container is clipped, but the lens and the tab layers are not.
 6. **Stretch.** The lens stretches along the direction of motion (up to 12%, squeezed 6% in height)
    in proportion to its velocity, read from the drag while the finger is down and from the settle
    animation afterwards. The stretch is continuous through the release.
-7. **Edge-only glass.** The lens optics set `depth = 0` and `refractionProfile = Edge(28dp)`. The
-   boundary refracts and fades to zero 28dp inward, and the centre is not diffused. Clear's default
+7. **Edge-only glass.** The lens optics set `depth = 0` and `refractionProfile = Edge(16dp)`. The
+   boundary refracts and fades to zero 16dp inward, and the centre is not diffused. Clear's default
    diffusion layer is removed, so the centre stays sharp.
 8. **Active and idle lens.** The lens is glass only while it is pressed, dragged or settling
    (`MetoLensState.isActive`). At rest it is a tinted primary disc, so an idle bar does no blur work.
