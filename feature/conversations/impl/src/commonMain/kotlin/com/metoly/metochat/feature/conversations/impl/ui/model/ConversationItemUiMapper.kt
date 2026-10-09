@@ -41,7 +41,7 @@ internal fun LastMessagePreview.toLastMessageUi(): LastMessageUi = LastMessageUi
     text = text.replace(LINE_BREAKS, " ").trim(),
     attachmentCount = attachmentCount,
     detail = when (kind) {
-        MessageKind.Document -> fileName
+        MessageKind.Document, MessageKind.AudioFile -> fileName
         MessageKind.Audio, MessageKind.Video -> durationMillis?.let(MediaFormatter::duration)
         MessageKind.Text, MessageKind.Image, MessageKind.MultiImage, MessageKind.Location, MessageKind.Unsupported,
         MessageKind.Deleted,

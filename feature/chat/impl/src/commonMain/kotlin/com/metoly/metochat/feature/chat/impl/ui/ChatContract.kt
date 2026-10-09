@@ -12,6 +12,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
@@ -82,13 +83,13 @@ internal sealed interface ChatAction {
     data class InputChanged(val hasText: Boolean) : ChatAction
 
     /**
-     * Files picked by the user. [asDocuments]: from the document picker (sent as files even when
-     * they are photos). [unreadableCount] files could not be read and were left out.
+     * Files picked by the user from [source] (which decides how they are sent).
+     * [unreadableCount] files could not be read and were left out.
      */
     @Serializable
     data class AttachFiles(
         val files: List<LocalFile>,
-        val asDocuments: Boolean,
+        val source: AttachSource,
         val unreadableCount: Int = 0,
     ) : ChatAction
 

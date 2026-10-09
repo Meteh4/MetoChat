@@ -8,7 +8,9 @@ import com.metoly.metochat.core.data.connectivity.AndroidNetworkMonitor
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.location.AndroidDeviceLocationProvider
 import com.metoly.metochat.core.data.location.DeviceLocationProvider
+import com.metoly.metochat.core.data.media.AndroidAudioInspector
 import com.metoly.metochat.core.data.media.AndroidVideoInspector
+import com.metoly.metochat.core.data.media.AudioInspector
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.library.AndroidDeviceMediaLibrary
 import com.metoly.metochat.core.data.media.recording.AndroidVoiceRecorder
@@ -38,6 +40,7 @@ internal actual val platformDataModule: Module = module {
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
     single<NetworkMonitor> { AndroidNetworkMonitor(context = androidContext(), scope = get(named(APPLICATION_SCOPE))) }
     single<VideoInspector> { AndroidVideoInspector(androidContext()) }
+    single<AudioInspector> { AndroidAudioInspector(androidContext()) }
     single<VoiceRecorder> {
         AndroidVoiceRecorder(context = androidContext(), files = get(), scope = get(named(APPLICATION_SCOPE)))
     }

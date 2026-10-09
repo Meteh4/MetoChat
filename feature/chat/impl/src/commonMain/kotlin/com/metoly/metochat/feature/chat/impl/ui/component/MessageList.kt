@@ -22,7 +22,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
-import com.metoly.metochat.feature.chat.impl.ui.audio.VoicePlayback
+import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
@@ -48,6 +48,7 @@ private fun MessageBodyUi.kindName(): String = when (this) {
     is MessageBodyUi.Images -> "images"
     is MessageBodyUi.Video -> "video"
     is MessageBodyUi.Audio -> "audio"
+    is MessageBodyUi.AudioFile -> "audio_file"
     is MessageBodyUi.Document -> "document"
     is MessageBodyUi.Location -> "location"
     MessageBodyUi.Unsupported -> "unsupported"
@@ -68,7 +69,7 @@ internal fun MessageList(
     onLoadOlder: () -> Unit,
     onRetryLoadOlder: () -> Unit,
     callbacks: MessageCallbacks,
-    playback: VoicePlayback,
+    playback: AudioPlayback,
     openingDocumentKey: String?,
     peerName: String,
     highlightedKey: String?,

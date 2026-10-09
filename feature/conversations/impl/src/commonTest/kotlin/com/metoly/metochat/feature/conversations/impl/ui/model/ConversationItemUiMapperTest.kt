@@ -90,6 +90,23 @@ class ConversationItemUiMapperTest {
     }
 
     @Test
+    fun audioFileCarriesItsFileNameAndCaption() {
+        val message = lastMessage(
+            jane.id,
+            text = "Our song",
+            kind = MessageKind.AudioFile,
+            attachmentCount = 1,
+            fileName = "Song.mp3",
+            durationMillis = 213_000,
+        )
+
+        assertEquals(
+            LastMessageUi(kind = MessageKind.AudioFile, text = "Our song", attachmentCount = 1, detail = "Song.mp3"),
+            preview(message).map().lastMessage,
+        )
+    }
+
+    @Test
     fun albumCarriesItsPhotoCount() {
         val message = lastMessage(jane.id, text = " Trip \n", kind = MessageKind.MultiImage, attachmentCount = 4)
         val item = preview(message).map().lastMessage

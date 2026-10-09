@@ -79,7 +79,11 @@ public object MessageKindDto {
     public const val IMAGE: String = "image"
     public const val MULTI_IMAGE: String = "multi_image"
     public const val VIDEO: String = "video"
+    /** A voice message recorded in the app. */
     public const val AUDIO: String = "audio"
+
+    /** A picked audio file. */
+    public const val AUDIO_FILE: String = "audio_file"
     public const val DOCUMENT: String = "document"
     public const val LOCATION: String = "location"
 }

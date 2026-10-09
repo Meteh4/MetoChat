@@ -16,16 +16,21 @@ import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveConversationMediaUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaSaveError
 import com.metoly.metochat.core.model.message.ConversationMedia
 import com.metoly.metochat.core.model.message.ConversationMediaItem
 import com.metoly.metochat.core.model.message.MediaFile
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.isVisual
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
+import com.metoly.metochat.feature.chat.impl.ui.model.documentDetails
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatPeerUi
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.collections.immutable.PersistentMap
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Job
@@ -58,7 +63,7 @@ internal class MediaViewerUseCases(
 )
 
 /**
- * Every photo and video of a conversation, opened at file [startPosition] of message
+ * Every photo, video, voice message and audio file of a conversation, opened at file [startPosition] of message
  * [startClientId] (PROJECT_RULES §11.6).
  *
  * - **Pages** are a live view of the conversation's messages (`ObserveConversationMediaUseCase`):
@@ -66,8 +71,9 @@ internal class MediaViewerUseCases(
  * - **Older media** load as the user nears the oldest page: older *messages* are loaded page by
  *   page (the chat shares them) until new media appear or the conversation's start is reached.
  *   A failure stops loading until the user moves to another page, so it never loops.
- * - **Videos** need a temporary streaming URL, fetched when their page first shows.
- * - **Actions** (save, share, delete, reply) work on the page the user acts on.
+ * - **Videos and sound** need a temporary streaming URL, fetched when their page first shows.
+ * - **Actions** (save, share, delete, reply) work on the page the user acts on. Photos and videos
+ *   are saved to the gallery; sound is saved where the user chooses.
  */
 internal class MediaViewerViewModel(
     private val conversationId: ConversationId,
@@ -86,7 +92,7 @@ internal class MediaViewerViewModel(
     /** The latest media of the conversation; `null` until the first emission. */
     private val media = MutableStateFlow<ConversationMedia?>(null)
     private val peerName = MutableStateFlow("")
-    private val videos = MutableStateFlow<PersistentMap<String, MediaContentUi.Video>>(persistentMapOf())
+    private val playbacks = MutableStateFlow<PersistentMap<String, ResolvedPlayback>>(persistentMapOf())
     private val local = MutableStateFlow(LocalState())
 
     /** Index of the opened item, fixed once found: the pager starts there. */
@@ -98,7 +104,7 @@ internal class MediaViewerViewModel(
     private var olderFailed = false
     private var fruitlessLoads = 0
 
-    val state: StateFlow<MediaViewerUiState> = combine(media, peerName, videos, local, startPage) { current, peer, resolved, screen, start ->
+    val state: StateFlow<MediaViewerUiState> = combine(media, peerName, playbacks, local, startPage) { current, peer, resolved, screen, start ->
         if (current == null || start == null) {
             MediaViewerUiState(peerName = peer)
         } else {
@@ -133,7 +139,7 @@ internal class MediaViewerViewModel(
     fun onAction(action: MediaViewerAction) {
         when (action) {
             is MediaViewerAction.PageSettled -> onPageSettled(action.key)
-            is MediaViewerAction.ResolveVideo -> resolveVideo(action.key)
+            is MediaViewerAction.ResolvePlayback -> resolvePlayback(action.key)
             is MediaViewerAction.Save -> save(action.key)
             MediaViewerAction.SaveAccessDenied -> emit(MediaViewerEffect.SaveAccessDenied)
             is MediaViewerAction.Share -> share(action.key)
@@ -248,21 +254,21 @@ internal class MediaViewerViewModel(
 
     private fun item(key: String): ConversationMediaItem? = media.value?.items?.firstOrNull { it.key == key }
 
-    private fun resolveVideo(key: String) {
+    private fun resolvePlayback(key: String) {
         val item = item(key) ?: return
-        val file = item.file as? MediaFile.Video ?: return
-        if (videos.value[key]?.let { it.playableUri != null || it.isUnavailable } == true) return
+        if (item.file is MediaFile.Photo || key in playbacks.value) return
         viewModelScope.launch {
-            val resolved = when (val result = useCases.getPlayableUrl(file.video.source)) {
-                is AppResult.Success -> MediaContentUi.Video(thumbnail = file.video.thumbnail, playableUri = result.data)
-                is AppResult.Failure -> MediaContentUi.Video(thumbnail = file.video.thumbnail, isUnavailable = true)
+            val resolved = when (val result = useCases.getPlayableUrl(item.source)) {
+                is AppResult.Success -> ResolvedPlayback(uri = result.data)
+                is AppResult.Failure -> ResolvedPlayback(uri = null)
             }
-            videos.update { it.put(key, resolved) }
+            playbacks.update { it.put(key, resolved) }
         }
     }
 
     private fun save(key: String) {
         val item = item(key) ?: return
+        if (!item.file.isVisual) return saveFileAs(key, item)
         if (!markBusy(key)) return
         viewModelScope.launch {
             val result = useCases.saveMediaToDevice(item, item.localFileName(timeZone()))
@@ -271,6 +277,22 @@ internal class MediaViewerViewModel(
                 when (result) {
                     is AppResult.Success -> MediaViewerEffect.Saved
                     is AppResult.Failure -> MediaViewerEffect.SaveFailed(result.error)
+                },
+            )
+        }
+    }
+
+    /** Sound has no gallery: the screen asks the user where to put the (downloaded) file. */
+    private fun saveFileAs(key: String, item: ConversationMediaItem) {
+        if (!markBusy(key)) return
+        viewModelScope.launch {
+            val fileName = item.localFileName(timeZone())
+            val result = useCases.getOpenableFile(item.source, fileName)
+            markIdle(key)
+            emit(
+                when (result) {
+                    is AppResult.Success -> MediaViewerEffect.SaveFileAs(result.data, fileName)
+                    is AppResult.Failure -> MediaViewerEffect.SaveFailed(result.error.toSaveError())
                 },
             )
         }
@@ -351,7 +373,7 @@ internal class MediaViewerViewModel(
         viewModelScope.launch { _effects.send(effect) }
     }
 
-    private fun ConversationMedia.toPages(videos: Map<String, MediaContentUi.Video>) = run {
+    private fun ConversationMedia.toPages(playbacks: Map<String, ResolvedPlayback>) = run {
         val zone = timeZone()
         val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
         items.map { item ->
@@ -361,15 +383,52 @@ internal class MediaViewerViewModel(
                 isMine = item.senderId == viewerId,
                 sentDay = MetoDateTimeFormatter.messageDay(MetoDateTimeFormatter.localDate(item.sentAt, zone), today),
                 sentTime = MetoDateTimeFormatter.time(item.sentAt, zone),
-                content = when (val file = item.file) {
-                    is MediaFile.Photo -> MediaContentUi.Photo(file.image.source, file.image.width, file.image.height)
-                    is MediaFile.Video -> videos[item.key] ?: MediaContentUi.Video(thumbnail = file.video.thumbnail)
-                },
+                content = item.toContent(playbacks[item.key]),
                 canReply = message != null && MessageActionPolicy.canReply(message),
                 canDelete = message != null,
             )
         }.toImmutableList()
     }
+
+    private fun ConversationMediaItem.toContent(playback: ResolvedPlayback?): MediaContentUi {
+        val isUnavailable = playback != null && playback.uri == null
+        return when (val file = file) {
+            is MediaFile.Photo -> MediaContentUi.Photo(file.image.source, file.image.width, file.image.height)
+            is MediaFile.Video -> MediaContentUi.Video(
+                thumbnail = file.video.thumbnail,
+                playableUri = playback?.uri,
+                isUnavailable = isUnavailable,
+            )
+            is MediaFile.Voice -> MediaContentUi.Audio(
+                isVoice = true,
+                fileName = null,
+                durationMillis = file.audio.durationMillis.takeIf { it > 0 },
+                details = "",
+                waveform = file.audio.waveform.toImmutableList(),
+                playableUri = playback?.uri,
+                isUnavailable = isUnavailable,
+            )
+            is MediaFile.Audio -> MediaContentUi.Audio(
+                isVoice = false,
+                fileName = file.audio.fileName,
+                durationMillis = file.audio.durationMillis,
+                details = documentDetails(file.audio.fileName, file.audio.sizeBytes),
+                waveform = persistentListOf(),
+                playableUri = playback?.uri,
+                isUnavailable = isUnavailable,
+            )
+        }
+    }
+
+    private fun MediaError.toSaveError(): MediaSaveError = when (this) {
+        MediaError.Network -> MediaSaveError.Network
+        MediaError.NotFound -> MediaSaveError.NotFound
+        MediaError.SessionExpired, MediaError.Unknown -> MediaSaveError.Unknown
+    }
+
+    /** The streaming URL of a video or sound page; [uri] `null`: it could not be fetched. */
+    @Serializable
+    private data class ResolvedPlayback(val uri: String?)
 
     /** Screen-local state that changes independently of the media. */
     @Serializable

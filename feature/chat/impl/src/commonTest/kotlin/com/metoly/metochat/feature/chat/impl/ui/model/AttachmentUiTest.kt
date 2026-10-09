@@ -67,4 +67,26 @@ class AttachmentUiTest {
 
         assertEquals(listOf(MessageDraft.Video(file("clip.mp4"), caption = "Look"), MessageDraft.Document(file("a.pdf"))), drafts)
     }
+
+    @Test
+    fun filesFromTheAudioPickerAreAudioWhenTheyLookLikeIt() {
+        assertEquals(AttachmentKind.Audio, attachmentKindOf(file("song.bin", "audio/mpeg"), AttachSource.Audio))
+        assertEquals(AttachmentKind.Audio, attachmentKindOf(file("song.ogg", "application/ogg"), AttachSource.Audio))
+        assertEquals(AttachmentKind.Audio, attachmentKindOf(file("Song.M4A"), AttachSource.Audio))
+        // Pickers of some platforms let other files through: they go as documents.
+        assertEquals(AttachmentKind.Document, attachmentKindOf(file("a.pdf", "application/pdf"), AttachSource.Audio))
+        // The document picker always sends documents, the media picker photos and videos.
+        assertEquals(AttachmentKind.Document, attachmentKindOf(file("song.mp3", "audio/mpeg"), AttachSource.Documents))
+        assertEquals(AttachmentKind.Image, attachmentKindOf(file("1.jpg"), AttachSource.Media))
+    }
+
+    @Test
+    fun audioFilesAreSentOneByOneAndCanTakeTheCaption() {
+        val drafts = buildDrafts(listOf(staged("song.mp3", AttachmentKind.Audio), staged("a.pdf", AttachmentKind.Document)), "Listen")
+
+        assertEquals(
+            listOf(MessageDraft.AudioFile(file("song.mp3"), caption = "Listen"), MessageDraft.Document(file("a.pdf"))),
+            drafts,
+        )
+    }
 }

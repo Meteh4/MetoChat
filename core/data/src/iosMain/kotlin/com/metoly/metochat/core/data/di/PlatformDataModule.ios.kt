@@ -3,6 +3,8 @@ package com.metoly.metochat.core.data.di
 import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
 import com.metoly.metochat.core.data.connectivity.IosNetworkMonitor
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.media.AudioInspector
+import com.metoly.metochat.core.data.media.IosAudioInspector
 import com.metoly.metochat.core.data.media.IosVideoInspector
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.library.IosDeviceMediaLibrary
@@ -23,6 +25,7 @@ internal actual val platformDataModule: Module = module {
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
     single<NetworkMonitor> { IosNetworkMonitor(scope = get(named(APPLICATION_SCOPE))) }
     single<VideoInspector> { IosVideoInspector() }
+    single<AudioInspector> { IosAudioInspector() }
     single<VoiceRecorder> { IosVoiceRecorder(files = get(), scope = get(named(APPLICATION_SCOPE))) }
     single<DeviceMediaLibrary> { IosDeviceMediaLibrary(ioDispatcher = get(named(IO_DISPATCHER))) }
 }

@@ -47,6 +47,7 @@ internal fun messageKindOf(value: String?): MessageKind = when (value) {
     MessageKindDto.MULTI_IMAGE -> MessageKind.MultiImage
     MessageKindDto.VIDEO -> MessageKind.Video
     MessageKindDto.AUDIO -> MessageKind.Audio
+    MessageKindDto.AUDIO_FILE -> MessageKind.AudioFile
     MessageKindDto.DOCUMENT -> MessageKind.Document
     MessageKindDto.LOCATION -> MessageKind.Location
     else -> MessageKind.Unsupported

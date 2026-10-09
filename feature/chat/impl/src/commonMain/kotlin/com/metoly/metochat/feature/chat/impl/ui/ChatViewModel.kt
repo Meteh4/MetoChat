@@ -32,7 +32,7 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
-import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
+import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
@@ -40,9 +40,9 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
+import com.metoly.metochat.feature.chat.impl.ui.model.attachmentKindOf
 import com.metoly.metochat.feature.chat.impl.ui.model.buildChatItems
 import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
-import com.metoly.metochat.feature.chat.impl.ui.model.mediaKindOf
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toRecentMediaItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toReplyUi
@@ -291,7 +291,7 @@ internal class ChatViewModel(
         when (action) {
             is ChatAction.SendMessage -> send(action.text)
             is ChatAction.InputChanged -> composerEdits.tryEmit(action.hasText)
-            is ChatAction.AttachFiles -> attach(action.files, action.asDocuments, action.unreadableCount)
+            is ChatAction.AttachFiles -> attach(action.files, action.source, action.unreadableCount)
             is ChatAction.RemoveAttachment -> removeAttachment(action.key)
             ChatAction.StartRecording -> startRecording()
             is ChatAction.StopRecording -> stopRecording(send = action.send)
@@ -394,6 +394,7 @@ internal class ChatViewModel(
                 canReply = MessageActionPolicy.canReply(stored),
                 canEdit = MessageActionPolicy.canEdit(stored, viewer, clock.now()),
                 copyText = MessageActionPolicy.copyableText(stored),
+                canOpenInViewer = stored.content.isSound(),
                 canDelete = true,
             )
         } else {
@@ -404,11 +405,15 @@ internal class ChatViewModel(
                 messageId = null,
                 clientId = outgoing.clientId.value,
                 copyText = MessageActionPolicy.copyableText(outgoing.content),
+                canOpenInViewer = outgoing.content.isSound(),
                 canDelete = outgoing.status is OutgoingMessageStatus.Failed,
             )
         }
         localState.update { it.copy(messageActions = actions) }
     }
+
+    /** Voice messages and audio files play in place; the actions sheet opens them in the viewer. */
+    private fun MessageContent.isSound(): Boolean = this is MessageContent.Audio || this is MessageContent.AudioFile
 
     private fun toggleReaction(messageId: String, emoji: String) {
         localState.update { it.copy(messageActions = null) }
@@ -520,7 +525,7 @@ internal class ChatViewModel(
     private fun storedMessage(id: MessageId): Message? = timeline.replayCache.lastOrNull()?.messages?.firstOrNull { it.id == id }
 
     /** Stages picked files, leaving out duplicates, files over the size limit and any beyond the count limit. */
-    private fun attach(files: List<LocalFile>, asDocuments: Boolean, unreadableCount: Int, libraryId: String? = null) {
+    private fun attach(files: List<LocalFile>, source: AttachSource, unreadableCount: Int, libraryId: String? = null) {
         var problem: MessageError? = if (unreadableCount > 0) MessageError.FileUnreadable else null
         localState.update { local ->
             val current = local.attachments
@@ -532,7 +537,7 @@ internal class ChatViewModel(
             val added = fresh.take(room).map { file ->
                 StagedAttachmentUi(
                     file = file,
-                    kind = if (asDocuments) AttachmentKind.Document else mediaKindOf(file),
+                    kind = attachmentKindOf(file, source),
                     libraryId = libraryId,
                 )
             }
@@ -597,7 +602,7 @@ internal class ChatViewModel(
                 localState.update { it.copy(importingRecentMedia = (it.importingRecentMedia - id).toImmutableList()) }
             }
             when (result) {
-                is AppResult.Success -> attach(listOf(result.data), asDocuments = false, unreadableCount = 0, libraryId = id)
+                is AppResult.Success -> attach(listOf(result.data), AttachSource.Media, unreadableCount = 0, libraryId = id)
                 is AppResult.Failure -> emit(ChatEffect.ShowMediaLibraryError(result.error))
             }
         }

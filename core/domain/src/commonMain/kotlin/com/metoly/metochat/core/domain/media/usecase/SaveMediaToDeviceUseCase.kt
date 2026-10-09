@@ -10,16 +10,21 @@ import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaSaveError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ConversationMediaItem
+import com.metoly.metochat.core.model.message.isVisual
 
 /**
  * Saves a photo or video of a chat to the device's gallery as [fileName], downloading it first
  * when it is only on the server (the download is cached, so sharing it later is instant).
+ *
+ * Galleries hold pictures only: voice messages and audio files are exported with the system's
+ * file saver instead (UI work), and are refused here.
  */
 public class SaveMediaToDeviceUseCase(
     private val repository: MediaRepository,
     private val saver: DeviceMediaSaver,
 ) {
     public suspend operator fun invoke(item: ConversationMediaItem, fileName: String): EmptyResult<MediaSaveError> {
+        if (!item.file.isVisual) return AppResult.Failure(MediaSaveError.Unknown)
         val uri = when (val source = item.source) {
             is MediaSource.Local -> source.uri
             is MediaSource.Remote -> when (val download = repository.downloadToCache(source.path, fileName)) {

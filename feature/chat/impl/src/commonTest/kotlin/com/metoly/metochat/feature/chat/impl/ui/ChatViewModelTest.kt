@@ -36,6 +36,8 @@ import com.metoly.metochat.core.model.media.MediaLibraryAccess
 import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
+import com.metoly.metochat.core.model.message.AudioAttachment
+import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
@@ -56,6 +58,7 @@ import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMessageRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakePresenceRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeTypingRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeVoiceRecorder
+import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
@@ -302,8 +305,8 @@ class ChatViewModelTest {
     fun pickedFilesAreSentAsAlbumThenOnePerFileWithTheTextAsFirstCaption() = runTest(dispatcher) {
         val (viewModel, effects) = createViewModel()
 
-        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), video, photo(2)), asDocuments = false))
-        viewModel.onAction(ChatAction.AttachFiles(listOf(pdf), asDocuments = true))
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), video, photo(2)), source = AttachSource.Media))
+        viewModel.onAction(ChatAction.AttachFiles(listOf(pdf), source = AttachSource.Documents))
         runCurrent()
         assertEquals(4, viewModel.state.value.attachments.size)
 
@@ -326,7 +329,7 @@ class ChatViewModelTest {
     fun photoPickedAsDocumentIsSentAsAFile() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
 
-        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1)), asDocuments = true))
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1)), source = AttachSource.Documents))
         viewModel.onAction(ChatAction.SendMessage(""))
         runCurrent()
 
@@ -337,8 +340,8 @@ class ChatViewModelTest {
     fun attachingSkipsDuplicatesAndStopsAtTheLimit() = runTest(dispatcher) {
         val (viewModel, effects) = createViewModel()
 
-        viewModel.onAction(ChatAction.AttachFiles(List(8) { photo(it) }, asDocuments = false))
-        viewModel.onAction(ChatAction.AttachFiles(List(5) { photo(it + 6) }, asDocuments = false))
+        viewModel.onAction(ChatAction.AttachFiles(List(8) { photo(it) }, source = AttachSource.Media))
+        viewModel.onAction(ChatAction.AttachFiles(List(5) { photo(it + 6) }, source = AttachSource.Media))
         runCurrent()
 
         assertEquals(MessageLimits.MAX_IMAGES, viewModel.state.value.attachments.size)
@@ -351,7 +354,7 @@ class ChatViewModelTest {
         val (viewModel, effects) = createViewModel()
         val huge = video.copy(uri = "/picked/huge.mp4", sizeBytes = MessageLimits.MAX_FILE_BYTES + 1)
 
-        viewModel.onAction(ChatAction.AttachFiles(listOf(huge, video), asDocuments = false, unreadableCount = 1))
+        viewModel.onAction(ChatAction.AttachFiles(listOf(huge, video), source = AttachSource.Media, unreadableCount = 1))
         runCurrent()
 
         assertEquals(listOf(video.uri), viewModel.state.value.attachments.map { it.key })
@@ -361,7 +364,7 @@ class ChatViewModelTest {
     @Test
     fun removedAttachmentIsNotSent() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
-        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2)), asDocuments = false))
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2)), source = AttachSource.Media))
 
         viewModel.onAction(ChatAction.RemoveAttachment(photo(1).uri))
         viewModel.onAction(ChatAction.SendMessage(""))
@@ -490,6 +493,8 @@ class ChatViewModelTest {
         assertTrue(ownActions.canReply)
         assertEquals("Message 2", ownActions.copyText)
         assertEquals(MessageActionPolicy.QUICK_REACTIONS, ownActions.reactions.toList())
+        // Texts have nothing to show in the media viewer.
+        assertFalse(ownActions.canOpenInViewer)
 
         viewModel.onAction(ChatAction.OpenMessageActions(key(peers)))
         runCurrent()
@@ -498,6 +503,46 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.DismissMessageActions)
         runCurrent()
         assertNull(viewModel.state.value.messageActions)
+    }
+
+    @Test
+    fun voiceMessagesAndAudioFilesCanBeOpenedInTheViewerFromTheActions() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val voice = message(2).copy(
+            content = MessageContent.Audio(AudioAttachment(MediaSource.Remote("c/u/2/0.m4a"), durationMillis = 3_000)),
+        )
+        val song = message(1, sender = "me").copy(
+            content = MessageContent.AudioFile(AudioFileAttachment(MediaSource.Remote("c/u/1/0.mp3"), fileName = "Song.mp3"), caption = "Listen"),
+        )
+        messages.timeline.emit(timeline(voice, song))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenMessageActions(key(voice)))
+        runCurrent()
+        val voiceActions = assertNotNull(viewModel.state.value.messageActions)
+        assertTrue(voiceActions.canOpenInViewer)
+        assertNull(voiceActions.copyText)
+
+        viewModel.onAction(ChatAction.OpenMessageActions(key(song)))
+        runCurrent()
+        val songActions = assertNotNull(viewModel.state.value.messageActions)
+        assertTrue(songActions.canOpenInViewer)
+        // The caption is copied and can be edited, like other media.
+        assertEquals("Listen", songActions.copyText)
+        assertTrue(songActions.canEdit)
+    }
+
+    @Test
+    fun filesFromTheAudioPickerAreSentAsAudioFiles() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val song = LocalFile(uri = "/picked/song.mp3", name = "song.mp3", sizeBytes = 3_000, mimeType = "audio/mpeg")
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(song, pdf), source = AttachSource.Audio))
+        viewModel.onAction(ChatAction.SendMessage("Listen"))
+        runCurrent()
+
+        // The PDF slipped through the picker: it goes as a document.
+        assertEquals(listOf(MessageDraft.AudioFile(song, caption = "Listen"), MessageDraft.Document(pdf)), messages.sent)
     }
 
     @Test

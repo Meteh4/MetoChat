@@ -37,6 +37,8 @@ internal sealed interface ComposerModeUi {
  * @property reactions one-tap emoji; empty when the message cannot be reacted to.
  * @property selectedReaction the user's current reaction (tapping it again removes it).
  * @property copyText what "Copy" puts on the clipboard, `null` to hide it.
+ * @property canOpenInViewer "Open in full screen": voice messages and audio files, which play in
+ *   their bubble when tapped, open in the media viewer from here.
  * @property canDelete "Delete" opens [MessageDeletionUi]; for a failed message it discards it.
  */
 @Immutable
@@ -50,6 +52,7 @@ internal data class MessageActionsUi(
     val canReply: Boolean = false,
     val canEdit: Boolean = false,
     val copyText: String? = null,
+    val canOpenInViewer: Boolean = false,
     val canDelete: Boolean = false,
 )
 

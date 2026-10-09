@@ -76,6 +76,7 @@ private fun AttachmentTile(attachment: StagedAttachmentUi, onRemove: () -> Unit,
                 modifier = Modifier.fillMaxSize(),
             )
             AttachmentKind.Video -> FileTile(icon = MetoIcons.Videocam, name = attachment.file.name)
+            AttachmentKind.Audio -> FileTile(icon = MetoIcons.Audiotrack, name = attachment.file.name)
             AttachmentKind.Document -> FileTile(icon = MetoIcons.Description, name = attachment.file.name)
         }
         IconButton(

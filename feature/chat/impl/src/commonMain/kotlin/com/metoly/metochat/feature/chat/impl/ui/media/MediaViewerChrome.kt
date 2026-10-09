@@ -64,7 +64,7 @@ private val ReplyInputTransformation: InputTransformation = InputTransformation.
 
 /**
  * Back, who sent the current page and when ("Aynur", "3 October, 16:57"), and the options:
- * save, share, rotate and delete. Reads [page] itself so swiping only recomposes this bar.
+ * save, share, rotate (not for sound) and delete. Reads [page] itself so swiping only recomposes this bar.
  */
 @Composable
 internal fun MediaViewerTopBar(
@@ -154,7 +154,10 @@ private fun MediaOptionsMenu(
             if (canShare) {
                 MenuItem(MetoIcons.Share, Res.string.media_viewer_share, enabled = !isBusy) { choose(onShare) }
             }
-            MenuItem(MetoIcons.RotateRight, Res.string.media_viewer_rotate) { choose(onRotate) }
+            // Sound has nothing to turn.
+            if (page.content !is MediaContentUi.Audio) {
+                MenuItem(MetoIcons.RotateRight, Res.string.media_viewer_rotate) { choose(onRotate) }
+            }
             if (page.canDelete) {
                 MenuItem(MetoIcons.Delete, Res.string.media_viewer_delete, isDestructive = true) { choose(onDelete) }
             }

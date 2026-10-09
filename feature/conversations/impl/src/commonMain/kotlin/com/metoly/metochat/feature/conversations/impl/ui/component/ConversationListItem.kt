@@ -26,6 +26,7 @@ import com.metoly.metochat.core.ui.user.UserListItem
 import com.metoly.metochat.feature.conversations.impl.resources.Res
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_chat
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_last_message_mine_prefix
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_audio
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_deleted
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_document
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_location
@@ -164,6 +165,7 @@ private fun lastMessageLabel(message: LastMessageUi): String {
         } else {
             stringResource(Res.string.conversations_preview_voice)
         }
+        MessageKind.AudioFile -> detail ?: stringResource(Res.string.conversations_preview_audio)
         MessageKind.Document -> detail ?: stringResource(Res.string.conversations_preview_document)
         MessageKind.Location -> stringResource(Res.string.conversations_preview_location)
         MessageKind.Unsupported -> stringResource(Res.string.conversations_preview_unsupported)
@@ -175,6 +177,7 @@ private fun MessageKind.icon(): DrawableResource? = when (this) {
     MessageKind.Image, MessageKind.MultiImage -> MetoIcons.Image
     MessageKind.Video -> MetoIcons.Videocam
     MessageKind.Audio -> MetoIcons.Mic
+    MessageKind.AudioFile -> MetoIcons.Audiotrack
     MessageKind.Document -> MetoIcons.Description
     MessageKind.Location -> MetoIcons.LocationOn
     MessageKind.Deleted -> MetoIcons.Block

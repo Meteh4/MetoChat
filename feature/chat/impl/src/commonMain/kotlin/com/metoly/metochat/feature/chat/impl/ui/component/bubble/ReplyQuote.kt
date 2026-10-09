@@ -30,6 +30,7 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_reply_audio
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_deleted
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_document
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_location
@@ -106,7 +107,8 @@ private fun ReplySummary(reply: ReplyUi) {
     val text = when {
         reply.kind == MessageKind.Deleted -> kindLabel
         reply.text.isNotEmpty() -> reply.text
-        reply.kind == MessageKind.Document && reply.detail != null -> reply.detail
+        // A file name says more than the kind.
+        (reply.kind == MessageKind.Document || reply.kind == MessageKind.AudioFile) && reply.detail != null -> reply.detail
         reply.detail != null -> "$kindLabel ${reply.detail}"
         else -> kindLabel
     }
@@ -135,6 +137,7 @@ private fun MessageKind.label(): String = stringResource(
         MessageKind.Image, MessageKind.MultiImage -> Res.string.chat_reply_photo
         MessageKind.Video -> Res.string.chat_reply_video
         MessageKind.Audio -> Res.string.chat_reply_voice
+        MessageKind.AudioFile -> Res.string.chat_reply_audio
         MessageKind.Document -> Res.string.chat_reply_document
         MessageKind.Location -> Res.string.chat_reply_location
         MessageKind.Deleted -> Res.string.chat_reply_deleted
@@ -146,6 +149,7 @@ private fun MessageKind.icon(): DrawableResource? = when (this) {
     MessageKind.Image, MessageKind.MultiImage -> MetoIcons.Image
     MessageKind.Video -> MetoIcons.Videocam
     MessageKind.Audio -> MetoIcons.Mic
+    MessageKind.AudioFile -> MetoIcons.Audiotrack
     MessageKind.Document -> MetoIcons.Description
     MessageKind.Location -> MetoIcons.LocationOn
     MessageKind.Deleted -> MetoIcons.Block

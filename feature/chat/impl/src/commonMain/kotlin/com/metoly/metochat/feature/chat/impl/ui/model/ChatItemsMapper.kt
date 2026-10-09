@@ -184,6 +184,13 @@ internal fun MessageContent.toBodyUi(): MessageBodyUi = when (this) {
         durationMillis = audio.durationMillis,
         waveform = audio.waveform.toImmutableList(),
     )
+    is MessageContent.AudioFile -> MessageBodyUi.AudioFile(
+        source = audio.source,
+        fileName = audio.fileName,
+        durationMillis = audio.durationMillis,
+        details = documentDetails(audio.fileName, audio.sizeBytes),
+        caption = caption,
+    )
     is MessageContent.Document -> MessageBodyUi.Document(
         source = document.source,
         fileName = document.fileName,

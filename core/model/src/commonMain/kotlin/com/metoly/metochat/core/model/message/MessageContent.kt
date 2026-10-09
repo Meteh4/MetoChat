@@ -27,6 +27,10 @@ public sealed interface MessageContent {
     @Serializable
     public data class Audio(val audio: AudioAttachment) : MessageContent
 
+    /** A picked audio file, played in the chat. */
+    @Serializable
+    public data class AudioFile(val audio: AudioFileAttachment, val caption: String? = null) : MessageContent
+
     @Serializable
     public data class Document(val document: DocumentAttachment, val caption: String? = null) : MessageContent
 
@@ -51,6 +55,7 @@ public val MessageContent.kind: MessageKind
         is MessageContent.MultiImage -> MessageKind.MultiImage
         is MessageContent.Video -> MessageKind.Video
         is MessageContent.Audio -> MessageKind.Audio
+        is MessageContent.AudioFile -> MessageKind.AudioFile
         is MessageContent.Document -> MessageKind.Document
         is MessageContent.Location -> MessageKind.Location
         MessageContent.Unsupported -> MessageKind.Unsupported

@@ -2,6 +2,7 @@ package com.metoly.metochat.core.data.message
 
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.media.AudioInspector
 import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.media.ImageDimensions
 import com.metoly.metochat.core.data.media.ImageSize
@@ -14,6 +15,7 @@ import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordedAudio
 import com.metoly.metochat.core.model.message.AudioAttachment
+import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.DocumentAttachment
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.MessageContent
@@ -34,9 +36,10 @@ import kotlinx.coroutines.withContext
  *   [MessageLimits.MAX_IMAGE_DIMENSION] px, without metadata. GIFs are sent as they are (animation).
  * - **Videos** are sent as recorded, with a JPEG thumbnail, size and duration ([VideoInspector]).
  * - **Documents** and **voice notes** are sent as they are.
+ * - **Audio files** are sent as they are, with their name and length ([AudioInspector]).
  *
  * Every file to upload ends up in the message's work directory (persistent, see
- * [LocalFileStore.outboxDirectory]): picked videos and documents are copied, the voice recording is
+ * [LocalFileStore.outboxDirectory]): picked videos, audio files and documents are copied, the voice recording is
  * moved there. A message waiting for a connection therefore still has its files after an app
  * restart, when access to the picked originals (Android `content://` grants) may be gone.
  *
@@ -47,6 +50,7 @@ internal class MessagePreparer(
     private val files: LocalFileStore,
     private val imageCompressor: ImageCompressor,
     private val videoInspector: VideoInspector,
+    private val audioInspector: AudioInspector,
     private val ioDispatcher: CoroutineDispatcher,
 ) {
 
@@ -70,7 +74,9 @@ internal class MessagePreparer(
                 location = NewLocationDto(draft.point.latitude, draft.point.longitude, draft.label),
             ),
         )
-        is MessageDraft.Images, is MessageDraft.Video, is MessageDraft.Document, is MessageDraft.VoiceNote -> null
+        is MessageDraft.Images, is MessageDraft.Video, is MessageDraft.Document, is MessageDraft.AudioFile,
+        is MessageDraft.VoiceNote,
+        -> null
     }
 
     /** What the sender sees while the draft is prepared: the picked files, without details yet. */
@@ -86,6 +92,7 @@ internal class MessagePreparer(
             draft.caption,
         )
         is MessageDraft.Document -> MessageContent.Document(draft.file.toDocument(), draft.caption)
+        is MessageDraft.AudioFile -> MessageContent.AudioFile(draft.file.toAudioFile(), draft.caption)
         is MessageDraft.VoiceNote -> MessageContent.Audio(draft.recording.toAudio())
     }
 
@@ -102,6 +109,7 @@ internal class MessagePreparer(
                 is MessageDraft.Images -> prepareImages(draft, remoteFolder, workDirectory)
                 is MessageDraft.Video -> prepareVideo(draft, remoteFolder, workDirectory)
                 is MessageDraft.Document -> prepareDocument(draft, remoteFolder, workDirectory)
+                is MessageDraft.AudioFile -> prepareAudioFile(draft, remoteFolder, workDirectory)
                 is MessageDraft.VoiceNote -> prepareVoiceNote(draft, remoteFolder, workDirectory)
                 is MessageDraft.Text, is MessageDraft.Location -> error("Handled by planWithoutFiles")
             }
@@ -221,6 +229,35 @@ internal class MessagePreparer(
         return DeliveryPlan(MessageContent.Document(document, draft.caption), listOf(upload), request, scratchFiles = listOf(workDirectory))
     }
 
+    private suspend fun prepareAudioFile(draft: MessageDraft.AudioFile, remoteFolder: String, workDirectory: String): DeliveryPlan {
+        val file = draft.file
+        val sizeBytes = sizeOrThrow(file)
+        // Platforms report some audio types oddly (`application/ogg`): the name decides then.
+        val contentType = MimeTypes.of(file.mimeType, file.name)?.takeIf { it.startsWith("audio/") }
+            ?: MimeTypes.guess(file.name)?.takeIf { it.startsWith("audio/") }
+            ?: DEFAULT_AUDIO_FILE_TYPE
+        val name = "0.${MimeTypes.safeExtension(file.name, fallback = "mp3")}"
+        val localPath = keepCopy(file.uri, workDirectory, name)
+        // Read from the app's own copy: picked URIs may no longer be readable (iOS security scope).
+        val durationMillis = suspendRunCatching { audioInspector.durationMillis(localPath) }
+            .onFailure { log.w(it) { "Reading the audio length failed" } }
+            .getOrNull()
+            ?.takeIf { it > 0 }
+        val upload = PendingUpload(localPath, "$remoteFolder/$name", contentType, sizeBytes)
+        val audio = file.toAudioFile().copy(
+            source = MediaSource.Local(localPath),
+            durationMillis = durationMillis,
+            sizeBytes = sizeBytes,
+            mimeType = contentType,
+        )
+        val request = SendMessageRequestDto(
+            kind = MessageKindDto.AUDIO_FILE,
+            body = draft.caption,
+            attachments = listOf(NewAttachmentDto(path = upload.remotePath, fileName = audio.fileName, durationMs = durationMillis)),
+        )
+        return DeliveryPlan(MessageContent.AudioFile(audio, draft.caption), listOf(upload), request, scratchFiles = listOf(workDirectory))
+    }
+
     private suspend fun prepareVoiceNote(draft: MessageDraft.VoiceNote, remoteFolder: String, workDirectory: String): DeliveryPlan {
         val recording = draft.recording
         val sizeBytes = sizeOrThrow(recording.file)
@@ -296,6 +333,9 @@ internal class MessagePreparer(
     private fun LocalFile.toDocument(): DocumentAttachment =
         DocumentAttachment(MediaSource.Local(uri), fileName = name, sizeBytes = sizeBytes, mimeType = mimeType)
 
+    private fun LocalFile.toAudioFile(): AudioFileAttachment =
+        AudioFileAttachment(MediaSource.Local(uri), fileName = name, sizeBytes = sizeBytes, mimeType = mimeType)
+
     private fun RecordedAudio.toAudio(): AudioAttachment = AudioAttachment(
         source = MediaSource.Local(file.uri),
         durationMillis = durationMillis,
@@ -309,6 +349,7 @@ internal class MessagePreparer(
         const val THUMBNAIL_NAME = "0_thumb.jpg"
         const val DEFAULT_VIDEO_TYPE = "video/mp4"
         const val DEFAULT_AUDIO_TYPE = "audio/mp4"
+        const val DEFAULT_AUDIO_FILE_TYPE = "audio/mpeg"
 
         /** Types accepted by the `chat-media` bucket; documents of other types go as binary files. */
         val STORABLE_TYPES = listOf("image/", "video/", "audio/", "application/", "text/")

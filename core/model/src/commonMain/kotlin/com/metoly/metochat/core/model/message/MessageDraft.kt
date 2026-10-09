@@ -25,6 +25,10 @@ public sealed interface MessageDraft {
     @Serializable
     public data class Document(val file: LocalFile, val caption: String? = null) : MessageDraft
 
+    /** A picked audio file (not a voice note): sent with its name, played in the chat. */
+    @Serializable
+    public data class AudioFile(val file: LocalFile, val caption: String? = null) : MessageDraft
+
     @Serializable
     public data class VoiceNote(val recording: RecordedAudio) : MessageDraft
 

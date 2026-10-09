@@ -54,6 +54,29 @@ class MessageDraftValidatorTest {
     }
 
     @Test
+    fun audioFileIsRecognisedByTypeOrExtension() {
+        assertNull(validated(MessageDraft.AudioFile(file(name = "song", mimeType = "audio/mpeg"))))
+        // Some platforms report Ogg files as `application/ogg`, others nothing.
+        assertNull(validated(MessageDraft.AudioFile(file(name = "song.ogg", mimeType = "application/ogg"))))
+        assertNull(validated(MessageDraft.AudioFile(file(name = "SONG.FLAC", mimeType = null))))
+    }
+
+    @Test
+    fun nonAudioFileIsNotSentAsAudio() {
+        assertEquals(MessageError.UnsupportedFile, validated(MessageDraft.AudioFile(file(name = "a.pdf", mimeType = "application/pdf"))))
+        assertEquals(MessageError.UnsupportedFile, validated(MessageDraft.AudioFile(file(name = "notes", mimeType = null))))
+    }
+
+    @Test
+    fun audioFileCaptionFollowsTheTextRules() {
+        val long = "a".repeat(MessageLimits.MAX_CAPTION_LENGTH + 1)
+        val draft = MessageDraft.AudioFile(file(name = "song.mp3"), caption = long)
+
+        assertEquals(MessageError.TooLong(MessageLimits.MAX_CAPTION_LENGTH), validated(draft))
+        assertEquals(null, (MessageDraftValidator.normalize(MessageDraft.AudioFile(file(name = "song.mp3"), caption = "  ")) as MessageDraft.AudioFile).caption)
+    }
+
+    @Test
     fun fileOfUnknownTypeIsAccepted() {
         assertNull(validated(MessageDraft.Video(file(name = "clip", mimeType = null))))
     }

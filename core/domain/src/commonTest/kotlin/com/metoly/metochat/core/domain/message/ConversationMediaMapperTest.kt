@@ -2,7 +2,10 @@ package com.metoly.metochat.core.domain.message
 
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.AudioAttachment
+import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.DocumentAttachment
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.MediaFile
 import com.metoly.metochat.core.model.message.Message
@@ -12,9 +15,11 @@ import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.VideoAttachment
+import com.metoly.metochat.core.model.message.isVisual
 import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -61,6 +66,30 @@ class ConversationMediaMapperTest {
         assertTrue(media.items.last().file is MediaFile.Video)
         assertTrue(media.hasOlderMessages)
         assertTrue(media.isLoaded)
+    }
+
+    @Test
+    fun voiceMessagesAndAudioFilesAreMediaButDocumentsAreNot() {
+        val voice = AudioAttachment(MediaSource.Remote("c/voice.m4a"), durationMillis = 4_000, waveform = listOf(10, 90))
+        val song = AudioFileAttachment(MediaSource.Remote("c/song.mp3"), fileName = "Song.mp3", mimeType = "audio/mpeg")
+        val timeline = MessageTimeline(
+            viewerId = me,
+            messages = listOf(
+                message("voice", MessageContent.Audio(voice)),
+                message("document", MessageContent.Document(DocumentAttachment(MediaSource.Remote("c/a.pdf"), fileName = "a.pdf"))),
+                message("song", MessageContent.AudioFile(song, caption = "Listen")),
+            ),
+            isLoaded = true,
+        )
+
+        val media = timeline.toConversationMedia()
+
+        assertEquals(listOf("voice", "song"), media.items.map { it.clientId.value })
+        assertEquals(MediaFile.Voice(voice), media.items[0].file)
+        assertEquals(MediaFile.Audio(song), media.items[1].file)
+        assertEquals(MediaSource.Remote("c/song.mp3"), media.items[1].source)
+        assertEquals("audio/mpeg", media.items[1].mimeType)
+        assertFalse(media.items.any { it.file.isVisual })
     }
 
     @Test

@@ -14,6 +14,7 @@
     <string name="conversations_preview_video_duration">Video (%1$s)</string>
     <string name="conversations_preview_voice">Voice message</string>
     <string name="conversations_preview_voice_duration">Voice message (%1$s)</string>
+    <string name="conversations_preview_audio">Audio</string>
     <string name="conversations_preview_document">Document</string>
     <string name="conversations_preview_location">Location</string>
     <string name="conversations_preview_unsupported">Unsupported message</string>

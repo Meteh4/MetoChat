@@ -5,6 +5,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.AudioAttachment
+import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.DocumentAttachment
 import com.metoly.metochat.core.model.message.ImageAttachment
@@ -65,6 +66,7 @@ internal fun MessageDto.toContent(): MessageContent {
         }
         MessageKindDto.VIDEO -> first?.let { MessageContent.Video(it.toVideo(), caption) }
         MessageKindDto.AUDIO -> first?.let { MessageContent.Audio(it.toAudio()) }
+        MessageKindDto.AUDIO_FILE -> first?.let { MessageContent.AudioFile(it.toAudioFile(), caption) }
         MessageKindDto.DOCUMENT -> first?.let { MessageContent.Document(it.toDocument(), caption) }
         MessageKindDto.LOCATION -> {
             // Locals: properties of another module cannot be smart cast.
@@ -98,6 +100,14 @@ private fun AttachmentDto.toAudio(): AudioAttachment = AudioAttachment(
     source = MediaSource.Remote(storagePath),
     durationMillis = durationMs ?: 0L,
     waveform = waveform.orEmpty(),
+    sizeBytes = sizeBytes,
+    mimeType = mimeType,
+)
+
+private fun AttachmentDto.toAudioFile(): AudioFileAttachment = AudioFileAttachment(
+    source = MediaSource.Remote(storagePath),
+    fileName = fileName ?: storagePath.substringAfterLast('/'),
+    durationMillis = durationMs?.takeIf { it > 0 },
     sizeBytes = sizeBytes,
     mimeType = mimeType,
 )

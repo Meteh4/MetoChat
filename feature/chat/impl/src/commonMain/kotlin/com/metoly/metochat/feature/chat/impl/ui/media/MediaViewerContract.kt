@@ -14,9 +14,10 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
 
 /**
- * The media viewer: every photo and video of a conversation, one page each.
+ * The media viewer: every photo, video, voice message and audio file of a conversation, one page
+ * each.
  *
- * @property isLoading true until the opened photo or video has been found; the pager is created
+ * @property isLoading true until the opened item has been found; the pager is created
  * only then, so it starts on it.
  * @property pages newest first. The pager lays them out from right to left, so swiping to the
  * right walks back to older media, and older pages are appended without moving the current one.
@@ -37,7 +38,7 @@ internal data class MediaViewerUiState(
 )
 
 /**
- * One photo or video.
+ * One photo, video, voice message or audio file.
  *
  * @property key stable identity across updates: the message's client id plus the file position.
  * @property isMine sent by the signed-in user (titled "You").
@@ -76,6 +77,27 @@ internal sealed interface MediaContentUi {
         val playableUri: String? = null,
         val isUnavailable: Boolean = false,
     ) : MediaContentUi
+
+    /**
+     * A voice message ([isVoice]) or an audio file, played on its page.
+     *
+     * @property fileName the audio file's name; `null` for voice messages.
+     * @property durationMillis `null` while unknown (the player reports it once playing).
+     * @property details e.g. "MP3 · 3.2 MB"; empty for voice messages.
+     * @property waveform loudness bars of a voice message (0..100), empty otherwise.
+     * @property playableUri `null` while the streaming URL is fetched.
+     * @property isUnavailable the URL could not be fetched.
+     */
+    @Serializable
+    data class Audio(
+        val isVoice: Boolean,
+        val fileName: String?,
+        val durationMillis: Long?,
+        val details: String,
+        val waveform: ImmutableList<Int>,
+        val playableUri: String? = null,
+        val isUnavailable: Boolean = false,
+    ) : MediaContentUi
 }
 
 /**
@@ -96,10 +118,13 @@ internal sealed interface MediaViewerAction {
     /** The pager came to rest on page [key]. */
     data class PageSettled(val key: String) : MediaViewerAction
 
-    /** A video page became visible and needs its streaming URL. */
-    data class ResolveVideo(val key: String) : MediaViewerAction
+    /** A video, voice or audio page became visible and needs its streaming URL. */
+    data class ResolvePlayback(val key: String) : MediaViewerAction
 
-    /** Save page [key] to the gallery; the screen has obtained the permission. */
+    /**
+     * Save page [key]: photos and videos to the gallery (the screen has obtained the permission),
+     * sound through the system's save dialog ([MediaViewerEffect.SaveFileAs]).
+     */
     data class Save(val key: String) : MediaViewerAction
 
     /** The user refused the permission that saving needs. */
@@ -123,6 +148,12 @@ internal sealed interface MediaViewerEffect {
     data class SaveFailed(val error: MediaSaveError) : MediaViewerEffect
 
     data object SaveAccessDenied : MediaViewerEffect
+
+    /**
+     * Let the user pick where the local file at [path] is saved, suggesting [fileName]; the screen
+     * then copies it there.
+     */
+    data class SaveFileAs(val path: String, val fileName: String) : MediaViewerEffect
 
     /** Open the share sheet for the local file at [path]. */
     data class ShareFile(val path: String) : MediaViewerEffect

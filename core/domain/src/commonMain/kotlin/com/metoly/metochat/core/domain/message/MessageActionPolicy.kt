@@ -44,6 +44,7 @@ public object MessageActionPolicy {
         is MessageContent.Image -> content.caption
         is MessageContent.MultiImage -> content.caption
         is MessageContent.Video -> content.caption
+        is MessageContent.AudioFile -> content.caption
         is MessageContent.Document -> content.caption
         is MessageContent.Location -> content.label
         is MessageContent.Audio, MessageContent.Unsupported, MessageContent.Deleted -> null
@@ -58,7 +59,7 @@ public object MessageActionPolicy {
     private val MessageContent.isEditable: Boolean
         get() = when (this) {
             is MessageContent.Text, is MessageContent.Image, is MessageContent.MultiImage,
-            is MessageContent.Video, is MessageContent.Document,
+            is MessageContent.Video, is MessageContent.AudioFile, is MessageContent.Document,
             -> true
             is MessageContent.Audio, is MessageContent.Location, MessageContent.Unsupported, MessageContent.Deleted -> false
         }

@@ -14,7 +14,8 @@ internal object MimeTypes {
         "mp4" to "video/mp4", "m4v" to "video/x-m4v", "mov" to "video/quicktime", "webm" to "video/webm",
         "3gp" to "video/3gpp", "mkv" to "video/x-matroska",
         "m4a" to "audio/mp4", "aac" to "audio/aac", "mp3" to "audio/mpeg", "wav" to "audio/wav",
-        "ogg" to "audio/ogg", "opus" to "audio/opus",
+        "ogg" to "audio/ogg", "oga" to "audio/ogg", "opus" to "audio/opus", "flac" to "audio/flac",
+        "amr" to "audio/amr", "aif" to "audio/aiff", "aiff" to "audio/aiff",
         "pdf" to "application/pdf", "zip" to "application/zip", "txt" to "text/plain", "csv" to "text/csv",
         "doc" to "application/msword",
         "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -28,7 +29,10 @@ internal object MimeTypes {
     /** The reported type when it is usable, otherwise a guess from the file name. */
     fun of(reported: String?, fileName: String): String? =
         reported?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.contains('/') && it != OCTET_STREAM }
-            ?: byExtension[extensionOf(fileName)]
+            ?: guess(fileName)
+
+    /** The type of a file named [fileName], judged by its extension alone. */
+    fun guess(fileName: String): String? = byExtension[extensionOf(fileName)]
 
     /** Lower case extension of [fileName], or `""`. */
     fun extensionOf(fileName: String): String {

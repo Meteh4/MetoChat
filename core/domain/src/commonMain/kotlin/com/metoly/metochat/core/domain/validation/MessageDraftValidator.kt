@@ -13,6 +13,7 @@ public object MessageDraftValidator {
         is MessageDraft.Images -> draft.copy(caption = normalizeCaption(draft.caption))
         is MessageDraft.Video -> draft.copy(caption = normalizeCaption(draft.caption))
         is MessageDraft.Document -> draft.copy(caption = normalizeCaption(draft.caption))
+        is MessageDraft.AudioFile -> draft.copy(caption = normalizeCaption(draft.caption))
         is MessageDraft.VoiceNote -> draft
         is MessageDraft.Location -> draft.copy(
             label = draft.label?.trim()?.take(MessageLimits.MAX_LOCATION_LABEL_LENGTH)?.trim()?.ifEmpty { null },
@@ -29,6 +30,7 @@ public object MessageDraftValidator {
         }
         is MessageDraft.Video -> validateCaption(draft.caption) ?: validateFile(draft.file, VIDEO)
         is MessageDraft.Document -> validateCaption(draft.caption) ?: validateFile(draft.file, expectedType = null)
+        is MessageDraft.AudioFile -> validateCaption(draft.caption) ?: validateAudioFile(draft.file)
         is MessageDraft.VoiceNote -> when {
             draft.recording.durationMillis < MessageLimits.MIN_VOICE_DURATION.inWholeMilliseconds -> MessageError.FileUnreadable
             else -> validateFile(draft.recording.file, AUDIO)
@@ -52,6 +54,19 @@ public object MessageDraftValidator {
             // Unknown types are accepted: the pickers already filter, and the server checks again.
             expectedType != null && mimeType != null && !mimeType.startsWith("$expectedType/") -> MessageError.UnsupportedFile
             else -> null
+        }
+    }
+
+    /**
+     * An audio file is recognised by its type or, as platforms report types inconsistently
+     * (`application/ogg`, none at all), by its extension.
+     */
+    private fun validateAudioFile(file: LocalFile): MessageError? {
+        val isAudioType = file.mimeType?.lowercase()?.startsWith("$AUDIO/") == true
+        val extension = file.name.substringAfterLast('.', missingDelimiterValue = "").lowercase()
+        return when {
+            !isAudioType && extension !in MessageLimits.AUDIO_FILE_EXTENSIONS -> MessageError.UnsupportedFile
+            else -> validateFile(file, expectedType = null)
         }
     }
 

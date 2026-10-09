@@ -15,6 +15,8 @@ import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaSaveError
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.AudioAttachment
+import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.Message
@@ -44,6 +46,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
 import kotlin.time.Instant
+import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -80,6 +83,23 @@ class MediaViewerViewModelTest {
     private val photoMessage = message("photo", MessageContent.Image(photo), sentAt = now - 1.hours)
     private val albumMessage = message("album", MessageContent.MultiImage(albumPhotos), sender = me, sentAt = now - 2.hours)
     private val videoMessage = message("video", MessageContent.Video(video), sentAt = Instant.parse("2026-10-03T13:57:00Z"))
+
+    private val voice = AudioAttachment(
+        MediaSource.Remote("c/jane/voice.m4a"),
+        durationMillis = 4_000,
+        waveform = listOf(10, 90, 40),
+        mimeType = "audio/mp4",
+    )
+    private val song = AudioFileAttachment(
+        MediaSource.Remote("c/jane/song.mp3"),
+        fileName = "Karadeniz.mp3",
+        durationMillis = 213_000,
+        // 4.9 MB
+        sizeBytes = 5_138_022,
+        mimeType = "audio/mpeg",
+    )
+    private val voiceMessage = message("voice", MessageContent.Audio(voice), sentAt = now - 3.hours)
+    private val songMessage = message("song", MessageContent.AudioFile(song, caption = "Listen"), sentAt = now - 4.hours)
 
     @BeforeTest
     fun setUp() {
@@ -203,7 +223,7 @@ class MediaViewerViewModelTest {
         messages.timeline.emit(timeline(videoMessage))
         advanceUntilIdle()
 
-        viewModel.onAction(MediaViewerAction.ResolveVideo("video:0"))
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
         advanceUntilIdle()
 
         assertEquals(
@@ -219,10 +239,87 @@ class MediaViewerViewModelTest {
         messages.timeline.emit(timeline(videoMessage))
         advanceUntilIdle()
 
-        viewModel.onAction(MediaViewerAction.ResolveVideo("video:0"))
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("video:0"))
         advanceUntilIdle()
 
         assertEquals(MediaContentUi.Video(thumbnail = video.thumbnail, isUnavailable = true), viewModel.page("video:0").content)
+    }
+
+    @Test
+    fun voiceMessagesAndAudioFilesArePagesThatPlayOnceTheirUrlIsFetched() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(clientId = "song")
+        messages.timeline.emit(timeline(voiceMessage, songMessage, photoMessage))
+        advanceUntilIdle()
+
+        assertEquals(listOf("voice:0", "song:0", "photo:0"), viewModel.state.value.pages.map { it.key })
+        assertEquals(1, viewModel.state.value.startPage)
+        assertEquals(
+            MediaContentUi.Audio(
+                isVoice = true,
+                fileName = null,
+                durationMillis = 4_000,
+                details = "",
+                waveform = persistentListOf(10, 90, 40),
+            ),
+            viewModel.page("voice:0").content,
+        )
+        val songPage = viewModel.page("song:0")
+        assertEquals(
+            MediaContentUi.Audio(
+                isVoice = false,
+                fileName = "Karadeniz.mp3",
+                durationMillis = 213_000,
+                details = "MP3 · 4.9 MB",
+                waveform = persistentListOf(),
+            ),
+            songPage.content,
+        )
+        assertTrue(songPage.canReply)
+
+        viewModel.onAction(MediaViewerAction.ResolvePlayback("song:0"))
+        advanceUntilIdle()
+
+        assertEquals("https://storage.test/signed", (viewModel.page("song:0").content as MediaContentUi.Audio).playableUri)
+        assertNull((viewModel.page("voice:0").content as MediaContentUi.Audio).playableUri)
+    }
+
+    @Test
+    fun soundIsSavedThroughTheSaveDialogNotTheGallery() = runTest(dispatcher) {
+        media.downloadResult = AppResult.Success("/cache/downloads/song/Karadeniz.mp3")
+        val (viewModel, effects) = createViewModel(clientId = "song")
+        messages.timeline.emit(timeline(voiceMessage, songMessage))
+        advanceUntilIdle()
+
+        viewModel.onAction(MediaViewerAction.Save("song:0"))
+        advanceUntilIdle()
+
+        assertTrue(saver.saved.isEmpty())
+        assertEquals(listOf("c/jane/song.mp3"), media.downloads)
+        // An audio file keeps the name it was sent with.
+        assertEquals(
+            listOf<MediaViewerEffect>(MediaViewerEffect.SaveFileAs("/cache/downloads/song/Karadeniz.mp3", "Karadeniz.mp3")),
+            effects,
+        )
+        assertTrue(viewModel.state.value.busyKeys.isEmpty())
+
+        viewModel.onAction(MediaViewerAction.Save("voice:0"))
+        advanceUntilIdle()
+
+        // A voice message is named after when it was sent.
+        assertEquals("MetoChat-20261009-090000.m4a", media.downloadNames.last())
+    }
+
+    @Test
+    fun aFailedSoundDownloadIsReported() = runTest(dispatcher) {
+        media.downloadResult = AppResult.Failure(MediaError.NotFound)
+        val (viewModel, effects) = createViewModel(clientId = "song")
+        messages.timeline.emit(timeline(songMessage))
+        advanceUntilIdle()
+
+        viewModel.onAction(MediaViewerAction.Save("song:0"))
+        advanceUntilIdle()
+
+        assertEquals(listOf<MediaViewerEffect>(MediaViewerEffect.SaveFailed(MediaSaveError.NotFound)), effects)
     }
 
     @Test

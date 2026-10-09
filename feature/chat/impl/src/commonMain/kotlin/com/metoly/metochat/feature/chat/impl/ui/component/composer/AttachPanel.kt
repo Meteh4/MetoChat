@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
@@ -52,6 +51,7 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_attach_audio
 import com.metoly.metochat.feature.chat.impl.resources.chat_attach_camera
 import com.metoly.metochat.feature.chat.impl.resources.chat_attach_document
 import com.metoly.metochat.feature.chat.impl.resources.chat_attach_location
@@ -74,13 +74,12 @@ import org.jetbrains.compose.resources.stringResource
 private val DefaultPanelHeight = 280.dp
 private val MinPanelHeight = 220.dp
 private val ChoiceIconSize = 56.dp
-private val ChoiceWidth = 76.dp
 /** Close to the system keyboard's slide, which the panel replaces (an explicit spec, R-MOT-1). */
 private const val ANIMATION_MILLIS = 250
 
 /** Delay between the attachment choices popping in, one after another. */
 private const val CHOICE_STAGGER_MILLIS = 35L
-private const val MAX_CHOICES = 4
+private const val MAX_CHOICES = 5
 private const val CHOICE_ENTER_SCALE = 0.6f
 private val ChoiceEnterOffset = 12.dp
 
@@ -97,7 +96,7 @@ internal enum class AttachPanelState {
 }
 
 /**
- * The attachment choices (gallery, camera, document, location) and the recent photos of the
+ * The attachment choices (gallery, camera, document, audio, location) and the recent photos of the
  * device, opened from the composer in place of the keyboard, like other messengers: it takes the
  * keyboard's height, so the message list and the field do not jump when one replaces the other.
  *
@@ -211,6 +210,7 @@ internal fun AttachPanel(
                         onPickMedia = { choose(pickers.pickMedia) },
                         onTakePhoto = { pickers.takePhoto?.let(choose) },
                         onPickDocuments = { choose(pickers.pickDocuments) },
+                        onPickAudio = { choose(pickers.pickAudio) },
                         onPickLocation = { choose(onPickLocation) },
                     )
                 }
@@ -234,20 +234,23 @@ private fun AttachChoices(
     onPickMedia: () -> Unit,
     onTakePhoto: () -> Unit,
     onPickDocuments: () -> Unit,
+    onPickAudio: () -> Unit,
     onPickLocation: () -> Unit,
 ) {
+    // Equal shares of the width, so five choices fit narrow phones too.
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.lg),
-        horizontalArrangement = Arrangement.SpaceEvenly,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.lg),
         verticalAlignment = Alignment.Top,
     ) {
+        val choice = Modifier.weight(1f)
         var index = 0
-        AttachChoice(MetoIcons.Image, Res.string.chat_attach_media, MetoAttachmentColors.Gallery, appearance[index++], onPickMedia)
+        AttachChoice(MetoIcons.Image, Res.string.chat_attach_media, MetoAttachmentColors.Gallery, appearance[index++], onPickMedia, choice)
         if (pickers.takePhoto != null) {
-            AttachChoice(MetoIcons.PhotoCamera, Res.string.chat_attach_camera, MetoAttachmentColors.Camera, appearance[index++], onTakePhoto)
+            AttachChoice(MetoIcons.PhotoCamera, Res.string.chat_attach_camera, MetoAttachmentColors.Camera, appearance[index++], onTakePhoto, choice)
         }
-        AttachChoice(MetoIcons.Description, Res.string.chat_attach_document, MetoAttachmentColors.Document, appearance[index++], onPickDocuments)
-        AttachChoice(MetoIcons.LocationOn, Res.string.chat_attach_location, MetoAttachmentColors.Location, appearance[index], onPickLocation)
+        AttachChoice(MetoIcons.Description, Res.string.chat_attach_document, MetoAttachmentColors.Document, appearance[index++], onPickDocuments, choice)
+        AttachChoice(MetoIcons.Audiotrack, Res.string.chat_attach_audio, MetoAttachmentColors.Audio, appearance[index++], onPickAudio, choice)
+        AttachChoice(MetoIcons.LocationOn, Res.string.chat_attach_location, MetoAttachmentColors.Location, appearance[index], onPickLocation, choice)
     }
 }
 
@@ -259,9 +262,10 @@ private fun AttachChoice(
     color: Color,
     appearance: Animatable<Float, AnimationVector1D>,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .graphicsLayer {
                 val progress = appearance.value
                 alpha = progress.coerceIn(0f, 1f)
@@ -270,7 +274,6 @@ private fun AttachChoice(
                 scaleY = scale
                 translationY = (1f - progress) * ChoiceEnterOffset.toPx()
             }
-            .width(ChoiceWidth)
             .clip(MaterialTheme.shapes.medium)
             .clickable(role = Role.Button, onClick = onClick)
             .padding(vertical = MetoSpacing.xs),

@@ -25,15 +25,16 @@ internal class PickedFiles(val files: List<LocalFile>, val unreadableCount: Int)
 
 /**
  * Turns picker results into [LocalFile]s off the main thread. Files whose size the platform
- * cannot tell, and documents on platforms that grant access only temporarily, are copied into
- * the app's cache first, so they stay readable until they are uploaded.
+ * cannot tell, and files of the file pickers (documents, audio) on platforms that grant access
+ * only temporarily, are copied into the app's cache first, so they stay readable until they are
+ * uploaded.
  */
-internal suspend fun readPickedFiles(files: List<PlatformFile>, asDocuments: Boolean): PickedFiles =
+internal suspend fun readPickedFiles(files: List<PlatformFile>, fromFilePicker: Boolean): PickedFiles =
     withContext(Dispatchers.IO) {
         var unreadable = 0
         val read = files.mapNotNull { file ->
             val local = try {
-                file.toLocalFile(copy = asDocuments && pickedDocumentsNeedCopy)
+                file.toLocalFile(copy = fromFilePicker && pickedDocumentsNeedCopy)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

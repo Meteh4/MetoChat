@@ -80,6 +80,11 @@ internal fun MediaViewerDestination(
     val toastState = rememberMetoToastState()
     val scope = rememberCoroutineScope()
     val currentOnClose by rememberUpdatedState(onClose)
+    val currentState by rememberUpdatedState(state)
+    val saveFileAs = rememberSaveFileAs(
+        onSaved = { scope.launch { toastState.show(getString(Res.string.media_viewer_saved)) } },
+        onFailed = { scope.launch { toastState.show(getString(Res.string.media_viewer_save_failed)) } },
+    )
 
     // The page waiting for the permission that saving needs.
     var pendingSaveKey by rememberSaveable { mutableStateOf<String?>(null) }
@@ -92,6 +97,7 @@ internal fun MediaViewerDestination(
     ObserveAsEvents(viewModel.effects) { effect ->
         when (effect) {
             MediaViewerEffect.ReplySent, MediaViewerEffect.Close -> currentOnClose()
+            is MediaViewerEffect.SaveFileAs -> saveFileAs(effect.path, effect.fileName)
             is MediaViewerEffect.ShareFile -> scope.launch {
                 try {
                     shareFile(effect.path)
@@ -113,8 +119,14 @@ internal fun MediaViewerDestination(
                 onAction = viewModel::onAction,
                 onBack = { currentOnClose() },
                 onSave = { key ->
-                    pendingSaveKey = key
-                    requestSavePermission()
+                    val isSound = currentState.pages.firstOrNull { it.key == key }?.content is MediaContentUi.Audio
+                    if (isSound) {
+                        // Saved where the user chooses in the system dialog: no gallery permission.
+                        viewModel.onAction(MediaViewerAction.Save(key))
+                    } else {
+                        pendingSaveKey = key
+                        requestSavePermission()
+                    }
                 },
             )
         }
@@ -126,12 +138,13 @@ internal fun MediaViewerDestination(
 internal class MediaViewerActions(
     val onAction: (MediaViewerAction) -> Unit,
     val onBack: () -> Unit,
-    /** Save page `key`; the screen asks for the permission first. */
+    /** Save page `key`; for photos and videos the screen asks for the permission first. */
     val onSave: (key: String) -> Unit,
 )
 
 /**
- * Full-screen photos and videos of a conversation (PROJECT_RULES §11.6). Newest on the left:
+ * Full-screen photos, videos, voice messages and audio files of a conversation
+ * (PROJECT_RULES §11.6). Newest on the left:
  * swiping to the right walks back in time, like the chat. A tap hides or shows the chrome: the
  * top bar (sender, date and time, back, the options menu) and the reply field.
  */
@@ -179,7 +192,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions) {
 
     val navigationBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val density = LocalDensity.current
-    val videoBottomInset = if (replyBarHeight > 0) with(density) { replyBarHeight.toDp() } else navigationBarInset
+    val contentBottomInset = if (replyBarHeight > 0) with(density) { replyBarHeight.toDp() } else navigationBarInset
 
     Box(modifier = Modifier.fillMaxSize()) {
         HorizontalPager(
@@ -187,7 +200,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions) {
             modifier = Modifier.fillMaxSize(),
             // Newest first, laid out from the right: a swipe to the right shows older media.
             reverseLayout = true,
-            // Neighbours are composed only when swiped to: videos never load in the background.
+            // Neighbours are composed only when swiped to: videos and sound never load in the background.
             beyondViewportPageCount = 0,
             key = { index -> pages[index].key },
         ) { index ->
@@ -203,9 +216,17 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions) {
                     isCurrent = { pagerState.settledPage == index },
                     controlsVisible = chromeVisible,
                     quarterTurns = rotations[page.key] ?: 0,
-                    bottomInset = videoBottomInset,
+                    bottomInset = contentBottomInset,
                     onTap = toggleChrome,
-                    onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolveVideo(page.key)) },
+                    onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key)) },
+                )
+                is MediaContentUi.Audio -> AudioPage(
+                    pageKey = page.key,
+                    audio = content,
+                    isCurrent = { pagerState.settledPage == index },
+                    bottomInset = contentBottomInset,
+                    onTap = toggleChrome,
+                    onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key)) },
                 )
             }
         }
@@ -298,5 +319,5 @@ private suspend fun MediaViewerEffect.message(): String = when (this) {
     MediaViewerEffect.ShareFailed -> getString(Res.string.media_viewer_share_failed)
     is MediaViewerEffect.ShowMessageError -> messageErrorText(error)
     // Handled by the screen, never shown as text.
-    is MediaViewerEffect.ShareFile, MediaViewerEffect.ReplySent, MediaViewerEffect.Close -> ""
+    is MediaViewerEffect.ShareFile, is MediaViewerEffect.SaveFileAs, MediaViewerEffect.ReplySent, MediaViewerEffect.Close -> ""
 }

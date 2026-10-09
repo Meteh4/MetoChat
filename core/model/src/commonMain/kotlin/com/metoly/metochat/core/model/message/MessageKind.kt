@@ -9,7 +9,11 @@ public enum class MessageKind {
     Image,
     MultiImage,
     Video,
+    /** A voice message recorded in the app. */
     Audio,
+
+    /** A picked audio file (music, a recording from another app). */
+    AudioFile,
     Document,
     Location,
 

@@ -69,6 +69,7 @@ internal class FakeMediaRemoteDataSource : MediaRemoteDataSource {
 
     val objects = mutableMapOf<String, ByteArray>()
     val uploadedPaths = mutableListOf<String>()
+    val uploadedTypes = mutableListOf<String>()
     val deletedPaths = mutableListOf<String>()
     var uploadError: Throwable? = null
 
@@ -87,6 +88,7 @@ internal class FakeMediaRemoteDataSource : MediaRemoteDataSource {
         }
         objects[path] = content.readByteArray()
         uploadedPaths += path
+        uploadedTypes += contentType
         onProgress(size)
     }
 

@@ -18,11 +18,12 @@ import io.github.kdroidfilter.composemediaplayer.audio.ErrorListener
 import kotlinx.coroutines.delay
 
 /**
- * Plays voice messages, one at a time, for one chat screen. The bubble of the playing message
- * ([activeKey]) reads [progress] and [positionMillis]; other bubbles do not recompose while it plays.
+ * Plays voice messages and audio files, one at a time, for one screen (the chat, or one page of
+ * the media viewer). The bubble of the playing message ([activeKey]) reads [progress],
+ * [positionMillis] and [activeDurationMillis]; other bubbles do not recompose while it plays.
  */
 @Stable
-internal class VoicePlayback(private val createPlayer: () -> AudioPlayer) {
+internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
 
     // Created on first use: screens that never play a voice message hold no native player.
     private var playerOrNull: AudioPlayer? = null
@@ -31,14 +32,13 @@ internal class VoicePlayback(private val createPlayer: () -> AudioPlayer) {
             created.setOnErrorListener(
                 object : ErrorListener {
                     override fun onError(message: String?) {
-                        Logger.withTag(TAG).w { "Voice message playback failed: $message" }
+                        Logger.withTag(TAG).w { "Audio playback failed: $message" }
                         stop()
                     }
                 },
             )
             playerOrNull = created
         }
-
 
     /** The message being played or paused, `null` when nothing is. */
     var activeKey: String? by mutableStateOf(null)
@@ -58,13 +58,20 @@ internal class VoicePlayback(private val createPlayer: () -> AudioPlayer) {
     var positionMillis: Long by mutableLongStateOf(0L)
         private set
 
+    /**
+     * Length of the active message: the player's once it knows it, before that the one given to
+     * [toggle] (0 when unknown, e.g. an audio file whose length could not be read when sent).
+     */
+    var activeDurationMillis: Long by mutableLongStateOf(0L)
+        private set
+
     private var knownDurationMillis = 0L
     private var hasStarted = false
     private var waitingTicks = 0
 
     /**
-     * A tap on the play button of message [key] (of [durationMillis]): pauses, resumes, or asks
-     * for its URL via [onPrepare] and plays it once [start] is called.
+     * A tap on the play button of message [key] (of [durationMillis], 0 when unknown): pauses,
+     * resumes, or asks for its URL via [onPrepare] and plays it once [start] is called.
      */
     fun toggle(key: String, durationMillis: Long, onPrepare: () -> Unit) {
         when {
@@ -87,6 +94,7 @@ internal class VoicePlayback(private val createPlayer: () -> AudioPlayer) {
         activeKey = key
         progress = 0f
         positionMillis = 0L
+        activeDurationMillis = knownDurationMillis
         hasStarted = false
         waitingTicks = 0
         isPlaying = true
@@ -121,6 +129,7 @@ internal class VoicePlayback(private val createPlayer: () -> AudioPlayer) {
         isPlaying = false
         progress = 0f
         positionMillis = 0L
+        activeDurationMillis = 0L
     }
 
     private fun resume() {
@@ -140,6 +149,7 @@ internal class VoicePlayback(private val createPlayer: () -> AudioPlayer) {
             if (playing) {
                 hasStarted = true
                 val duration = currentDuration()
+                if (duration != activeDurationMillis) activeDurationMillis = duration
                 val position = player.currentPosition() ?: 0L
                 positionMillis = position
                 progress = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
@@ -147,7 +157,7 @@ internal class VoicePlayback(private val createPlayer: () -> AudioPlayer) {
                 // Not paused by the user, so the message has ended.
                 stop()
             } else if (++waitingTicks > START_TIMEOUT_TICKS) {
-                Logger.withTag(TAG).w { "Voice message playback did not start" }
+                Logger.withTag(TAG).w { "Audio playback did not start" }
                 stop()
             }
         }
@@ -163,14 +173,14 @@ internal class VoicePlayback(private val createPlayer: () -> AudioPlayer) {
     private companion object {
         const val TICK_MILLIS = 100L
         const val START_TIMEOUT_TICKS = 150
-        const val TAG = "VoicePlayback"
+        const val TAG = "AudioPlayback"
     }
 }
 
-/** A [VoicePlayback] for this screen; released when the screen leaves composition. */
+/** An [AudioPlayback] for this screen; released when it leaves composition. */
 @Composable
-internal fun rememberVoicePlayback(): VoicePlayback {
-    val playback = remember { VoicePlayback(createPlayer = ::AudioPlayer) }
+internal fun rememberAudioPlayback(): AudioPlayback {
+    val playback = remember { AudioPlayback(createPlayer = ::AudioPlayer) }
     LaunchedEffect(playback) { playback.track() }
     DisposableEffect(playback) {
         onDispose { playback.release() }

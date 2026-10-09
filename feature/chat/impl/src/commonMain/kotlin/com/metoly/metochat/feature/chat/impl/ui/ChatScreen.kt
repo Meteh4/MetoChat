@@ -80,8 +80,8 @@ import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.attachment.PhotoLibraryAccess
 import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberAttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberPhotoLibraryAccess
-import com.metoly.metochat.feature.chat.impl.ui.audio.VoicePlayback
-import com.metoly.metochat.feature.chat.impl.ui.audio.rememberVoicePlayback
+import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
+import com.metoly.metochat.feature.chat.impl.ui.audio.rememberAudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageCallbacks
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageList
@@ -133,10 +133,10 @@ internal fun ChatDestination(
     val recording = viewModel.recording.collectAsStateWithLifecycle()
     val toastState = rememberMetoToastState()
     val scope = rememberCoroutineScope()
-    val playback = rememberVoicePlayback()
+    val playback = rememberAudioPlayback()
     val onAction: (ChatAction) -> Unit = remember(viewModel) { viewModel::onAction }
-    val pickers = rememberAttachmentPickers { picked, asDocuments ->
-        onAction(ChatAction.AttachFiles(picked.files, asDocuments, picked.unreadableCount))
+    val pickers = rememberAttachmentPickers { picked, source ->
+        onAction(ChatAction.AttachFiles(picked.files, source, picked.unreadableCount))
     }
     val requestMicrophone = rememberPermissionRequest(AppPermission.Microphone) { granted ->
         onAction(if (granted) ChatAction.StartRecording else ChatAction.MicrophonePermissionDenied)
@@ -199,7 +199,7 @@ internal fun ChatScreen(
     state: ChatUiState,
     recording: () -> RecordingUi?,
     toastState: MetoToastState,
-    playback: VoicePlayback,
+    playback: AudioPlayback,
     pickers: AttachmentPickers,
     requestMicrophone: () -> Unit,
     photoAccess: PhotoLibraryAccess,
@@ -383,6 +383,11 @@ internal fun ChatScreen(
             actions = actions,
             onAction = onAction,
             onCopied = { scope.launch { toastState.show(getString(Res.string.chat_copied)) } },
+            onOpenInViewer = { clientId ->
+                // The viewer plays it itself; two players at once would talk over each other.
+                playback.pause()
+                navigation.onOpenMedia(clientId, 0)
+            },
         )
     }
     state.messageDeletion?.let { deletion ->

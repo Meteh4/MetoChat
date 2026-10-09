@@ -9,6 +9,8 @@ public val ConversationMediaItem.source: MediaSource
     get() = when (val file = file) {
         is MediaFile.Photo -> file.image.source
         is MediaFile.Video -> file.video.source
+        is MediaFile.Voice -> file.audio.source
+        is MediaFile.Audio -> file.audio.source
     }
 
 public val ConversationMediaItem.isVideo: Boolean
@@ -19,4 +21,6 @@ public val ConversationMediaItem.mimeType: String?
     get() = when (val file = file) {
         is MediaFile.Photo -> file.image.mimeType
         is MediaFile.Video -> file.video.mimeType
+        is MediaFile.Voice -> file.audio.mimeType
+        is MediaFile.Audio -> file.audio.mimeType
     }

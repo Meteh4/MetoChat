@@ -10,7 +10,7 @@ import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.attachment.PhotoLibraryAccess
-import com.metoly.metochat.feature.chat.impl.ui.audio.VoicePlayback
+import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
@@ -89,6 +89,22 @@ private val PreviewItems = persistentListOf<ChatItemUi>(
         isLastInGroup = false,
     ),
     MessageItemUi(
+        key = "preview:audio-file",
+        clientId = "client-audio-file",
+        body = MessageBodyUi.AudioFile(
+            source = MediaSource.Remote("preview/song.mp3"),
+            fileName = "Karadeniz Akşamları.mp3",
+            durationMillis = 213_000,
+            details = "MP3 · 4.9 MB",
+            caption = "Our song 🎶",
+        ),
+        time = "14:04",
+        isMine = true,
+        status = MessageStatusUi.Seen,
+        isFirstInGroup = true,
+        isLastInGroup = true,
+    ),
+    MessageItemUi(
         key = "preview:document",
         clientId = "client-document",
         body = MessageBodyUi.Document(
@@ -115,7 +131,7 @@ private val PreviewItems = persistentListOf<ChatItemUi>(
 )
 
 private val PreviewNavigation = ChatNavigation(onBack = {}, onOpenMedia = { _, _ -> }, onOpenLocation = {}, onPickLocation = {})
-private val PreviewPickers = AttachmentPickers(pickMedia = {}, takePhoto = {}, pickDocuments = {})
+private val PreviewPickers = AttachmentPickers(pickMedia = {}, takePhoto = {}, pickDocuments = {}, pickAudio = {})
 private val PreviewPhotoAccess = PhotoLibraryAccess(request = {}, openSettings = {}, editSelection = null)
 
 @Composable
@@ -126,7 +142,7 @@ private fun ChatPreview(state: ChatUiState, darkTheme: Boolean) {
             recording = { null },
             toastState = MetoToastState(),
             // Never plays in a preview, so no native player is created.
-            playback = remember { VoicePlayback(createPlayer = ::AudioPlayer) },
+            playback = remember { AudioPlayback(createPlayer = ::AudioPlayer) },
             pickers = PreviewPickers,
             requestMicrophone = {},
             photoAccess = PreviewPhotoAccess,

@@ -78,6 +78,7 @@ class OfflineFirstMessageRepositoryTest {
                 files = files,
                 imageCompressor = PassThroughImageCompressor,
                 videoInspector = FakeVideoInspector(),
+                audioInspector = { AUDIO_DURATION_MILLIS },
                 ioDispatcher = StandardTestDispatcher(testScheduler),
             ),
             files = files,
@@ -338,6 +339,33 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun audioFileIsSentWithItsNameAndLength() = runTest {
+        val repository = repository()
+        observe(repository)
+        files.files["picked/song.ogg"] = ByteArray(2_000)
+        // Some platforms report Ogg files as `application/ogg`: the stored type comes from the name.
+        val audio = LocalFile(uri = "picked/song.ogg", name = "Song.ogg", sizeBytes = 2_000, mimeType = "application/ogg")
+
+        repository.sendMessage(conversationId, MessageDraft.AudioFile(audio, caption = "Listen"))
+        runCurrent()
+
+        val path = "$CONVERSATION/$ME/client-1/0.ogg"
+        assertEquals(listOf(path), media.uploadedPaths)
+        assertEquals(listOf("audio/ogg"), media.uploadedTypes)
+        val request = remote.sentRequests.single()
+        assertEquals(MessageKindDto.AUDIO_FILE, request.kind)
+        assertEquals("Listen", request.body)
+        assertEquals("Song.ogg", request.attachments.single().fileName)
+        assertEquals(AUDIO_DURATION_MILLIS, request.attachments.single().durationMs)
+        val content = latest.messages.single().content as MessageContent.AudioFile
+        assertEquals(MediaSource.Remote(path), content.audio.source)
+        assertEquals("Song.ogg", content.audio.fileName)
+        assertEquals(AUDIO_DURATION_MILLIS, content.audio.durationMillis)
+        assertEquals("Listen", content.caption)
+        assertTrue(files.exists("picked/song.ogg"))
+    }
+
+    @Test
     fun uploadProgressIsShownWhileSending() = runTest {
         val repository = repository()
         observe(repository)
@@ -569,5 +597,9 @@ class OfflineFirstMessageRepositoryTest {
         runCurrent()
 
         assertEquals(Instant.parse(stored) - OfflineFirstMessageRepository.CHANGES_OVERLAP, remote.changesRequests.last())
+    }
+
+    private companion object {
+        const val AUDIO_DURATION_MILLIS = 95_000L
     }
 }

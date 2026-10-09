@@ -8,6 +8,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.feature.chat.impl.platform.rememberCameraLauncher
+import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.FileKitMode
 import io.github.vinceglb.filekit.dialogs.FileKitType
@@ -24,40 +25,48 @@ internal class AttachmentPickers(
     val pickMedia: () -> Unit,
     val takePhoto: (() -> Unit)?,
     val pickDocuments: () -> Unit,
+    val pickAudio: () -> Unit,
 )
 
 /**
- * Photo & video picker (multiple), camera and document picker. [onPicked] receives the readable
- * files and how many could not be read.
+ * Photo & video picker (multiple), camera, document picker and audio picker. [onPicked] receives
+ * the readable files, how many could not be read, and where they came from.
  */
 @Composable
 internal fun rememberAttachmentPickers(
-    onPicked: (picked: PickedFiles, asDocuments: Boolean) -> Unit,
+    onPicked: (picked: PickedFiles, source: AttachSource) -> Unit,
 ): AttachmentPickers {
     val scope = rememberCoroutineScope()
     val currentOnPicked by rememberUpdatedState(onPicked)
     val deliver = remember(scope) {
-        { files: List<PlatformFile>, asDocuments: Boolean ->
+        { files: List<PlatformFile>, source: AttachSource ->
             if (files.isNotEmpty()) {
-                scope.launch { currentOnPicked(readPickedFiles(files, asDocuments), asDocuments) }
+                scope.launch {
+                    currentOnPicked(readPickedFiles(files, fromFilePicker = source != AttachSource.Media), source)
+                }
             }
         }
     }
     val media = rememberFilePickerLauncher(
         type = FileKitType.ImageAndVideo,
         mode = FileKitMode.Multiple(maxItems = MessageLimits.MAX_IMAGES),
-    ) { files -> files?.let { deliver(it, false) } }
+    ) { files -> files?.let { deliver(it, AttachSource.Media) } }
     val documents = rememberFilePickerLauncher(
         type = FileKitType.File(),
         mode = FileKitMode.Multiple(maxItems = MessageLimits.MAX_IMAGES),
-    ) { files -> files?.let { deliver(it, true) } }
-    val camera = rememberCameraLauncher { file -> file?.let { deliver(listOf(it), false) } }
+    ) { files -> files?.let { deliver(it, AttachSource.Documents) } }
+    val audio = rememberFilePickerLauncher(
+        type = FileKitType.File(MessageLimits.AUDIO_FILE_EXTENSIONS),
+        mode = FileKitMode.Multiple(maxItems = MessageLimits.MAX_IMAGES),
+    ) { files -> files?.let { deliver(it, AttachSource.Audio) } }
+    val camera = rememberCameraLauncher { file -> file?.let { deliver(listOf(it), AttachSource.Media) } }
 
-    return remember(media, documents, camera) {
+    return remember(media, documents, audio, camera) {
         AttachmentPickers(
             pickMedia = { media.launch() },
             takePhoto = camera,
             pickDocuments = { documents.launch() },
+            pickAudio = { audio.launch() },
         )
     }
 }

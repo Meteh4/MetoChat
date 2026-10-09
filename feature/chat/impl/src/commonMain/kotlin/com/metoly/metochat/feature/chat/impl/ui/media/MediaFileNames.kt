@@ -7,11 +7,16 @@ import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 
 /**
- * The name a copy of this file gets on the device (gallery, share sheet), e.g.
- * "MetoChat-20261003-165700-2.jpg": when it was sent, plus the position for albums. Always the
- * same for the same item, so a downloaded copy is reused.
+ * The name a copy of this file gets on the device (gallery, share sheet, save dialog), e.g.
+ * "MetoChat-20261003-165700-2.jpg": when it was sent, plus the position for albums. Audio files
+ * keep the name they were sent with. Always the same for the same item, so a downloaded copy is
+ * reused.
  */
 internal fun ConversationMediaItem.localFileName(timeZone: TimeZone): String {
+    (file as? MediaFile.Audio)?.audio?.fileName
+        ?.replace('/', '_')?.replace('\\', '_')?.trim()
+        ?.takeIf { it.isNotEmpty() && it != "." && it != ".." }
+        ?.let { return it }
     val time = sentAt.toLocalDateTime(timeZone)
     val stamp = buildString {
         append(time.year.pad(YEAR_DIGITS))
@@ -46,6 +51,15 @@ private fun ConversationMediaItem.extension(): String {
             "video/webm" -> "webm"
             "video/3gpp" -> "3gp"
             else -> "mp4"
+        }
+        is MediaFile.Voice, is MediaFile.Audio -> when (type) {
+            "audio/mpeg" -> "mp3"
+            "audio/aac" -> "aac"
+            "audio/ogg" -> "ogg"
+            "audio/opus" -> "opus"
+            "audio/wav", "audio/x-wav" -> "wav"
+            "audio/flac" -> "flac"
+            else -> "m4a"
         }
     }
 }

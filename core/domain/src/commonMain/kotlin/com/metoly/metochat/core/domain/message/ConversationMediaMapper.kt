@@ -11,7 +11,7 @@ import com.metoly.metochat.core.model.user.UserId
 import kotlin.time.Instant
 
 /**
- * The photos and videos of this timeline, newest first: unconfirmed messages (always the newest)
+ * The photos, videos, voice messages and audio files of this timeline, newest first: unconfirmed messages (always the newest)
  * before stored ones, and the files of an album from its last to its first.
  */
 internal fun MessageTimeline.toConversationMedia(): ConversationMedia {
@@ -42,7 +42,9 @@ private fun MutableList<ConversationMediaItem>.addMediaOf(
         is MessageContent.Image -> listOf(MediaFile.Photo(content.image))
         is MessageContent.MultiImage -> content.images.map { MediaFile.Photo(it) }
         is MessageContent.Video -> listOf(MediaFile.Video(content.video))
-        is MessageContent.Text, is MessageContent.Audio, is MessageContent.Document, is MessageContent.Location,
+        is MessageContent.Audio -> listOf(MediaFile.Voice(content.audio))
+        is MessageContent.AudioFile -> listOf(MediaFile.Audio(content.audio))
+        is MessageContent.Text, is MessageContent.Document, is MessageContent.Location,
         MessageContent.Unsupported, MessageContent.Deleted,
         -> return
     }

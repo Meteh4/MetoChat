@@ -98,6 +98,21 @@ internal sealed interface MessageBodyUi {
         val waveform: ImmutableList<Int>,
     ) : MessageBodyUi
 
+    /**
+     * A picked audio file (music, a recording from another app).
+     *
+     * @property durationMillis its length, `null` when unknown (then read while it plays).
+     * @property details e.g. "MP3 · 3.2 MB".
+     */
+    @Serializable
+    data class AudioFile(
+        val source: MediaSource,
+        val fileName: String,
+        val durationMillis: Long?,
+        val details: String,
+        val caption: String?,
+    ) : MessageBodyUi
+
     /** @property details e.g. "PDF · 1.2 MB". */
     @Serializable
     data class Document(

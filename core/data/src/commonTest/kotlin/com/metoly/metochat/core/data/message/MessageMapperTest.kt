@@ -77,6 +77,35 @@ class MessageMapperTest {
     }
 
     @Test
+    fun audioFileKeepsItsNameLengthAndCaption() {
+        val attachment = AttachmentDto(
+            storagePath = "c/u/m/0.mp3",
+            fileName = "Song.mp3",
+            durationMs = 213_000,
+            sizeBytes = 4_900_000,
+            mimeType = "audio/mpeg",
+        )
+
+        val content = dto(MessageKindDto.AUDIO_FILE, body = "Our song", attachments = listOf(attachment)).toContent() as MessageContent.AudioFile
+
+        assertEquals(MediaSource.Remote("c/u/m/0.mp3"), content.audio.source)
+        assertEquals("Song.mp3", content.audio.fileName)
+        assertEquals(213_000L, content.audio.durationMillis)
+        assertEquals("audio/mpeg", content.audio.mimeType)
+        assertEquals("Our song", content.caption)
+    }
+
+    @Test
+    fun audioFileWithoutLengthOrNameFallsBack() {
+        val attachment = AttachmentDto(storagePath = "c/u/m/0.ogg", durationMs = 0)
+
+        val audio = (dto(MessageKindDto.AUDIO_FILE, attachments = listOf(attachment)).toContent() as MessageContent.AudioFile).audio
+
+        assertEquals("0.ogg", audio.fileName)
+        assertEquals(null, audio.durationMillis)
+    }
+
+    @Test
     fun locationMessage() {
         val content = dto(MessageKindDto.LOCATION, latitude = 41.2867, longitude = 36.33, label = "Samsun").toContent()
 
@@ -87,6 +116,7 @@ class MessageMapperTest {
     fun unknownKindsAndIncompleteRowsAreUnsupported() {
         assertEquals(MessageContent.Unsupported, dto("sticker").toContent())
         assertEquals(MessageContent.Unsupported, dto(MessageKindDto.IMAGE).toContent())
+        assertEquals(MessageContent.Unsupported, dto(MessageKindDto.AUDIO_FILE).toContent())
         assertEquals(MessageContent.Unsupported, dto(MessageKindDto.LOCATION, latitude = 1.0).toContent())
         assertEquals(MessageContent.Unsupported, dto(MessageKindDto.TEXT, body = null).toContent())
     }

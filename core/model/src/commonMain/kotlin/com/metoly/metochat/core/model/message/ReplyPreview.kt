@@ -32,6 +32,7 @@ public fun Message.toReplyPreview(maxTextLength: Int = ReplyPreviewDefaults.MAX_
         is MessageContent.Image -> content.caption
         is MessageContent.MultiImage -> content.caption
         is MessageContent.Video -> content.caption
+        is MessageContent.AudioFile -> content.caption
         is MessageContent.Document -> content.caption
         is MessageContent.Location -> content.label
         is MessageContent.Audio, MessageContent.Unsupported, MessageContent.Deleted -> null
@@ -41,9 +42,14 @@ public fun Message.toReplyPreview(maxTextLength: Int = ReplyPreviewDefaults.MAX_
         senderId = senderId,
         kind = content.kind,
         text = text.orEmpty().take(maxTextLength),
-        fileName = (content as? MessageContent.Document)?.document?.fileName,
+        fileName = when (content) {
+            is MessageContent.Document -> content.document.fileName
+            is MessageContent.AudioFile -> content.audio.fileName
+            else -> null
+        },
         durationMillis = when (content) {
             is MessageContent.Audio -> content.audio.durationMillis
+            is MessageContent.AudioFile -> content.audio.durationMillis
             is MessageContent.Video -> content.video.durationMillis
             else -> null
         },

@@ -145,6 +145,7 @@ class FakeMediaRepository : MediaRepository {
     var playbackResult: AppResult<String, MediaError> = AppResult.Success("https://storage.test/signed")
     var downloadResult: AppResult<String, MediaError> = AppResult.Success("/cache/downloads/file.pdf")
     val downloads = mutableListOf<String>()
+    val downloadNames = mutableListOf<String>()
 
     override fun authorizedUrl(path: String): AuthorizedUrl = error("Not used")
 
@@ -152,6 +153,7 @@ class FakeMediaRepository : MediaRepository {
 
     override suspend fun downloadToCache(path: String, fileName: String): AppResult<String, MediaError> {
         downloads += path
+        downloadNames += fileName
         return downloadResult
     }
 }

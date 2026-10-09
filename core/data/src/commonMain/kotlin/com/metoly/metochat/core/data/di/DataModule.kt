@@ -135,6 +135,7 @@ public val dataModule: Module = module {
             files = get(),
             imageCompressor = get(),
             videoInspector = get(),
+            audioInspector = get(),
             ioDispatcher = get(named(IO_DISPATCHER)),
         )
     }

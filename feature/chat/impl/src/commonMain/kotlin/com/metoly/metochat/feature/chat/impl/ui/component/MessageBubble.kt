@@ -56,7 +56,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_message_failed
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_long_press_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_retry
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_unsupported
-import com.metoly.metochat.feature.chat.impl.ui.audio.VoicePlayback
+import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.AudioFileMessage
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.DocumentRow
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ImageAlbum
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LocationPreview
@@ -130,7 +131,7 @@ internal fun MessageBubble(
     peerName: String,
     isHighlighted: Boolean,
     callbacks: MessageCallbacks,
-    playback: VoicePlayback,
+    playback: AudioPlayback,
     isOpeningDocument: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -289,9 +290,11 @@ internal fun MessageBubble(
     }
 }
 
-/** Photos, videos, documents and maps have a set width; the quote above them follows it. */
+/** Photos, videos, files and maps have a set width; the quote above them follows it. */
 private fun MessageBodyUi.hasFixedWidth(): Boolean = when (this) {
-    is MessageBodyUi.Images, is MessageBodyUi.Video, is MessageBodyUi.Document, is MessageBodyUi.Location -> true
+    is MessageBodyUi.Images, is MessageBodyUi.Video, is MessageBodyUi.AudioFile, is MessageBodyUi.Document,
+    is MessageBodyUi.Location,
+    -> true
     is MessageBodyUi.Text, is MessageBodyUi.Audio, MessageBodyUi.Unsupported, MessageBodyUi.Deleted -> false
 }
 
@@ -340,7 +343,7 @@ private fun QuotedBubbleLayout(
 private fun BubbleBody(
     message: MessageItemUi,
     callbacks: MessageCallbacks,
-    playback: VoicePlayback,
+    playback: AudioPlayback,
     isOpeningDocument: Boolean,
     interactive: Boolean,
     contentColor: Color,
@@ -391,6 +394,25 @@ private fun BubbleBody(
                 onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
             )
             MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End))
+        }
+
+        is MessageBodyUi.AudioFile -> Column(modifier = Modifier.padding(MediaInset)) {
+            AudioFileMessage(
+                messageKey = message.key,
+                audio = body,
+                playback = playback,
+                isSending = isSending,
+                uploadProgress = message.uploadProgress,
+                onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
+            )
+            Caption(body.caption)
+            MessageMeta(
+                message.time,
+                message.status,
+                message.isEdited,
+                contentColor,
+                Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+            )
         }
 
         is MessageBodyUi.Document -> Column(modifier = Modifier.padding(MediaInset)) {

@@ -7,6 +7,8 @@ import com.metoly.metochat.core.data.connectivity.JvmNetworkMonitor
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.location.DeviceLocationProvider
 import com.metoly.metochat.core.data.location.UnsupportedDeviceLocationProvider
+import com.metoly.metochat.core.data.media.AudioInspector
+import com.metoly.metochat.core.data.media.JvmAudioInspector
 import com.metoly.metochat.core.data.media.NoVideoInspector
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.library.UnsupportedDeviceMediaLibrary
@@ -28,6 +30,7 @@ internal actual val platformDataModule: Module = module {
     single<NetworkMonitor> { JvmNetworkMonitor(scope = get(named(APPLICATION_SCOPE))) }
     // No video toolkit in the JDK: videos are sent without a thumbnail.
     single<VideoInspector> { NoVideoInspector }
+    single<AudioInspector> { JvmAudioInspector }
     single<VoiceRecorder> { JvmVoiceRecorder(files = get(), scope = get(named(APPLICATION_SCOPE))) }
     // Desktop computers rarely know where they are: the location picker starts from the map.
     single<DeviceLocationProvider> { UnsupportedDeviceLocationProvider }

@@ -6,6 +6,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_add
 import com.metoly.metochat.core.designsystem.resources.ic_add_comment
 import com.metoly.metochat.core.designsystem.resources.ic_arrow_back
 import com.metoly.metochat.core.designsystem.resources.ic_attach_file
+import com.metoly.metochat.core.designsystem.resources.ic_audiotrack
 import com.metoly.metochat.core.designsystem.resources.ic_block
 import com.metoly.metochat.core.designsystem.resources.ic_cancel
 import com.metoly.metochat.core.designsystem.resources.ic_chat_bubble
@@ -60,6 +61,7 @@ public object MetoIcons {
     public val AddComment: DrawableResource get() = Res.drawable.ic_add_comment
     public val ArrowBack: DrawableResource get() = Res.drawable.ic_arrow_back
     public val AttachFile: DrawableResource get() = Res.drawable.ic_attach_file
+    public val Audiotrack: DrawableResource get() = Res.drawable.ic_audiotrack
     public val Block: DrawableResource get() = Res.drawable.ic_block
     public val Cancel: DrawableResource get() = Res.drawable.ic_cancel
     public val ChatBubble: DrawableResource get() = Res.drawable.ic_chat_bubble

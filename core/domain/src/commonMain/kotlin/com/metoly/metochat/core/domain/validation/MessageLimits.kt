@@ -32,4 +32,12 @@ public object MessageLimits {
 
     /** Longest side of a photo after compression. */
     public const val MAX_IMAGE_DIMENSION: Int = 2048
+
+    /**
+     * Extensions of the audio files that can be sent (the audio picker offers these). Files whose
+     * type the platform reports as `audio/…` are accepted too.
+     */
+    public val AUDIO_FILE_EXTENSIONS: Set<String> = setOf(
+        "mp3", "m4a", "aac", "wav", "ogg", "oga", "opus", "flac", "amr", "aif", "aiff",
+    )
 }
