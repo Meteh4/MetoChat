@@ -19,7 +19,9 @@ import com.metoly.metochat.app.AppViewModel
 import com.metoly.metochat.app.RootState
 import com.metoly.metochat.core.designsystem.component.MetoGlassSheet
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.decoration.LocalMetoOverlayBackdropState
 import com.metoly.metochat.core.designsystem.decoration.MetoStarBackdrop
+import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.core.navigation.LocalNavEntryProvider
@@ -83,6 +85,9 @@ internal fun RootNavigation(root: RootState, appViewModel: AppViewModel) {
  * [NavDisplay] *inside* the sheet: the blur surface and the backdrop are created once, and only
  * the sheet content animates (and the sheet resizes) while the user navigates. Destinations
  * reach the backdrop through [LocalMetoBackdropState].
+ *
+ * The other graphs capture their whole screen as [LocalMetoOverlayBackdropState], the backdrop
+ * glass menus and popups blur.
  */
 @Composable
 private fun GraphContainer(
@@ -101,7 +106,18 @@ private fun GraphContainer(
                 }
             }
         }
-        RootState.Loading, RootState.Main -> content(Alignment.TopStart)
+        RootState.Loading, RootState.Main -> {
+            // Captures the whole graph so menus and popups (own windows) can blur what lies under them.
+            val overlayBackdropState = rememberMetoBackdropState()
+            Box(
+                modifier = Modifier.fillMaxSize().metoBackdropSource(overlayBackdropState),
+                propagateMinConstraints = true,
+            ) {
+                CompositionLocalProvider(LocalMetoOverlayBackdropState provides overlayBackdropState) {
+                    content(Alignment.TopStart)
+                }
+            }
+        }
     }
 }
 

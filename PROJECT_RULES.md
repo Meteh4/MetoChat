@@ -772,6 +772,7 @@ val dataModule = module {
 - Colors, dimensions, and corner radii MUST NOT be hard-coded; use `MaterialTheme.colorScheme`, `MaterialTheme.typography`, `MaterialTheme.shapes`, and the `Spacing` tokens in `core:designsystem`.
 - Adaptive layouts use `material3-adaptive` (`currentWindowAdaptiveInfo()`, `NavigationSuiteScaffold`).
 - Frosted-glass effects are built with Haze and encapsulated in `core:designsystem` (`MetoStarBackdrop`, `MetoGlassSheet`, `MetoGlassSurface`, `MetoBackdropState`). Feature modules MUST NOT depend on Haze directly; a glass surface without a provided backdrop falls back to an opaque container.
+- Overflow and context menus use `MetoDropdownMenu` (`core:designsystem`): a stack of frosted-glass pills, `MetoSpacing.xxs` apart, that springs out of its anchor one pill after another. Material `DropdownMenu` / `DropdownMenuItem` MUST NOT be used in feature modules. Items are declared with the builder (`item(label, icon, isDestructive, enabled) { … }`); choosing one closes the menu first, so callers do not close it themselves. Menus live in their own window, so they blur `LocalMetoOverlayBackdropState`: the app shell captures the whole screen of every non-auth graph as that backdrop (`RootNavigation`), and a menu without any backdrop is opaque.
 - Continuous decorative animations (e.g. `AnimatedRoundedStar`) read animated values only inside draw/layer lambdas (`graphicsLayer { }`), never during composition.
 - Accessibility: minimum touch target of 48dp, sufficient contrast, semantic descriptions on all interactive elements.
 

@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -46,6 +44,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
@@ -268,21 +267,9 @@ internal fun MessageBubble(
                             modifier = Modifier.padding(top = MetoSpacing.xxs, end = MetoSpacing.xs),
                         )
                     }
-                    DropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
-                        DropdownMenuItem(
-                            text = { Text(stringResource(Res.string.chat_message_retry)) },
-                            onClick = {
-                                isMenuOpen = false
-                                callbacks.onRetry(message.clientId)
-                            },
-                        )
-                        DropdownMenuItem(
-                            text = { Text(stringResource(Res.string.chat_message_delete), color = colors.error) },
-                            onClick = {
-                                isMenuOpen = false
-                                callbacks.onDelete(message.clientId)
-                            },
-                        )
+                    MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
+                        item(Res.string.chat_message_retry) { callbacks.onRetry(message.clientId) }
+                        item(Res.string.chat_message_delete, isDestructive = true) { callbacks.onDelete(message.clientId) }
                     }
                 }
             }

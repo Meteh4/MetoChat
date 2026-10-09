@@ -16,8 +16,6 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.maxLength
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.component.MetoMessageField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -52,8 +51,6 @@ import com.metoly.metochat.feature.chat.impl.resources.media_viewer_sent_at
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_share
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_you
 import kotlinx.collections.immutable.ImmutableList
-import org.jetbrains.compose.resources.DrawableResource
-import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -145,43 +142,21 @@ private fun MediaOptionsMenu(
                 tint = Color.White,
             )
         }
-        DropdownMenu(expanded = isOpen, onDismissRequest = { isOpen = false }) {
-            val choose: (onClick: (String) -> Unit) -> Unit = { onClick ->
-                isOpen = false
-                onClick(page.key)
-            }
-            MenuItem(MetoIcons.Download, Res.string.media_viewer_save, enabled = !isBusy) { choose(onSave) }
+        MetoDropdownMenu(expanded = isOpen, onDismissRequest = { isOpen = false }) {
+            val key = page.key
+            item(Res.string.media_viewer_save, icon = MetoIcons.Download, enabled = !isBusy) { onSave(key) }
             if (canShare) {
-                MenuItem(MetoIcons.Share, Res.string.media_viewer_share, enabled = !isBusy) { choose(onShare) }
+                item(Res.string.media_viewer_share, icon = MetoIcons.Share, enabled = !isBusy) { onShare(key) }
             }
             // Sound has nothing to turn.
             if (page.content !is MediaContentUi.Audio) {
-                MenuItem(MetoIcons.RotateRight, Res.string.media_viewer_rotate) { choose(onRotate) }
+                item(Res.string.media_viewer_rotate, icon = MetoIcons.RotateRight) { onRotate(key) }
             }
             if (page.canDelete) {
-                MenuItem(MetoIcons.Delete, Res.string.media_viewer_delete, isDestructive = true) { choose(onDelete) }
+                item(Res.string.media_viewer_delete, icon = MetoIcons.Delete, isDestructive = true) { onDelete(key) }
             }
         }
     }
-}
-
-@Composable
-private fun MenuItem(
-    icon: DrawableResource,
-    label: StringResource,
-    enabled: Boolean = true,
-    isDestructive: Boolean = false,
-    onClick: () -> Unit,
-) {
-    val color = if (isDestructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-    DropdownMenuItem(
-        text = { Text(stringResource(label), color = if (isDestructive) color else Color.Unspecified) },
-        leadingIcon = {
-            Icon(painter = painterResource(icon), contentDescription = null, tint = if (isDestructive) color else Color.Unspecified)
-        },
-        enabled = enabled,
-        onClick = onClick,
-    )
 }
 
 /** The chat's message field and send button, floating above the photo, the navigation bar and the keyboard. */

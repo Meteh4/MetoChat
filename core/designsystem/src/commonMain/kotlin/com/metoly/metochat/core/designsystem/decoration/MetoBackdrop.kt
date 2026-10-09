@@ -47,6 +47,14 @@ public val LocalMetoBackdropState: ProvidableCompositionLocal<MetoBackdropState?
     staticCompositionLocalOf { null }
 
 /**
+ * The backdrop of overlays shown in their own window, such as menus and popups. It captures the
+ * whole screen of the current graph, so an overlay can blur whatever lies under it wherever it is
+ * placed. `null` means there is none and overlays use [LocalMetoBackdropState] or an opaque color.
+ */
+public val LocalMetoOverlayBackdropState: ProvidableCompositionLocal<MetoBackdropState?> =
+    staticCompositionLocalOf { null }
+
+/**
  * Full-screen brand backdrop: one large, slowly spinning [RoundedStarShape] that bleeds off the
  * top-start corner. Everything drawn here is captured as the blur source for [state].
  */
