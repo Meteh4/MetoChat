@@ -36,13 +36,13 @@ internal expect val isGlassRenderingSupported: Boolean
 
 /** What a glass fill draws. */
 internal enum class GlassKind {
-    /** Haze Glass: refraction, blur and its own lit rim, in the theme surface color. */
+    /** Haze Glass: refraction and blur, in the theme surface color. */
     Liquid,
 
-    /** Frosted blur, where Liquid glass cannot be drawn. Callers add their own rim. */
+    /** Frosted blur, where Liquid glass cannot be drawn. */
     Frosted,
 
-    /** No backdrop to blur: an opaque color. Callers add their own rim. */
+    /** No backdrop to blur: an opaque color. */
     Opaque,
 }
 
@@ -57,14 +57,16 @@ internal class GlassFill(val modifier: Modifier, val kind: GlassKind)
  * (Android below 13), so text over it stays legible everywhere. Without a backdrop it is
  * [opaqueColor].
  *
- * @param shape The surface outline, so refraction and the rim follow it. Clip with the same
+ * Glass has no outline: no drawn border and no lit rim (decision 7 of ADR 0010).
+ *
+ * @param shape The surface outline, so refraction follows it. Clip with the same
  *   shape for the content.
  * @param containerColor The glass color (Material 3 container color; the frosted tint).
  * @param tint An extra tint laid over the glass (frosted glass is tinted with it composited over
  *   [containerColor]).
  * @param fullyBlurred Liquid glass keeps part of the backdrop sharp on small surfaces (Regular
  *   blends in only 65% blur below 64dp); `true` blurs all of it, more strongly, like frosted glass,
- *   while keeping the refraction and the lit rim. For glass with text over busy content.
+ *   while keeping the refraction. For glass with text over busy content.
  * @param interactionSource Pass the clickable's source to light the glass under the finger when
  *   touched; pair it with [glassPressScale].
  */
@@ -92,6 +94,9 @@ internal fun glassFill(
         val isInteractive = interactionSource != null
         val style = remember(material, shape, isInteractive, fullyBlurred) {
             material.then {
+                // No outline: Glass's rim is a specular line plus a dark edge along the shape.
+                specularIntensity(0f)
+                edgeShadow(Color.Transparent)
                 if (shape != null) shape(shape)
                 if (fullyBlurred) optics(FullyBlurredOptics)
                 if (isInteractive) {

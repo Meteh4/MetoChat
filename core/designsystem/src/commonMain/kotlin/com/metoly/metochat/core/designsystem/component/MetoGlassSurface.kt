@@ -1,6 +1,5 @@
 package com.metoly.metochat.core.designsystem.component
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LocalContentColor
@@ -11,8 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.unit.Dp
-import com.metoly.metochat.core.designsystem.decoration.GlassKind
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 
@@ -43,19 +40,11 @@ public fun MetoGlassSurface(
         tint = tint,
         fullyBlurred = fullyBlurred,
     )
-    // Liquid glass draws its own lit rim.
-    val rim = if (fill.kind == GlassKind.Liquid) {
-        Modifier
-    } else {
-        Modifier.border(width = Dp.Hairline, color = colors.outlineVariant, shape = shape)
-    }
-
     CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
         Box(
             modifier = modifier
                 .clip(shape)
-                .then(fill.modifier)
-                .then(rim),
+                .then(fill.modifier),
         ) {
             content()
         }

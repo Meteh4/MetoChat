@@ -1,7 +1,6 @@
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -18,7 +17,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.decoration.GlassKind
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
@@ -53,12 +51,6 @@ public fun MetoGlassIconButton(
         interactionSource = interactionSource,
     )
     val pressScale = glassPressScale(interactionSource, pressedScale = ICON_BUTTON_PRESSED_SCALE)
-    // Liquid glass draws its own lit rim.
-    val rim = if (fill.kind == GlassKind.Liquid) {
-        Modifier
-    } else {
-        Modifier.border(width = Dp.Hairline, color = colors.outlineVariant, shape = CircleShape)
-    }
 
     CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
         Box(
@@ -70,7 +62,6 @@ public fun MetoGlassIconButton(
                 }
                 .clip(CircleShape)
                 .then(fill.modifier)
-                .then(rim)
                 .clickable(
                     interactionSource = interactionSource,
                     // Liquid glass answers a press itself: light under the finger, and it swells.

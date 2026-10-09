@@ -3,7 +3,6 @@ package com.metoly.metochat.core.designsystem.component
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.foundation.LocalIndication
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -35,11 +34,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -232,15 +228,6 @@ private fun MenuPill(
 ) {
     val colors = MaterialTheme.colorScheme
     val backdrop = LocalMetoOverlayBackdropState.current ?: LocalMetoBackdropState.current
-    val isDark = colors.surface.luminance() < 0.5f
-    val rim = remember(isDark, colors.outlineVariant) {
-        Brush.verticalGradient(
-            listOf(
-                Color.White.copy(alpha = if (isDark) RIM_TOP_ALPHA_DARK else RIM_TOP_ALPHA_LIGHT),
-                colors.outlineVariant.copy(alpha = RIM_BOTTOM_ALPHA),
-            ),
-        )
-    }
     val interactionSource = remember { MutableInteractionSource() }
     val fill = glassFill(
         backdrop = backdrop,
@@ -250,10 +237,9 @@ private fun MenuPill(
         fullyBlurred = true,
         interactionSource = interactionSource,
     )
-    // Liquid glass draws its own lit rim and answers a press itself: light gathers under the
-    // finger. Menu rows do not swell on iOS, so there is no press scale here.
+    // Liquid glass answers a press itself: light gathers under the finger. Menu rows do not swell
+    // on iOS, so there is no press scale here.
     val isLiquid = fill.kind == GlassKind.Liquid
-    val rimModifier = if (isLiquid) Modifier else Modifier.border(width = RimWidth, brush = rim, shape = CircleShape)
     val label = if (item.labelRes != null) stringResource(item.labelRes) else item.labelText.orEmpty()
     val contentColor = if (item.isDestructive) colors.error else colors.onSurface
 
@@ -262,7 +248,6 @@ private fun MenuPill(
             modifier = modifier
                 .clip(CircleShape)
                 .then(fill.modifier)
-                .then(rimModifier)
                 .clickable(
                     interactionSource = interactionSource,
                     indication = if (isLiquid) null else LocalIndication.current,
@@ -329,11 +314,7 @@ private class MenuPositionProvider(
 private const val STAGGER_MILLIS = 35L
 private const val ENTER_SCALE = 0.8f
 private const val DISABLED_ALPHA = 0.38f
-private const val RIM_TOP_ALPHA_DARK = 0.28f
-private const val RIM_TOP_ALPHA_LIGHT = 0.8f
-private const val RIM_BOTTOM_ALPHA = 0.5f
 private val EnterShift = 8.dp
-private val RimWidth = 1.dp
 private val PillMinHeight = 48.dp
 private val PillMinWidth = 112.dp
 private val PillMaxWidth = 280.dp
