@@ -7,6 +7,7 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -21,6 +22,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -43,6 +45,9 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
+import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
+import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaSaveError
@@ -187,6 +192,8 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions) {
     val rotations = remember { mutableStateMapOf<String, Int>() }
     val replyState = rememberTextFieldState()
     var replyBarHeight by remember { mutableIntStateOf(0) }
+    // The pages only: the glass chrome above blurs the photo without capturing itself.
+    val backdrop = rememberMetoBackdropState()
 
     SettledPageReporter(pagerState = pagerState, pages = { pages }, replyState = replyState, onAction = actions.onAction)
 
@@ -197,7 +204,8 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions) {
     Box(modifier = Modifier.fillMaxSize()) {
         HorizontalPager(
             state = pagerState,
-            modifier = Modifier.fillMaxSize(),
+            // Black included, so letterboxed photos blur into black rather than nothing.
+            modifier = Modifier.fillMaxSize().metoBackdropSource(backdrop).background(Color.Black),
             // Newest first, laid out from the right: a swipe to the right shows older media.
             reverseLayout = true,
             // Neighbours are composed only when swiped to: videos and sound never load in the background.
@@ -232,35 +240,59 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions) {
         }
 
         val currentPage: () -> MediaPageUi? = remember(pagerState) { { pages.getOrNull(pagerState.currentPage) } }
-        val motion = MaterialTheme.motionScheme
-        AnimatedVisibility(
-            visible = chromeVisible,
-            enter = fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { -it / 2 },
-            exit = fadeOut(motion.fastEffectsSpec()) + slideOutVertically(motion.fastSpatialSpec()) { -it / 2 },
-            modifier = Modifier.align(Alignment.TopCenter),
-        ) {
-            MediaViewerTopBar(
-                page = currentPage,
-                peerName = state.peerName,
-                busyKeys = state.busyKeys,
-                canShare = canShareFiles,
-                onBack = actions.onBack,
-                onSave = actions.onSave,
-                onShare = { key -> actions.onAction(MediaViewerAction.Share(key)) },
+        CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
+            MediaViewerChromeHost(
+                state = state,
+                chromeVisible = chromeVisible,
+                currentPage = currentPage,
+                replyState = replyState,
+                actions = actions,
                 onRotate = { key -> rotations[key] = (rotations[key] ?: 0) + 1 },
-                onDelete = { key -> actions.onAction(MediaViewerAction.Delete(key)) },
+                onReplyBarHeightChanged = { replyBarHeight = it },
             )
         }
+    }
+}
 
-        ReplyBarHost(
-            chromeVisible = chromeVisible,
+/** The glass top bar and reply field over the pager, shown and hidden with a tap. */
+@Composable
+private fun BoxScope.MediaViewerChromeHost(
+    state: MediaViewerUiState,
+    chromeVisible: Boolean,
+    currentPage: () -> MediaPageUi?,
+    replyState: TextFieldState,
+    actions: MediaViewerActions,
+    onRotate: (key: String) -> Unit,
+    onReplyBarHeightChanged: (Int) -> Unit,
+) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        visible = chromeVisible,
+        enter = fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { -it / 2 },
+        exit = fadeOut(motion.fastEffectsSpec()) + slideOutVertically(motion.fastSpatialSpec()) { -it / 2 },
+        modifier = Modifier.align(Alignment.TopCenter),
+    ) {
+        MediaViewerTopBar(
             page = currentPage,
-            replyState = replyState,
-            onSend = { key, text -> actions.onAction(MediaViewerAction.SendReply(key, text)) },
-            onHeightChanged = { replyBarHeight = it },
-            modifier = Modifier.align(Alignment.BottomCenter),
+            peerName = state.peerName,
+            busyKeys = state.busyKeys,
+            canShare = canShareFiles,
+            onBack = actions.onBack,
+            onSave = actions.onSave,
+            onShare = { key -> actions.onAction(MediaViewerAction.Share(key)) },
+            onRotate = onRotate,
+            onDelete = { key -> actions.onAction(MediaViewerAction.Delete(key)) },
         )
     }
+
+    ReplyBarHost(
+        chromeVisible = chromeVisible,
+        page = currentPage,
+        replyState = replyState,
+        onSend = { key, text -> actions.onAction(MediaViewerAction.SendReply(key, text)) },
+        onHeightChanged = onReplyBarHeightChanged,
+        modifier = Modifier.align(Alignment.BottomCenter),
+    )
 }
 
 /** The reply field, for pages that can still be replied to; reads the current page here, not in the pager. */

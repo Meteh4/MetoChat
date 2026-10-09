@@ -44,6 +44,9 @@ Haze draws a simplified version with no refraction or blur, and that version sho
    - **Untinted.** Glass keeps Haze's Regular tone, which is calibrated against native iOS 27. The
      message field's brand and surface tint from decision 4 is removed. Tint is only for prominent
      controls, as on iOS (`MetoGlassFab`).
+     The media viewer's chrome is the other exception: like iOS controls over photos, its round
+     buttons (`MetoGlassIconButton`), sender pill and reply field use fully blurred glass with a
+     light black tint (25%), so white icons stay legible over bright photos.
    - **Diffusion.** iOS 27 diffuses busy content more where text sits on glass. The message field
      and the menu pills use `fullyBlurred`: full depth at every size. The blur was first 25dp, the
      value Regular gives large panels. That looked too frosted on small surfaces, so it is now

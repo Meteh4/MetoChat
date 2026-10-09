@@ -1,24 +1,25 @@
 package com.metoly.metochat.feature.chat.impl.ui.media
 
-import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -30,10 +31,12 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
+import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
+import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoMessageField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -54,14 +57,23 @@ import kotlinx.collections.immutable.ImmutableList
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Darkens the photo behind the chrome just enough for white text, like other viewers. */
-private const val SCRIM_ALPHA = 0.6f
+/**
+ * The tint of the chrome's glass: a light darkening, so the white icons and text stay legible over
+ * bright photos while the photo still shows through, blurred.
+ */
+private val ChromeGlassTint = Color.Black.copy(alpha = 0.25f)
+
+/** As tall as the round glass buttons beside it. */
+private val SenderPillMinHeight = 48.dp
 
 private val ReplyInputTransformation: InputTransformation = InputTransformation.maxLength(MessageValidator.MAX_LENGTH)
 
 /**
  * Back, who sent the current page and when ("Aynur", "3 October, 16:57"), and the options:
  * save, share, rotate (not for sound) and delete. Reads [page] itself so swiping only recomposes this bar.
+ *
+ * Floating tinted glass, like iOS: round back and options buttons and a sender pill, all blurring
+ * the photo of the nearest backdrop (`LocalMetoBackdropState`).
  */
 @Composable
 internal fun MediaViewerTopBar(
@@ -80,32 +92,25 @@ internal fun MediaViewerTopBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = SCRIM_ALPHA), Color.Transparent)))
             .statusBarsPadding()
-            .padding(horizontal = MetoSpacing.xs, vertical = MetoSpacing.xs),
+            .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        IconButton(onClick = onBack) {
+        MetoGlassIconButton(onClick = onBack, tint = ChromeGlassTint) {
             Icon(
                 painter = painterResource(MetoIcons.ArrowBack),
                 contentDescription = stringResource(Res.string.media_viewer_back),
-                tint = Color.White,
             )
         }
-        Column(modifier = Modifier.weight(1f).padding(horizontal = MetoSpacing.xs)) {
+        // Takes the room between the buttons; the pill itself is only as wide as its text.
+        Box(
+            modifier = Modifier.weight(1f).padding(horizontal = MetoSpacing.sm),
+            contentAlignment = Alignment.CenterStart,
+        ) {
             if (current != null) {
-                Text(
-                    text = if (current.isMine) stringResource(Res.string.media_viewer_you) else peerName,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = stringResource(Res.string.media_viewer_sent_at, current.sentDay.asString(), current.sentTime),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = Color.White.copy(alpha = 0.8f),
-                    maxLines = 1,
+                SenderPill(
+                    sender = if (current.isMine) stringResource(Res.string.media_viewer_you) else peerName,
+                    sentAt = stringResource(Res.string.media_viewer_sent_at, current.sentDay.asString(), current.sentTime),
                 )
             }
         }
@@ -123,6 +128,33 @@ internal fun MediaViewerTopBar(
     }
 }
 
+/** Who sent the page and when, in a tinted glass pill. */
+@Composable
+private fun SenderPill(sender: String, sentAt: String) {
+    MetoGlassSurface(shape = CircleShape, tint = ChromeGlassTint, fullyBlurred = true) {
+        Column(
+            modifier = Modifier
+                .heightIn(min = SenderPillMinHeight)
+                .padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xs),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Text(
+                text = sender,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = sentAt,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
 @Composable
 private fun MediaOptionsMenu(
     page: MediaPageUi,
@@ -135,11 +167,10 @@ private fun MediaOptionsMenu(
 ) {
     var isOpen by rememberSaveable { mutableStateOf(false) }
     Box {
-        IconButton(onClick = { isOpen = true }) {
+        MetoGlassIconButton(onClick = { isOpen = true }, tint = ChromeGlassTint) {
             Icon(
                 painter = painterResource(MetoIcons.MoreVert),
                 contentDescription = stringResource(Res.string.media_viewer_more),
-                tint = Color.White,
             )
         }
         MetoDropdownMenu(expanded = isOpen, onDismissRequest = { isOpen = false }) {
@@ -159,7 +190,10 @@ private fun MediaOptionsMenu(
     }
 }
 
-/** The chat's message field and send button, floating above the photo, the navigation bar and the keyboard. */
+/**
+ * The chat's message field and send button, floating above the photo, the navigation bar and the
+ * keyboard; tinted glass like the top bar.
+ */
 @Composable
 internal fun MediaReplyBar(
     state: TextFieldState,
@@ -170,7 +204,6 @@ internal fun MediaReplyBar(
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = SCRIM_ALPHA))))
             .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
             .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.sm),
         verticalAlignment = Alignment.Bottom,
@@ -193,6 +226,7 @@ internal fun MediaReplyBar(
                     )
                 }
             },
+            glassTint = ChromeGlassTint,
             modifier = Modifier.weight(1f),
         )
     }

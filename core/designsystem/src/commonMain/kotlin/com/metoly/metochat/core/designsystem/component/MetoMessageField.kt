@@ -24,6 +24,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
@@ -43,7 +44,7 @@ private val TextStartPadding = 20.dp
 
 /**
  * The message composer field: an iOS-style glass pill ([MetoGlassSurface], fully blurred,
- * untinted) that grows up to [maxLines]
+ * untinted by default) that grows up to [maxLines]
  * before it scrolls, with the Meto neon glow while focused. The text lives in [state]
  * (R-PERF-10), so typing recomposes nothing but the field.
  *
@@ -54,6 +55,7 @@ private val TextStartPadding = 20.dp
  *   The text is kept.
  * @param trailingIcon Field actions after the text, e.g. attaching a file.
  * @param action The main button in the pill's end cap, e.g. send. It gets a 48dp square.
+ * @param glassTint A color laid over the glass, e.g. a dark tint over bright photos.
  */
 @Composable
 public fun MetoMessageField(
@@ -66,15 +68,17 @@ public fun MetoMessageField(
     replacement: (@Composable () -> Unit)? = null,
     trailingIcon: (@Composable () -> Unit)? = null,
     action: (@Composable () -> Unit)? = null,
+    glassTint: Color? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
     val glowStrength = rememberFocusGlowStrength(interactionSource)
     val colors = MaterialTheme.colorScheme
 
-    // Untinted, fully diffused glass, like the iOS message field.
+    // Fully diffused glass, like the iOS message field; untinted unless the caller needs it.
     MetoGlassSurface(
         modifier = modifier.neonGlow(shape = FieldShape, color = colors.primary, strength = { glowStrength.value }),
         shape = FieldShape,
+        tint = glassTint,
         fullyBlurred = true,
     ) {
         Column {
