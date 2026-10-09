@@ -90,6 +90,9 @@ private const val UNSELECTED_ALPHA = 0.6f
  */
 private const val LENS_WINDOW_Z = 1f
 
+/** TEMP: tint of the bar container for the refraction test. */
+private val TEST_BAR_TINT: Color = Color(0x991E88E5)
+
 /** The bar's own container blurs the backdrop only, never the tabs it holds. */
 private val BACKDROP_ONLY: HazeSourceSelection =
     HazeSourceSelection.All.where { source -> source.zIndex < LENS_WINDOW_Z }
@@ -145,6 +148,8 @@ public fun MetoGlassNavigationBar(
         backdrop = backdrop,
         shape = CircleShape,
         opaqueColor = colors.surfaceContainer,
+        // TEMP test: a strong blue tint so the lens refraction stands out. Remove after the check.
+        tint = TEST_BAR_TINT,
         withRim = true,
         sourceSelection = BACKDROP_ONLY,
     )
