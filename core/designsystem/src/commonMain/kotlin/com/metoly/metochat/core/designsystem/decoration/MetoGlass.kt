@@ -1,11 +1,17 @@
 package com.metoly.metochat.core.designsystem.decoration
 
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.InteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -18,7 +24,6 @@ import dev.chrisbanes.haze.blur.materials.HazeMaterials
 import dev.chrisbanes.haze.glass.GlassDefaults
 import dev.chrisbanes.haze.glass.GlassOptics
 import dev.chrisbanes.haze.glass.GlassStyle
-import dev.chrisbanes.haze.glass.GlassTransformTarget
 import dev.chrisbanes.haze.glass.OpticalSizeValue
 import dev.chrisbanes.haze.glass.hazeGlass
 import dev.chrisbanes.haze.glass.material3.material3
@@ -60,7 +65,8 @@ internal class GlassFill(val modifier: Modifier, val kind: GlassKind)
  * @param fullyBlurred Liquid glass keeps part of the backdrop sharp on small surfaces (Regular
  *   blends in only 65% blur below 64dp); `true` blurs all of it, more strongly, like frosted glass,
  *   while keeping the refraction and the lit rim. For glass with text over busy content.
- * @param interactionSource Pass the clickable's source to light and press the glass when touched.
+ * @param interactionSource Pass the clickable's source to light the glass under the finger when
+ *   touched; pair it with [glassPressScale].
  */
 @OptIn(ExperimentalHazeApi::class)
 @Composable
@@ -90,31 +96,51 @@ internal fun glassFill(
                 if (shape != null) shape(shape)
                 if (fullyBlurred) optics(FullyBlurredOptics)
                 if (isInteractive) {
+                    // iOS interactive glass: light gathers under the finger and the lens deepens.
+                    // The growth comes from glassPressScale (Glass only scales down).
+                    interactionLightRadiusFraction(PRESS_LIGHT_RADIUS_FRACTION)
                     pressed {
                         lightingIntensity(PRESSED_LIGHTING)
-                        scale(PRESSED_SCALE)
+                        refractionMultiplier(PRESSED_REFRACTION)
+                        whitePointDelta(PRESSED_WHITE_POINT_DELTA)
                     }
                 }
             }
         }
         GlassFill(
-            modifier = Modifier.hazeGlass(
-                input = input,
-                style = style,
-                interactionSource = interactionSource,
-                interactionTransformTarget = GlassTransformTarget.MaterialAndContent,
-            ),
+            modifier = Modifier.hazeGlass(input = input, style = style, interactionSource = interactionSource),
             kind = GlassKind.Liquid,
         )
     }
 }
 
-/** Regular's optics (refraction included), with the whole backdrop blurred at every size. */
+/**
+ * Regular's optics (refraction included) with the diffusion Regular gives large panels (full
+ * depth, 25dp) at every size, as iOS does for glass that holds text over busy content.
+ */
 @OptIn(ExperimentalHazeApi::class)
 private val FullyBlurredOptics: GlassOptics = GlassDefaults.optics.copy(
     depth = OpticalSizeValue.Fixed(1f),
-    blurRadius = OpticalSizeValue.Fixed(28.dp),
+    blurRadius = OpticalSizeValue.Fixed(25.dp),
 )
 
+/**
+ * How much a pressed glass control grows: like iOS interactive glass, it swells under the finger
+ * and springs back with a little bounce. Read it in a `graphicsLayer`.
+ */
+@Composable
+internal fun glassPressScale(interactionSource: InteractionSource, pressedScale: Float = PRESSED_SCALE): State<Float> {
+    val isPressed by interactionSource.collectIsPressedAsState()
+    return animateFloatAsState(
+        targetValue = if (isPressed) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = PRESS_DAMPING, stiffness = Spring.StiffnessMediumLow),
+        label = "glassPress",
+    )
+}
+
+private const val PRESS_LIGHT_RADIUS_FRACTION = 1.2f
 private const val PRESSED_LIGHTING = 1f
-private const val PRESSED_SCALE = 0.97f
+private const val PRESSED_REFRACTION = 1.08f
+private const val PRESSED_WHITE_POINT_DELTA = 0.04f
+private const val PRESSED_SCALE = 1.06f
+private const val PRESS_DAMPING = 0.55f

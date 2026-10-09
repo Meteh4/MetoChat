@@ -37,10 +37,23 @@ Haze draws a simplified version with no refraction or blur, and that version sho
 4. **Full blur and tint.** Regular blurs small surfaces only partly: below 64dp it mixes 65%
    blur with 35% sharp backdrop. Glass that holds text over busy content, such as the chat
    message field, passes `fullyBlurred = true`. It keeps Regular's refraction and rim, but uses
-   `depth = 1` and a 28dp blur at every size. It may also add a `tint`. The message field uses
+   `depth = 1` and a 25dp blur at every size. It may also add a `tint`. The message field uses
    10% primary over 35% surface. On frosted glass (older Android) the tint is laid over the
    container color.
-5. **Input.** We keep `HazeInput.Sources`, not `HazeInput.Backdrop`. Menus are popups in their
+5. **As close to iOS as Haze allows** (decided after decision 4):
+   - **Untinted.** Glass keeps Haze's Regular tone, which is calibrated against native iOS 27. The
+     message field's brand and surface tint from decision 4 is removed. Tint is only for prominent
+     controls, as on iOS (`MetoGlassFab`).
+   - **Diffusion.** iOS 27 diffuses busy content more where text sits on glass. The message field
+     and the menu pills use `fullyBlurred`: full depth and 25dp, the value Regular gives large
+     panels.
+   - **Edges.** Liquid glass edges itself with a dark rim under a specular highlight, as iOS 27
+     does. The bottom bar's 2dp border is drawn only for frosted and opaque glass.
+   - **Interactive glass.** On press, light gathers under the finger (light radius 1.2× the
+     shortest side) and the lens deepens (refraction ×1.08, white point +0.04). Controls swell
+     with a bouncy spring through `glassPressScale` (1.06, small buttons 1.12), because Glass
+     itself only scales down. Menu rows do not swell, matching iOS.
+6. **Input.** We keep `HazeInput.Sources`, not `HazeInput.Backdrop`. Menus are popups in their
    own window, and only Sources reaches across a window boundary.
 
 ## Consequences

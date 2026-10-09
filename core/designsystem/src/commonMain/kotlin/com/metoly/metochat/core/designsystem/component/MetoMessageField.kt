@@ -25,15 +25,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 private const val DEFAULT_MAX_LINES = 6
-private const val BRAND_TINT_ALPHA = 0.1f
-private const val SURFACE_TINT_ALPHA = 0.35f
 
 /** One line tall: a pill. Taller fields (more lines, a [MetoMessageField] header) keep the corners. */
 private val FieldMinHeight = 60.dp
@@ -45,8 +42,8 @@ private val ActionInset = (FieldMinHeight - ActionSize) / 2
 private val TextStartPadding = 20.dp
 
 /**
- * The message composer field: a glass pill ([MetoGlassSurface]: fully blurred, lightly tinted
- * with the surface and brand colors) that grows up to [maxLines]
+ * The message composer field: an iOS-style glass pill ([MetoGlassSurface], fully blurred,
+ * untinted) that grows up to [maxLines]
  * before it scrolls, with the Meto neon glow while focused. The text lives in [state]
  * (R-PERF-10), so typing recomposes nothing but the field.
  *
@@ -73,15 +70,11 @@ public fun MetoMessageField(
     val interactionSource = remember { MutableInteractionSource() }
     val glowStrength = rememberFocusGlowStrength(interactionSource)
     val colors = MaterialTheme.colorScheme
-    // A veil of surface for legible text, with a breath of the brand color.
-    val tint = remember(colors.primary, colors.surface) {
-        colors.primary.copy(alpha = BRAND_TINT_ALPHA).compositeOver(colors.surface.copy(alpha = SURFACE_TINT_ALPHA))
-    }
 
+    // Untinted, fully diffused glass, like the iOS message field.
     MetoGlassSurface(
         modifier = modifier.neonGlow(shape = FieldShape, color = colors.primary, strength = { glowStrength.value }),
         shape = FieldShape,
-        tint = tint,
         fullyBlurred = true,
     ) {
         Column {

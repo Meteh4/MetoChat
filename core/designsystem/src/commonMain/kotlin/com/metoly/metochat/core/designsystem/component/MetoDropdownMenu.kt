@@ -246,9 +246,12 @@ private fun MenuPill(
         backdrop = backdrop,
         shape = CircleShape,
         opaqueColor = colors.surfaceContainerHigh,
+        // Labels over whatever is under the menu: fully diffused, like iOS menus.
+        fullyBlurred = true,
         interactionSource = interactionSource,
     )
-    // Liquid glass draws its own lit rim and answers a press itself (light and a slight squeeze).
+    // Liquid glass draws its own lit rim and answers a press itself: light gathers under the
+    // finger. Menu rows do not swell on iOS, so there is no press scale here.
     val isLiquid = fill.kind == GlassKind.Liquid
     val rimModifier = if (isLiquid) Modifier else Modifier.border(width = RimWidth, brush = rim, shape = CircleShape)
     val label = if (item.labelRes != null) stringResource(item.labelRes) else item.labelText.orEmpty()

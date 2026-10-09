@@ -41,6 +41,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.metoly.metochat.core.designsystem.decoration.GlassKind
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -84,6 +85,13 @@ public fun MetoGlassNavigationBar(
         label = "SelectedNavigationItem",
     )
     val glass = glassFill(backdrop = backdrop, shape = CircleShape, opaqueColor = colors.surfaceContainer)
+    // Liquid glass edges itself (a dark rim under a specular highlight, as on iOS); the drawn
+    // border is for frosted and opaque bars only.
+    val border = if (glass.kind == GlassKind.Liquid) {
+        Modifier
+    } else {
+        Modifier.border(width = 2.dp, color = colors.onSurface.copy(alpha = BORDER_ALPHA), shape = CircleShape)
+    }
 
     CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
         Row(
@@ -93,7 +101,7 @@ public fun MetoGlassNavigationBar(
                 .fillMaxWidth(BAR_WIDTH_FRACTION)
                 .clip(CircleShape)
                 .then(glass.modifier)
-                .border(width = 2.dp, color = colors.onSurface.copy(alpha = BORDER_ALPHA), shape = CircleShape)
+                .then(border)
                 .selectionGlow(animatedIndex, itemCount, colors.primary)
                 .selectionDash(animatedIndex, itemCount, colors.primary)
                 .selectableGroup(),
