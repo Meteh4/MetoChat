@@ -34,7 +34,13 @@ Haze draws a simplified version with no refraction or blur, and that version sho
    part of its design. Clickable glass (menu pills) passes its `InteractionSource` to Glass, which
    lights up and shrinks slightly (0.97) on press in place of a ripple. Frosted and Opaque pills
    keep the ripple.
-4. **Input.** We keep `HazeInput.Sources`, not `HazeInput.Backdrop`. Menus are popups in their
+4. **Full blur and tint.** Regular blurs small surfaces only partly: below 64dp it mixes 65%
+   blur with 35% sharp backdrop. Glass that holds text over busy content, such as the chat
+   message field, passes `fullyBlurred = true`. It keeps Regular's refraction and rim, but uses
+   `depth = 1` and a 28dp blur at every size. It may also add a `tint`. The message field uses
+   10% primary over 35% surface. On frosted glass (older Android) the tint is laid over the
+   container color.
+5. **Input.** We keep `HazeInput.Sources`, not `HazeInput.Backdrop`. Menus are popups in their
    own window, and only Sources reaches across a window boundary.
 
 ## Consequences
