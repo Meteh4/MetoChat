@@ -39,6 +39,7 @@ navigationevent = "1.1.0"
 room3 = "3.0.3"
 sqlite = "2.7.1"
 supabase = "3.8.0"
+telephoto = "0.19.0"
 turbine = "1.2.1"
 
 [libraries]
@@ -111,6 +112,9 @@ coil-network-core = { module = "io.coil-kt.coil3:coil-network-core", version.ref
 # Files: pickers, camera, open with another app, image compression (FileKit)
 filekit-core = { module = "io.github.vinceglb:filekit-core", version.ref = "filekit" }
 filekit-dialogs-compose = { module = "io.github.vinceglb:filekit-dialogs-compose", version.ref = "filekit" }
+
+# Zoomable photos (Telephoto)
+telephoto-zoomable = { module = "me.saket.telephoto:zoomable", version.ref = "telephoto" }
 
 # Video and audio playback (Compose Media Player)
 composeMediaPlayer = { module = "io.github.kdroidfilter:composemediaplayer", version.ref = "composeMediaPlayer" }

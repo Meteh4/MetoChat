@@ -2,8 +2,10 @@ package com.metoly.metochat.feature.chat.impl.platform
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.compose.rememberCameraPickerLauncher
+import io.github.vinceglb.filekit.dialogs.shareFile
 import platform.Foundation.NSURL
 
 @Composable
@@ -21,4 +23,10 @@ internal actual fun externalMapUri(latitude: Double, longitude: Double, label: S
     val point = "${coordinate(latitude)},${coordinate(longitude)}"
     val query = label?.let { "&q=${percentEncode(it)}" }.orEmpty()
     return "https://maps.apple.com/?ll=$point$query"
+}
+
+internal actual val canShareFiles: Boolean = true
+
+internal actual suspend fun shareFile(path: String) {
+    FileKit.shareFile(PlatformFile(path))
 }

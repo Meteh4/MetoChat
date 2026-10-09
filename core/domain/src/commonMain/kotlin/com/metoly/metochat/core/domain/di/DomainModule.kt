@@ -33,6 +33,7 @@ import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
 import com.metoly.metochat.core.domain.media.usecase.ImportDeviceMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.LoadRecentDeviceMediaUseCase
+import com.metoly.metochat.core.domain.media.usecase.SaveMediaToDeviceUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
@@ -40,6 +41,7 @@ import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCas
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.ObserveConversationMediaUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
@@ -85,6 +87,7 @@ public val domainModule: Module = module {
     factoryOf(::MarkConversationReadUseCase)
     factoryOf(::ObserveMessagesUseCase)
     factoryOf(::LoadOlderMessagesUseCase)
+    factoryOf(::ObserveConversationMediaUseCase)
     factoryOf(::SendMessageUseCase)
     factoryOf(::RetryMessageUseCase)
     factoryOf(::DiscardMessageUseCase)
@@ -100,6 +103,7 @@ public val domainModule: Module = module {
     factoryOf(::LoadRecentDeviceMediaUseCase)
     factoryOf(::ImportDeviceMediaUseCase)
     factoryOf(::GetOpenableFileUseCase)
+    factoryOf(::SaveMediaToDeviceUseCase)
     factoryOf(::StartVoiceRecordingUseCase)
     factoryOf(::SendVoiceRecordingUseCase)
     factoryOf(::CancelVoiceRecordingUseCase)

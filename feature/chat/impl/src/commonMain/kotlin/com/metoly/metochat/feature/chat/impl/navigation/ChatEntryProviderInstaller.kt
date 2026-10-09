@@ -25,7 +25,9 @@ internal class ChatEntryProviderInstaller : EntryProviderInstaller {
             val navigation = remember(route.conversationId) {
                 ChatNavigation(
                     onBack = goBack,
-                    onOpenMedia = navigator::navigate,
+                    onOpenMedia = { clientId, position ->
+                        navigator.navigate(MediaViewerRoute(route.conversationId, clientId, position))
+                    },
                     onOpenLocation = navigator::navigate,
                     onPickLocation = { navigator.navigate(LocationPickerRoute(route.conversationId)) },
                 )

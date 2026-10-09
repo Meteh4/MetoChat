@@ -92,8 +92,9 @@ MetoChat is a real-time chat application built with **Kotlin Multiplatform + Com
 | HTTP engine | Ktor Client (per-platform engine) | `io.ktor:*` |
 | DI | **Koin** (BOM) | `io.insert-koin:*` |
 | Images | **Coil 3** | `io.coil-kt.coil3:*` |
-| Files & pickers | **FileKit** (pickers, camera, file I/O, image compression, open with default app) | `io.github.vinceglb:filekit-*` |
+| Files & pickers | **FileKit** (pickers, camera, file I/O, image compression, open with default app, save to gallery, share sheet) | `io.github.vinceglb:filekit-*` |
 | Video & audio playback | **ComposeMediaPlayer** | `io.github.kdroidfilter:composemediaplayer*` |
+| Zoomable photos | **Telephoto** `zoomable` (KMP) — media viewer only ([ADR 0008](docs/adr/0008-media-viewer.md)) | `me.saket.telephoto:zoomable` |
 | Maps & geocoding | **OpenStreetMap** tiles + Nominatim (free, no SDK — see §8.7) | — |
 | Local database (offline first) | **Room 3** (KMP) on the bundled SQLite driver — `core:database` only (§8.8) | `androidx.room3:*`, `androidx.sqlite:sqlite-bundled` |
 | Glass / blur effects | Haze (`haze`, `haze-blur`, `haze-blur-materials`) — `core:designsystem` only | `dev.chrisbanes.haze:*` |
@@ -804,6 +805,16 @@ val dataModule = module {
 | **R-PERM-4** | Every feature behind a permission keeps a **permission-free fallback** (system photo picker, document picker). Android photo / video permissions require the Play Console declaration ([ADR 0006](docs/adr/0006-recent-media-grid.md)); removing them must leave the app fully usable. |
 | **R-PERM-5** | Device libraries are reached through domain ports (`DeviceMediaLibrary`) implemented per platform in `core:data`; platforms without the capability provide an `Unsupported…` implementation and the UI hides the feature. Previews are loaded through Coil models (`DeviceMediaThumbnail`), never decoded at full size. |
 
+
+### 11.6 Media viewer
+
+| ID | Rule |
+|---|---|
+| **R-VIEW-1** | The full-screen viewer shows **every photo and video of the conversation**, opened at the tapped file (`MediaViewerRoute(conversationId, clientId, position)`). Pages are a live view of the conversation's messages (`ObserveConversationMediaUseCase`), newest first in a `HorizontalPager` with `reverseLayout = true`: swiping to the right walks back in time. Older media load through `LoadOlderMessagesUseCase` as the user nears the oldest page; failures wait for the next swipe and never loop ([ADR 0008](docs/adr/0008-media-viewer.md)). |
+| **R-VIEW-2** | Pages are keyed `"clientId:position"` (stable across the server's confirmation); neighbours are composed only when swiped to (`beyondViewportPageCount = 0`), and video streaming URLs are fetched only for shown videos. |
+| **R-VIEW-3** | Photos zoom with **Telephoto** `Modifier.zoomable` only (pinch, double tap, one-finger zoom, mouse wheel); hand-written transform gestures are not used. Rotation is view-only (the file is never changed). |
+| **R-VIEW-4** | The chrome follows other messengers: a top bar with back, the sender ("You" or the peer) and the sent day and time, and an overflow menu with **Save**, **Share** (where the platform has a share sheet), **Rotate** and **Delete** (stored messages only); a **Reply** field for active messages. A tap toggles the chrome. The viewer is always dark. |
+| **R-VIEW-5** | Saving goes through the `DeviceMediaSaver` port (FileKit gallery APIs in `core:data`) with `AppPermission.SaveMedia`, asked for at the moment of use (needed only on Android 9 and older and on iOS, add-only). Deleting an album photo deletes the whole message, and the dialog says so. |
 ---
 
 ## 12. Performance & Recomposition Rules

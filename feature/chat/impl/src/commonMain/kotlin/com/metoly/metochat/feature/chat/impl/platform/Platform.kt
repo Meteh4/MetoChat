@@ -27,3 +27,12 @@ internal expect val pickedDocumentsNeedCopy: Boolean
  * `geo:` on Android, Apple Maps on iOS); see [openStreetMapUrl] for the web fallback.
  */
 internal expect fun externalMapUri(latitude: Double, longitude: Double, label: String?): String
+
+/** Whether the platform has a share sheet; desktop has none, so "Share" is hidden there. */
+internal expect val canShareFiles: Boolean
+
+/**
+ * Opens the system share sheet for the local file at [path] (a path or platform URI). Throws when
+ * the sheet cannot be shown.
+ */
+internal expect suspend fun shareFile(path: String)

@@ -2,12 +2,12 @@ package com.metoly.metochat.feature.chat.impl.di
 
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
-import com.metoly.metochat.feature.chat.api.MediaViewerItem
 import com.metoly.metochat.feature.chat.impl.navigation.ChatEntryProviderInstaller
 import com.metoly.metochat.feature.chat.impl.ui.ChatMediaUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatViewModel
 import com.metoly.metochat.feature.chat.impl.ui.location.LocationPickerViewModel
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerUseCases
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerViewModel
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.factoryOf
@@ -18,6 +18,7 @@ import org.koin.dsl.module
 public val chatFeatureModule: Module = module {
     factoryOf(::ChatMediaUseCases)
     factoryOf(::ChatUseCases)
+    factoryOf(::MediaViewerUseCases)
     // Ids arrive as Strings: Koin cannot look up parameters by value-class type.
     viewModel { (conversationId: String) ->
         ChatViewModel(
@@ -26,11 +27,13 @@ public val chatFeatureModule: Module = module {
             clock = get(),
         )
     }
-    viewModel { (items: List<MediaViewerItem>, startIndex: Int) ->
+    viewModel { (conversationId: String, clientId: String, position: Int) ->
         MediaViewerViewModel(
-            items = items,
-            startIndex = startIndex,
-            getPlayableUrl = get(),
+            conversationId = ConversationId(conversationId),
+            startClientId = clientId,
+            startPosition = position,
+            useCases = get(),
+            clock = get(),
         )
     }
     viewModel { (conversationId: String) ->

@@ -48,7 +48,6 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.feature.chat.api.MediaViewerItem
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_delete
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_deleted_mine
@@ -366,9 +365,7 @@ private fun BubbleBody(
                 ImageAlbum(
                     images = body.images,
                     enabled = interactive,
-                    onOpen = { index ->
-                        callbacks.onOpenMedia(body.images.map { MediaViewerItem.Image(it.source) }, index)
-                    },
+                    onOpen = { index -> callbacks.onOpenMedia(message.clientId, index) },
                     modifier = Modifier.clip(MediaShape),
                 )
                 uploadOverlay?.invoke()
@@ -379,7 +376,7 @@ private fun BubbleBody(
             VideoPreview(
                 video = body,
                 enabled = interactive && !isSending,
-                onOpen = { callbacks.onOpenMedia(listOf(MediaViewerItem.Video(body.source, body.thumbnail)), 0) },
+                onOpen = { callbacks.onOpenMedia(message.clientId, 0) },
                 modifier = Modifier.clip(MediaShape),
                 overlay = uploadOverlay,
             )

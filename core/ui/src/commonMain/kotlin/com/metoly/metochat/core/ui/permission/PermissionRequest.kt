@@ -15,6 +15,12 @@ public enum class AppPermission {
      * user shares only some photos (Android 14+, iOS limited access).
      */
     PhotoLibrary,
+
+    /**
+     * Adding photos and videos to the gallery ("Save" in the media viewer). Only Android 9 and
+     * older (storage permission) and iOS (add-only photo access) ask; elsewhere it is granted.
+     */
+    SaveMedia,
 }
 
 /**

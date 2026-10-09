@@ -27,7 +27,8 @@ public actual fun rememberPermissionRequest(
     }
     return remember(context, permissions, launcher) {
         {
-            val alreadyGranted = permissions.any {
+            // Nothing to ask for on this Android version.
+            val alreadyGranted = permissions.isEmpty() || permissions.any {
                 ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
             }
             if (alreadyGranted) currentOnResult(true) else launcher.launch(permissions)
@@ -42,6 +43,12 @@ private fun AppPermission.manifestPermissions(): Array<String> = when (this) {
         Manifest.permission.ACCESS_COARSE_LOCATION,
     )
     AppPermission.PhotoLibrary -> photoLibraryPermissions()
+    // Android 10+ lets apps add to the shared collections (MediaStore) without a permission.
+    AppPermission.SaveMedia -> if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.P) {
+        arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE)
+    } else {
+        emptyArray()
+    }
 }
 
 /** Android 14+ lets the user pick the shared photos (READ_MEDIA_VISUAL_USER_SELECTED). */

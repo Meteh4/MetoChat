@@ -10,6 +10,8 @@ kotlin {
             implementation(libs.coil.compose)
             // Photo, video and document pickers, the camera, opening files in other apps.
             implementation(libs.filekit.dialogs.compose)
+            // Pinch, double-tap and pan zoom of photos in the media viewer.
+            implementation(libs.telephoto.zoomable)
             // Video playback (viewer) and voice message playback.
             implementation(libs.composeMediaPlayer)
             implementation(libs.composeMediaPlayer.audio)

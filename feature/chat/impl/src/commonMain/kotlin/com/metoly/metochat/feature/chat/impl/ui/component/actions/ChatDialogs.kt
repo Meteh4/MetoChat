@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
@@ -18,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat_body
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat_confirm
@@ -34,13 +36,15 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * Confirms deleting a message. While the sender may still delete it for everyone, both choices
- * are offered (stacked, the destructive one first); otherwise only "Delete for me".
+ * are offered (stacked, the destructive one first); otherwise only "Delete for me". [note] adds a
+ * second paragraph (e.g. that a whole album goes).
  */
 @Composable
 internal fun MessageDeletionDialog(
     deletion: MessageDeletionUi,
     onDelete: (forEveryone: Boolean) -> Unit,
     onDismiss: () -> Unit,
+    note: String? = null,
 ) {
     val destructive = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
     AlertDialog(
@@ -48,11 +52,14 @@ internal fun MessageDeletionDialog(
         icon = { Icon(painter = painterResource(MetoIcons.Delete), contentDescription = null) },
         title = { Text(stringResource(Res.string.chat_delete_message_title)) },
         text = {
-            Text(
-                stringResource(
-                    if (deletion.canDeleteForEveryone) Res.string.chat_delete_message_body_mine else Res.string.chat_delete_message_body,
-                ),
-            )
+            Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+                Text(
+                    stringResource(
+                        if (deletion.canDeleteForEveryone) Res.string.chat_delete_message_body_mine else Res.string.chat_delete_message_body,
+                    ),
+                )
+                if (note != null) Text(note)
+            }
         },
         confirmButton = {
             if (deletion.canDeleteForEveryone) {

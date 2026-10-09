@@ -12,6 +12,7 @@ import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.SessionLocalDataOwner
 import com.metoly.metochat.core.data.location.OsmLocationRepository
+import com.metoly.metochat.core.data.media.FileKitDeviceMediaSaver
 import com.metoly.metochat.core.data.media.FileKitImageCompressor
 import com.metoly.metochat.core.data.media.FileKitLocalFileStore
 import com.metoly.metochat.core.data.media.ImageCompressor
@@ -34,6 +35,7 @@ import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesReposi
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
 import com.metoly.metochat.core.domain.friend.repository.FriendRepository
 import com.metoly.metochat.core.domain.location.repository.LocationRepository
+import com.metoly.metochat.core.domain.media.library.DeviceMediaSaver
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
@@ -127,6 +129,7 @@ public val dataModule: Module = module {
     }
     single<LocalFileStore> { FileKitLocalFileStore() }
     single<ImageCompressor> { FileKitImageCompressor() }
+    single<DeviceMediaSaver> { FileKitDeviceMediaSaver() }
     single {
         MessagePreparer(
             files = get(),

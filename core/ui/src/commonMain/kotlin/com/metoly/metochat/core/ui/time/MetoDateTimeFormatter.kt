@@ -53,6 +53,12 @@ public object MetoDateTimeFormatter {
         monthName(MonthNames.ENGLISH_FULL)
     }
 
+    private val dayMonth = LocalDate.Format {
+        day(padding = Padding.NONE)
+        char(' ')
+        monthName(MonthNames.ENGLISH_FULL)
+    }
+
     private val dayMonthYear = LocalDate.Format {
         day(padding = Padding.NONE)
         char(' ')
@@ -75,6 +81,17 @@ public object MetoDateTimeFormatter {
         date == today -> DateLabel.Today
         date == today.minus(1, DateTimeUnit.DAY) -> DateLabel.Yesterday
         date.year == today.year -> DateLabel.Text(date.format(weekdayDayMonth))
+        else -> DateLabel.Text(date.format(dayMonthYear))
+    }
+
+    /**
+     * The day of a single message, e.g. above a photo in the media viewer: Today, Yesterday,
+     * "3 October" this year, "3 October 2025" before.
+     */
+    public fun messageDay(date: LocalDate, today: LocalDate): DateLabel = when {
+        date == today -> DateLabel.Today
+        date == today.minus(1, DateTimeUnit.DAY) -> DateLabel.Yesterday
+        date.year == today.year -> DateLabel.Text(date.format(dayMonth))
         else -> DateLabel.Text(date.format(dayMonthYear))
     }
 

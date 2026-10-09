@@ -33,6 +33,14 @@ class MetoDateTimeFormatterTest {
     }
 
     @Test
+    fun messageDays() {
+        assertEquals(DateLabel.Today, MetoDateTimeFormatter.messageDay(today, today))
+        assertEquals(DateLabel.Yesterday, MetoDateTimeFormatter.messageDay(LocalDate(2026, 10, 7), today))
+        assertEquals(DateLabel.Text("3 October"), MetoDateTimeFormatter.messageDay(LocalDate(2026, 10, 3), today))
+        assertEquals(DateLabel.Text("31 December 2025"), MetoDateTimeFormatter.messageDay(LocalDate(2025, 12, 31), today))
+    }
+
+    @Test
     fun listTimestamps() {
         assertEquals(DateLabel.Text("14:05"), MetoDateTimeFormatter.listTimestamp(at("2026-10-08T14:05:00Z"), utc, today))
         assertEquals(DateLabel.Yesterday, MetoDateTimeFormatter.listTimestamp(at("2026-10-07T23:59:00Z"), utc, today))

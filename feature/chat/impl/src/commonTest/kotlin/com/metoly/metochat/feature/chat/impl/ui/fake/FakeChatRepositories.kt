@@ -5,6 +5,7 @@ import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.domain.connectivity.repository.ConnectivityRepository
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
 import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
+import com.metoly.metochat.core.domain.media.library.DeviceMediaSaver
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
@@ -19,6 +20,7 @@ import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaLibraryAccess
 import com.metoly.metochat.core.model.media.MediaLibraryError
+import com.metoly.metochat.core.model.media.MediaSaveError
 import com.metoly.metochat.core.model.media.RecordedAudio
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
@@ -203,5 +205,17 @@ class FakeDeviceMediaLibrary : DeviceMediaLibrary {
     override suspend fun toLocalFile(media: DeviceMedia): AppResult<LocalFile, MediaLibraryError> {
         imported += media
         return importResult(media)
+    }
+}
+
+class FakeDeviceMediaSaver : DeviceMediaSaver {
+    var result: EmptyResult<MediaSaveError> = AppResult.Success(Unit)
+
+    /** Saved files: uri, file name and whether it is a video. */
+    val saved = mutableListOf<Triple<String, String, Boolean>>()
+
+    override suspend fun save(uri: String, fileName: String, isVideo: Boolean): EmptyResult<MediaSaveError> {
+        saved += Triple(uri, fileName, isVideo)
+        return result
     }
 }

@@ -1,7 +1,6 @@
 package com.metoly.metochat.feature.chat.api
 
 import androidx.navigation3.runtime.NavKey
-import com.metoly.metochat.core.model.media.MediaSource
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
@@ -10,20 +9,16 @@ import kotlinx.serialization.modules.polymorphic
 @Serializable
 public data class ChatRoute(val conversationId: String) : NavKey
 
-/** Full-screen photos and videos of one message, swipeable, starting at [startIndex]. */
+/**
+ * Full-screen photos and videos of a conversation, opened at file [position] of the message with
+ * client id [clientId]; swiping walks through all the media of the conversation.
+ */
 @Serializable
-public data class MediaViewerRoute(val items: List<MediaViewerItem>, val startIndex: Int = 0) : NavKey
-
-@Serializable
-public sealed interface MediaViewerItem {
-
-    @Serializable
-    public data class Image(val source: MediaSource) : MediaViewerItem
-
-    /** [thumbnail] is shown until playback starts. */
-    @Serializable
-    public data class Video(val source: MediaSource, val thumbnail: MediaSource? = null) : MediaViewerItem
-}
+public data class MediaViewerRoute(
+    val conversationId: String,
+    val clientId: String,
+    val position: Int = 0,
+) : NavKey
 
 /** Choosing a place on a map (or the current location) and sending it to the conversation. */
 @Serializable

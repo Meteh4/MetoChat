@@ -23,16 +23,18 @@ public actual fun rememberPermissionRequest(
                 AppPermission.Microphone -> requestMicrophone { granted -> currentOnResult(granted) }
                 // CoreLocation shows its own prompt when the location is requested.
                 AppPermission.Location -> currentOnResult(true)
-                AppPermission.PhotoLibrary -> requestPhotoLibrary { granted -> currentOnResult(granted) }
+                AppPermission.PhotoLibrary -> requestPhotoLibrary(PHAccessLevelReadWrite) { granted -> currentOnResult(granted) }
+                // Saving needs only add-only access, which never reveals the user's photos.
+                AppPermission.SaveMedia -> requestPhotoLibrary(PHAccessLevelAddOnly) { granted -> currentOnResult(granted) }
             }
         }
     }
 }
 
-private fun requestPhotoLibrary(onResult: (Boolean) -> Unit) {
-    when (PHPhotoLibrary.authorizationStatusForAccessLevel(PHAccessLevelReadWrite)) {
+private fun requestPhotoLibrary(accessLevel: PHAccessLevel, onResult: (Boolean) -> Unit) {
+    when (PHPhotoLibrary.authorizationStatusForAccessLevel(accessLevel)) {
         PHAuthorizationStatusAuthorized, PHAuthorizationStatusLimited -> onResult(true)
-        PHAuthorizationStatusNotDetermined -> PHPhotoLibrary.requestAuthorizationForAccessLevel(PHAccessLevelReadWrite) { status ->
+        PHAuthorizationStatusNotDetermined -> PHPhotoLibrary.requestAuthorizationForAccessLevel(accessLevel) { status ->
             // The callback arrives on an arbitrary queue.
             dispatch_async(dispatch_get_main_queue()) {
                 onResult(status == PHAuthorizationStatusAuthorized || status == PHAuthorizationStatusLimited)

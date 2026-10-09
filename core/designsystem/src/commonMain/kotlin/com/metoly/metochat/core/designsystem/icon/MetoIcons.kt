@@ -40,9 +40,11 @@ import com.metoly.metochat.core.designsystem.resources.ic_play_arrow
 import com.metoly.metochat.core.designsystem.resources.ic_radio_unchecked
 import com.metoly.metochat.core.designsystem.resources.ic_remove
 import com.metoly.metochat.core.designsystem.resources.ic_reply
+import com.metoly.metochat.core.designsystem.resources.ic_rotate_right
 import com.metoly.metochat.core.designsystem.resources.ic_schedule
 import com.metoly.metochat.core.designsystem.resources.ic_search
 import com.metoly.metochat.core.designsystem.resources.ic_send
+import com.metoly.metochat.core.designsystem.resources.ic_share
 import com.metoly.metochat.core.designsystem.resources.ic_videocam
 import com.metoly.metochat.core.designsystem.resources.ic_visibility
 import com.metoly.metochat.core.designsystem.resources.ic_visibility_off
@@ -92,9 +94,11 @@ public object MetoIcons {
     public val RadioUnchecked: DrawableResource get() = Res.drawable.ic_radio_unchecked
     public val Remove: DrawableResource get() = Res.drawable.ic_remove
     public val Reply: DrawableResource get() = Res.drawable.ic_reply
+    public val RotateRight: DrawableResource get() = Res.drawable.ic_rotate_right
     public val Schedule: DrawableResource get() = Res.drawable.ic_schedule
     public val Search: DrawableResource get() = Res.drawable.ic_search
     public val Send: DrawableResource get() = Res.drawable.ic_send
+    public val Share: DrawableResource get() = Res.drawable.ic_share
     public val Videocam: DrawableResource get() = Res.drawable.ic_videocam
     public val Visibility: DrawableResource get() = Res.drawable.ic_visibility
     public val VisibilityOff: DrawableResource get() = Res.drawable.ic_visibility_off

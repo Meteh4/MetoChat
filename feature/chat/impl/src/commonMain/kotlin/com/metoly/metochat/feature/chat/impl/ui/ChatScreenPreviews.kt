@@ -114,7 +114,7 @@ private val PreviewItems = persistentListOf<ChatItemUi>(
     DaySeparatorUi(key = "day:monday", label = DateLabel.Text("Monday, 5 October")),
 )
 
-private val PreviewNavigation = ChatNavigation(onBack = {}, onOpenMedia = {}, onOpenLocation = {}, onPickLocation = {})
+private val PreviewNavigation = ChatNavigation(onBack = {}, onOpenMedia = { _, _ -> }, onOpenLocation = {}, onPickLocation = {})
 private val PreviewPickers = AttachmentPickers(pickMedia = {}, takePhoto = {}, pickDocuments = {})
 private val PreviewPhotoAccess = PhotoLibraryAccess(request = {}, openSettings = {}, editSelection = null)
 

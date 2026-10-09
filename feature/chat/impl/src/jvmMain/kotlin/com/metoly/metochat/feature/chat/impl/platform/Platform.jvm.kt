@@ -14,3 +14,9 @@ internal actual val pickedDocumentsNeedCopy: Boolean = false
 
 internal actual fun externalMapUri(latitude: Double, longitude: Double, label: String?): String =
     openStreetMapUrl(latitude, longitude)
+
+internal actual val canShareFiles: Boolean = false
+
+internal actual suspend fun shareFile(path: String) {
+    throw UnsupportedOperationException("Desktop has no share sheet")
+}

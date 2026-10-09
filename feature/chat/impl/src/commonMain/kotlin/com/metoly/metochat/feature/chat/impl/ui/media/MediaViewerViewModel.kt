@@ -2,54 +2,396 @@ package com.metoly.metochat.feature.chat.impl.ui.media
 
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
+import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
-import com.metoly.metochat.feature.chat.api.MediaViewerItem
+import com.metoly.metochat.core.domain.media.usecase.SaveMediaToDeviceUseCase
+import com.metoly.metochat.core.domain.message.MessageActionPolicy
+import com.metoly.metochat.core.domain.message.source
+import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
+import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
+import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.ObserveConversationMediaUseCase
+import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.message.ConversationMedia
+import com.metoly.metochat.core.model.message.ConversationMediaItem
+import com.metoly.metochat.core.model.message.MediaFile
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.toReplyPreview
+import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
+import com.metoly.metochat.feature.chat.impl.ui.model.toChatPeerUi
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.collections.immutable.PersistentMap
+import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.datetime.TimeZone
+import kotlinx.serialization.Serializable
+
+/** What the media viewer needs, grouped to keep the ViewModel constructor readable. */
+internal class MediaViewerUseCases(
+    val observeConversationMedia: ObserveConversationMediaUseCase,
+    val observeConversation: ObserveConversationUseCase,
+    val loadOlderMessages: LoadOlderMessagesUseCase,
+    val getPlayableUrl: GetPlayableUrlUseCase,
+    val getOpenableFile: GetOpenableFileUseCase,
+    val saveMediaToDevice: SaveMediaToDeviceUseCase,
+    val sendMessage: SendMessageUseCase,
+    val deleteMessageForEveryone: DeleteMessageForEveryoneUseCase,
+    val deleteMessagesForMe: DeleteMessagesForMeUseCase,
+)
 
 /**
- * Photos and videos of one message. Photos load through the image loader directly; videos need a
- * temporary streaming URL (media players cannot send authorization headers), fetched up front.
+ * Every photo and video of a conversation, opened at file [startPosition] of message
+ * [startClientId] (PROJECT_RULES §11.6).
+ *
+ * - **Pages** are a live view of the conversation's messages (`ObserveConversationMediaUseCase`):
+ *   new media, deletions and confirmations of sent messages show up while the viewer is open.
+ * - **Older media** load as the user nears the oldest page: older *messages* are loaded page by
+ *   page (the chat shares them) until new media appear or the conversation's start is reached.
+ *   A failure stops loading until the user moves to another page, so it never loops.
+ * - **Videos** need a temporary streaming URL, fetched when their page first shows.
+ * - **Actions** (save, share, delete, reply) work on the page the user acts on.
  */
 internal class MediaViewerViewModel(
-    items: List<MediaViewerItem>,
-    startIndex: Int,
-    private val getPlayableUrl: GetPlayableUrlUseCase,
+    private val conversationId: ConversationId,
+    private val startClientId: String,
+    private val startPosition: Int,
+    private val useCases: MediaViewerUseCases,
+    private val clock: Clock,
+    private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
 ) : ViewModel() {
 
-    private val _state = MutableStateFlow(
-        MediaViewerUiState(
-            pages = items.map { item ->
-                when (item) {
-                    is MediaViewerItem.Image -> MediaPageUi.Image(item.source)
-                    is MediaViewerItem.Video -> MediaPageUi.Video(thumbnail = item.thumbnail)
-                }
-            }.toImmutableList(),
-            startIndex = startIndex.coerceIn(0, (items.size - 1).coerceAtLeast(0)),
-        ),
-    )
-    val state: StateFlow<MediaViewerUiState> = _state.asStateFlow()
+    private val log = Logger.withTag("MediaViewerViewModel")
+
+    private val _effects = Channel<MediaViewerEffect>(Channel.BUFFERED)
+    val effects: Flow<MediaViewerEffect> = _effects.receiveAsFlow()
+
+    /** The latest media of the conversation; `null` until the first emission. */
+    private val media = MutableStateFlow<ConversationMedia?>(null)
+    private val peerName = MutableStateFlow("")
+    private val videos = MutableStateFlow<PersistentMap<String, MediaContentUi.Video>>(persistentMapOf())
+    private val local = MutableStateFlow(LocalState())
+
+    /** Index of the opened item, fixed once found: the pager starts there. */
+    private val startPage = MutableStateFlow<Int?>(null)
+    private var startLookups = 0
+
+    private var currentKey: String? = null
+    private var olderJob: Job? = null
+    private var olderFailed = false
+    private var fruitlessLoads = 0
+
+    val state: StateFlow<MediaViewerUiState> = combine(media, peerName, videos, local, startPage) { current, peer, resolved, screen, start ->
+        if (current == null || start == null) {
+            MediaViewerUiState(peerName = peer)
+        } else {
+            MediaViewerUiState(
+                isLoading = false,
+                pages = current.toPages(resolved),
+                startPage = start,
+                peerName = peer,
+                deletion = screen.deletion,
+                busyKeys = screen.busyKeys.toImmutableList(),
+            )
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, MediaViewerUiState())
 
     init {
-        items.forEachIndexed { index, item ->
-            if (item is MediaViewerItem.Video) resolveVideo(index, item)
+        viewModelScope.launch {
+            useCases.observeConversationMedia(conversationId).collect { result ->
+                when (result) {
+                    is AppResult.Success -> onMedia(result.data)
+                    is AppResult.Failure -> _effects.send(MediaViewerEffect.ShowMessageError(result.error))
+                }
+            }
+        }
+        viewModelScope.launch {
+            useCases.observeConversation(conversationId).collect { result ->
+                val peer = (result as? AppResult.Success)?.data?.peer ?: return@collect
+                peerName.value = peer.toChatPeerUi().title
+            }
         }
     }
 
-    private fun resolveVideo(index: Int, item: MediaViewerItem.Video) {
-        viewModelScope.launch {
-            val page = when (val result = getPlayableUrl(item.source)) {
-                is AppResult.Success -> MediaPageUi.Video(thumbnail = item.thumbnail, playableUri = result.data)
-                is AppResult.Failure -> MediaPageUi.Video(thumbnail = item.thumbnail, isUnavailable = true)
+    fun onAction(action: MediaViewerAction) {
+        when (action) {
+            is MediaViewerAction.PageSettled -> onPageSettled(action.key)
+            is MediaViewerAction.ResolveVideo -> resolveVideo(action.key)
+            is MediaViewerAction.Save -> save(action.key)
+            MediaViewerAction.SaveAccessDenied -> emit(MediaViewerEffect.SaveAccessDenied)
+            is MediaViewerAction.Share -> share(action.key)
+            is MediaViewerAction.Delete -> askToDelete(action.key)
+            is MediaViewerAction.ConfirmDeletion -> delete(action.forEveryone)
+            MediaViewerAction.DismissDeletion -> local.update { it.copy(deletion = null) }
+            is MediaViewerAction.SendReply -> reply(action.key, action.text)
+        }
+    }
+
+    private suspend fun onMedia(latest: ConversationMedia) {
+        val previousCount = media.value?.items?.size ?: 0
+        media.value = latest
+        if (latest.items.size > previousCount) fruitlessLoads = 0
+
+        when {
+            startPage.value == null -> findStart(latest)
+            // The last photo was deleted (here or on another device).
+            latest.isLoaded && latest.items.isEmpty() -> _effects.send(MediaViewerEffect.Close)
+            else -> maybeLoadOlder()
+        }
+    }
+
+    /**
+     * The opened item is normally among the loaded messages (it was tapped in the chat). If not
+     * (e.g. the viewer was restored after the app had been killed), older messages are loaded a
+     * few times; failing that, the newest item is shown.
+     */
+    private fun findStart(latest: ConversationMedia) {
+        val index = latest.indexOfStart()
+        when {
+            index >= 0 -> {
+                startAt(index)
+                maybeLoadOlder()
             }
-            _state.update { state ->
-                state.copy(pages = state.pages.toMutableList().also { it[index] = page }.toImmutableList())
+            // Nothing read yet.
+            !latest.isLoaded && latest.items.isEmpty() -> Unit
+            olderJob?.isActive == true -> Unit
+            else -> olderJob = viewModelScope.launch { lookFurtherForStart() }
+        }
+    }
+
+    private suspend fun lookFurtherForStart() {
+        while (startPage.value == null) {
+            val latest = media.value ?: return
+            val index = latest.indexOfStart()
+            when {
+                index >= 0 -> startAt(index)
+                latest.hasOlderMessages && startLookups < MAX_START_LOOKUPS -> {
+                    startLookups++
+                    when (useCases.loadOlderMessages(conversationId)) {
+                        is AppResult.Success -> withTimeoutOrNull(OLDER_PAGE_WAIT) { media.first { it !== latest } }
+                        is AppResult.Failure -> startLookups = MAX_START_LOOKUPS
+                    }
+                }
+                latest.items.isEmpty() -> {
+                    _effects.send(MediaViewerEffect.Close)
+                    return
+                }
+                else -> startAt(0)
+            }
+        }
+        // Opened near the oldest page: carry on as usual (this job is the older-loading one).
+        while (shouldLoadOlder()) loadOlderPage()
+    }
+
+    private fun ConversationMedia.indexOfStart(): Int =
+        items.indexOfFirst { it.clientId.value == startClientId && it.position == startPosition }
+
+    private fun startAt(index: Int) {
+        currentKey = media.value?.items?.getOrNull(index)?.key
+        startPage.value = index
+    }
+
+    private fun onPageSettled(key: String) {
+        currentKey = key
+        // A new page is a new attempt after a failure or a long run without media.
+        olderFailed = false
+        fruitlessLoads = 0
+        maybeLoadOlder()
+    }
+
+    private fun maybeLoadOlder() {
+        if (olderJob?.isActive == true || !shouldLoadOlder()) return
+        olderJob = viewModelScope.launch {
+            while (shouldLoadOlder()) loadOlderPage()
+        }
+    }
+
+    /** While the user is within [PREFETCH_DISTANCE] pages of the oldest one and more may exist. */
+    private fun shouldLoadOlder(): Boolean {
+        val latest = media.value ?: return false
+        if (startPage.value == null || !latest.hasOlderMessages || olderFailed || fruitlessLoads >= MAX_FRUITLESS_LOADS) return false
+        val index = latest.items.indexOfFirst { it.key == currentKey }
+        return index < 0 || latest.items.lastIndex - index <= PREFETCH_DISTANCE
+    }
+
+    private suspend fun loadOlderPage() {
+        val before = media.value ?: return
+        when (val result = useCases.loadOlderMessages(conversationId)) {
+            is AppResult.Success -> {
+                // Wait briefly for the page to arrive: a page without media changes nothing.
+                withTimeoutOrNull(OLDER_PAGE_WAIT) { media.first { it !== before } }
+                if ((media.value?.items?.size ?: 0) <= before.items.size) fruitlessLoads++
+            }
+            is AppResult.Failure -> {
+                olderFailed = true
+                log.w { "Loading older media failed: ${result.error}" }
             }
         }
     }
+
+    private fun item(key: String): ConversationMediaItem? = media.value?.items?.firstOrNull { it.key == key }
+
+    private fun resolveVideo(key: String) {
+        val item = item(key) ?: return
+        val file = item.file as? MediaFile.Video ?: return
+        if (videos.value[key]?.let { it.playableUri != null || it.isUnavailable } == true) return
+        viewModelScope.launch {
+            val resolved = when (val result = useCases.getPlayableUrl(file.video.source)) {
+                is AppResult.Success -> MediaContentUi.Video(thumbnail = file.video.thumbnail, playableUri = result.data)
+                is AppResult.Failure -> MediaContentUi.Video(thumbnail = file.video.thumbnail, isUnavailable = true)
+            }
+            videos.update { it.put(key, resolved) }
+        }
+    }
+
+    private fun save(key: String) {
+        val item = item(key) ?: return
+        if (!markBusy(key)) return
+        viewModelScope.launch {
+            val result = useCases.saveMediaToDevice(item, item.localFileName(timeZone()))
+            markIdle(key)
+            emit(
+                when (result) {
+                    is AppResult.Success -> MediaViewerEffect.Saved
+                    is AppResult.Failure -> MediaViewerEffect.SaveFailed(result.error)
+                },
+            )
+        }
+    }
+
+    private fun share(key: String) {
+        val item = item(key) ?: return
+        if (!markBusy(key)) return
+        viewModelScope.launch {
+            val result = useCases.getOpenableFile(item.source, item.localFileName(timeZone()))
+            markIdle(key)
+            emit(
+                when (result) {
+                    is AppResult.Success -> MediaViewerEffect.ShareFile(result.data)
+                    is AppResult.Failure -> MediaViewerEffect.ShareFailed
+                },
+            )
+        }
+    }
+
+    /** `false` when [key] is already busy. */
+    private fun markBusy(key: String): Boolean {
+        if (key in local.value.busyKeys) return false
+        local.update { it.copy(busyKeys = it.busyKeys + key) }
+        return true
+    }
+
+    private fun markIdle(key: String) {
+        local.update { it.copy(busyKeys = it.busyKeys - key) }
+    }
+
+    private fun askToDelete(key: String) {
+        val item = item(key) ?: return
+        val message = item.message ?: return
+        val viewer = media.value?.viewerId ?: return
+        local.update {
+            it.copy(
+                deletion = MediaDeletionUi(
+                    key = key,
+                    messageId = message.id.value,
+                    canDeleteForEveryone = MessageActionPolicy.canDeleteForEveryone(message, viewer, clock.now()),
+                    albumSize = item.fileCount,
+                ),
+            )
+        }
+    }
+
+    private fun delete(forEveryone: Boolean) {
+        val deletion = local.value.deletion ?: return
+        local.update { it.copy(deletion = null) }
+        viewModelScope.launch {
+            val messageId = MessageId(deletion.messageId)
+            val result = if (forEveryone && deletion.canDeleteForEveryone) {
+                useCases.deleteMessageForEveryone(conversationId, messageId)
+            } else {
+                useCases.deleteMessagesForMe(conversationId, listOf(messageId))
+            }
+            // On success the pages update by themselves.
+            if (result is AppResult.Failure) emit(MediaViewerEffect.ShowMessageError(result.error))
+        }
+    }
+
+    private fun reply(key: String, text: String) {
+        val item = item(key) ?: return
+        val message = item.message ?: return
+        if (text.isBlank() || !MessageActionPolicy.canReply(message)) return
+        // The quote shows the photo the user replied to, not the album's first one.
+        val preview = message.toReplyPreview().let { quote ->
+            if (item.file is MediaFile.Photo) quote.copy(thumbnail = item.source) else quote
+        }
+        when (val result = useCases.sendMessage(conversationId, text, preview)) {
+            is AppResult.Success -> emit(MediaViewerEffect.ReplySent)
+            is AppResult.Failure -> emit(MediaViewerEffect.ShowMessageError(result.error))
+        }
+    }
+
+    private fun emit(effect: MediaViewerEffect) {
+        viewModelScope.launch { _effects.send(effect) }
+    }
+
+    private fun ConversationMedia.toPages(videos: Map<String, MediaContentUi.Video>) = run {
+        val zone = timeZone()
+        val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
+        items.map { item ->
+            val message = item.message
+            MediaPageUi(
+                key = item.key,
+                isMine = item.senderId == viewerId,
+                sentDay = MetoDateTimeFormatter.messageDay(MetoDateTimeFormatter.localDate(item.sentAt, zone), today),
+                sentTime = MetoDateTimeFormatter.time(item.sentAt, zone),
+                content = when (val file = item.file) {
+                    is MediaFile.Photo -> MediaContentUi.Photo(file.image.source, file.image.width, file.image.height)
+                    is MediaFile.Video -> videos[item.key] ?: MediaContentUi.Video(thumbnail = file.video.thumbnail)
+                },
+                canReply = message != null && MessageActionPolicy.canReply(message),
+                canDelete = message != null,
+            )
+        }.toImmutableList()
+    }
+
+    /** Screen-local state that changes independently of the media. */
+    @Serializable
+    private data class LocalState(
+        val deletion: MediaDeletionUi? = null,
+        val busyKeys: Set<String> = emptySet(),
+    )
+
+    private companion object {
+        /** Older messages are loaded once the user is this close to the oldest page. */
+        const val PREFETCH_DISTANCE = 3
+
+        /** Pages of older messages without any media after which loading pauses (until the next swipe). */
+        const val MAX_FRUITLESS_LOADS = 40
+
+        /** Older pages loaded at most while looking for the opened item. */
+        const val MAX_START_LOOKUPS = 10
+
+        val OLDER_PAGE_WAIT = 500.milliseconds
+    }
 }
+
+/** Stable page key: the message's client id survives its confirmation by the server. */
+internal val ConversationMediaItem.key: String
+    get() = "${clientId.value}:$position"

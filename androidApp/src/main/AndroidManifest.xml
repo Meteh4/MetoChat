@@ -22,6 +22,13 @@
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
     <!--
+        "Save" in the media viewer: Android 10+ adds to the shared Pictures / Movies collections
+        without a permission; older versions need this one (asked right before saving).
+    -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
+    <!--
         No CAMERA permission on purpose: photos are taken by the system camera app
         (ACTION_IMAGE_CAPTURE), which needs no permission unless the app declares CAMERA.
         Files picked or taken are shared through FileKit's own FileProvider.

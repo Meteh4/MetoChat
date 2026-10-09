@@ -59,7 +59,6 @@ import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.ui.permission.AppPermission
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.feature.chat.api.LocationViewerRoute
-import com.metoly.metochat.feature.chat.api.MediaViewerRoute
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
@@ -117,7 +116,8 @@ private const val HIGHLIGHT_MILLIS = 1_500L
 @Immutable
 internal class ChatNavigation(
     val onBack: () -> Unit,
-    val onOpenMedia: (MediaViewerRoute) -> Unit,
+    /** The media viewer at file `position` of message `clientId`. */
+    val onOpenMedia: (clientId: String, position: Int) -> Unit,
     val onOpenLocation: (LocationViewerRoute) -> Unit,
     val onPickLocation: () -> Unit,
 )
@@ -231,7 +231,7 @@ internal fun ChatScreen(
         MessageCallbacks(
             onRetry = { clientId -> onAction(ChatAction.RetryMessage(clientId)) },
             onDelete = { clientId -> onAction(ChatAction.DeleteMessage(clientId)) },
-            onOpenMedia = { items, index -> navigation.onOpenMedia(MediaViewerRoute(items, index)) },
+            onOpenMedia = navigation.onOpenMedia,
             onOpenDocument = { key, source, fileName -> onAction(ChatAction.OpenDocument(key, source, fileName)) },
             onOpenLocation = { latitude, longitude, label ->
                 navigation.onOpenLocation(LocationViewerRoute(latitude, longitude, label))
