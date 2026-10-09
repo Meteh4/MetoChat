@@ -45,8 +45,10 @@ Haze draws a simplified version with no refraction or blur, and that version sho
      message field's brand and surface tint from decision 4 is removed. Tint is only for prominent
      controls, as on iOS (`MetoGlassFab`).
    - **Diffusion.** iOS 27 diffuses busy content more where text sits on glass. The message field
-     and the menu pills use `fullyBlurred`: full depth and 25dp, the value Regular gives large
-     panels.
+     and the menu pills use `fullyBlurred`: full depth at every size. The blur was first 25dp, the
+     value Regular gives large panels. That looked too frosted on small surfaces, so it is now
+     22.5dp (10% less). Frosted glass on older Android also uses 10% less than
+     `HazeMaterials.thin`: 21.6dp instead of 24dp.
    - **Edges.** Liquid glass edges itself with a dark rim under a specular highlight, as iOS 27
      does. The bottom bar's 2dp border is drawn only for frosted and opaque glass.
    - **Interactive glass.** On press, light gathers under the finger (light radius 1.2× the

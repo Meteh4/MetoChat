@@ -82,10 +82,9 @@ internal fun glassFill(
     backdrop == null -> GlassFill(Modifier.background(opaqueColor), GlassKind.Opaque)
     !isGlassRenderingSupported -> {
         val input = remember(backdrop) { HazeInput.Sources(backdrop.hazeState) }
-        GlassFill(
-            modifier = Modifier.hazeBlur(input = input, style = HazeMaterials.thin(containerColor = tint?.compositeOver(containerColor) ?: containerColor)),
-            kind = GlassKind.Frosted,
-        )
+        val material = HazeMaterials.thin(containerColor = tint?.compositeOver(containerColor) ?: containerColor)
+        val style = remember(material) { material.then { blurRadius(FrostedBlurRadius) } }
+        GlassFill(modifier = Modifier.hazeBlur(input = input, style = style), kind = GlassKind.Frosted)
     }
     else -> {
         val input = remember(backdrop) { HazeInput.Sources(backdrop.hazeState) }
@@ -115,14 +114,18 @@ internal fun glassFill(
 }
 
 /**
- * Regular's optics (refraction included) with the diffusion Regular gives large panels (full
- * depth, 25dp) at every size, as iOS does for glass that holds text over busy content.
+ * Regular's optics (refraction included) with the whole backdrop blurred at every size, as iOS
+ * does for glass that holds text over busy content. 22.5dp: 10% under the 25dp Regular gives large
+ * panels, which looked too frosted on the small message field and menu pills.
  */
 @OptIn(ExperimentalHazeApi::class)
 private val FullyBlurredOptics: GlassOptics = GlassDefaults.optics.copy(
     depth = OpticalSizeValue.Fixed(1f),
-    blurRadius = OpticalSizeValue.Fixed(25.dp),
+    blurRadius = OpticalSizeValue.Fixed(22.5.dp),
 )
+
+/** Frosted glass (Android below 13): 10% under the 24dp of `HazeMaterials.thin`. */
+private val FrostedBlurRadius = 21.6.dp
 
 /**
  * How much a pressed glass control grows: like iOS interactive glass, it swells under the finger
