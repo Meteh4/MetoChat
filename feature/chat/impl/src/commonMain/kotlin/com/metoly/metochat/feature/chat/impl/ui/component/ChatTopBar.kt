@@ -8,14 +8,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -26,6 +26,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
+import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
+import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -44,13 +46,18 @@ private val AvatarSize = 40.dp
 private val TitlePlaceholderWidth = 120.dp
 private val TitlePlaceholderHeight = 16.dp
 
+/** As tall as the round glass buttons beside it, with the avatar in its start cap. */
+private val PeerPillMinHeight = 48.dp
+private val PeerPillAvatarInset = (PeerPillMinHeight - AvatarSize) / 2
+
 private enum class PeerStatus { Typing, Online, Offline }
 
 /**
- * Back button, avatar, name and a live status line: "typing…", "Online" or the handle. The
- * overflow menu deletes the chat.
+ * Floating glass top bar, like iOS: a round back button, the peer in a glass pill (avatar, name
+ * and a live status line: "typing…", "Online" or the handle) and a round button for the overflow
+ * menu, which deletes the chat. It blurs the messages scrolling under it (the nearest
+ * `LocalMetoBackdropState`) and has no background of its own.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ChatTopBar(
     peer: ChatPeerUi?,
@@ -60,70 +67,89 @@ internal fun ChatTopBar(
     onDeleteChat: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    var isMenuOpen by remember { mutableStateOf(false) }
-    TopAppBar(
-        modifier = modifier,
-        navigationIcon = {
-            IconButton(onClick = onBack) {
-                Icon(
-                    painter = painterResource(MetoIcons.ArrowBack),
-                    contentDescription = stringResource(Res.string.chat_navigate_back),
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MetoGlassIconButton(onClick = onBack) {
+            Icon(
+                painter = painterResource(MetoIcons.ArrowBack),
+                contentDescription = stringResource(Res.string.chat_navigate_back),
+            )
+        }
+        // Takes the room between the buttons; the pill itself is only as wide as its content.
+        Box(
+            modifier = Modifier.weight(1f).padding(horizontal = MetoSpacing.sm),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            PeerPill(peer = peer, isPeerOnline = isPeerOnline, isPeerTyping = isPeerTyping)
+        }
+        if (peer != null) {
+            ChatOptionsMenu(onDeleteChat = onDeleteChat)
+        }
+    }
+}
+
+/** Avatar, name and status in a glass pill; a shimmer stands in for the name while loading. */
+@Composable
+private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boolean) {
+    MetoGlassSurface(shape = CircleShape, fullyBlurred = true) {
+        Row(
+            modifier = Modifier
+                .heightIn(min = PeerPillMinHeight)
+                .padding(start = PeerPillAvatarInset, end = MetoSpacing.lg),
+            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            MetoAvatar(
+                imageUrl = peer?.avatarUrl,
+                contentDescription = null,
+                size = AvatarSize,
+                isOnline = if (peer == null) null else isPeerOnline,
+            )
+            if (peer == null) {
+                MetoShimmer(
+                    modifier = Modifier.size(width = TitlePlaceholderWidth, height = TitlePlaceholderHeight),
+                    shape = MaterialTheme.shapes.small,
                 )
-            }
-        },
-        title = {
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                MetoAvatar(
-                    imageUrl = peer?.avatarUrl,
-                    contentDescription = null,
-                    size = AvatarSize,
-                    isOnline = if (peer == null) null else isPeerOnline,
-                )
-                if (peer == null) {
-                    MetoShimmer(
-                        modifier = Modifier.size(width = TitlePlaceholderWidth, height = TitlePlaceholderHeight),
-                        shape = MaterialTheme.shapes.small,
+            } else {
+                Column {
+                    Text(
+                        text = peer.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
-                } else {
-                    Column {
-                        Text(
-                            text = peer.title,
-                            style = MaterialTheme.typography.titleMedium,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                        PeerStatusLine(
-                            handle = peer.handle,
-                            status = when {
-                                isPeerTyping -> PeerStatus.Typing
-                                isPeerOnline -> PeerStatus.Online
-                                else -> PeerStatus.Offline
-                            },
-                        )
-                    }
+                    PeerStatusLine(
+                        handle = peer.handle,
+                        status = when {
+                            isPeerTyping -> PeerStatus.Typing
+                            isPeerOnline -> PeerStatus.Online
+                            else -> PeerStatus.Offline
+                        },
+                    )
                 }
             }
-        },
-        actions = {
-            if (peer != null) {
-                Box {
-                    IconButton(onClick = { isMenuOpen = true }) {
-                        Icon(
-                            painter = painterResource(MetoIcons.MoreVert),
-                            contentDescription = stringResource(Res.string.chat_more_options),
-                        )
-                    }
-                    MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
-                        item(Res.string.chat_delete_chat, icon = MetoIcons.Delete, isDestructive = true, onClick = onDeleteChat)
-                    }
-                }
-            }
-        },
-        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
-    )
+        }
+    }
+}
+
+@Composable
+private fun ChatOptionsMenu(onDeleteChat: () -> Unit) {
+    var isMenuOpen by remember { mutableStateOf(false) }
+    Box {
+        MetoGlassIconButton(onClick = { isMenuOpen = true }) {
+            Icon(
+                painter = painterResource(MetoIcons.MoreVert),
+                contentDescription = stringResource(Res.string.chat_more_options),
+            )
+        }
+        MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
+            item(Res.string.chat_delete_chat, icon = MetoIcons.Delete, isDestructive = true, onClick = onDeleteChat)
+        }
+    }
 }
 
 @Composable

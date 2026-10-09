@@ -306,18 +306,7 @@ internal fun ChatScreen(
         onBackCompleted = { attachPanel = AttachPanelState.Closed },
     )
 
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            ChatTopBar(
-                peer = state.peer,
-                isPeerOnline = state.isPeerOnline,
-                isPeerTyping = state.isPeerTyping,
-                onBack = navigation.onBack,
-                onDeleteChat = onDeleteChat,
-            )
-        },
-    ) { innerPadding ->
+    Scaffold(modifier = modifier) { innerPadding ->
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -326,11 +315,13 @@ internal fun ChatScreen(
                 .imePadding(),
         ) {
             OfflineBanner(isOffline = state.isOffline)
-            // The list runs on under the floating glass composer, which blurs it; its bottom
-            // padding follows the composer's height in the layout phase only.
+            // The list runs on under the floating glass top bar and composer, which blur it; its
+            // padding follows their heights in the layout phase only.
             val chatBackdrop = rememberMetoBackdropState()
+            var topBarHeight by remember { mutableIntStateOf(0) }
             var composerHeight by remember { mutableIntStateOf(0) }
             val density = LocalDensity.current
+            val topBarInset = remember(density) { { with(density) { topBarHeight.toDp() } } }
             val composerInset = remember(density) { { with(density) { composerHeight.toDp() } } }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 Box(modifier = Modifier.fillMaxSize().metoBackdropSource(chatBackdrop)) {
@@ -353,6 +344,7 @@ internal fun ChatScreen(
                                 peerName = peerName,
                                 // The long-pressed message stays tinted while its actions are open.
                                 highlightedKey = highlightedKey ?: state.messageActions?.key,
+                                topInset = topBarInset,
                                 bottomInset = composerInset,
                             )
                             if (state.items.isEmpty() && !state.isPeerTyping) {
@@ -362,6 +354,16 @@ internal fun ChatScreen(
                     }
                 }
                 CompositionLocalProvider(LocalMetoBackdropState provides chatBackdrop) {
+                    ChatTopBar(
+                        peer = state.peer,
+                        isPeerOnline = state.isPeerOnline,
+                        isPeerTyping = state.isPeerTyping,
+                        onBack = navigation.onBack,
+                        onDeleteChat = onDeleteChat,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .onSizeChanged { size -> topBarHeight = size.height },
+                    )
                     Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                         Box(modifier = Modifier.fillMaxWidth()) {
                             MetoToastHost(

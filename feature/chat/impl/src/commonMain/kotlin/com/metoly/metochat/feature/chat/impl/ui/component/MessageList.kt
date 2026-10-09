@@ -101,14 +101,14 @@ internal fun rememberMessageListFollowState(): MessageListFollowState =
     rememberSaveable(saver = MessageListFollowState.Saver) { MessageListFollowState() }
 
 /**
- * The list's padding, plus [bottomInset] at the bottom for what floats over the list (the
- * composer). [bottomInset] is read only while the list measures, so a growing composer relays
- * the list out without recomposing it.
+ * The list's padding, plus [topInset] and [bottomInset] for what floats over the list (the top
+ * bar and the composer). They are read only while the list measures, so a growing composer
+ * relays the list out without recomposing it.
  */
 @Stable
-private class MessageListPadding(private val bottomInset: () -> Dp) : PaddingValues {
+private class MessageListPadding(private val topInset: () -> Dp, private val bottomInset: () -> Dp) : PaddingValues {
     override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = MetoSpacing.lg
-    override fun calculateTopPadding(): Dp = MetoSpacing.sm
+    override fun calculateTopPadding(): Dp = MetoSpacing.sm + topInset()
     override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = MetoSpacing.lg
     override fun calculateBottomPadding(): Dp = MetoSpacing.sm + bottomInset()
 }
@@ -117,6 +117,7 @@ private class MessageListPadding(private val bottomInset: () -> Dp) : PaddingVal
  * The conversation, newest at the bottom (`reverseLayout`, index 0 = newest). Rows are keyed, so
  * a new message composes one row and leaves the others untouched (PROJECT_RULES §12.3).
  *
+ * @param topInset The height of what floats over the top of the list, e.g. the top bar.
  * @param bottomInset The height of what floats over the bottom of the list, e.g. the composer.
  */
 @Composable
@@ -135,9 +136,10 @@ internal fun MessageList(
     peerName: String,
     highlightedKey: String?,
     modifier: Modifier = Modifier,
+    topInset: () -> Dp = { 0.dp },
     bottomInset: () -> Dp = { 0.dp },
 ) {
-    val contentPadding = remember(bottomInset) { MessageListPadding(bottomInset) }
+    val contentPadding = remember(topInset, bottomInset) { MessageListPadding(topInset, bottomInset) }
     AutoScrollToNewest(items = items, isPeerTyping = isPeerTyping, listState = listState, followState = followState)
     // Index 0 is the newest message, so the end of the list is the oldest loaded one.
     LoadMoreNearEnd(
