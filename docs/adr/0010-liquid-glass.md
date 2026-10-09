@@ -62,8 +62,10 @@ Haze draws a simplified version with no refraction or blur, and that version sho
    own window, and only Sources reaches across a window boundary.
 7. **No outlines** (decided after decision 6, supersedes the rims of decisions 3 and 5). Glass has
    no outline at all: `glassFill` turns off Glass's lit rim (`specularIntensity(0f)` and a
-   transparent `edgeShadow`), and no component draws a border for frosted or opaque glass, the
-   bottom bar's 2dp border included. Surfaces are told apart by blur, refraction and tone only.
+   transparent `edgeShadow`), and no component draws a border for frosted or opaque glass.
+   Surfaces are told apart by blur, refraction and tone only. **The bottom bar is the exception**
+   and keeps its outline, which is part of its design: `glassFill(withRim = true)` keeps the lit
+   rim on liquid glass, and frosted and opaque bars draw the 2dp border.
    The system's increase contrast and show borders settings still bring Glass's rim back.
 
 ## Consequences

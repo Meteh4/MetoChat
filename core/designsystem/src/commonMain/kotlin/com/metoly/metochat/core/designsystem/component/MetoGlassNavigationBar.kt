@@ -3,6 +3,7 @@ package com.metoly.metochat.core.designsystem.component
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -38,7 +39,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.metoly.metochat.core.designsystem.decoration.GlassKind
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -53,6 +56,8 @@ private const val GLOW_ALPHA = 0.35f
 private const val GLOW_RADIUS_FRACTION = 0.75f
 private const val INDICATOR_STROKE_WIDTH = 12f
 private const val UNSELECTED_ALPHA = 0.35f
+private const val BORDER_ALPHA = 0.2f
+private val BorderWidth = 2.dp
 private const val UNSELECTED_SCALE = 0.98f
 
 /**
@@ -80,7 +85,14 @@ public fun MetoGlassNavigationBar(
         animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
         label = "SelectedNavigationItem",
     )
-    val glass = glassFill(backdrop = backdrop, shape = CircleShape, opaqueColor = colors.surfaceContainer)
+    // The one glass with an outline: liquid glass keeps its lit rim, frosted and opaque bars get a
+    // 2dp border instead.
+    val glass = glassFill(backdrop = backdrop, shape = CircleShape, opaqueColor = colors.surfaceContainer, withRim = true)
+    val border = if (glass.kind == GlassKind.Liquid) {
+        Modifier
+    } else {
+        Modifier.border(width = BorderWidth, color = colors.onSurface.copy(alpha = BORDER_ALPHA), shape = CircleShape)
+    }
 
     CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
         Row(
@@ -90,6 +102,7 @@ public fun MetoGlassNavigationBar(
                 .fillMaxWidth(BAR_WIDTH_FRACTION)
                 .clip(CircleShape)
                 .then(glass.modifier)
+                .then(border)
                 .selectionGlow(animatedIndex, itemCount, colors.primary)
                 .selectionDash(animatedIndex, itemCount, colors.primary)
                 .selectableGroup(),
