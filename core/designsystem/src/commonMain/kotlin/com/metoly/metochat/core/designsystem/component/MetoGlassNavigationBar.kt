@@ -1,57 +1,44 @@
 package com.metoly.metochat.core.designsystem.component
 
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.ui.graphics.Color
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.Layout
-import androidx.compose.ui.layout.layoutId
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.metoly.metochat.core.designsystem.decoration.GlassKind
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.decoration.glassLens
-import com.metoly.metochat.core.designsystem.haptics.HapticOnNewValue
-import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import kotlin.math.roundToInt
-import org.jetbrains.compose.resources.DrawableResource
-import org.jetbrains.compose.resources.painterResource
+import com.metoly.metochat.core.designsystem.decoration.glassPressScale
+import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 
 // ---------------------------------------------------------------------------
 // iOS 26 tab bar metrics (measured from FabBar / Apple HIG / the iOS 26 UI Kit)
@@ -59,11 +46,11 @@ import org.jetbrains.compose.resources.painterResource
 private val BAR_HEIGHT: Dp = 62.dp
 private val BAR_HORIZONTAL_INSET: Dp = 21.dp
 private val BAR_BOTTOM_INSET: Dp = 21.dp
-private val INDICATOR_INSET: Dp = 2.dp
-private val TAB_ICON_SIZE: Dp = 18.dp
-private val TAB_LABEL_FONT_SIZE = 10.sp
-private val ICON_TEXT_GAP: Dp = 2.dp
-private const val FALLBACK_INDICATOR_ALPHA = 0.15f
+
+/** Gap between the lens and the bar's edge, and between the lens and its tab cell. */
+private val LENS_INSET: Dp = 4.dp
+private const val LENS_PRESSED_SCALE = 1.08f
+private const val FALLBACK_LENS_ALPHA = 0.15f
 private const val BORDER_ALPHA = 0.2f
 private val BORDER_WIDTH: Dp = 2.dp
 private const val UNSELECTED_ALPHA = 0.6f
@@ -71,18 +58,25 @@ private const val UNSELECTED_ALPHA = 0.6f
 /**
  * Floating liquid-glass navigation bar matching the iOS 26 tab bar.
  *
- * A capsule-shaped glass container [BAR_HEIGHT] tall, inset [BAR_HORIZONTAL_INSET] from each
- * screen edge and [BAR_BOTTOM_INSET] above the navigation bar. A clear glass lens slides behind
- * the selected item (on devices with runtime shaders; a tinted surface elsewhere). Animated
- * values are read only while drawing, so changing the selection never recomposes the bar's
- * content.
+ * A capsule-shaped glass container [BAR_HEIGHT] tall, inset from each screen edge and above the
+ * navigation bar. The selection is a clear glass lens that the user can drag between tabs: it
+ * follows the finger, stretches as it moves, lights up and swells under the finger, and springs
+ * onto the nearest tab on release. The label and icon of each tab are drawn twice: in the
+ * unselected colour everywhere, and in the primary colour only inside the lens, so the focused
+ * colour is revealed as the lens passes over a tab.
  *
- * Place [MetoGlassNavigationBarItem]s in [content]; items share the width equally.
+ * Tabs are placed in [content] as [MetoGlassNavigationBarItem]s; they share the width equally.
+ *
+ * @param selectedIndex The selected tab. The lens follows it when it changes from outside.
+ * @param itemCount The number of tabs, which must match the items in [content].
+ * @param onSelect Called with the tab the user taps or drags the lens onto. It is called for the
+ *   current tab too, so a tap can scroll that tab to the top.
  */
 @Composable
 public fun MetoGlassNavigationBar(
     selectedIndex: Int,
     itemCount: Int,
+    onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     content: @Composable RowScope.() -> Unit,
 ) {
@@ -90,14 +84,20 @@ public fun MetoGlassNavigationBar(
 
     val colors = MaterialTheme.colorScheme
     val backdrop = LocalMetoBackdropState.current
-    val animatedIndex = animateFloatAsState(
-        targetValue = selectedIndex.toFloat(),
-        animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
-        label = "SelectedNavigationItem",
-    )
+    val haptics = rememberMetoHaptics()
+    val insetPx = with(LocalDensity.current) { LENS_INSET.toPx() }
+    val lens = rememberMetoLensState(selectedIndex, itemCount, insetPx)
+    val selectedState = rememberUpdatedState(selectedIndex)
+    val onSelectState = rememberUpdatedState(onSelect)
 
-    // Regular glass for the bar container. Liquid glass keeps its lit rim for the edge
-    // definition iOS 26's tab bar has; frosted and opaque bars get a subtle border.
+    // Selection made outside the bar (a system back, a deep link): the lens travels to it. While a
+    // finger drags the lens, the selection follows the lens and needs no animation of its own.
+    LaunchedEffect(selectedIndex) {
+        if (!lens.isDragging) lens.settleTo(selectedIndex.toFloat())
+    }
+
+    // Regular glass for the bar container. Liquid glass keeps its lit rim for the edge definition
+    // iOS 26's tab bar has; frosted and opaque bars get a subtle border.
     val glass = glassFill(backdrop = backdrop, shape = CircleShape, opaqueColor = colors.surfaceContainer, withRim = true)
     val border = if (glass.kind == GlassKind.Liquid) {
         Modifier
@@ -105,42 +105,40 @@ public fun MetoGlassNavigationBar(
         Modifier.border(width = BORDER_WIDTH, color = colors.onSurface.copy(alpha = BORDER_ALPHA), shape = CircleShape)
     }
 
-    // Clear glass for the selection indicator (the iOS 26 tab bar "droplet"); null on older
-    // devices where haze-glass cannot render.
-    val indicatorGlass = glassLens(backdrop)
+    // The lens: clear liquid glass where it can be drawn, a tinted disc elsewhere.
+    val lensFill = glassLens(backdrop, lens.interactionSource)
+        ?: Modifier.background(colors.primary.copy(alpha = FALLBACK_LENS_ALPHA), CircleShape)
+    val lensPress = glassPressScale(lens.interactionSource, pressedScale = LENS_PRESSED_SCALE)
+    val unselectedColor = colors.onSurfaceVariant.copy(alpha = UNSELECTED_ALPHA)
 
     CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
-        // Custom layout: lays out the indicator and the item row in the same space, with the
-        // indicator behind. No SubcomposeLayout or BoxWithConstraints — just one measure pass.
-        MetoNavigationBarLayout(
-            selectedIndex = animatedIndex,
-            itemCount = itemCount,
+        Box(
             modifier = modifier
                 .navigationBarsPadding()
-                .padding(horizontal = BAR_HORIZONTAL_INSET).padding(bottom = BAR_BOTTOM_INSET)
+                .padding(horizontal = BAR_HORIZONTAL_INSET)
+                .padding(bottom = BAR_BOTTOM_INSET)
                 .fillMaxWidth()
                 .height(BAR_HEIGHT)
+                .onSizeChanged { size -> lens.updateBarSize(size.width.toFloat(), size.height.toFloat()) }
                 .clip(CircleShape)
                 .then(glass.modifier)
-                .then(border),
+                .then(border)
+                .metoNavigationGestures(
+                    lens = lens,
+                    itemCount = itemCount,
+                    selectedIndex = selectedState,
+                    onSelect = onSelectState,
+                    haptics = haptics,
+                )
+                .selectableGroup(),
         ) {
-            // Indicator (layoutId = "indicator")
-            Box(
-                modifier = Modifier
-                    .layoutId("indicator")
-                    .fillMaxHeight()
-                    .padding(INDICATOR_INSET)
-                    .clip(CircleShape)
-                    .then(indicatorGlass ?: Modifier.background(colors.primary.copy(alpha = FALLBACK_INDICATOR_ALPHA))),
-            )
-            // Tab items (layoutId = "items")
-            Row(
-                modifier = Modifier
-                    .layoutId("items")
-                    .fillMaxSize()
-                    .selectableGroup(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically,
+            BarLayers(
+                lens = lens,
+                itemCount = itemCount,
+                lensFill = lensFill,
+                lensPress = lensPress,
+                unselectedColor = unselectedColor,
+                selectedColor = colors.primary,
                 content = content,
             )
         }
@@ -148,87 +146,58 @@ public fun MetoGlassNavigationBar(
 }
 
 /**
- * Lays out two children in the same space: the indicator (1 / [itemCount] wide, animated
- * horizontally) behind the items row. One measure pass, no recomposition for animation.
+ * The three layers of the bar, drawn in order: the unselected tabs (cut away under the lens), the
+ * lens, and the selected-colour tabs (visible only inside the lens).
  */
 @Composable
-private fun MetoNavigationBarLayout(
-    selectedIndex: State<Float>,
+private fun BoxScope.BarLayers(
+    lens: MetoLensState,
     itemCount: Int,
-    modifier: Modifier,
-    content: @Composable () -> Unit,
+    lensFill: Modifier,
+    lensPress: State<Float>,
+    unselectedColor: Color,
+    selectedColor: Color,
+    content: @Composable RowScope.() -> Unit,
 ) {
-    Layout(content = content, modifier = modifier) { measurables, constraints ->
-        val indicator = measurables.single { it.layoutId == "indicator" }
-        val items = measurables.single { it.layoutId == "items" }
-
-        val itemWidthPx = constraints.maxWidth / itemCount
-
-        // Indicator: 1/N wide, full height (minus insets drawn by padding).
-        val indicatorConstraints = Constraints.fixed(itemWidthPx, constraints.maxHeight)
-        val indicatorPlaceable = indicator.measure(indicatorConstraints)
-
-        // Items row: full size.
-        val itemsPlaceable = items.measure(constraints)
-
-        layout(constraints.maxWidth, constraints.maxHeight) {
-            val offsetPx = (selectedIndex.value * itemWidthPx).roundToInt()
-            indicatorPlaceable.place(offsetPx, 0)
-            itemsPlaceable.place(0, 0)
-        }
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .drawWithContent {
+                val rect = lens.lensRect(lens.lensScaleX(lensPress.value), lens.lensScaleY(lensPress.value))
+                clipToRect(rect, ClipOp.Difference) { drawContent() }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides unselectedColor) { content() }
     }
-}
 
-/**
- * One destination of a [MetoGlassNavigationBar].
- *
- * Shows an icon above a label, tinted with the accent colour when selected. The item emits a
- * selection haptic the first time it becomes selected.
- */
-@Composable
-public fun RowScope.MetoGlassNavigationBarItem(
-    selected: Boolean,
-    onClick: () -> Unit,
-    icon: DrawableResource,
-    label: String,
-    modifier: Modifier = Modifier,
-) {
-    HapticOnNewValue(selected.takeIf { it }) { selectionChanged() }
-
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.primary
-        } else {
-            MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = UNSELECTED_ALPHA)
-        },
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec<Color>(),
-        label = "NavigationItemColor",
+    Box(
+        modifier = Modifier
+            .align(Alignment.CenterStart)
+            .fillMaxHeight()
+            .padding(vertical = LENS_INSET)
+            .fillMaxWidth(1f / itemCount)
+            .padding(horizontal = LENS_INSET)
+            .graphicsLayer {
+                translationX = lens.position * lens.cellPx
+                val press = lensPress.value
+                scaleX = lens.lensScaleX(press)
+                scaleY = lens.lensScaleY(press)
+            }
+            .then(lensFill),
     )
 
-    CompositionLocalProvider(LocalContentColor provides contentColor) {
-        Column(
-            modifier = modifier
-                .weight(1f)
-                .selectable(selected = selected, onClick = onClick, role = Role.Tab)
-                .padding(vertical = MetoSpacing.sm),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.Center,
-        ) {
-            Icon(
-                painter = painterResource(icon),
-                contentDescription = null,
-                modifier = Modifier.size(TAB_ICON_SIZE),
-            )
-            Spacer(modifier = Modifier.height(ICON_TEXT_GAP))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontSize = TAB_LABEL_FONT_SIZE,
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
+    // Announced once, by the unselected layer.
+    Row(
+        modifier = Modifier
+            .fillMaxSize()
+            .clearAndSetSemantics { }
+            .drawWithContent {
+                val rect = lens.lensRect(lens.lensScaleX(lensPress.value), lens.lensScaleY(lensPress.value))
+                clipToRect(rect, ClipOp.Intersect) { drawContent() }
+            },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CompositionLocalProvider(LocalContentColor provides selectedColor) { content() }
     }
 }

@@ -1,0 +1,192 @@
+package com.metoly.metochat.core.designsystem.component
+
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.ClipOp
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+/**
+ * Motion and geometry of the selection lens of a [MetoGlassNavigationBar].
+ *
+ * Positions are measured in tab cells: `0f` is the first tab, `1f` the second. The lens is
+ * centred on `(position + 0.5) * cellWidth`. While the finger drags it, [position] follows the
+ * finger; otherwise it is driven by the settle animation. Every value is read only in draw or
+ * layer lambdas, so moving the lens never recomposes the bar (PROJECT_RULES R-MOT-4).
+ */
+@Stable
+internal class MetoLensState(
+    initialPosition: Float,
+    private val itemCount: Int,
+    val insetPx: Float,
+    private val scope: CoroutineScope,
+    private val settleSpec: FiniteAnimationSpec<Float>,
+) {
+    /** Light under the finger while the lens is pressed or dragged (Haze interactive glass). */
+    val interactionSource: MutableInteractionSource = MutableInteractionSource()
+
+    private val settle = Animatable(initialPosition)
+    private val dragPosition = mutableFloatStateOf(initialPosition)
+    private val dragVelocity = mutableFloatStateOf(0f)
+    private val dragging = mutableStateOf(false)
+    private val barWidth = mutableFloatStateOf(0f)
+    private val barHeight = mutableFloatStateOf(0f)
+    private var settleJob: Job? = null
+    private var currentPress: PressInteraction.Press? = null
+
+    /** Whether a finger is moving the lens. Plain read: never used by composition. */
+    val isDragging: Boolean get() = dragging.value
+
+    /** The lens position in tab cells, from the finger while dragging, else from the settle. */
+    val position: Float get() = if (dragging.value) dragPosition.floatValue else settle.value
+
+    /** Velocity in tab cells per second, continuous across the release of a drag. */
+    val velocity: Float get() = if (dragging.value) dragVelocity.floatValue else settle.velocity
+
+    /** Width of one tab, in pixels. */
+    val cellPx: Float get() = barWidth.floatValue / itemCount
+
+    /** Stores the bar size measured in the layout phase. */
+    fun updateBarSize(width: Float, height: Float) {
+        barWidth.floatValue = width
+        barHeight.floatValue = height
+    }
+
+    /** Horizontal scale of the lens: pressed swell, plus a stretch along the direction of motion. */
+    fun lensScaleX(pressScale: Float): Float = pressScale * (1f + stretch())
+
+    /** Vertical scale of the lens: pressed swell, squeezed a little while it stretches. */
+    fun lensScaleY(pressScale: Float): Float = pressScale * (1f - stretch() * SQUASH)
+
+    /**
+     * The lens in bar coordinates, with its current scale. Its unscaled size is one tab minus the
+     * inset on each side, the same box the lens layer is laid out in.
+     */
+    fun lensRect(scaleX: Float, scaleY: Float): Rect {
+        val cell = cellPx
+        val height = barHeight.floatValue
+        val width = cell - 2f * insetPx
+        val lensHeight = height - 2f * insetPx
+        val centerX = (position + 0.5f) * cell
+        val centerY = height / 2f
+        return Rect(
+            left = centerX - width * scaleX / 2f,
+            top = centerY - lensHeight * scaleY / 2f,
+            right = centerX + width * scaleX / 2f,
+            bottom = centerY + lensHeight * scaleY / 2f,
+        )
+    }
+
+    /** Stops any settle animation so a gesture can take over the lens. */
+    fun cancelSettle() {
+        settleJob?.cancel()
+        settleJob = null
+    }
+
+    /** Animates the lens to [target] with the theme's spatial spring, starting at [initialVelocity]. */
+    fun settleTo(target: Float, initialVelocity: Float = settle.velocity) {
+        cancelSettle()
+        settleJob = scope.launch {
+            settle.animateTo(target, settleSpec, initialVelocity)
+        }
+    }
+
+    /** A finger started moving the lens from wherever it is now. */
+    fun beginDrag() {
+        cancelSettle()
+        dragPosition.floatValue = settle.value
+        dragVelocity.floatValue = 0f
+        dragging.value = true
+    }
+
+    /** Moves the lens to [position] (tab cells) with the finger, at [velocity] cells per second. */
+    fun dragTo(position: Float, velocity: Float) {
+        dragPosition.floatValue = position
+        dragVelocity.floatValue = velocity
+    }
+
+    /**
+     * The finger lifted: the lens keeps its release velocity and settles onto [target]. The drag
+     * ends in the settle coroutine, after the settle value has taken over the drag position, so
+     * the lens never jumps back.
+     */
+    fun endDrag(target: Float) {
+        cancelSettle()
+        val from = dragPosition.floatValue
+        val releaseVelocity = dragVelocity.floatValue
+        settleJob = scope.launch {
+            settle.snapTo(from)
+            dragging.value = false
+            settle.animateTo(target, settleSpec, releaseVelocity)
+        }
+    }
+
+    /** Lights the lens under the finger at [local], a point in the lens' own coordinates. */
+    fun press(local: Offset) {
+        release()
+        val pressed = PressInteraction.Press(local)
+        currentPress = pressed
+        interactionSource.tryEmit(pressed)
+    }
+
+    /** Lets go of the lens' press, if any. */
+    fun release() {
+        currentPress?.let { interactionSource.tryEmit(PressInteraction.Release(it)) }
+        currentPress = null
+    }
+
+    private fun stretch(): Float =
+        (abs(velocity) * STRETCH_PER_CELL_PER_SECOND).coerceAtMost(MAX_STRETCH)
+}
+
+/** Remembers the [MetoLensState] of a bar that shows [itemCount] tabs, starting at [selectedIndex]. */
+@Composable
+internal fun rememberMetoLensState(selectedIndex: Int, itemCount: Int, insetPx: Float): MetoLensState {
+    val scope = rememberCoroutineScope()
+    val settleSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    return remember(itemCount, insetPx, settleSpec) {
+        MetoLensState(
+            initialPosition = selectedIndex.toFloat(),
+            itemCount = itemCount,
+            insetPx = insetPx,
+            scope = scope,
+            settleSpec = settleSpec,
+        )
+    }
+}
+
+/**
+ * Draws the block with its output clipped to [rect] ([ClipOp.Intersect]) or to everything outside
+ * it ([ClipOp.Difference]). The tab labels use this to show the selected colour only inside the
+ * lens, which is how the focused colour is revealed as the lens moves.
+ */
+internal inline fun DrawScope.clipToRect(rect: Rect, clipOp: ClipOp, block: () -> Unit) {
+    val canvas = drawContext.canvas
+    canvas.save()
+    canvas.clipRect(rect.left, rect.top, rect.right, rect.bottom, clipOp)
+    block()
+    canvas.restore()
+}
+
+/** How far a fast lens stretches along its motion, at most. */
+private const val MAX_STRETCH = 0.12f
+
+/** Stretch per tab cell per second of lens velocity. */
+private const val STRETCH_PER_CELL_PER_SECOND = 0.02f
+
+/** Share of the stretch taken from the lens' height. */
+private const val SQUASH = 0.5f

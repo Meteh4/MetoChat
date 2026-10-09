@@ -1,8 +1,6 @@
 package com.metoly.metochat.core.designsystem.decoration
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -125,18 +123,29 @@ internal fun glassFill(
 }
 
 /**
- * The clear liquid-glass lens of the bottom bar's selection while it is touched or travels (the
- * iOS 26 tab bar "droplet"): `GlassStyle.clear` with its lit rim, refracting [backdrop] strongly
- * at the edges. `null` where liquid glass cannot be drawn (no backdrop, Android below 13); the
- * caller then draws a plain translucent lens.
+ * The clear liquid-glass lens that marks the selected tab of a tab bar (the iOS 26 tab bar
+ * "lens"): `GlassStyle.clear`, refracting [backdrop] at its edges. It lights up and deepens under
+ * the finger through [interactionSource]. `null` where liquid glass cannot be drawn (no backdrop,
+ * Android below 13); the caller then draws a plain translucent lens.
  */
 @OptIn(ExperimentalHazeApi::class)
 @Composable
-internal fun glassLens(backdrop: MetoBackdropState?): Modifier? {
+internal fun glassLens(backdrop: MetoBackdropState?, interactionSource: InteractionSource): Modifier? {
     if (backdrop == null || !isGlassRenderingSupported) return null
     val input = remember(backdrop) { HazeInput.Sources(backdrop.hazeState) }
-    val style = remember { GlassStyle.clear.then { shape(CircleShape) } }
-    return Modifier.hazeGlass(input = input, style = style)
+    return Modifier.hazeGlass(input = input, style = TabLensStyle, interactionSource = interactionSource)
+}
+
+/** The tab bar lens: clear glass with the same interactive response as other glass controls. */
+@OptIn(ExperimentalHazeApi::class)
+private val TabLensStyle: GlassStyle = GlassStyle.clear then GlassStyle {
+    shape(CircleShape)
+    interactionLightRadiusFraction(PRESS_LIGHT_RADIUS_FRACTION)
+    pressed {
+        lightingIntensity(PRESSED_LIGHTING)
+        refractionMultiplier(PRESSED_REFRACTION)
+        whitePointDelta(PRESSED_WHITE_POINT_DELTA)
+    }
 }
 
 /**
@@ -162,7 +171,7 @@ internal fun glassPressScale(interactionSource: InteractionSource, pressedScale:
     val isPressed by interactionSource.collectIsPressedAsState()
     return animateFloatAsState(
         targetValue = if (isPressed) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = PRESS_DAMPING, stiffness = Spring.StiffnessMediumLow),
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>(),
         label = "glassPress",
     )
 }
@@ -172,4 +181,3 @@ private const val PRESSED_LIGHTING = 1f
 private const val PRESSED_REFRACTION = 1.08f
 private const val PRESSED_WHITE_POINT_DELTA = 0.04f
 private const val PRESSED_SCALE = 1.06f
-private const val PRESS_DAMPING = 0.55f
