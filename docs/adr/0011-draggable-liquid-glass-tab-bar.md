@@ -50,7 +50,7 @@ draggable glass thumb is driven from pointer input.
 8. **Colour under the lens.** Tabs outside the lens keep the unselected colour: the unselected row is
    clipped to the lens rectangle (`ClipOp.Difference`). Inside the lens, the selected colour is
    shown by a lens window: a copy of the whole tab row, in the primary colour, clipped to the lens
-   and laid out so that the tab under the lens sits where the lens shows it. While the lens is
+   at the same bar positions as the unselected row, so no offset is needed. While the lens is
    active, that window is the Haze source (`zIndex = 1`), and the glass refracts it. The lens
    therefore refracts the primary-coloured tab, not the unselected one. The container samples only
    the backdrop (`All.where { zIndex < 1 }`). The window has cleared semantics, so each tab is

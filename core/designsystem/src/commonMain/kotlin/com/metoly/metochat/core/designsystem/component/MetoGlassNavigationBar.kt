@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LocalContentColor
@@ -187,8 +186,9 @@ public fun MetoGlassNavigationBar(
                 BarLayers(
                     lens = lens,
                     itemCount = itemCount,
-                    lensWindowFill = if (lensActive && lensGlass != null) lensSource else lensIdle,
+                    lensSource = if (lensActive && lensGlass != null) lensSource else Modifier,
                     lensGlass = if (lensActive) lensGlass else null,
+                    lensIdle = if (lensActive && lensGlass != null) null else lensIdle,
                     lensPress = lensPress,
                     unselectedColor = unselectedColor,
                     selectedColor = colors.primary,
@@ -220,18 +220,19 @@ private fun barBorder(kind: GlassKind, color: Color): Modifier =
 /**
  * The layers of the bar, drawn in order:
  * 1. the unselected tabs, shown everywhere outside the lens;
- * 2. the lens window: the selected-colour tabs, clipped to the lens and laid out so that the tab
- *    under the lens sits exactly where it is drawn. While the lens is active it is the source the
- *    glass refracts; at rest it sits on the tinted disc;
- * 3. the lens glass, while it is active.
+ * 2. the lens tint, at rest only;
+ * 3. the lens window: the selected-colour tabs, drawn at their bar positions and clipped to the
+ *    lens. While the lens is active the window is the source the glass refracts;
+ * 4. the lens glass, while it is active.
  */
 @Composable
 @Suppress("LongParameterList") // Each is a distinct layer input of the bar; a holder would only hide them.
 private fun BoxWithConstraintsScope.BarLayers(
     lens: MetoLensState,
     itemCount: Int,
-    lensWindowFill: Modifier,
+    lensSource: Modifier,
     lensGlass: Modifier?,
+    lensIdle: Modifier?,
     lensPress: State<Float>,
     unselectedColor: Color,
     selectedColor: Color,
@@ -248,57 +249,56 @@ private fun BoxWithConstraintsScope.BarLayers(
         CompositionLocalProvider(LocalContentColor provides unselectedColor) { content() }
     }
 
+    lensIdle?.let { tint ->
+        Box(modifier = Modifier.align(Alignment.CenterStart).lensGeometry(lens, itemCount, lensPress).then(tint))
+    }
+
     LensWindow(
         lens = lens,
-        itemCount = itemCount,
         lensPress = lensPress,
-        fill = lensWindowFill,
+        source = lensSource,
         color = selectedColor,
         content = content,
     )
 
-    lensGlass?.let { glassModifier ->
-        Box(modifier = Modifier.align(Alignment.CenterStart).lensGeometry(lens, itemCount, lensPress).then(glassModifier))
+    lensGlass?.let { glass ->
+        Box(modifier = Modifier.align(Alignment.CenterStart).lensGeometry(lens, itemCount, lensPress).then(glass))
     }
 }
 
 /**
- * The lens' own window onto the tabs: the selected colour, laid out with the whole bar and clipped
- * to the lens. Its children are placed so that the bar's tabs line up with the lens geometry.
- * [clearAndSetSemantics] hides the copy from accessibility, since the unselected row is announced.
+ * The selected-colour tabs, laid out exactly where the unselected tabs are (no offset), clipped to
+ * the lens and scaled about the lens centre. Only the lens' rectangle is drawn, so it reads as the
+ * selected tab under the lens. [clearAndSetSemantics] hides the copy from accessibility, since the
+ * unselected row is announced.
  */
 @Composable
 private fun BoxWithConstraintsScope.LensWindow(
     lens: MetoLensState,
-    itemCount: Int,
     lensPress: State<Float>,
-    fill: Modifier,
+    source: Modifier,
     color: Color,
     content: @Composable RowScope.() -> Unit,
 ) {
-    // Read here, in the outer scope: inside the Box below, maxWidth has no implicit receiver.
-    val barWidth = maxWidth
-    val barHeight = maxHeight
-    Box(
+    Row(
         modifier = Modifier
-            .align(Alignment.CenterStart)
-            .lensGeometry(lens, itemCount, lensPress)
-            .clipToBounds()
-            .then(fill)
-            .clearAndSetSemantics { },
+            .fillMaxSize()
+            .then(source)
+            .clearAndSetSemantics { }
+            .graphicsLayer {
+                val press = lensPress.value
+                scaleX = lens.lensScaleX(press)
+                scaleY = lens.lensScaleY(press)
+                val width = lens.barWidthPx
+                transformOrigin = TransformOrigin(if (width > 0f) lens.centerXPx / width else 0.5f, 0.5f)
+            }
+            .drawWithContent {
+                // Unscaled rectangle: the layer scales it along with the tabs.
+                clipToRect(lens.lensRect(scaleX = 1f, scaleY = 1f), ClipOp.Intersect) { drawContent() }
+            },
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        Row(
-            modifier = Modifier
-                .requiredSize(barWidth, barHeight)
-                .graphicsLayer {
-                    // The window's origin is the lens' origin; move the bar's tabs back by it.
-                    translationX = -(lens.insetPx + lens.position * lens.cellPx)
-                    translationY = -lens.insetPx
-                },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            CompositionLocalProvider(LocalContentColor provides color) { content() }
-        }
+        CompositionLocalProvider(LocalContentColor provides color) { content() }
     }
 }
 
