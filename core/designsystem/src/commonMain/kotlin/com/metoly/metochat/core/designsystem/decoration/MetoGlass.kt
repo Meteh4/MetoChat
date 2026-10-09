@@ -151,9 +151,9 @@ internal fun glassLens(backdrop: MetoBackdropState?, interactionSource: Interact
 @OptIn(ExperimentalHazeApi::class)
 private val TabLensStyle: GlassStyle = GlassStyle.clear then GlassStyle {
     shape(CircleShape)
-    interactionLightRadiusFraction(PRESS_LIGHT_RADIUS_FRACTION)
+    // No interaction lighting: the lens does not show a light spot under the finger. It still
+    // deepens its refraction and white point while pressed.
     pressed {
-        lightingIntensity(PRESSED_LIGHTING)
         refractionMultiplier(PRESSED_REFRACTION)
         whitePointDelta(PRESSED_WHITE_POINT_DELTA)
     }
