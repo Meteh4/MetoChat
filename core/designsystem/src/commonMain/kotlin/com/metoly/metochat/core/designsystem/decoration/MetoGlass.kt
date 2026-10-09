@@ -165,7 +165,7 @@ private val TabLensStyle: GlassStyle = GlassStyle.clear then GlassStyle {
     optics(
         refractionStrength = 0.85f,
         refractionHeightFraction = 0.35f,
-        refractionDisplacement = 56.dp,
+        refractionDisplacement = 12.dp,
         depth = 0f,
         blurRadius = 0.dp,
         refractionDetailIntensity = 0.76f,
