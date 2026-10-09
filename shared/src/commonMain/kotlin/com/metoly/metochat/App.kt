@@ -70,7 +70,7 @@ public fun App() {
 private fun AppToastLayer(content: @Composable () -> Unit) {
     val toastState = rememberMetoToastState()
     val scope = rememberCoroutineScope()
-    val toaster = remember(toastState, scope) { MetoToaster { message -> scope.launch { toastState.show(message) } } }
+    val toaster = remember(toastState, scope) { MetoToaster { message, kind -> scope.launch { toastState.show(message, kind) } } }
 
     Box(modifier = Modifier.fillMaxSize()) {
         CompositionLocalProvider(LocalMetoToaster provides toaster, content = content)

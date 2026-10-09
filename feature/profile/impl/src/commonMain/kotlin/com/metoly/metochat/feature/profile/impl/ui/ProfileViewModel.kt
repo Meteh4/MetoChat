@@ -28,9 +28,15 @@ internal class ProfileViewModel(
     val effects: Flow<ProfileEffect> = _effects.receiveAsFlow()
 
     private val isSigningOut = MutableStateFlow(false)
+    private val isSignOutConfirmationVisible = MutableStateFlow(false)
 
     val state: StateFlow<ProfileUiState> =
-        combine(observeAuthState(), observeCurrentUserProfile(), isSigningOut) { authState, profile, signingOut ->
+        combine(
+            observeAuthState(),
+            observeCurrentUserProfile(),
+            isSigningOut,
+            isSignOutConfirmationVisible,
+        ) { authState, profile, signingOut, confirmingSignOut ->
             val user = (authState as? AuthState.SignedIn)?.user
             ProfileUiState(
                 nickname = profile?.username?.let { "@$it" },
@@ -38,12 +44,18 @@ internal class ProfileViewModel(
                 email = user?.email,
                 avatarUrl = profile?.avatarUrl ?: user?.avatarUrl,
                 isSigningOut = signingOut,
+                isSignOutConfirmationVisible = confirmingSignOut,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ProfileUiState())
 
     fun onAction(action: ProfileAction) {
         when (action) {
-            ProfileAction.SignOutClicked -> signOutUser()
+            ProfileAction.SignOutClicked -> if (!isSigningOut.value) isSignOutConfirmationVisible.value = true
+            ProfileAction.SignOutConfirmed -> {
+                isSignOutConfirmationVisible.value = false
+                signOutUser()
+            }
+            ProfileAction.SignOutDismissed -> isSignOutConfirmationVisible.value = false
         }
     }
 

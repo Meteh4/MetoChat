@@ -46,6 +46,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
+import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -106,8 +107,8 @@ internal fun LocationPickerDestination(
         when (effect) {
             is LocationPickerEffect.MoveCamera ->
                 mapState.moveTo(effect.center, zoom = max(mapState.zoom, OsmMapState.STREET_ZOOM))
-            is LocationPickerEffect.ShowLocationError -> scope.launch { toastState.show(effect.error.message()) }
-            is LocationPickerEffect.ShowMessageError -> scope.launch { toastState.show(messageErrorText(effect.error)) }
+            is LocationPickerEffect.ShowLocationError -> scope.launch { toastState.show(effect.error.message(), MetoToastKind.Error) }
+            is LocationPickerEffect.ShowMessageError -> scope.launch { toastState.show(messageErrorText(effect.error), MetoToastKind.Error) }
             LocationPickerEffect.Sent -> onClose()
         }
     }

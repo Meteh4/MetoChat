@@ -796,7 +796,7 @@ val dataModule = module {
 | **R-MOT-3** | Lazy rows **never replay** animations when they scroll into view or are reused: rely on `AnimatedVisibility` / `AnimatedContent` (which do not animate their initial state), `Modifier.animateItem()` for inserted / removed rows, and entrance animations only for things created while visible (decided once, in `remember`). Entrance state for a lazy item's children is hoisted out of the lazy list. Rows that can appear **while the list scrolls to them** (the chat's newest messages and typing bubble) use `animateItem(fadeInSpec = null)`: a fade-in that starts during an animated scroll can stay at alpha 0 and leave an empty gap; the scroll itself introduces the row. |
 | **R-MOT-4** | Animated values are read in the layer / draw phase (`graphicsLayer { }`, `drawBehind { }`, `offset { }`), never in composition (R-PERF-5). `Animatable`s that drive one-shot entrances live in `remember` and start in a keyed `LaunchedEffect`. |
 | **R-MOT-5** | Staggered entrances (rows of choices, quick reactions) use a delay of **30–40 ms** per item and finish within the spatial spec; selection feedback (numbered checks, pressed scale) uses the fast spatial spec. |
-| **R-MOT-6** | Gestures settle with the spatial spec (e.g. swipe-to-reply springs back); a long press gives haptic feedback plus a brief press-in of the pressed element. |
+| **R-MOT-6** | Gestures settle with the spatial spec (e.g. swipe-to-reply springs back); a long press gives haptic feedback (`MetoHaptics.longPress()`, R-FB-2) plus a brief press-in of the pressed element. |
 
 ### 11.5 Device access & permissions
 
@@ -820,6 +820,22 @@ val dataModule = module {
 | **R-VIEW-5** | Saving goes through the `DeviceMediaSaver` port (FileKit gallery APIs in `core:data`) with `AppPermission.SaveMedia`, asked for at the moment of use (needed only on Android 9 and older and on iOS, add-only). Deleting an album photo deletes the whole message, and the dialog says so. |
 | **R-VIEW-6** | Voice messages and audio files are opened in the viewer **only from the long-press actions** (**Open in full screen**); tapping their bubble keeps playing them in place. A sound page shows what it is (voice or file name), a waveform (voice) or seek bar (file), the position and length, and a large play button. It **never plays by itself**, has its own player (the chat's player is unaffected), and pauses when swiped away or when the app goes to the background ([ADR 0009](docs/adr/0009-audio-file-messages.md)). |
 | **R-VIEW-7** | Sound is saved with a **"Save as" dialog** (FileKit `rememberFileSaverLauncher`, `SaveFileAs.kt`) on every platform, where the user picks the folder and name: there is no music gallery to add it to, so no permission is asked. Audio files keep the name they were sent with; voice messages are named `MetoChat-<date>-<time>.<ext>`. |
+
+### 11.7 Feedback & haptics
+
+> Every user action gets an answer the user can perceive: the screen changes, a toast reports the outcome, or the hand feels it. Haptics are reserved for what the eyes may miss; they never decorate ordinary taps.
+
+| ID | Rule |
+|---|---|
+| **R-FB-1** | Haptics go through **`MetoHaptics`** (`rememberMetoHaptics()`, `core:designsystem/haptics`). It names *what happened* and maps it to Android's haptic constants (which follow the system touch-feedback setting) and iOS's feedback generators. Feature modules MUST NOT call `LocalHapticFeedback` / `HapticFeedbackType` directly. |
+| **R-FB-2** | The vocabulary: `longPress()` (a long press opened something), `thresholdReached()` (a drag passed the point where letting go acts), `started()` / `discarded()` (voice recording begins / is thrown away), `toggled(isOn)` (a reaction given or taken back), `success()` / `error()` (the outcome of an explicit action). Outcomes arriving together are felt once. **No haptics** on plain taps, sending, tab switches, scrolling, selection in grids or navigation. `combinedClickable`'s built-in long-press haptic is kept. |
+| **R-FB-3** | Toasts state their **`MetoToastKind`**: `Info` (neutral), `Success` (an explicit action succeeded: a check icon and the success haptic) or `Error` (a failure: an error icon, the error haptic, and it stays longer). Every effect that reports a failure is shown as `Error`. The haptic is played by `MetoToastHost`, never by the caller. |
+| **R-FB-4** | Inline errors are felt and heard: `MetoErrorBanner` and the field error line (`MetoTextField`, `MetoPasswordField`) play the error haptic when a new error appears (not when a screen is restored with one) and are polite live regions for screen readers. |
+| **R-FB-5** | Do not repeat the platform: where the system already confirms something (the Android 13+ clipboard preview, `showsSystemCopyConfirmation`), only the haptic is played. |
+| **R-FB-6** | Every action is safe against double taps: sheets act once while they close, and one-shot sends are guarded in the ViewModel (a second tap while the screen closes does nothing). |
+| **R-FB-7** | Flows end where the user meant to go: creating a chat opens it (the sheet is replaced by the chat), back during a recording discards the recording before it leaves the chat, a search hides the keyboard so the result is visible, and destructive or costly actions (delete, log out) are confirmed in a dialog. |
+| **R-FB-8** | Platform conventions are kept: tapping the current bottom-bar tab scrolls its list to the top (`OnTabReselected`, `core:ui`); on desktop, Enter sends a message and Shift+Enter starts a new line. Empty states say what to do next and offer the action. |
+
 ---
 
 ## 12. Performance & Recomposition Rules
@@ -1001,6 +1017,7 @@ The following list must be ticked in every PR description:
 - [ ] Light/dark `@Preview`s were added.
 - [ ] Visible state changes are animated with `MaterialTheme.motionScheme` specs and do not replay on scroll (R-MOT-*).
 - [ ] Permissions are asked at the moment of use, with an explanation, a settings path after refusal, and a permission-free fallback (R-PERM-*).
+- [ ] Actions give perceivable feedback through `MetoHaptics` and typed toasts (`MetoToastKind`), are safe against double taps, and follow platform conventions (R-FB-*).
 
 **Quality**
 - [ ] Unit tests were added/updated; `allTests` is green.

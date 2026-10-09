@@ -21,7 +21,6 @@
     <string name="create_chat_title">Create chat</string>
     <string name="create_chat_action_create">Create chat</string>
     <string name="create_chat_empty">You need friends to start a chat</string>
-    <string name="create_chat_message_created">Chat created</string>
     <string name="create_chat_error_not_friends">You can only start chats with your friends</string>
 
     <!-- Errors -->

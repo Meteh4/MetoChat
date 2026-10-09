@@ -17,6 +17,8 @@ internal actual fun externalMapUri(latitude: Double, longitude: Double, label: S
 
 internal actual val canShareFiles: Boolean = false
 
+internal actual val sendsOnEnterKey: Boolean = true
+
 internal actual suspend fun shareFile(path: String) {
     throw UnsupportedOperationException("Desktop has no share sheet")
 }

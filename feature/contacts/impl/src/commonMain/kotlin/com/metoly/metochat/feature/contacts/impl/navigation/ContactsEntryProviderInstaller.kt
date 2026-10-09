@@ -5,6 +5,7 @@ import androidx.navigation3.runtime.NavKey
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.core.navigation.Navigator
 import com.metoly.metochat.core.navigation.SceneMetadata
+import com.metoly.metochat.feature.chat.api.ChatRoute
 import com.metoly.metochat.feature.contacts.api.AddFriendRoute
 import com.metoly.metochat.feature.contacts.api.CreateChatRoute
 import com.metoly.metochat.feature.contacts.impl.ui.addfriend.AddFriendDestination
@@ -18,7 +19,8 @@ internal class ContactsEntryProviderInstaller : EntryProviderInstaller {
             AddFriendDestination()
         }
         entry<CreateChatRoute>(metadata = SceneMetadata.bottomSheet()) {
-            CreateChatDestination(onChatCreated = { navigator.goBack() })
+            // The chat takes the sheet's place, so back from it returns to the list.
+            CreateChatDestination(onChatCreated = { conversationId -> navigator.replaceCurrent(ChatRoute(conversationId)) })
         }
     }
 }

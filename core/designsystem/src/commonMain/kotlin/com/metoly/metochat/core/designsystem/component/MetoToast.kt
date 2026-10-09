@@ -6,14 +6,19 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -25,12 +30,29 @@ import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.jetbrains.compose.resources.DrawableResource
+import org.jetbrains.compose.resources.painterResource
+
+/** What a toast reports; it sets the icon, how long it stays and the haptic (PROJECT_RULES §11.7). */
+public enum class MetoToastKind {
+    /** Neutral information: no icon, no haptic. */
+    Info,
+
+    /** An explicit action succeeded (saved, copied, request sent): a check and a success haptic. */
+    Success,
+
+    /** Something failed: an error icon, an error haptic, and it stays longer to be read. */
+    Error,
+}
 
 /**
  * Short, non-interactive feedback message (toast) shown by [MetoToastHost].
@@ -45,10 +67,17 @@ public class MetoToastState {
     private val mutex = Mutex()
     private var nextId = 0L
 
-    /** Shows [message] for [duration]. Calls are queued, so rapid messages are shown one after another. */
-    public suspend fun show(message: String, duration: Duration = DEFAULT_DURATION) {
+    /**
+     * Shows [message] for [duration] (longer for errors). Calls are queued, so rapid messages are
+     * shown one after another.
+     */
+    public suspend fun show(
+        message: String,
+        kind: MetoToastKind = MetoToastKind.Info,
+        duration: Duration = if (kind == MetoToastKind.Error) ERROR_DURATION else DEFAULT_DURATION,
+    ) {
         mutex.withLock {
-            val toast = MetoToastMessage(id = nextId++, text = message)
+            val toast = MetoToastMessage(id = nextId++, text = message, kind = kind)
             current = toast
             try {
                 delay(duration)
@@ -60,21 +89,34 @@ public class MetoToastState {
 
     private companion object {
         val DEFAULT_DURATION: Duration = 2_500.milliseconds
+        val ERROR_DURATION: Duration = 4_000.milliseconds
     }
 }
 
 /** A message currently displayed by [MetoToastState]. Identity-based on purpose: equal texts are distinct toasts. */
-internal class MetoToastMessage(val id: Long, val text: String)
+internal class MetoToastMessage(val id: Long, val text: String, val kind: MetoToastKind)
 
 @Composable
 public fun rememberMetoToastState(): MetoToastState = remember { MetoToastState() }
 
-/** Displays the toasts of [state]. Place it where the toast should appear (usually bottom-center). */
+/**
+ * Displays the toasts of [state]. Place it where the toast should appear (usually bottom-center).
+ * Success and error toasts play their haptic as they appear.
+ */
 @Composable
 public fun MetoToastHost(
     state: MetoToastState,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = rememberMetoHaptics()
+    val current = state.current
+    LaunchedEffect(current) {
+        when (current?.kind) {
+            MetoToastKind.Success -> haptics.success()
+            MetoToastKind.Error -> haptics.error()
+            MetoToastKind.Info, null -> Unit
+        }
+    }
     AnimatedContent(
         targetState = state.current,
         modifier = modifier,
@@ -96,15 +138,37 @@ public fun MetoToastHost(
                     .widthIn(max = MetoSpacing.formMaxWidth)
                     .semantics { liveRegion = LiveRegionMode.Polite },
             ) {
-                Text(
-                    text = toast.text,
-                    style = MaterialTheme.typography.bodyMedium,
-                    textAlign = TextAlign.Center,
+                Row(
                     modifier = Modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.md),
-                )
+                    horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val icon = toast.kind.icon()
+                    if (icon != null) {
+                        Icon(
+                            painter = painterResource(icon),
+                            contentDescription = null,
+                            modifier = Modifier.size(ToastIconSize),
+                        )
+                    }
+                    Text(
+                        text = toast.text,
+                        style = MaterialTheme.typography.bodyMedium,
+                        textAlign = if (icon == null) TextAlign.Center else TextAlign.Start,
+                        modifier = Modifier.weight(1f, fill = false),
+                    )
+                }
             }
         } else {
             Box(Modifier)
         }
     }
+}
+
+private val ToastIconSize = 20.dp
+
+private fun MetoToastKind.icon(): DrawableResource? = when (this) {
+    MetoToastKind.Info -> null
+    MetoToastKind.Success -> MetoIcons.CheckCircle
+    MetoToastKind.Error -> MetoIcons.Error
 }

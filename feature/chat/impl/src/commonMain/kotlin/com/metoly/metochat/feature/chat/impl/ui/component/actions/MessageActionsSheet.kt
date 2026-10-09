@@ -39,6 +39,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
@@ -86,8 +87,14 @@ internal fun MessageActionsSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
+    val haptics = rememberMetoHaptics()
+    // One action per sheet: a double tap while it slides away must not act twice.
+    val hasActed = remember { booleanArrayOf(false) }
     val closeThen = { action: ChatAction ->
-        scope.launch { sheetState.hide() }.invokeOnCompletion { onAction(action) }
+        if (!hasActed[0]) {
+            hasActed[0] = true
+            scope.launch { sheetState.hide() }.invokeOnCompletion { onAction(action) }
+        }
         Unit
     }
 
@@ -107,7 +114,10 @@ internal fun MessageActionsSheet(
                             emoji = emoji,
                             index = index,
                             isSelected = emoji == actions.selectedReaction,
-                            onClick = { closeThen(ChatAction.ToggleReaction(messageId, emoji)) },
+                            onClick = {
+                                if (!hasActed[0]) haptics.toggled(isOn = emoji != actions.selectedReaction)
+                                closeThen(ChatAction.ToggleReaction(messageId, emoji))
+                            },
                         )
                     }
                 }
@@ -118,6 +128,8 @@ internal fun MessageActionsSheet(
             }
             actions.copyText?.let { text ->
                 ActionRow(MetoIcons.ContentCopy, Res.string.chat_actions_copy) {
+                    if (hasActed[0]) return@ActionRow
+                    hasActed[0] = true
                     scope.launch {
                         clipboard.setClipEntry(plainTextClipEntry(text))
                         sheetState.hide()

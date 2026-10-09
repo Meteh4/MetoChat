@@ -43,6 +43,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
+import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
@@ -87,8 +88,8 @@ internal fun MediaViewerDestination(
     val currentOnClose by rememberUpdatedState(onClose)
     val currentState by rememberUpdatedState(state)
     val saveFileAs = rememberSaveFileAs(
-        onSaved = { scope.launch { toastState.show(getString(Res.string.media_viewer_saved)) } },
-        onFailed = { scope.launch { toastState.show(getString(Res.string.media_viewer_save_failed)) } },
+        onSaved = { scope.launch { toastState.show(getString(Res.string.media_viewer_saved), MetoToastKind.Success) } },
+        onFailed = { scope.launch { toastState.show(getString(Res.string.media_viewer_save_failed), MetoToastKind.Error) } },
     )
 
     // The page waiting for the permission that saving needs.
@@ -110,10 +111,10 @@ internal fun MediaViewerDestination(
                     throw e
                 } catch (e: Exception) {
                     Logger.withTag("MediaViewer").w(e) { "The share sheet could not be shown" }
-                    toastState.show(getString(Res.string.media_viewer_share_failed))
+                    toastState.show(getString(Res.string.media_viewer_share_failed), MetoToastKind.Error)
                 }
             }
-            else -> scope.launch { toastState.show(effect.message()) }
+            else -> scope.launch { toastState.show(effect.message(), effect.toastKind()) }
         }
     }
 
@@ -353,3 +354,6 @@ private suspend fun MediaViewerEffect.message(): String = when (this) {
     // Handled by the screen, never shown as text.
     is MediaViewerEffect.ShareFile, is MediaViewerEffect.SaveFileAs, MediaViewerEffect.ReplySent, MediaViewerEffect.Close -> ""
 }
+
+private fun MediaViewerEffect.toastKind(): MetoToastKind =
+    if (this == MediaViewerEffect.Saved) MetoToastKind.Success else MetoToastKind.Error

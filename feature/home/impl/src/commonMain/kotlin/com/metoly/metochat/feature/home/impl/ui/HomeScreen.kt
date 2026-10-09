@@ -46,7 +46,9 @@ internal fun HomeScreen(modifier: Modifier = Modifier) {
     val density = LocalDensity.current
     var bottomBarHeight by remember { mutableStateOf(0.dp) }
 
-    val tabEntryProvider = remember(rootEntryProvider) { homeTabEntryProvider(rootEntryProvider) }
+    val tabEntryProvider = remember(rootEntryProvider, tabsState) {
+        homeTabEntryProvider(rootEntryProvider, tabsState::reselections)
+    }
     val sceneStrategies = remember { listOf(HomeTabSceneStrategy()) }
 
     Box(modifier = modifier.fillMaxSize()) {

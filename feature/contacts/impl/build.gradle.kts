@@ -6,6 +6,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(projects.feature.contacts.api)
+            implementation(projects.feature.chat.api)
         }
     }
 }

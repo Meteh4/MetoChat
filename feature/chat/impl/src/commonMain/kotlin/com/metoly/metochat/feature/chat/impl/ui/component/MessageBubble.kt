@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
+import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
@@ -142,13 +143,13 @@ internal fun MessageBubble(
     val container = if (message.isMine) colors.primary else colors.surfaceContainerHigh
     val content = if (message.isMine) colors.onPrimary else colors.onSurface
     var isMenuOpen by remember { mutableStateOf(false) }
-    val longPressHaptic = rememberLongPressHaptic()
+    val haptics = rememberMetoHaptics()
     val scope = rememberCoroutineScope()
     val pressScale = remember { Animatable(1f) }
     val pressSpec by rememberUpdatedState(motion.fastSpatialSpec<Float>())
-    val onLongPress = remember(message.key, callbacks, longPressHaptic, scope) {
+    val onLongPress = remember(message.key, callbacks, haptics, scope) {
         {
-            longPressHaptic()
+            haptics.longPress()
             callbacks.onOpenActions(message.key)
             scope.launch {
                 pressScale.animateTo(PRESSED_SCALE, pressSpec)

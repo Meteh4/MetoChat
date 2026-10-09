@@ -37,6 +37,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_react
@@ -99,6 +100,7 @@ private fun ReactionChip(reaction: ReactionUi, popsIn: Boolean, enabled: Boolean
         motion.defaultEffectsSpec(),
         label = "reactionBorder",
     )
+    val haptics = rememberMetoHaptics()
     val appearance = remember { Animatable(if (popsIn) 0f else 1f) }
     val appearanceSpec = motion.fastSpatialSpec<Float>()
     LaunchedEffect(appearance) {
@@ -131,7 +133,10 @@ private fun ReactionChip(reaction: ReactionUi, popsIn: Boolean, enabled: Boolean
                     style = Stroke(stroke),
                 )
             }
-            .clickable(enabled = enabled, role = Role.Button) { onToggle(reaction.emoji) }
+            .clickable(enabled = enabled, role = Role.Button) {
+                haptics.toggled(isOn = !reaction.isMine)
+                onToggle(reaction.emoji)
+            }
             .semantics { contentDescription = description }
             .padding(horizontal = MetoSpacing.sm, vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,

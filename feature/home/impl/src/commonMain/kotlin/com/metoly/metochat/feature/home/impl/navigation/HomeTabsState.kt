@@ -8,6 +8,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.runtime.toMutableStateList
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 
 /**
  * Back stack of the Home tabs. Every tab opened so far stays in [backStack], so its entry (saved
@@ -21,8 +23,17 @@ internal class HomeTabsState(openedTabs: List<HomeTab>) {
 
     val selectedTab: HomeTab get() = backStack.last()
 
+    // Not saved: a tap is handled right away or not at all.
+    private val reselections = HomeTab.entries.associateWith { MutableSharedFlow<Unit>(extraBufferCapacity = 1) }
+
+    /** Taps on [tab] while it is already shown (see `OnTabReselected`). */
+    fun reselections(tab: HomeTab): Flow<Unit> = reselections.getValue(tab)
+
     fun select(tab: HomeTab) {
-        if (backStack.last() == tab) return
+        if (backStack.last() == tab) {
+            reselections.getValue(tab).tryEmit(Unit)
+            return
+        }
         // One atomic change, so NavDisplay never observes the intermediate stack.
         Snapshot.withMutableSnapshot {
             backStack.remove(tab)

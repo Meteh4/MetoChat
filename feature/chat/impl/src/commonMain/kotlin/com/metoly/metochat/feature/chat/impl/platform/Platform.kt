@@ -32,6 +32,12 @@ internal expect fun externalMapUri(latitude: Double, longitude: Double, label: S
 internal expect val canShareFiles: Boolean
 
 /**
+ * Whether Enter sends a message and Shift+Enter starts a new line, as in desktop chat apps. On
+ * phones Enter is the keyboard's new-line key and the send button sends.
+ */
+internal expect val sendsOnEnterKey: Boolean
+
+/**
  * Opens the system share sheet for the local file at [path] (a path or platform URI). Throws when
  * the sheet cannot be shown.
  */

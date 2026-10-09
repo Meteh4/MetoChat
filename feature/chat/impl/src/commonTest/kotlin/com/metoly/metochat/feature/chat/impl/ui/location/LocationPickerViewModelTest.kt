@@ -183,6 +183,18 @@ class LocationPickerViewModelTest {
     }
 
     @Test
+    fun aSecondTapWhileClosingDoesNotSendAgain() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(LocationPickerAction.Send(samsun))
+        viewModel.onAction(LocationPickerAction.Send(samsun))
+        runCurrent()
+
+        assertEquals(1, messages.sent.size)
+        assertEquals(listOf<LocationPickerEffect>(LocationPickerEffect.Sent), effects)
+    }
+
+    @Test
     fun locationWithoutANameIsSentAsCoordinates() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
         viewModel.onAction(LocationPickerAction.CenterChanged(samsun))

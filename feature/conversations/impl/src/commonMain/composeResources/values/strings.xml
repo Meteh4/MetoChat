@@ -3,7 +3,8 @@
     <string name="conversations_title">Chats</string>
     <string name="conversations_action_add_friend">Add friend</string>
     <string name="conversations_action_create_chat">New chat</string>
-    <string name="conversations_empty">No chats found</string>
+    <string name="conversations_empty">No chats yet</string>
+    <string name="conversations_empty_body">Start a chat with a friend, or add a friend by their nickname first.</string>
     <string name="conversations_last_message_mine_prefix">You:</string>
     <string name="conversations_preview_photo">Photo</string>
     <plurals name="conversations_preview_photos">

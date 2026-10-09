@@ -5,19 +5,24 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,8 +40,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
+import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -48,6 +55,7 @@ import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.core.ui.tab.OnTabReselected
 import com.metoly.metochat.core.ui.user.UserListItemPlaceholder
 import com.metoly.metochat.feature.conversations.impl.resources.Res
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_action_add_friend
@@ -57,6 +65,7 @@ import com.metoly.metochat.feature.conversations.impl.resources.conversations_de
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_confirm
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_title
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_network
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_session_expired
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_unknown
@@ -77,6 +86,9 @@ private const val CONTENT_TYPE_CONVERSATION = "conversation"
 private const val CONTENT_TYPE_LOAD_MORE = "load_more"
 private const val KEY_LOAD_MORE = "load_more"
 
+/** Farther down than this, a jump to the top skips most of the way instead of scrolling it all. */
+private const val SCROLL_TO_TOP_JUMP_INDEX = 10
+
 @Composable
 internal fun ConversationsDestination(
     onConversationClick: (conversationId: String) -> Unit,
@@ -90,8 +102,8 @@ internal fun ConversationsDestination(
 
     ObserveAsEvents(viewModel.effects) { effect ->
         when (effect) {
-            is ConversationsEffect.ShowLoadError -> scope.launch { toastState.show(getString(effect.error.message())) }
-            is ConversationsEffect.ShowDeleteError -> scope.launch { toastState.show(getString(effect.error.message())) }
+            is ConversationsEffect.ShowLoadError -> scope.launch { toastState.show(getString(effect.error.message()), MetoToastKind.Error) }
+            is ConversationsEffect.ShowDeleteError -> scope.launch { toastState.show(getString(effect.error.message()), MetoToastKind.Error) }
         }
     }
 
@@ -149,11 +161,9 @@ internal fun ConversationsScreen(
         )
         Box(modifier = Modifier.fillMaxSize()) {
             if (!state.isLoading && state.conversations.isEmpty()) {
-                Text(
-                    text = stringResource(Res.string.conversations_empty),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
+                EmptyConversations(
+                    onCreateChatClick = onCreateChatClick,
+                    onAddFriendClick = onAddFriendClick,
                     modifier = Modifier.align(Alignment.Center).padding(contentPadding),
                 )
             } else {
@@ -186,6 +196,44 @@ internal fun ConversationsScreen(
         )
     }
 }
+
+/** No chats yet: says what to do next instead of only that the list is empty. */
+@Composable
+private fun EmptyConversations(onCreateChatClick: () -> Unit, onAddFriendClick: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.widthIn(max = MetoSpacing.formMaxWidth),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            painter = painterResource(MetoIcons.ChatBubble),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(EmptyIconSize),
+        )
+        Spacer(Modifier.height(MetoSpacing.lg))
+        Text(
+            text = stringResource(Res.string.conversations_empty),
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(MetoSpacing.xs))
+        Text(
+            text = stringResource(Res.string.conversations_empty_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(MetoSpacing.xl))
+        FilledTonalButton(onClick = onCreateChatClick) {
+            Text(stringResource(Res.string.conversations_action_create_chat))
+        }
+        TextButton(onClick = onAddFriendClick) {
+            Text(stringResource(Res.string.conversations_action_add_friend))
+        }
+    }
+}
+
+private val EmptyIconSize = 48.dp
 
 /** Confirms deleting the chat with [title]; disabled while it runs. */
 @Composable
@@ -239,6 +287,11 @@ private fun ConversationList(
     onAction: (ConversationsAction) -> Unit,
 ) {
     val listState = rememberLazyListState()
+    // Tapping the Chats tab again goes back to the newest chats.
+    OnTabReselected {
+        if (listState.firstVisibleItemIndex > SCROLL_TO_TOP_JUMP_INDEX) listState.scrollToItem(SCROLL_TO_TOP_JUMP_INDEX)
+        listState.animateScrollToItem(0)
+    }
     LoadMoreNearEnd(
         listState = listState,
         canLoadMore = canLoadMore && !isLoading,

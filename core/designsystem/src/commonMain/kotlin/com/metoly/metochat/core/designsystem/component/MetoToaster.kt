@@ -13,8 +13,11 @@ import androidx.compose.ui.unit.dp
  * Screens whose toasts belong to them (a sheet that stays open) use their own [MetoToastState].
  */
 public fun interface MetoToaster {
-    public fun show(message: String)
+    public fun show(message: String, kind: MetoToastKind)
 }
+
+/** Shows a neutral [MetoToastKind.Info] toast. */
+public fun MetoToaster.show(message: String): Unit = show(message, MetoToastKind.Info)
 
 public val LocalMetoToaster: ProvidableCompositionLocal<MetoToaster> = staticCompositionLocalOf {
     error("No MetoToaster provided. The app shell must provide LocalMetoToaster.")

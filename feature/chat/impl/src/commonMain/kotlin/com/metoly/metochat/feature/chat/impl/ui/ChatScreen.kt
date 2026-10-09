@@ -51,17 +51,21 @@ import androidx.navigationevent.compose.rememberNavigationEventState
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
+import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
+import com.metoly.metochat.core.designsystem.haptics.HapticOnNewValue
+import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.RecordingError
+import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.ui.permission.AppPermission
@@ -163,7 +167,7 @@ internal fun ChatDestination(
             is ChatEffect.PlayAudio -> playback.start(effect.key, effect.uri)
             is ChatEffect.AudioUnavailable -> {
                 playback.cancelPreparing(effect.key)
-                scope.launch { toastState.show(effect.error.message()) }
+                scope.launch { toastState.show(effect.error.message(), MetoToastKind.Error) }
             }
             is ChatEffect.OpenFile -> if (!openWithDefaultApp(effect.path)) onAction(ChatAction.DocumentNotOpenable)
             is ChatEffect.FillComposer -> {
@@ -171,7 +175,8 @@ internal fun ChatDestination(
                 if (effect.text.isNotEmpty()) composerFocus.requestFocusSafely()
             }
             ChatEffect.ChatDeleted -> navigation.onBack()
-            else -> scope.launch { toastState.show(effect.message()) }
+            // Every other effect reports a failure.
+            else -> scope.launch { toastState.show(effect.message(), MetoToastKind.Error) }
         }
     }
     LifecycleResumeEffect(viewModel) {
@@ -224,6 +229,10 @@ internal fun ChatScreen(
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
     val focusManager = LocalFocusManager.current
+    val haptics = rememberMetoHaptics()
+    val isRecording by remember(recording) { derivedStateOf { recording() != null } }
+    // Recording starts after the permission prompt, so it is felt when it really begins.
+    HapticOnNewValue(isRecording.takeIf { it }) { started() }
     var attachPanel by rememberSaveable { mutableStateOf(AttachPanelState.Closed) }
     var highlightedKey by remember { mutableStateOf<String?>(null) }
     val currentItems by rememberUpdatedState(state.items)
@@ -269,7 +278,7 @@ internal fun ChatScreen(
             onToggleReaction = { messageId, emoji -> onAction(ChatAction.ToggleReaction(messageId, emoji)) },
         )
     }
-    val composerActions = remember(onAction, requestMicrophone, playback, keyboard, focusManager) {
+    val composerActions = remember(onAction, requestMicrophone, playback, keyboard, focusManager, haptics) {
         ComposerActions(
             onSend = { text -> onAction(ChatAction.SendMessage(text)) },
             onHasTextChanged = { hasText -> onAction(ChatAction.InputChanged(hasText)) },
@@ -280,7 +289,10 @@ internal fun ChatScreen(
                 attachPanel = AttachPanelState.Closed
                 requestMicrophone()
             },
-            onStopRecording = { send -> onAction(ChatAction.StopRecording(send)) },
+            onStopRecording = { send ->
+                if (!send) haptics.discarded()
+                onAction(ChatAction.StopRecording(send))
+            },
             onToggleAttachPanel = {
                 if (attachPanel == AttachPanelState.Open) {
                     attachPanel = AttachPanelState.YieldingToKeyboard
@@ -305,6 +317,13 @@ internal fun ChatScreen(
         state = rememberNavigationEventState(NavigationEventInfo.None),
         isBackEnabled = attachPanel == AttachPanelState.Open,
         onBackCompleted = { attachPanel = AttachPanelState.Closed },
+    )
+    // Back during a recording discards it (as the cancel button does) instead of leaving the chat
+    // with the microphone still on.
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = isRecording,
+        onBackCompleted = { composerActions.onStopRecording(false) },
     )
 
     Scaffold(modifier = modifier) { innerPadding ->
@@ -417,7 +436,14 @@ internal fun ChatScreen(
         MessageActionsSheet(
             actions = actions,
             onAction = onAction,
-            onCopied = { scope.launch { toastState.show(getString(Res.string.chat_copied)) } },
+            onCopied = {
+                // Android 13+ confirms copies itself; a second message would only repeat it.
+                if (showsSystemCopyConfirmation) {
+                    haptics.success()
+                } else {
+                    scope.launch { toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success) }
+                }
+            },
             onOpenInViewer = { clientId ->
                 // The viewer plays it itself; two players at once would talk over each other.
                 playback.pause()

@@ -20,8 +20,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.metoly.metochat.core.designsystem.component.LocalMetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
+import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -33,7 +33,6 @@ import com.metoly.metochat.core.ui.user.UserListItemPlaceholder
 import com.metoly.metochat.feature.contacts.impl.resources.Res
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_action_create
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_empty
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_message_created
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_title
 import com.metoly.metochat.feature.contacts.impl.ui.component.ContactsSheetLayout
 import com.metoly.metochat.feature.contacts.impl.ui.createchat.component.FriendOptionItem
@@ -51,23 +50,21 @@ private const val KEY_LOAD_MORE = "load_more"
 
 @Composable
 internal fun CreateChatDestination(
-    onChatCreated: () -> Unit,
+    onChatCreated: (conversationId: String) -> Unit,
     viewModel: CreateChatViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val toastState = rememberMetoToastState()
-    val appToaster = LocalMetoToaster.current
     val scope = rememberCoroutineScope()
 
     ObserveAsEvents(viewModel.effects) { effect ->
         when (effect) {
-            // The app-wide toaster outlives this sheet, which closes right away.
-            is CreateChatEffect.ChatCreated -> scope.launch {
-                appToaster.show(getString(Res.string.create_chat_message_created))
-                onChatCreated()
-            }
-            is CreateChatEffect.ShowFriendsError -> scope.launch { toastState.show(getString(effect.error.message())) }
-            is CreateChatEffect.ShowCreateError -> scope.launch { toastState.show(getString(effect.error.message())) }
+            // Straight into the new (or existing) chat: what the user picked a friend for.
+            is CreateChatEffect.ChatCreated -> onChatCreated(effect.conversationId)
+            is CreateChatEffect.ShowFriendsError ->
+                scope.launch { toastState.show(getString(effect.error.message()), MetoToastKind.Error) }
+            is CreateChatEffect.ShowCreateError ->
+                scope.launch { toastState.show(getString(effect.error.message()), MetoToastKind.Error) }
         }
     }
 

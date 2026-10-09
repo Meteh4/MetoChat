@@ -37,12 +37,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
+import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -97,13 +99,14 @@ internal fun AddFriendDestination(viewModel: AddFriendViewModel = koinViewModel(
     OnTextEdited(nicknameState) { viewModel.onAction(AddFriendAction.NicknameEdited) }
     ObserveAsEvents(viewModel.effects) { effect ->
         scope.launch {
-            val message = when (effect) {
-                is AddFriendEffect.RequestSent -> getString(Res.string.add_friend_message_request_sent, effect.nickname)
-                is AddFriendEffect.NowFriends -> getString(Res.string.add_friend_message_now_friends, effect.nickname)
-                AddFriendEffect.RequestRejected -> getString(Res.string.add_friend_message_request_rejected)
-                is AddFriendEffect.ShowError -> getString(effect.error.message())
+            when (effect) {
+                is AddFriendEffect.RequestSent ->
+                    toastState.show(getString(Res.string.add_friend_message_request_sent, effect.nickname), MetoToastKind.Success)
+                is AddFriendEffect.NowFriends ->
+                    toastState.show(getString(Res.string.add_friend_message_now_friends, effect.nickname), MetoToastKind.Success)
+                AddFriendEffect.RequestRejected -> toastState.show(getString(Res.string.add_friend_message_request_rejected))
+                is AddFriendEffect.ShowError -> toastState.show(getString(effect.error.message()), MetoToastKind.Error)
             }
-            toastState.show(message)
         }
     }
 
@@ -146,7 +149,12 @@ private fun UserSearchSection(
     nicknameState: TextFieldState,
     onAction: (AddFriendAction) -> Unit,
 ) {
-    val submitSearch = { onAction(AddFriendAction.SearchClicked(nicknameState.text.toString())) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    val submitSearch = {
+        // The result shows under the field, where the keyboard would cover it.
+        keyboard?.hide()
+        onAction(AddFriendAction.SearchClicked(nicknameState.text.toString()))
+    }
 
     MetoTextField(
         state = nicknameState,

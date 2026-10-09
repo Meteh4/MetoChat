@@ -6,3 +6,5 @@ import java.awt.datatransfer.StringSelection
 
 @OptIn(ExperimentalComposeUiApi::class)
 public actual fun plainTextClipEntry(text: String): ClipEntry = ClipEntry(StringSelection(text))
+
+public actual val showsSystemCopyConfirmation: Boolean = false

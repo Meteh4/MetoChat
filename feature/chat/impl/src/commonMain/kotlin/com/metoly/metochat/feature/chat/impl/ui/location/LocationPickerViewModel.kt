@@ -53,6 +53,9 @@ internal class LocationPickerViewModel(
     private var searchJob: Job? = null
     private var locateJob: Job? = null
 
+    /** The screen closes once a location is sent; a second tap meanwhile must not send it again. */
+    private var hasSent = false
+
     init {
         viewModelScope.launch {
             // `null` (a picked place) also restarts the debounce, dropping a pending lookup.
@@ -139,11 +142,15 @@ internal class LocationPickerViewModel(
     }
 
     private fun send(point: GeoPoint) {
+        if (hasSent) return
         // The place is cleared whenever the map moves, so it always describes the pin.
         val place = _state.value.place
         val draft = MessageDraft.Location(point = point, label = place?.let { it.address ?: it.name })
         when (val result = sendMessage(conversationId, draft)) {
-            is AppResult.Success -> emit(LocationPickerEffect.Sent)
+            is AppResult.Success -> {
+                hasSent = true
+                emit(LocationPickerEffect.Sent)
+            }
             is AppResult.Failure -> emit(LocationPickerEffect.ShowMessageError(result.error))
         }
     }

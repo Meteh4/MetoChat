@@ -24,17 +24,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_swipe_hint
@@ -73,7 +72,7 @@ internal fun SwipeToReply(
     val density = LocalDensity.current
     val threshold = with(density) { ReplyThreshold.toPx() }
     val maxDrag = with(density) { MaxReplyDrag.toPx() }
-    val haptics = LocalHapticFeedback.current
+    val haptics = rememberMetoHaptics()
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val scope = rememberCoroutineScope()
     val offset = remember { Animatable(0f) }
@@ -86,7 +85,7 @@ internal fun SwipeToReply(
         val before = travel[0]
         travel[0] = (before + delta).coerceAtLeast(0f)
         if (before < threshold && travel[0] >= threshold) {
-            haptics.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)
+            haptics.thresholdReached()
         }
         val shown = if (travel[0] <= threshold) travel[0] else threshold + (travel[0] - threshold) * OVERDRAG_RESISTANCE
         scope.launch { offset.snapTo(shown.coerceAtMost(maxDrag)) }
@@ -173,11 +172,4 @@ private suspend fun AwaitPointerEventScope.consumeUntilReleased() {
         event.changes.forEach { it.consume() }
         if (event.changes.none { it.pressed }) return
     }
-}
-
-/** The long-press haptic, shared by the bubble and the chat list. */
-@Composable
-internal fun rememberLongPressHaptic(): () -> Unit {
-    val haptics = LocalHapticFeedback.current
-    return remember(haptics) { { haptics.performHapticFeedback(HapticFeedbackType.LongPress) } }
 }

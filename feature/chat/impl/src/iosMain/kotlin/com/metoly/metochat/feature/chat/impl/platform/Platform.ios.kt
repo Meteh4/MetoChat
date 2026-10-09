@@ -27,6 +27,8 @@ internal actual fun externalMapUri(latitude: Double, longitude: Double, label: S
 
 internal actual val canShareFiles: Boolean = true
 
+internal actual val sendsOnEnterKey: Boolean = false
+
 internal actual suspend fun shareFile(path: String) {
     FileKit.shareFile(PlatformFile(path))
 }

@@ -12,13 +12,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import com.metoly.metochat.core.designsystem.haptics.HapticOnNewValue
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 /**
  * Supporting / error line rendered below a Meto text field (outside the field itself, so the
  * field's bounds are exactly its container and the focus glow can hug the outline).
- * Appears and disappears with an expand/fade animation.
+ * Appears and disappears with an expand/fade animation; a new error plays the error haptic and is
+ * announced by screen readers.
  */
 @Composable
 internal fun MetoFieldSupportingText(
@@ -30,6 +35,7 @@ internal fun MetoFieldSupportingText(
     // Keeps the last message while the exit animation runs (plain holder, not snapshot state).
     val lastMessage = remember { arrayOfNulls<FieldMessage>(1) }
     if (message != null) lastMessage[0] = message
+    HapticOnNewValue(errorText) { error() }
 
     AnimatedVisibility(
         visible = message != null,
@@ -42,7 +48,10 @@ internal fun MetoFieldSupportingText(
                 text = shown.text,
                 style = MaterialTheme.typography.bodySmall,
                 color = if (shown.isError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = MetoSpacing.lg, end = MetoSpacing.lg, top = MetoSpacing.xs),
+                modifier = Modifier
+                    .padding(start = MetoSpacing.lg, end = MetoSpacing.lg, top = MetoSpacing.xs)
+                    // The reason is outside the field, so it is announced when it appears.
+                    .semantics { if (shown.isError) liveRegion = LiveRegionMode.Polite },
             )
         }
     }

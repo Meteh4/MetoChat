@@ -7,3 +7,9 @@ import androidx.compose.ui.platform.ClipEntry
  * no common factory for plain text yet, so each platform builds its native entry.
  */
 public expect fun plainTextClipEntry(text: String): ClipEntry
+
+/**
+ * Whether the system itself confirms a copy (Android 13+ shows a clipboard preview). Screens then
+ * skip their own "Copied" message and only play the success haptic.
+ */
+public expect val showsSystemCopyConfirmation: Boolean

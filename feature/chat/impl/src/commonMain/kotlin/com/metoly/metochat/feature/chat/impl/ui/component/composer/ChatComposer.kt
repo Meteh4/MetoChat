@@ -39,10 +39,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.isShiftPressed
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import com.metoly.metochat.core.designsystem.component.MetoMessageField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.validation.MessageValidator
+import com.metoly.metochat.feature.chat.impl.platform.sendsOnEnterKey
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_attach
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_record
@@ -110,6 +117,13 @@ internal fun ChatComposer(
             .collect { text -> currentOnHasTextChanged(text.isNotBlank()) }
     }
 
+    // An emptied caption is a valid edit (it removes the caption).
+    val canSend = hasText || attachments.isNotEmpty() || editing?.isCaption == true
+    val send = {
+        actions.onSend(state.text.toString())
+        state.clearText()
+    }
+
     val motion = MaterialTheme.motionScheme
     MetoMessageField(
         state = state,
@@ -156,16 +170,12 @@ internal fun ChatComposer(
                     else -> ComposerIcon.Send
                 },
                 isRecording = isRecording,
-                // An emptied caption is a valid edit (it removes the caption).
-                enabled = isRecording || showMic || hasText || attachments.isNotEmpty() || editing?.isCaption == true,
+                enabled = isRecording || showMic || canSend,
                 onClick = {
                     when {
                         isRecording -> actions.onStopRecording(true)
                         showMic -> actions.onRecordRequested()
-                        else -> {
-                            actions.onSend(state.text.toString())
-                            state.clearText()
-                        }
+                        else -> send()
                     }
                 },
             )
@@ -173,7 +183,14 @@ internal fun ChatComposer(
         modifier = modifier
             .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)
             .focusRequester(focusRequester)
-            .onFocusChanged { focus -> if (focus.isFocused || focus.hasFocus) actions.onFieldFocused() },
+            .onFocusChanged { focus -> if (focus.isFocused || focus.hasFocus) actions.onFieldFocused() }
+            // Desktop: Enter sends, Shift+Enter is a new line (the field gets only the latter).
+            .onPreviewKeyEvent { event ->
+                val isPlainEnter = (event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed
+                if (!sendsOnEnterKey || !isPlainEnter || isRecording) return@onPreviewKeyEvent false
+                if (event.type == KeyEventType.KeyDown && canSend) send()
+                true
+            },
     )
 }
 
