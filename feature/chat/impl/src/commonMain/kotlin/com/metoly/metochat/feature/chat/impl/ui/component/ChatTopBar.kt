@@ -26,6 +26,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
+import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
 import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
 import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
@@ -55,8 +56,9 @@ private enum class PeerStatus { Typing, Online, Offline }
 /**
  * Floating glass top bar, like iOS: a round back button, the peer in a glass pill (avatar, name
  * and a live status line: "typing…", "Online" or the handle) and a round button for the overflow
- * menu, which deletes the chat. It blurs the messages scrolling under it (the nearest
- * `LocalMetoBackdropState`) and has no background of its own.
+ * menu, which deletes the chat. All of it is tinted glass ([MetoGlassDefaults.chromeTint]) that
+ * blurs the messages scrolling under it (the nearest `LocalMetoBackdropState`); the bar has no
+ * background of its own.
  */
 @Composable
 internal fun ChatTopBar(
@@ -73,7 +75,7 @@ internal fun ChatTopBar(
             .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MetoGlassIconButton(onClick = onBack) {
+        MetoGlassIconButton(onClick = onBack, tint = MetoGlassDefaults.chromeTint) {
             Icon(
                 painter = painterResource(MetoIcons.ArrowBack),
                 contentDescription = stringResource(Res.string.chat_navigate_back),
@@ -92,10 +94,10 @@ internal fun ChatTopBar(
     }
 }
 
-/** Avatar, name and status in a glass pill; a shimmer stands in for the name while loading. */
+/** Avatar, name and status in a tinted glass pill; a shimmer stands in for the name while loading. */
 @Composable
 private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boolean) {
-    MetoGlassSurface(shape = CircleShape, fullyBlurred = true) {
+    MetoGlassSurface(shape = CircleShape, tint = MetoGlassDefaults.chromeTint, fullyBlurred = true) {
         Row(
             modifier = Modifier
                 .heightIn(min = PeerPillMinHeight)
@@ -140,7 +142,7 @@ private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boo
 private fun ChatOptionsMenu(onDeleteChat: () -> Unit) {
     var isMenuOpen by remember { mutableStateOf(false) }
     Box {
-        MetoGlassIconButton(onClick = { isMenuOpen = true }) {
+        MetoGlassIconButton(onClick = { isMenuOpen = true }, tint = MetoGlassDefaults.chromeTint) {
             Icon(
                 painter = painterResource(MetoIcons.MoreVert),
                 contentDescription = stringResource(Res.string.chat_more_options),

@@ -23,6 +23,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -35,6 +36,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
+import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
 import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
 import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoMessageField
@@ -57,11 +59,11 @@ import kotlinx.collections.immutable.ImmutableList
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/**
- * The tint of the chrome's glass: a light darkening, so the white icons and text stay legible over
- * bright photos while the photo still shows through, blurred.
- */
-private val ChromeGlassTint = Color.Black.copy(alpha = 0.25f)
+/** The viewer is always dark, so this is a light black: white icons stay legible over bright photos. */
+private val ChromeGlassTint: Color
+    @Composable
+    @ReadOnlyComposable
+    get() = MetoGlassDefaults.chromeTint
 
 /** As tall as the round glass buttons beside it. */
 private val SenderPillMinHeight = 48.dp

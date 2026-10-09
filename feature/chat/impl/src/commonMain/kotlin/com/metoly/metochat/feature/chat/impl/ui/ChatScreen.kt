@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
@@ -463,8 +464,8 @@ private fun ScrollToBottomButton(listState: LazyListState, modifier: Modifier = 
         exit = fadeOut() + scaleOut(),
         modifier = modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm),
     ) {
-        // Colored glass: the messages scrolling under it show through.
-        MetoGlassFab(onClick = { scope.launch { listState.animateScrollToItem(0) } }) {
+        // Round colored glass: the messages scrolling under it show through.
+        MetoGlassFab(onClick = { scope.launch { listState.animateScrollToItem(0) } }, shape = CircleShape) {
             Icon(
                 painter = painterResource(MetoIcons.KeyboardArrowDown),
                 contentDescription = stringResource(Res.string.chat_action_scroll_to_bottom),
