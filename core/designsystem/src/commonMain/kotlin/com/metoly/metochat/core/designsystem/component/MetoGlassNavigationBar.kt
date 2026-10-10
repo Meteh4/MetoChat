@@ -62,7 +62,7 @@ import dev.chrisbanes.haze.hazeSource
 // ---------------------------------------------------------------------------
 private val BAR_HEIGHT: Dp = 62.dp
 /** Width of one tab cell. The bar is as wide as its cells, so tighter cells make a narrower bar. */
-private val BAR_CELL_WIDTH: Dp = 84.dp
+private val BAR_CELL_WIDTH: Dp = 72.dp
 private val BAR_BOTTOM_INSET: Dp = 21.dp
 
 /** Gap between the lens and the bar's edge, and between the lens and its tab cell. */
