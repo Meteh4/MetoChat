@@ -1,0 +1,175 @@
+package com.metoly.metochat.core.data.message
+
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.domain.auth.repository.SessionRepository
+import com.metoly.metochat.core.model.auth.AuthError
+import com.metoly.metochat.core.model.auth.AuthState
+import com.metoly.metochat.core.model.auth.AuthUser
+import com.metoly.metochat.core.network.message.MessageRemoteDataSource
+import com.metoly.metochat.core.network.message.dto.AttachmentDto
+import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
+import com.metoly.metochat.core.network.message.dto.MessageChangesDto
+import com.metoly.metochat.core.network.message.dto.MessageCursorDto
+import com.metoly.metochat.core.network.message.dto.MessageDto
+import com.metoly.metochat.core.network.message.dto.ReactionDto
+import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
+import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+
+internal class FakeSessionRepository(userId: String?) : SessionRepository {
+
+    override val authState: MutableStateFlow<AuthState> =
+        MutableStateFlow(if (userId == null) AuthState.SignedOut else AuthState.SignedIn(AuthUser(id = userId)))
+
+    override suspend fun signOut(): EmptyResult<AuthError> = AppResult.Success(Unit)
+}
+
+/** An in-memory `messages` table that answers like the RPCs. */
+internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
+
+    val stored = mutableListOf<MessageDto>()
+    val changes = MutableSharedFlow<Unit>()
+    val sentClientIds = mutableListOf<String>()
+    val sentRequests = mutableListOf<SendMessageRequestDto>()
+    var fetchCount = 0
+    var fetchError: Throwable? = null
+    var sendError: Throwable? = null
+
+    /** What `get_message_changes` answers (each call returns them again). */
+    var pendingChanges: List<MessageDto> = emptyList()
+    var pendingRemovedIds: List<String> = emptyList()
+    var pendingClearedAt: Instant? = null
+    val changesRequests = mutableListOf<Instant>()
+
+    /** Thrown by edit, delete and react. */
+    var actionError: Throwable? = null
+    val hiddenIds = mutableListOf<String>()
+
+    /** When set, sends wait for it, to observe the in-flight state. */
+    var sendGate: CompletableDeferred<Unit>? = null
+    private var clock = 1_000L
+
+    fun storeFromPeer(body: String): MessageDto = MessageDto(
+        id = uuid(stored.size + 1),
+        conversationId = CONVERSATION,
+        senderId = PEER,
+        clientId = "peer-client-${stored.size + 1}",
+        body = body,
+        createdAt = Instant.fromEpochSeconds(clock++),
+    ).also { stored += it }
+
+    override suspend fun fetchMessages(conversationId: String, before: MessageCursorDto?, limit: Int): List<MessageDto> {
+        fetchCount++
+        fetchError?.let { throw it }
+        return stored
+            .sortedWith(compareByDescending<MessageDto> { it.createdAt }.thenByDescending { it.id })
+            .filter { before == null || it.createdAt < before.createdAt || (it.createdAt == before.createdAt && it.id < before.id) }
+            .take(limit)
+    }
+
+    override suspend fun sendMessage(conversationId: String, clientId: String, request: SendMessageRequestDto): MessageDto {
+        sendGate?.await()
+        sendError?.let { throw it }
+        sentClientIds += clientId
+        sentRequests += request
+        stored.firstOrNull { it.clientId == clientId }?.let { return it }
+        return MessageDto(
+            id = uuid(stored.size + 1),
+            conversationId = conversationId,
+            senderId = ME,
+            clientId = clientId,
+            kind = request.kind,
+            body = request.body,
+            latitude = request.location?.latitude,
+            longitude = request.location?.longitude,
+            locationLabel = request.location?.label,
+            createdAt = Instant.fromEpochSeconds(clock++),
+            attachments = request.attachments.mapIndexed { index, attachment ->
+                AttachmentDto(
+                    position = index,
+                    storagePath = attachment.path,
+                    fileName = attachment.fileName,
+                    width = attachment.width,
+                    height = attachment.height,
+                    durationMs = attachment.durationMs,
+                    thumbnailPath = attachment.thumbnailPath,
+                    waveform = attachment.waveform,
+                )
+            },
+        ).also { stored += it }
+    }
+
+    override suspend fun fetchChanges(conversationId: String, since: Instant, limit: Int): MessageChangesDto {
+        changesRequests += since
+        fetchError?.let { throw it }
+        return MessageChangesDto(
+            messages = pendingChanges,
+            removedIds = pendingRemovedIds,
+            clearedAt = pendingClearedAt,
+            hasMore = false,
+            nextSince = Instant.fromEpochSeconds(clock),
+        )
+    }
+
+    override suspend fun editMessage(messageId: String, body: String?): MessageDto {
+        actionError?.let { throw it }
+        return update(messageId) { it.copy(body = body, editedAt = Instant.fromEpochSeconds(clock++)) }
+    }
+
+    override suspend fun deleteMessageForEveryone(messageId: String): List<String> {
+        actionError?.let { throw it }
+        val paths = stored.first { it.id == messageId }.attachments.flatMap { listOfNotNull(it.storagePath, it.thumbnailPath) }
+        update(messageId) {
+            it.copy(body = null, attachments = emptyList(), reactions = emptyList(), deletedAt = Instant.fromEpochSeconds(clock++))
+        }
+        return paths
+    }
+
+    override suspend fun deleteMessagesForMe(messageIds: List<String>) {
+        actionError?.let { throw it }
+        hiddenIds += messageIds
+        stored.removeAll { it.id in messageIds }
+    }
+
+    val starredIds = mutableSetOf<String>()
+
+    override suspend fun setStar(messageId: String, starred: Boolean) {
+        actionError?.let { throw it }
+        if (starred) starredIds += messageId else starredIds -= messageId
+    }
+
+    override suspend fun createPoll(conversationId: String, clientId: String, request: CreatePollRequestDto): MessageDto =
+        error("Polls are not faked: test them through the repository with their own fake")
+
+    override suspend fun votePoll(messageId: String, optionIds: List<String>) = Unit
+
+    override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> = emptyList()
+
+    override suspend fun setReaction(messageId: String, emoji: String?): MessageDto {
+        actionError?.let { throw it }
+        return update(messageId) { message ->
+            val others = message.reactions.filterNot { it.userId == ME }
+            message.copy(reactions = if (emoji == null) others else others + ReactionDto(userId = ME, emoji = emoji))
+        }
+    }
+
+    private fun update(messageId: String, transform: (MessageDto) -> MessageDto): MessageDto {
+        val index = stored.indexOfFirst { it.id == messageId }
+        check(index >= 0) { "No message $messageId" }
+        return transform(stored[index]).also { stored[index] = it }
+    }
+
+    override fun messageChanges(conversationId: String): Flow<Unit> = changes
+
+    companion object {
+        const val CONVERSATION = "11111111-1111-1111-1111-111111111111"
+        const val ME = "me"
+        const val PEER = "peer"
+
+        fun uuid(n: Int): String = "00000000-0000-0000-0000-${n.toString().padStart(12, '0')}"
+    }
+}

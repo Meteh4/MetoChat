@@ -1,0 +1,251 @@
+# Supabase backend
+
+MetoChat uses Supabase for its whole backend: authentication, database, RPCs and Realtime. Everything here is versioned;
+changing the schema through the dashboard is forbidden (see `PROJECT_RULES.md` §8.3).
+
+```
+supabase/
+├── config.toml                # Auth settings (redirect URLs, OTP length, password policy, providers)
+├── templates/                 # Email templates (verification + password reset codes)
+└── migrations/                # SQL migrations, applied in file-name order
+```
+
+## 1. Connect the app
+
+1. Create a project at <https://supabase.com/dashboard>.
+2. Copy `local.properties.example` to `local.properties` in the repository root and fill in:
+   - `SUPABASE_URL`: Project Settings > API > Project URL
+   - `SUPABASE_PUBLISHABLE_KEY`: Project Settings > API Keys > **publishable** (or legacy `anon`) key
+3. Rebuild. Without these values the app still starts, but every auth request fails with a network error.
+
+> **Never** use the `service_role` / secret key in the app. It bypasses Row Level Security.
+
+## 2. Apply the configuration
+
+With the [Supabase CLI](https://supabase.com/docs/guides/cli):
+
+```bash
+supabase login
+supabase link --project-ref <your-project-ref>
+supabase db push        # applies supabase/migrations (run it again after pulling new migrations)
+supabase config push    # applies the auth settings from config.toml
+```
+
+Run these from the repository root (the folder that contains `supabase/`). `db push` compares the files in
+`supabase/migrations` with the history table `supabase_migrations.schema_migrations` of the linked project and
+applies only the missing ones, in file-name order. Check first with `supabase migration list` and
+`supabase db push --dry-run`.
+
+> **Migration applied by hand earlier?** If you ran a migration in the SQL Editor, the history table does not know
+> it and `db push` fails with "already exists". Mark it as applied, then push again:
+> `supabase migration repair --status applied 20261004120000`.
+
+> **`config push` overwrites the dashboard.** It replaces the project's auth settings with `config.toml`, where
+> Google and Apple are `enabled = false`. If you configured providers in the dashboard, do not run it (or set the
+> providers up in `config.toml` first).
+
+If you prefer the dashboard, apply the same values by hand:
+
+| Setting | Where | Value |
+|---|---|---|
+| Site URL | Authentication > URL Configuration | `metochat://auth-callback` |
+| Redirect URLs | Authentication > URL Configuration | `metochat://auth-callback`, `http://localhost:*`, `http://localhost:*/**` |
+| Email provider | Authentication > Sign In / Providers > Email | Enabled, **Confirm email** on |
+| Password policy | Authentication > Sign In / Providers > Email | Minimum 8, letters and digits |
+| Email OTP length | Authentication > Sign In / Providers > Email | 6 (the app accepts 6 to 10 digits) |
+| "Confirm signup" template | Authentication > Emails | Must contain `{{ .Token }}` (see `templates/confirmation.html`) |
+| "Reset password" template | Authentication > Emails | Must contain `{{ .Token }}` (see `templates/recovery.html`) |
+
+The app verifies **codes**, not magic links: if a template only contains `{{ .ConfirmationURL }}`,
+users receive a link the app cannot complete. Always include `{{ .Token }}`.
+
+> **Custom SMTP is required to edit templates on new free-tier projects.** Since 3 June 2026, free-tier
+> projects created after that date that send through Supabase's default email provider cannot modify
+> auth email templates; the default (link-only) templates are used as-is. Configure custom SMTP first
+> (see below), then the templates become editable. Projects created before that date and paid plans
+> are not affected.
+
+For real users, configure a custom SMTP server (Authentication > Emails > SMTP Settings);
+the built-in sender is heavily rate-limited, only delivers to members of your Supabase organization,
+and meant for testing only. Example with [Resend](https://resend.com):
+
+| Field | Value |
+|---|---|
+| Host | `smtp.resend.com` |
+| Port | `465` |
+| Username | `resend` |
+| Password | A Resend API key |
+| Sender email | An address on a domain verified in Resend |
+| Sender name | `MetoChat` |
+
+After saving, raise the email limit under Authentication > Rate Limits and paste the templates.
+
+**Free option without a domain: Gmail SMTP.** Requires 2-Step Verification on the Google account and an
+[App Password](https://support.google.com/accounts/answer/185833) (never the normal account password).
+
+| Field | Value |
+|---|---|
+| Host | `smtp.gmail.com` |
+| Port | `587` (465 often fails for personal Gmail accounts) |
+| Username | Your Gmail address |
+| Password | The 16-character App Password |
+| Sender email | The same Gmail address |
+| Sender name | `MetoChat` |
+
+Gmail has a daily sending limit and is fine for development and small tests, not for production.
+The App Password only goes into the Supabase dashboard, never into the app or this repository.
+
+**Development without email:** turning off *Confirm email* (Authentication > Sign In / Providers > Email)
+lets sign-up return a session immediately; the app handles this and opens the main screen. Password reset
+and email verification still need working email delivery.
+
+## 3. Google and Apple sign-in
+
+The app uses the **native** sign-in UI of each platform and exchanges the returned ID token for a
+Supabase session (`id_token` grant, with a hashed nonce). The browser OAuth flow (PKCE) is only a
+fallback where no native option exists or a native provider is not configured:
+
+| Platform | Google | Apple |
+|---|---|---|
+| Android | Native (Credential Manager bottom sheet) | Browser (Custom Tabs), Apple has no Android SDK |
+| iOS | Native (GoogleSignIn SDK) | Native (Sign in with Apple sheet) |
+| Desktop | System browser, redirect to `http://localhost:<port>` | Same |
+
+Every native provider is optional: with an empty client ID the app silently uses the browser flow.
+
+### 3.1 Google (free)
+
+Google Cloud Console > **Google Auth Platform** (APIs & Services > OAuth consent screen):
+configure the app name and support email. With only the default scopes (`openid`, `email`,
+`profile`) no verification is needed; click **Publish app**, otherwise only listed test users can sign in.
+
+Then create three OAuth clients under **Clients** (APIs & Services > Credentials):
+
+1. **Web application**: authorized redirect URI `https://<project-ref>.supabase.co/auth/v1/callback`.
+   Used by Supabase for the browser flow *and* as the audience of Android ID tokens.
+   Put its ID into `local.properties` as `GOOGLE_WEB_CLIENT_ID`.
+2. **Android**: package name `com.metoly.metochat` and the **SHA-1** of your signing key. For the debug key:
+   `keytool -list -v -keystore ~/.android/debug.keystore -alias androiddebugkey -storepass android`
+   (or `./gradlew :androidApp:signingReport`). Add the release / Play App Signing SHA-1 later as well.
+   This client is not referenced in code; Google uses it to verify the app that asks for a token.
+3. **iOS**: bundle ID of the iOS app (`com.metoly.metochat.MetoChat` + `TEAM_ID` if you set one).
+   Copy `iosApp/Configuration/Local.xcconfig.example` to `Local.xcconfig` and set
+   `GOOGLE_IOS_CLIENT_ID_PREFIX` to the part of the client ID before `.apps.googleusercontent.com`.
+   This also registers the reversed client ID URL scheme in Info.plist.
+
+Supabase > Authentication > Sign In / Providers > **Google**:
+- enable, paste the **Web** client ID and secret,
+- **Client IDs** (authorized client IDs): `<web client id>,<ios client id>`. Native tokens are rejected
+  with *Unacceptable audience* if their client ID is missing here,
+- leave **Skip nonce checks** off (the app always sends a nonce).
+
+### 3.2 Apple (requires the paid Apple Developer Program)
+
+Apple does not offer Sign in with Apple to free / personal teams, neither natively nor on the web.
+Until a paid membership is available, keep the provider disabled; the button then reports
+"This sign-in method is not available right now."
+
+With a membership:
+1. Certificates, Identifiers & Profiles > Identifiers > the app ID: enable **Sign in with Apple**.
+2. In `Local.xcconfig` set `METO_NATIVE_APPLE_SIGN_IN=YES` (adds the entitlement in
+   `Configuration/MetoChat.entitlements`) and your `TEAM_ID`.
+3. For the browser flow on Android / desktop: create a **Services ID** with return URL
+   `https://<project-ref>.supabase.co/auth/v1/callback`, a Sign in with Apple **key**, and generate the
+   client secret (JWT) as described in the [Supabase Apple guide](https://supabase.com/docs/guides/auth/social-login/auth-apple).
+   The secret expires every 6 months; set a reminder to rotate it.
+4. Supabase > Authentication > Sign In / Providers > **Apple**: enable; **Client IDs**:
+   `<services id>,<ios bundle id>` (the bundle ID is the audience of native iOS tokens); secret from step 3.
+
+Apple shares the user's name only on the first authorization; the app stores it in
+`user_metadata.display_name` immediately.
+
+If a provider is not enabled in Supabase, the app shows "This sign-in method is not available right now."
+
+## 4. Schema
+
+| Table | Purpose | RLS |
+|---|---|---|
+| `profiles` | Public profile per user (`username`, `display_name`, `avatar_url`). Created by the `on_auth_user_created` trigger from the sign-up metadata (`display_name`, or `full_name` / `name` from OAuth), which also generates a unique `username` (`^[a-z0-9_]{3,20}$`). | Select: signed-in users. Update: own row only. No client inserts/deletes. |
+| `friendships` | One row per pair: `requester_id`, `addressee_id`, `status` (`pending` / `accepted` / `declined`). | Select: own rows only. No direct writes. |
+| `conversations` | A chat (`kind` direct / group, `created_at`, `last_message_at`). | Select: participants only. No direct writes. |
+| `conversation_participants` | Members of each conversation, with each member's read cursor `last_read_at` (every message up to it has been seen). | Select: members of your conversations. No direct writes. |
+| `messages` | One row per message: `sender_id`, `client_id`, `kind` (`text`, `image`, `multi_image`, `video`, `audio`, `document`, `location`), `body` (text, or the optional caption of photos / videos / documents, up to 4000 characters), `latitude` / `longitude` / `location_label` for locations, `created_at`. `(sender_id, client_id)` is unique, so a retried send is stored once. | Select: participants only. No direct writes. |
+| `message_attachments` | One row per file of a message, ordered by `position`: Storage path, MIME type and size (taken from Storage, not from the app), original file name, width / height, duration, video thumbnail path, voice waveform. | Select: participants only. No direct writes. |
+
+All writes go through `security definer` RPCs that enforce the rules atomically (no self-friendship, chats only between friends, one direct chat per pair):
+
+| RPC | Used by |
+|---|---|
+| `send_friend_request(p_addressee_id)` | Add friend sheet. Returns `accepted` when the other user had already asked you. |
+| `respond_to_friend_request(p_request_id, p_accept)` | Add friend sheet, incoming requests |
+| `get_incoming_friend_requests(p_before_sent_at?, p_before_id?, p_limit = 50)` | Add friend sheet, keyset pagination (newest first) |
+| `get_friends(p_after_sort_key?, p_after_id?, p_limit = 50)` | Create chat sheet, keyset pagination by `profile_sort_key(display_name, username)` |
+| `create_direct_conversation(p_friend_id)` | Create chat sheet. Returns the existing chat if there already is one. |
+| `get_my_conversations(p_conversation_id?, p_before_activity_at?, p_before_id?, p_limit = 50)` | Chats tab (keyset pagination, latest activity first) and chat header: peer, last message (with kind, attachment count, file name, duration), unread count (capped at 100), peer's read cursor |
+| `send_message(p_conversation_id, p_client_id, p_kind, p_body?, p_attachments = '[]', p_location?)` | Chat screen and location picker. Idempotent per client id. Verifies that every attachment was uploaded into the message's own folder. |
+| `get_messages(p_conversation_id, p_before_created_at?, p_before_id?, p_limit = 50)` | Chat screen, keyset pagination (newest first) |
+| `mark_conversation_read(p_conversation_id, p_last_message_id)` | Chat screen, while visible. Never moves the cursor back. |
+
+Every list RPC clamps `p_limit` to 1–100 and returns the first page when called without a cursor (`20261010120000_pagination.sql`, [ADR 0004](../docs/adr/0004-offline-first-pagination.md)). The app stores these pages in its device database, so it also works offline.
+
+Domain errors use custom SQLSTATE codes (`MC001` user not found … `MC401` not authenticated) that the app maps to typed errors. `MC008` means an invalid message; media messages add `MC009` (an attachment is not in Storage; the app uploads it again and retries).
+
+**Storage.** Photos, videos, voice messages and documents are stored in the **private** bucket `chat-media` (50 MB per file, the free-plan limit), created by `20261009120000_media_messages.sql`:
+
+| Path | Who may read | Who may upload | Who may delete |
+|---|---|---|---|
+| `<conversation_id>/<sender_id>/<client_id>/<index>.<ext>` | Participants of the conversation | The user `<sender_id>`, if they are a participant | The sender, while no message references the file |
+
+Objects are never overwritten. The app shows photos through authenticated URLs and plays videos and voice messages through signed URLs (6 h). See [ADR 0003](../docs/adr/0003-media-messages.md).
+
+**Maps.** Location messages use OpenStreetMap tiles and the public Nominatim geocoder directly from the app. They are free and need no key and no Supabase configuration.
+
+**Realtime.** Everything runs on **private** channels authorized by RLS policies on `realtime.messages` (Realtime Authorization):
+
+| Channel | Events | Who may join |
+|---|---|---|
+| `online-users` | Presence (online status) | Signed-in users |
+| `conversation:<id>` | `messages_changed` (sent by a trigger via `realtime.send`), `typing` (sent by clients) | Participants |
+| `inbox:<user_id>` | `conversations_changed` (new message, new chat, read cursor moved) | That user only |
+
+Broadcast payloads are only refresh signals; the app re-reads through the RPCs above. `friendships` stays in the `supabase_realtime` publication (Postgres Changes as refresh signals). See [ADR 0002](../docs/adr/0002-messaging-architecture.md) for the design.
+
+## 5. Auth flows implemented in the app
+
+| Flow | Supabase calls |
+|---|---|
+| Email sign-up | `signUpWith(Email)` with `display_name` metadata, then `verifyEmailOtp(SIGNUP)`; resend with `resendEmail(SIGNUP)` |
+| Email sign-in | `signInWith(Email)`; an unconfirmed account is sent to the code screen |
+| Forgot password | `resetPasswordForEmail`, then `verifyEmailOtp(RECOVERY)` + `updateUser { password }` |
+| Google / Apple (native) | Platform SDK returns an ID token, then `signInWith(IDToken) { provider; idToken; nonce; accessToken }` |
+| Google / Apple (browser fallback) | `signInWith(Google/Apple)`, callback handled by `exchangeCodeForSession` |
+| Sign out | `signOut()`, falling back to clearing the local session when offline; also clears native provider state |
+
+## 6. Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Chats / friends never load; Logcat shows `PGRST202 Could not find the function public.get_…` or "Database schema is out of date" | The `20261008120000_social_graph_and_conversations.sql` migration has not been applied | Run `supabase db push`, or open Dashboard > SQL Editor > New query, paste the **whole** file and click Run. If it still fails right after applying, run `notify pgrst, 'reload schema';` once. |
+| After updating the app, Chats / friends / friend requests stop loading; Logcat shows `PGRST202 … get_my_conversations`, `get_friends` or `get_incoming_friend_requests` with `p_limit` | The `20261010120000_pagination.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
+| Opening a chat shows *Something went wrong* / Logcat shows `PGRST202 … public.send_message` or `get_messages` | The `20261008200000_messaging.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
+| Messages only appear after reopening the chat; typing is never shown | Realtime Authorization for the `conversation:` / `inbox:` topics is missing, or private channels are not allowed | Apply the messaging migration (it creates the policies). Realtime > Settings: private channels must be allowed. Database broadcasts are private, so a public channel would receive nothing. |
+| Sending a photo, video, voice message, document or location fails; Logcat shows `PGRST202 … public.send_message` with `p_kind`, or `Bucket not found` | The `20261009120000_media_messages.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
+| Uploads fail with `new row violates row-level security policy` | The Storage policies of `chat-media` are missing, or the user is not a participant of the chat | Apply the media migration. Storage > Policies must list the three `chat-media` policies on `storage.objects`. |
+| Uploading a large video fails with `Payload too large` / 413 | The file is larger than 50 MB (bucket and free-plan limit) | Expected. The app rejects files over 50 MB before uploading; send a shorter video. |
+| Maps stay grey / place names never load | No internet access, or OpenStreetMap blocked the request (policy violation or rate limit) | Check the connection. The app sends an identifying User-Agent and at most one geocoding request per second; do not change `AppHttpIdentity` to a generic value. |
+| Nobody is ever shown online | Realtime Authorization policies missing, or "Allow public access" rejects private channels | Apply the migration (it creates the `online-users` policies). Realtime > Settings: private channels must be allowed. |
+| The sign-up email contains a **link instead of a code** | The "Confirm signup" template still uses the default `{{ .ConfirmationURL }}`. On free-tier projects created after 3 June 2026 the template cannot be edited without custom SMTP. | Set up custom SMTP (section 2), then Authentication > Emails > **Confirm signup**: replace the body with `templates/confirmation.html` (must contain `{{ .Token }}`). Do the same for **Reset password** with `templates/recovery.html`. |
+| Clicking the link confirms the account, but the page does not open | Verification happens on Supabase before the redirect. The redirect to `metochat://auth-callback` only opens on a phone with the app installed, not in a desktop browser. | Nothing is broken: the account is confirmed and sign-in works. Switch to codes as described above. |
+| The email link opens `http://localhost:3000/...` | Site URL is still the default, and `metochat://auth-callback` is not an allowed redirect URL, so Supabase falls back to the Site URL | Authentication > URL Configuration: Site URL `metochat://auth-callback`; add the redirect URLs from section 2. |
+| `error_code=otp_expired` on a link | The link was already used, replaced by a newer email, or opened by an email security scanner | Use the 6-digit code instead (fix the template above). Unconfirmed users can sign in again to get to the code screen, then tap **Resend code**. |
+| "Resend code" shows *We cannot send another email right now* | Email quota reached: the built-in mail service allows **2 emails per hour per project**, shared by sign-ups, resends and password resets. A per-user 60 s window also applies. | Wait, or set up custom SMTP (Authentication > Emails > SMTP Settings) and raise the limit under Authentication > Rate Limits. |
+| Sign-up fails with *We could not send the email* (`unexpected_failure: Error sending confirmation email` in Logcat) | Supabase could not deliver through the custom SMTP server. Most often the sender domain is still **pending** verification at the provider, or the SMTP host/port/password is wrong. | Wait until the domain is verified (DNS records can take minutes to hours), or for testing use the provider's test sender (Resend: `onboarding@resend.dev`, which only delivers to your own Resend account address). Check Logs > Auth in the Supabase dashboard for the exact SMTP error. |
+| No email arrives at all | The built-in mail service only delivers to members of your Supabase organization | Use an address of a team member for testing, or set up custom SMTP. |
+| Android Google sign-in fails, Logcat shows `[28444] Developer console is not set up correctly` or `[10]` | The Android OAuth client is missing or its package name / SHA-1 does not match the installed build, or `GOOGLE_WEB_CLIENT_ID` holds the Android client ID instead of the Web one | Create the Android client with the SHA-1 of the key that signed this build (section 3.1) and use the **Web** client ID in `local.properties`. Changes can take a few minutes to propagate. |
+| Google sign-in on Android opens the browser instead of the bottom sheet | `GOOGLE_WEB_CLIENT_ID` is empty, the device has no Google Play services, or no Google account could be used | Expected fallback. Set the client ID and rebuild; on emulators use a "Google Play" system image signed in with a Google account. |
+| Native sign-in fails with `Unacceptable audience in id_token` (Logs > Auth) | The client ID that issued the token is not in the provider's **Client IDs** list | Add the Web and iOS client IDs (Google) or the bundle ID (Apple) as described in section 3. |
+| Native sign-in fails with `Nonces mismatch` | "Skip nonce checks" was combined with a token without nonce, or a stale build | Keep "Skip nonce checks" off and rebuild; the app always hashes the nonce correctly. |
+
+An unconfirmed user who signed up via the app shows as *Waiting for verification* under Authentication > Users.
+That is expected. Once the template contains `{{ .Token }}`, sign in with that account: the app opens the
+code screen, and **Resend code** sends a new code.

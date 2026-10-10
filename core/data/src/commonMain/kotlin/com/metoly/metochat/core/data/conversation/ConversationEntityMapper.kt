@@ -1,0 +1,68 @@
+package com.metoly.metochat.core.data.conversation
+
+import com.metoly.metochat.core.data.local.instantOfEpochMicros
+import com.metoly.metochat.core.data.local.toEpochMicros
+import com.metoly.metochat.core.data.paging.TimeKey
+import com.metoly.metochat.core.database.entity.ConversationEntity
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.conversation.LastMessagePreview
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
+
+internal fun ConversationPreview.toEntity(): ConversationEntity = ConversationEntity(
+    id = id.value,
+    lastActivityMicros = lastActivityAt.toEpochMicros(),
+    peerId = peer.id.value,
+    peerUsername = peer.username,
+    peerDisplayName = peer.displayName,
+    peerAvatarUrl = peer.avatarUrl,
+    peerLastReadMicros = peerLastReadAt?.toEpochMicros(),
+    unreadCount = unreadCount,
+    lastMessageId = lastMessage?.id?.value,
+    lastMessageSenderId = lastMessage?.senderId?.value,
+    lastMessageKind = lastMessage?.kind?.name,
+    lastMessageText = lastMessage?.text,
+    lastMessageSentMicros = lastMessage?.sentAt?.toEpochMicros(),
+    lastMessageAttachmentCount = lastMessage?.attachmentCount ?: 0,
+    lastMessageFileName = lastMessage?.fileName,
+    lastMessageDurationMillis = lastMessage?.durationMillis,
+)
+
+internal fun ConversationEntity.toDomain(): ConversationPreview = ConversationPreview(
+    id = ConversationId(id),
+    peer = UserProfile(
+        id = UserId(peerId),
+        username = peerUsername,
+        displayName = peerDisplayName,
+        avatarUrl = peerAvatarUrl,
+    ),
+    lastActivityAt = instantOfEpochMicros(lastActivityMicros),
+    lastMessage = lastMessagePreview(),
+    unreadCount = unreadCount,
+    peerLastReadAt = peerLastReadMicros?.let(::instantOfEpochMicros),
+)
+
+private fun ConversationEntity.lastMessagePreview(): LastMessagePreview? {
+    val id = lastMessageId ?: return null
+    val senderId = lastMessageSenderId ?: return null
+    val sentMicros = lastMessageSentMicros ?: return null
+    return LastMessagePreview(
+        id = MessageId(id),
+        senderId = UserId(senderId),
+        kind = MessageKind.entries.firstOrNull { it.name == lastMessageKind } ?: MessageKind.Unsupported,
+        text = lastMessageText.orEmpty(),
+        sentAt = instantOfEpochMicros(sentMicros),
+        attachmentCount = lastMessageAttachmentCount,
+        fileName = lastMessageFileName,
+        durationMillis = lastMessageDurationMillis,
+    )
+}
+
+internal fun ConversationEntity.timeKey(): TimeKey = TimeKey(lastActivityMicros, id)
+
+internal fun TimeKey.toConversationCursor(): ConversationCursorDto =
+    ConversationCursorDto(lastActivityAt = instantOfEpochMicros(micros), id = id)

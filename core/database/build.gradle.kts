@@ -1,0 +1,35 @@
+plugins {
+    alias(libs.plugins.metochat.kmp.library)
+    alias(libs.plugins.kotlinSerialization)
+    alias(libs.plugins.ksp)
+    alias(libs.plugins.androidxRoom3)
+}
+
+kotlin {
+    explicitApi()
+
+    sourceSets {
+        commonMain.dependencies {
+            // DAOs and entities are part of this module's API (used by core:data).
+            api(libs.androidx.room3.runtime)
+            implementation(libs.androidx.sqlite.bundled)
+            implementation(libs.kotlinx.coroutines.core)
+            implementation(libs.kotlinx.serialization.json)
+            implementation(libs.koin.core)
+            // Platform directory for the database file (Android, iOS and Desktop).
+            implementation(libs.filekit.core)
+        }
+    }
+}
+
+room3 {
+    // Exported schemas are committed: they document every version and back migration tests.
+    schemaDirectory("$projectDir/schemas")
+}
+
+dependencies {
+    // Room's code generator runs once per target (KSP2).
+    listOf("kspAndroid", "kspJvm", "kspIosArm64", "kspIosSimulatorArm64").forEach { configuration ->
+        add(configuration, libs.androidx.room3.compiler)
+    }
+}

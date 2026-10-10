@@ -7,12 +7,6 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_heart
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_moon
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_star
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_sun
-import com.metoly.metochat.feature.chat.impl.resources.sticker_bolt
-import com.metoly.metochat.feature.chat.impl.resources.sticker_cloud
-import com.metoly.metochat.feature.chat.impl.resources.sticker_heart
-import com.metoly.metochat.feature.chat.impl.resources.sticker_moon
-import com.metoly.metochat.feature.chat.impl.resources.sticker_star
-import com.metoly.metochat.feature.chat.impl.resources.sticker_sun
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import org.jetbrains.compose.resources.DrawableResource

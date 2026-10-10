@@ -1,0 +1,45 @@
+package com.metoly.metochat.core.database.dao
+
+import androidx.room3.Dao
+import androidx.room3.Query
+import androidx.room3.Upsert
+import com.metoly.metochat.core.database.entity.MessageEntity
+import com.metoly.metochat.core.database.entity.TimeKeyRow
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+public interface MessageDao {
+
+    /** The newest [limit] messages of a conversation, newest first (the server's order). */
+    @Query(
+        "SELECT * FROM messages WHERE conversation_id = :conversationId " +
+            "ORDER BY sent_at_micros DESC, id DESC LIMIT :limit",
+    )
+    public fun observeNewest(conversationId: String, limit: Int): Flow<List<MessageEntity>>
+
+    @Query("SELECT id, sent_at_micros AS micros FROM messages WHERE conversation_id = :conversationId")
+    public suspend fun sortKeys(conversationId: String): List<TimeKeyRow>
+
+    @Upsert
+    public suspend fun upsert(messages: List<MessageEntity>)
+
+    @Query("UPDATE messages SET is_starred = :starred WHERE id = :id")
+    public suspend fun setStarred(id: String, starred: Boolean)
+
+    @Query("DELETE FROM messages WHERE id IN (:ids)")
+    public suspend fun delete(ids: List<String>)
+
+    @Query("SELECT * FROM messages WHERE id = :id")
+    public suspend fun get(id: String): MessageEntity?
+
+    /** Which of [ids] are stored. */
+    @Query("SELECT id FROM messages WHERE id IN (:ids)")
+    public suspend fun storedIds(ids: List<String>): List<String>
+
+    /** Deletes the messages of a conversation sent at or before [sentAtMicros] ("delete chat"). */
+    @Query("DELETE FROM messages WHERE conversation_id = :conversationId AND sent_at_micros <= :sentAtMicros")
+    public suspend fun deleteSentUpTo(conversationId: String, sentAtMicros: Long)
+
+    @Query("DELETE FROM messages WHERE conversation_id = :conversationId")
+    public suspend fun deleteConversation(conversationId: String)
+}

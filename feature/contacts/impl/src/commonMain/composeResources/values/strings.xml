@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Add friend -->
+    <string name="add_friend_title">Add friend</string>
+    <string name="add_friend_field_nickname">Nickname</string>
+    <string name="add_friend_action_clear">Clear</string>
+    <string name="add_friend_action_search">Search user</string>
+    <string name="add_friend_action_send_request">Send friend request</string>
+    <string name="add_friend_request_sent">Request sent</string>
+    <string name="add_friend_incoming_title">Incoming requests</string>
+    <string name="add_friend_incoming_empty">No pending requests</string>
+    <string name="add_friend_action_accept">Accept</string>
+    <string name="add_friend_action_reject">Reject</string>
+    <string name="add_friend_error_nickname_blank">Enter a nickname</string>
+    <string name="add_friend_error_nickname_invalid">Nicknames are 3–20 letters, digits or underscores</string>
+    <string name="add_friend_message_request_sent">Friend request sent to %1$s</string>
+    <string name="add_friend_message_now_friends">You and %1$s are now friends</string>
+    <string name="add_friend_message_request_rejected">Request rejected</string>
+
+    <!-- Create chat -->
+    <string name="create_chat_title">Create chat</string>
+    <string name="create_chat_action_create">Create chat</string>
+    <string name="create_chat_empty">You need friends to start a chat</string>
+    <string name="create_chat_error_not_friends">You can only start chats with your friends</string>
+
+    <!-- Errors -->
+    <string name="contacts_error_user_not_found">User not found</string>
+    <string name="contacts_error_cannot_add_yourself">You can\'t add yourself</string>
+    <string name="contacts_error_already_friends">You\'re already friends</string>
+    <string name="contacts_error_request_already_sent">You\'ve already sent a request to this user</string>
+    <string name="contacts_error_request_not_found">This request is no longer available</string>
+    <string name="contacts_error_session_expired">Your session has expired. Please sign in again.</string>
+    <string name="contacts_error_network">No internet connection. Please try again.</string>
+    <string name="contacts_error_unknown">Something went wrong. Please try again.</string>
+</resources>

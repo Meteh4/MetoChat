@@ -1,0 +1,605 @@
+package com.metoly.metochat.core.data.message
+
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.getOrNull
+import com.metoly.metochat.core.data.common.retryDelay
+import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.data.fake.FakeMessageDao
+import com.metoly.metochat.core.data.fake.FakeMetadataDao
+import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
+import com.metoly.metochat.core.data.fake.FakeOutboxDao
+import com.metoly.metochat.core.data.fake.FakePagingStateDao
+import com.metoly.metochat.core.data.fake.ImmediateTransactions
+import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.CONVERSATION
+import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.ME
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.location.GeoPoint
+import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.MessageReaction
+import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import com.metoly.metochat.core.model.message.toReplyPreview
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.network.message.dto.MessageKindDto
+import io.ktor.client.plugins.HttpRequestTimeoutException
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class OfflineFirstMessageRepositoryTest {
+
+    private val conversationId = ConversationId(CONVERSATION)
+    private val remote = FakeMessageRemoteDataSource()
+    private val media = FakeMediaRemoteDataSource()
+    private val files = FakeLocalFileStore()
+    private val messageDao = FakeMessageDao()
+    private val outboxDao = FakeOutboxDao()
+    private val pagingStates = FakePagingStateDao()
+    private val metadata = FakeMetadataDao()
+    private val owner = FakeLocalDataOwner(ME)
+    private val network = FakeNetworkMonitor()
+    private val results = mutableListOf<AppResult<MessageTimeline, MessageError>>()
+
+    private val timelines: List<MessageTimeline>
+        get() = results.mapNotNull { it.getOrNull() }
+
+    private val latest: MessageTimeline get() = timelines.last()
+
+    /** A rejection that is not a network failure, so it is not retried. */
+    private val rejected = IllegalStateException("Rejected by the server")
+
+    /** [scope] is the "application": cancelling it is like the app being killed. */
+    private fun TestScope.repository(scope: CoroutineScope = backgroundScope): OfflineFirstMessageRepository {
+        var nextClientId = 0
+        return OfflineFirstMessageRepository(
+            remote = remote,
+            media = media,
+            preparer = MessagePreparer(
+                files = files,
+                imageCompressor = PassThroughImageCompressor,
+                videoInspector = FakeVideoInspector(),
+                audioInspector = { AUDIO_DURATION_MILLIS },
+                ioDispatcher = StandardTestDispatcher(testScheduler),
+            ),
+            files = files,
+            messages = messageDao,
+            pagingStates = pagingStates,
+            metadata = metadata,
+            transactions = ImmediateTransactions,
+            outbox = OutboxWriter(outboxDao, owner, scope),
+            owner = owner,
+            network = network,
+            applicationScope = scope,
+            clock = object : Clock {
+                override fun now(): Instant = Instant.fromEpochSeconds(0)
+            },
+            newClientId = { "client-${++nextClientId}" },
+        )
+    }
+
+    private fun TestScope.observe(repository: OfflineFirstMessageRepository) {
+        backgroundScope.launch { repository.observeMessages(conversationId).collect { results += it } }
+        runCurrent()
+    }
+
+    private fun MessageTimeline.texts(): List<String> = messages.map { (it.content as MessageContent.Text).body }
+
+    @Test
+    fun initialLoadShowsTheNewestMessages() = runTest {
+        remote.storeFromPeer("Hi")
+        val repository = repository()
+
+        observe(repository)
+
+        assertTrue(latest.isLoaded)
+        assertEquals(listOf("Hi"), latest.texts())
+        assertFalse(latest.hasOlderMessages)
+    }
+
+    @Test
+    fun sentMessageShowsAtOnceAndIsNeverDuplicated() = runTest {
+        val repository = repository()
+        observe(repository)
+        val gate = CompletableDeferred<Unit>()
+        remote.sendGate = gate
+
+        repository.sendMessage(conversationId, MessageDraft.Text("Hello"))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Sending, latest.outgoing.single().status)
+
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(latest.outgoing.isEmpty())
+        assertEquals(listOf(ClientMessageId("client-1")), latest.messages.map { it.clientId })
+        timelines.forEach { timeline ->
+            val shownTwice = timeline.outgoing.map { it.clientId }.intersect(timeline.messages.map { it.clientId }.toSet())
+            assertTrue(shownTwice.isEmpty(), "A message was shown twice: $shownTwice")
+        }
+    }
+
+    @Test
+    fun messagesAreDeliveredInTheOrderTheyWereSent() = runTest {
+        val repository = repository()
+        observe(repository)
+        val gate = CompletableDeferred<Unit>()
+        remote.sendGate = gate
+
+        repeat(3) { index -> repository.sendMessage(conversationId, MessageDraft.Text("Message $index")) }
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(listOf("client-1", "client-2", "client-3"), remote.sentClientIds)
+        assertEquals(listOf("Message 2", "Message 1", "Message 0"), latest.texts())
+    }
+
+    @Test
+    fun messageWrittenOfflineIsSentWhenTheConnectionReturns() = runTest {
+        val repository = repository()
+        observe(repository)
+        network.isOnline.value = false
+        runCurrent()
+
+        repository.sendMessage(conversationId, MessageDraft.Text("Hello"))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Sending, latest.outgoing.single().status)
+        assertTrue(remote.sentClientIds.isEmpty())
+        assertEquals(setOf("client-1"), outboxDao.rows.value.keys, "Kept for the next app run")
+
+        network.isOnline.value = true
+        runCurrent()
+
+        assertEquals(listOf("client-1"), remote.sentClientIds)
+        assertTrue(latest.outgoing.isEmpty())
+        assertEquals(listOf("Hello"), latest.texts())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun networkFailureIsRetriedInsteadOfFailingTheMessage() = runTest {
+        val repository = repository()
+        observe(repository)
+        remote.sendError = HttpRequestTimeoutException("send_message", 10_000)
+
+        repository.sendMessage(conversationId, MessageDraft.Text("Hello"))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Sending, latest.outgoing.single().status)
+
+        remote.sendError = null
+        advanceTimeBy(retryDelay(0) + 1.seconds)
+
+        assertEquals(listOf("client-1"), remote.sentClientIds)
+        assertEquals(listOf("Hello"), latest.texts())
+    }
+
+    @Test
+    fun unsentMessagesOfAPreviousRunAreResumed() = runTest {
+        network.isOnline.value = false
+        val firstRun = Job(backgroundScope.coroutineContext[Job])
+        val first = repository(CoroutineScope(backgroundScope.coroutineContext + firstRun))
+        first.sendMessage(conversationId, MessageDraft.Text("Written offline"))
+        runCurrent()
+        assertEquals(1, outboxDao.rows.value.size)
+        firstRun.cancel()
+        runCurrent()
+
+        // The app is started again (a new repository over the same database) and is online.
+        network.isOnline.value = true
+        val second = repository()
+        observe(second)
+
+        assertEquals(listOf("client-1"), remote.sentClientIds)
+        assertEquals(listOf("Written offline"), latest.texts())
+        assertTrue(latest.outgoing.isEmpty())
+    }
+
+    @Test
+    fun failedMessageCanBeRetriedWithoutDuplicates() = runTest {
+        val repository = repository()
+        observe(repository)
+        remote.sendError = rejected
+
+        repository.sendMessage(conversationId, MessageDraft.Text("Hello"))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.Unknown), latest.outgoing.single().status)
+
+        remote.sendError = null
+        repository.retryMessage(conversationId, ClientMessageId("client-1"))
+        repository.retryMessage(conversationId, ClientMessageId("client-1")) // Ignored: not failed any more.
+        runCurrent()
+
+        assertTrue(latest.outgoing.isEmpty())
+        assertEquals(1, latest.messages.size)
+        assertEquals(listOf("client-1"), remote.sentClientIds)
+    }
+
+    @Test
+    fun failedMessageCanBeDiscarded() = runTest {
+        val repository = repository()
+        observe(repository)
+        remote.sendError = rejected
+        repository.sendMessage(conversationId, MessageDraft.Text("Hello"))
+        runCurrent()
+
+        repository.discardMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+
+        assertTrue(latest.outgoing.isEmpty())
+        assertTrue(latest.messages.isEmpty())
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun changeSignalRefreshesTheMessages() = runTest {
+        val repository = repository()
+        observe(repository)
+
+        remote.storeFromPeer("New")
+        remote.changes.emit(Unit)
+        runCurrent()
+
+        assertEquals(listOf("New"), latest.texts())
+    }
+
+    @Test
+    fun olderMessagesArePagedWithAKeysetCursor() = runTest {
+        repeat(120) { remote.storeFromPeer("Message $it") }
+        val repository = repository()
+        observe(repository)
+        assertEquals(OfflineFirstMessageRepository.PAGE_SIZE, latest.messages.size)
+        assertTrue(latest.hasOlderMessages)
+
+        assertEquals(AppResult.Success(Unit), repository.loadOlderMessages(conversationId))
+        assertEquals(AppResult.Success(Unit), repository.loadOlderMessages(conversationId))
+        runCurrent()
+
+        assertEquals(120, latest.messages.size)
+        assertEquals(120, latest.messages.map { it.id }.toSet().size)
+        assertEquals(latest.messages.sortedByDescending { it.sentAt }, latest.messages)
+        assertFalse(latest.hasOlderMessages)
+    }
+
+    @Test
+    fun failedRefreshIsReportedOnceAndRetried() = runTest {
+        remote.storeFromPeer("Hi")
+        remote.fetchError = HttpRequestTimeoutException("get_messages", 10_000)
+        val repository = repository()
+
+        observe(repository)
+        advanceTimeBy(retryDelay(0) + 1.seconds)
+        assertEquals(1, results.count { it is AppResult.Failure })
+        assertFalse(latest.isLoaded)
+
+        remote.fetchError = null
+        advanceTimeBy(retryDelay(1) + 1.seconds)
+
+        assertEquals(AppResult.Failure(MessageError.Network), results.first { it is AppResult.Failure })
+        assertTrue(latest.isLoaded)
+        assertEquals(1, latest.messages.size)
+    }
+
+    @Test
+    fun storedMessagesAreShownOffline() = runTest {
+        remote.storeFromPeer("Hi")
+        val repository = repository()
+        val first = backgroundScope.launch { repository.observeMessages(conversationId).collect {} }
+        runCurrent()
+        first.cancel()
+        runCurrent()
+
+        network.isOnline.value = false
+        observe(repository)
+
+        assertEquals(listOf("Hi"), timelines.first().texts())
+        assertTrue(timelines.first().isLoaded)
+        assertTrue(results.none { it is AppResult.Failure }, "Being offline is not an error")
+    }
+
+    @Test
+    fun documentIsUploadedBeforeTheMessageIsStored() = runTest {
+        val repository = repository()
+        observe(repository)
+        files.files["picked/report.pdf"] = ByteArray(1_000)
+        val document = LocalFile(uri = "picked/report.pdf", name = "report.pdf", sizeBytes = 1_000, mimeType = "application/pdf")
+
+        repository.sendMessage(conversationId, MessageDraft.Document(document, caption = "Q3"))
+        runCurrent()
+
+        val path = "$CONVERSATION/$ME/client-1/0.pdf"
+        assertEquals(listOf(path), media.uploadedPaths)
+        val request = remote.sentRequests.single()
+        assertEquals(MessageKindDto.DOCUMENT, request.kind)
+        assertEquals("Q3", request.body)
+        assertEquals(path, request.attachments.single().path)
+        assertEquals("report.pdf", request.attachments.single().fileName)
+        val content = latest.messages.single().content as MessageContent.Document
+        assertEquals(MediaSource.Remote(path), content.document.source)
+        // The user's own file is not touched.
+        assertTrue(files.exists("picked/report.pdf"))
+    }
+
+    @Test
+    fun audioFileIsSentWithItsNameAndLength() = runTest {
+        val repository = repository()
+        observe(repository)
+        files.files["picked/song.ogg"] = ByteArray(2_000)
+        // Some platforms report Ogg files as `application/ogg`: the stored type comes from the name.
+        val audio = LocalFile(uri = "picked/song.ogg", name = "Song.ogg", sizeBytes = 2_000, mimeType = "application/ogg")
+
+        repository.sendMessage(conversationId, MessageDraft.AudioFile(audio, caption = "Listen"))
+        runCurrent()
+
+        val path = "$CONVERSATION/$ME/client-1/0.ogg"
+        assertEquals(listOf(path), media.uploadedPaths)
+        assertEquals(listOf("audio/ogg"), media.uploadedTypes)
+        val request = remote.sentRequests.single()
+        assertEquals(MessageKindDto.AUDIO_FILE, request.kind)
+        assertEquals("Listen", request.body)
+        assertEquals("Song.ogg", request.attachments.single().fileName)
+        assertEquals(AUDIO_DURATION_MILLIS, request.attachments.single().durationMs)
+        val content = latest.messages.single().content as MessageContent.AudioFile
+        assertEquals(MediaSource.Remote(path), content.audio.source)
+        assertEquals("Song.ogg", content.audio.fileName)
+        assertEquals(AUDIO_DURATION_MILLIS, content.audio.durationMillis)
+        assertEquals("Listen", content.caption)
+        assertTrue(files.exists("picked/song.ogg"))
+    }
+
+    @Test
+    fun uploadProgressIsShownWhileSending() = runTest {
+        val repository = repository()
+        observe(repository)
+        files.files["picked/report.pdf"] = ByteArray(1_000)
+        media.uploadGate = CompletableDeferred()
+
+        repository.sendMessage(conversationId, MessageDraft.Document(LocalFile("picked/report.pdf", "report.pdf", 1_000, null)))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Uploading(0.5f), latest.outgoing.single().status)
+        media.uploadGate?.complete(Unit)
+        runCurrent()
+        assertTrue(latest.outgoing.isEmpty())
+    }
+
+    @Test
+    fun photosAreSentAsAnAlbumAndTheirScratchCopiesRemoved() = runTest {
+        val repository = repository()
+        observe(repository)
+        val photos = (1..3).map { index ->
+            files.files["picked/$index.jpg"] = ByteArray(100) { index.toByte() }
+            LocalFile("picked/$index.jpg", "$index.jpg", 100, "image/jpeg")
+        }
+
+        repository.sendMessage(conversationId, MessageDraft.Images(photos))
+        runCurrent()
+
+        val request = remote.sentRequests.single()
+        assertEquals(MessageKindDto.MULTI_IMAGE, request.kind)
+        assertEquals(listOf("0.jpg", "1.jpg", "2.jpg"), request.attachments.map { it.path.substringAfterLast('/') })
+        assertEquals(3, (latest.messages.single().content as MessageContent.MultiImage).images.size)
+        assertTrue(files.files.keys.none { it.startsWith(files.outboxDirectory("client-1")) })
+    }
+
+    @Test
+    fun locationIsSentWithoutUploads() = runTest {
+        val repository = repository()
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Location(GeoPoint(41.2867, 36.33), "Samsun"))
+        runCurrent()
+
+        assertTrue(media.uploadedPaths.isEmpty())
+        assertEquals(MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun"), latest.messages.single().content)
+    }
+
+    @Test
+    fun missingFileFailsTheMessage() = runTest {
+        val repository = repository()
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.Document(LocalFile("picked/gone.pdf", "gone.pdf", 10, null)))
+        runCurrent()
+
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.FileUnreadable), latest.outgoing.single().status)
+        assertTrue(remote.sentRequests.isEmpty())
+    }
+
+    @Test
+    fun discardedMediaMessageDeletesItsUploads() = runTest {
+        val repository = repository()
+        observe(repository)
+        files.files["picked/a.pdf"] = ByteArray(10)
+        remote.sendError = rejected
+        repository.sendMessage(conversationId, MessageDraft.Document(LocalFile("picked/a.pdf", "a.pdf", 10, null)))
+        runCurrent()
+        assertEquals(1, media.uploadedPaths.size)
+
+        repository.discardMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+
+        assertEquals(media.uploadedPaths, media.deletedPaths)
+        assertTrue(latest.outgoing.isEmpty())
+    }
+
+    @Test
+    fun retryDoesNotUploadFinishedFilesAgain() = runTest {
+        val repository = repository()
+        observe(repository)
+        files.files["picked/a.pdf"] = ByteArray(10)
+        remote.sendError = rejected
+        repository.sendMessage(conversationId, MessageDraft.Document(LocalFile("picked/a.pdf", "a.pdf", 10, null)))
+        runCurrent()
+
+        remote.sendError = null
+        repository.retryMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+
+        assertEquals(1, media.uploadedPaths.size)
+        assertEquals(1, latest.messages.size)
+    }
+
+    @Test
+    fun replyCarriesTheQuotedMessageToTheServerAndTheBubble() = runTest {
+        val quoted = remote.storeFromPeer("Lunch?")
+        val repository = repository()
+        observe(repository)
+        val reply = latest.messages.single().toReplyPreview()
+        val gate = CompletableDeferred<Unit>()
+        remote.sendGate = gate
+
+        repository.sendMessage(conversationId, MessageDraft.Text("Yes"), replyTo = reply)
+        runCurrent()
+        assertEquals(reply, latest.outgoing.single().replyTo)
+
+        gate.complete(Unit)
+        runCurrent()
+        assertEquals(quoted.id, remote.sentRequests.single().replyToId)
+    }
+
+    @Test
+    fun editingUpdatesTheStoredMessage() = runTest {
+        val repository = repository()
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("Helo"))
+        runCurrent()
+        val id = latest.messages.single().id
+
+        val result = repository.editMessage(conversationId, id, "Hello")
+        runCurrent()
+
+        assertEquals(AppResult.Success(Unit), result)
+        assertEquals(listOf("Hello"), latest.texts())
+        assertTrue(latest.messages.single().editedAt != null)
+    }
+
+    @Test
+    fun deletingForEveryoneLeavesAPlaceholderAndDeletesTheFiles() = runTest {
+        val repository = repository()
+        observe(repository)
+        files.files["picked/report.pdf"] = ByteArray(10)
+        repository.sendMessage(conversationId, MessageDraft.Document(LocalFile("picked/report.pdf", "report.pdf", 10, null)))
+        runCurrent()
+        val message = latest.messages.single()
+        val uploaded = remote.stored.single().attachments.map { it.storagePath }
+
+        val result = repository.deleteMessageForEveryone(conversationId, message.id)
+        runCurrent()
+
+        assertEquals(AppResult.Success(Unit), result)
+        assertEquals(MessageContent.Deleted, latest.messages.single().content)
+        assertTrue(media.deletedPaths.containsAll(uploaded))
+    }
+
+    @Test
+    fun deletingForMeRemovesTheMessagesFromTheDevice() = runTest {
+        remote.storeFromPeer("One")
+        remote.storeFromPeer("Two")
+        val repository = repository()
+        observe(repository)
+        val one = latest.messages.last().id
+
+        val result = repository.deleteMessagesForMe(conversationId, listOf(one))
+        runCurrent()
+
+        assertEquals(AppResult.Success(Unit), result)
+        assertEquals(listOf("Two"), latest.texts())
+        assertEquals(listOf(one.value), remote.hiddenIds)
+    }
+
+    @Test
+    fun reactionsAreStored() = runTest {
+        remote.storeFromPeer("Look")
+        val repository = repository()
+        observe(repository)
+        val id = latest.messages.single().id
+
+        repository.setReaction(conversationId, id, "👍")
+        runCurrent()
+
+        assertEquals(listOf(MessageReaction(UserId(ME), "👍")), latest.messages.single().reactions)
+    }
+
+    @Test
+    fun actionsNeedAConnection() = runTest {
+        remote.storeFromPeer("Look")
+        val repository = repository()
+        observe(repository)
+        val id = latest.messages.single().id
+        network.isOnline.value = false
+
+        assertEquals(AppResult.Failure(MessageError.Network), repository.setReaction(conversationId, id, "👍"))
+        assertEquals(AppResult.Failure(MessageError.Network), repository.deleteMessagesForMe(conversationId, listOf(id)))
+    }
+
+    @Test
+    fun aRefusedEditKeepsTheStoredMessage() = runTest {
+        val repository = repository()
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("Hello"))
+        runCurrent()
+        remote.actionError = rejected
+
+        val result = repository.editMessage(conversationId, latest.messages.single().id, "Changed")
+        runCurrent()
+
+        assertEquals(AppResult.Failure(MessageError.Unknown), result)
+        assertEquals(listOf("Hello"), latest.texts())
+    }
+
+    @Test
+    fun changesOfStoredMessagesAreSyncedAfterARefresh() = runTest {
+        val first = remote.storeFromPeer("First")
+        val second = remote.storeFromPeer("Second")
+        val repository = repository()
+        observe(repository)
+
+        // Changed on the server after this device stored them (the newest page still shows the old rows).
+        remote.pendingChanges = listOf(
+            first.copy(body = "First, edited", editedAt = Instant.fromEpochSeconds(50)),
+            remote.storeFromPeer("Not on the device").also { remote.stored.remove(it) },
+        )
+        remote.pendingRemovedIds = listOf(second.id)
+        remote.changes.emit(Unit)
+        runCurrent()
+
+        assertEquals(listOf("First, edited"), latest.texts())
+        assertEquals(1, messageDao.rows.value.size)
+        assertTrue(metadata.rows.value.keys.any { it.startsWith(OfflineFirstMessageRepository.CHANGES_CURSOR_PREFIX) })
+    }
+
+    @Test
+    fun theChangeCursorStepsBackByTheOverlap() = runTest {
+        val repository = repository()
+        observe(repository)
+        val stored = metadata.rows.value.values.single()
+
+        remote.changes.emit(Unit)
+        runCurrent()
+
+        assertEquals(Instant.parse(stored) - OfflineFirstMessageRepository.CHANGES_OVERLAP, remote.changesRequests.last())
+    }
+
+    private companion object {
+        const val AUDIO_DURATION_MILLIS = 95_000L
+    }
+}

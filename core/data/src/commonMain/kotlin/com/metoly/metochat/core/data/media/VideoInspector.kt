@@ -1,0 +1,42 @@
+package com.metoly.metochat.core.data.media
+
+import kotlinx.serialization.Serializable
+
+/** Reads what a video bubble needs before the video is uploaded. Platform specific. */
+internal interface VideoInspector {
+
+    /** Never throws: unknown values are `null` (the bubble then shows a placeholder). */
+    suspend fun inspect(uri: String): VideoDetails
+}
+
+/** Facts about a local video. [thumbnailJpeg] is a JPEG of an early frame, already downscaled. */
+@Serializable
+internal data class VideoDetails(
+    val width: Int? = null,
+    val height: Int? = null,
+    val durationMillis: Long? = null,
+    val thumbnailJpeg: ByteArray? = null,
+) {
+    override fun equals(other: Any?): Boolean =
+        other is VideoDetails && width == other.width && height == other.height &&
+            durationMillis == other.durationMillis && thumbnailJpeg contentEquals other.thumbnailJpeg
+
+    override fun hashCode(): Int {
+        var result = width ?: 0
+        result = 31 * result + (height ?: 0)
+        result = 31 * result + (durationMillis?.hashCode() ?: 0)
+        result = 31 * result + thumbnailJpeg.contentHashCode()
+        return result
+    }
+
+    companion object {
+        /** Longest side of a video thumbnail. */
+        const val THUMBNAIL_MAX_DIMENSION: Int = 480
+        const val THUMBNAIL_QUALITY: Int = 75
+    }
+}
+
+/** Platforms without a video toolkit (Desktop): the video is still sent, without a preview. */
+internal object NoVideoInspector : VideoInspector {
+    override suspend fun inspect(uri: String): VideoDetails = VideoDetails()
+}

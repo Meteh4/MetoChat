@@ -1,0 +1,778 @@
+package com.metoly.metochat.feature.chat.impl.ui
+
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
+import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
+import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
+import com.metoly.metochat.core.domain.media.usecase.ImportDeviceMediaUseCase
+import com.metoly.metochat.core.domain.media.usecase.LoadRecentDeviceMediaUseCase
+import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.message.MessageActionPolicy
+import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
+import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
+import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
+import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
+import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
+import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
+import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
+import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
+import com.metoly.metochat.core.domain.validation.MessageLimits
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.media.DeviceMedia
+import com.metoly.metochat.core.model.media.DeviceMediaThumbnail
+import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaLibraryAccess
+import com.metoly.metochat.core.model.media.MediaLibraryError
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.media.RecordingError
+import com.metoly.metochat.core.model.message.AudioAttachment
+import com.metoly.metochat.core.model.message.AudioFileAttachment
+import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageReaction
+import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.toReplyPreview
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConnectivityRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeDeviceMediaLibrary
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMessageRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakePresenceRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeTypingRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeVoiceRecorder
+import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
+import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
+import kotlin.test.AfterTest
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.seconds
+import kotlin.time.Instant
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.datetime.TimeZone
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ChatViewModelTest {
+
+    private companion object {
+        /** Longer than the view model's stop timeout. */
+        const val STOPPED_FOR_MILLIS = 10_000L
+    }
+
+    private val dispatcher = StandardTestDispatcher()
+    private val conversationId = ConversationId("conversation")
+    private val jane = UserProfile(id = UserId("jane"), username = "jane", displayName = "Jane Doe")
+    private val now = Instant.parse("2026-10-08T12:00:00Z")
+
+    private val conversations = FakeConversationRepository()
+    private val messages = FakeMessageRepository()
+    private val typing = FakeTypingRepository()
+    private val presence = FakePresenceRepository()
+    private val media = FakeMediaRepository()
+    private val recorder = FakeVoiceRecorder()
+    private val connectivity = FakeConnectivityRepository()
+    private val library = FakeDeviceMediaLibrary()
+
+    @BeforeTest
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+    }
+
+    @AfterTest
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    private fun preview(unreadCount: Int = 0) = ConversationPreview(
+        id = conversationId,
+        peer = jane,
+        lastActivityAt = now,
+        unreadCount = unreadCount,
+    )
+
+    private fun message(n: Int, sender: String = "jane") = Message(
+        id = MessageId("id-$n"),
+        clientId = ClientMessageId("client-$n"),
+        conversationId = conversationId,
+        senderId = UserId(sender),
+        content = MessageContent.Text("Message $n"),
+        sentAt = Instant.fromEpochSeconds(now.epochSeconds - 60 + n),
+    )
+
+    private fun timeline(vararg items: Message, hasOlder: Boolean = false) = AppResult.Success(
+        MessageTimeline(viewerId = UserId("me"), messages = items.toList(), hasOlderMessages = hasOlder, isLoaded = true),
+    )
+
+    private fun TestScope.createViewModel(collectState: Boolean = true): Pair<ChatViewModel, List<ChatEffect>> {
+        val viewModel = ChatViewModel(
+            conversationId = conversationId,
+            useCases = ChatUseCases(
+                observeConversation = ObserveConversationUseCase(conversations),
+                observeMessages = ObserveMessagesUseCase(messages),
+                observeTypingUsers = ObserveTypingUsersUseCase(typing),
+                observeOnlineUsers = ObserveOnlineUsersUseCase(presence),
+                loadOlderMessages = LoadOlderMessagesUseCase(messages),
+                sendMessage = SendMessageUseCase(messages),
+                retryMessage = RetryMessageUseCase(messages),
+                discardMessage = DiscardMessageUseCase(messages),
+                setTyping = SetTypingUseCase(typing),
+                markConversationRead = MarkConversationReadUseCase(conversations),
+                observeConnectivity = ObserveConnectivityUseCase(connectivity),
+                editMessage = EditMessageUseCase(messages),
+                deleteMessageForEveryone = DeleteMessageForEveryoneUseCase(messages),
+                deleteMessagesForMe = DeleteMessagesForMeUseCase(messages),
+                setMessageReaction = SetMessageReactionUseCase(messages),
+                setMessageStar = SetMessageStarUseCase(messages),
+                voteOnPoll = VoteOnPollUseCase(messages),
+                deleteConversation = DeleteConversationUseCase(conversations),
+                media = ChatMediaUseCases(
+                    startVoiceRecording = StartVoiceRecordingUseCase(recorder),
+                    sendVoiceRecording = SendVoiceRecordingUseCase(recorder, SendMessageUseCase(messages)),
+                    cancelVoiceRecording = CancelVoiceRecordingUseCase(recorder),
+                    getPlayableUrl = GetPlayableUrlUseCase(media),
+                    getOpenableFile = GetOpenableFileUseCase(media),
+                    loadRecentDeviceMedia = LoadRecentDeviceMediaUseCase(library),
+                    importDeviceMedia = ImportDeviceMediaUseCase(library),
+                ),
+            ),
+            clock = object : Clock {
+                override fun now(): Instant = now
+            },
+            timeZone = { TimeZone.UTC },
+            mappingDispatcher = dispatcher,
+        )
+        val effects = mutableListOf<ChatEffect>()
+        if (collectState) backgroundScope.launch { viewModel.state.collect {} }
+        backgroundScope.launch { viewModel.effects.collect { effects += it } }
+        return viewModel to effects
+    }
+
+    @Test
+    fun comingBackAfterThePauseKeepsTheMessagesWithoutALoadingFlash() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(collectState = false)
+        val screen = backgroundScope.launch { viewModel.state.collect {} }
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline(message(2), message(1, sender = "me")))
+        presence.online.value = setOf(jane.id)
+        advanceUntilIdle()
+        val before = viewModel.state.value
+
+        // The media viewer (or another app) was in front long enough for the streams to stop.
+        screen.cancel()
+        advanceTimeBy(STOPPED_FOR_MILLIS)
+        runCurrent()
+        val seen = mutableListOf<ChatUiState>()
+        backgroundScope.launch { viewModel.state.collect { seen += it } }
+        advanceUntilIdle()
+
+        // Never the placeholder: it would recreate the list and lose the reading position.
+        assertTrue(seen.none { it.isLoading || it.items.isEmpty() || it.peer == null || !it.isPeerOnline })
+        assertEquals(before.items, viewModel.state.value.items)
+    }
+
+    @Test
+    fun showsPeerMessagesAndLiveStatus() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        assertTrue(viewModel.state.value.isLoading)
+
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline(message(2), message(1, sender = "me")))
+        presence.online.value = setOf(jane.id)
+        typing.typingUserIds.value = setOf(jane.id)
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertFalse(state.isLoading)
+        assertEquals("Jane Doe", state.peer?.title)
+        assertTrue(state.isPeerOnline)
+        assertTrue(state.isPeerTyping)
+        assertEquals(listOf(false, true), state.items.mapNotNull { (it as? MessageItemUi)?.isMine })
+    }
+
+    @Test
+    fun missingConversationIsUnavailable() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+
+        conversations.conversation.value = AppResult.Success(null)
+        messages.timeline.emit(timeline())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.isUnavailable)
+    }
+
+    @Test
+    fun sendingTrimsTheTextAndStopsTyping() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.InputChanged(hasText = true))
+        runCurrent()
+        viewModel.onAction(ChatAction.SendMessage("  Hello  "))
+        runCurrent()
+
+        assertEquals(listOf<MessageDraft>(MessageDraft.Text("Hello")), messages.sent)
+        assertEquals(listOf(true, false), typing.signals)
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun blankMessageShowsAnError() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(ChatAction.SendMessage("   "))
+        advanceUntilIdle()
+
+        assertTrue(messages.sent.isEmpty())
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.Blank)), effects)
+    }
+
+    @Test
+    fun unreadMessagesAreMarkedAsReadOnlyWhileVisible() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview(unreadCount = 2))
+        messages.timeline.emit(timeline(message(2), message(1)))
+        advanceUntilIdle()
+        assertTrue(conversations.markedAsRead.isEmpty())
+
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
+        advanceTimeBy(1.seconds)
+
+        assertEquals(listOf(MessageId("id-2")), conversations.markedAsRead)
+    }
+
+    @Test
+    fun failedLoadOfOlderMessagesIsReported() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        messages.olderResult = AppResult.Failure(MessageError.Network)
+
+        viewModel.onAction(ChatAction.LoadOlderMessages)
+        advanceUntilIdle()
+
+        assertEquals(1, messages.olderLoads)
+        assertEquals(LoadMoreStatus.Failed, viewModel.state.value.loadOlderStatus)
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.Network)), effects)
+
+        // A failure stops automatic loading (no request loop); only an explicit retry asks again.
+        viewModel.onAction(ChatAction.LoadOlderMessages)
+        advanceUntilIdle()
+        assertEquals(1, messages.olderLoads)
+
+        messages.olderResult = AppResult.Success(Unit)
+        viewModel.onAction(ChatAction.RetryLoadOlderMessages)
+        advanceUntilIdle()
+        assertEquals(2, messages.olderLoads)
+        assertEquals(LoadMoreStatus.Idle, viewModel.state.value.loadOlderStatus)
+    }
+
+    @Test
+    fun offlineStateIsShown() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isOffline)
+
+        connectivity.isOnline.value = false
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.isOffline)
+    }
+
+    @Test
+    fun retryAndDeleteGoToTheRepository() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+
+        viewModel.onAction(ChatAction.RetryMessage("client-1"))
+        viewModel.onAction(ChatAction.DeleteMessage("client-2"))
+
+        assertEquals(listOf(ClientMessageId("client-1")), messages.retried)
+        assertEquals(listOf(ClientMessageId("client-2")), messages.discarded)
+    }
+
+    private fun photo(n: Int) = LocalFile(uri = "/picked/$n.jpg", name = "$n.jpg", sizeBytes = 1_000, mimeType = "image/jpeg")
+
+    private val video = LocalFile(uri = "/picked/clip.mp4", name = "clip.mp4", sizeBytes = 5_000, mimeType = "video/mp4")
+
+    private val pdf = LocalFile(uri = "/picked/cv.pdf", name = "cv.pdf", sizeBytes = 2_000, mimeType = "application/pdf")
+
+    @Test
+    fun pickedFilesAreSentAsAlbumThenOnePerFileWithTheTextAsFirstCaption() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), video, photo(2)), source = AttachSource.Media))
+        viewModel.onAction(ChatAction.AttachFiles(listOf(pdf), source = AttachSource.Documents))
+        runCurrent()
+        assertEquals(4, viewModel.state.value.attachments.size)
+
+        viewModel.onAction(ChatAction.SendMessage(" Holiday "))
+        runCurrent()
+
+        assertEquals(
+            listOf(
+                MessageDraft.Images(listOf(photo(1), photo(2)), caption = "Holiday"),
+                MessageDraft.Video(video),
+                MessageDraft.Document(pdf),
+            ),
+            messages.sent,
+        )
+        assertTrue(viewModel.state.value.attachments.isEmpty())
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun photoPickedAsDocumentIsSentAsAFile() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1)), source = AttachSource.Documents))
+        viewModel.onAction(ChatAction.SendMessage(""))
+        runCurrent()
+
+        assertEquals(listOf<MessageDraft>(MessageDraft.Document(photo(1))), messages.sent)
+    }
+
+    @Test
+    fun attachingSkipsDuplicatesAndStopsAtTheLimit() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(ChatAction.AttachFiles(List(8) { photo(it) }, source = AttachSource.Media))
+        viewModel.onAction(ChatAction.AttachFiles(List(5) { photo(it + 6) }, source = AttachSource.Media))
+        runCurrent()
+
+        assertEquals(MessageLimits.MAX_IMAGES, viewModel.state.value.attachments.size)
+        assertEquals((0 until MessageLimits.MAX_IMAGES).map { "/picked/$it.jpg" }, viewModel.state.value.attachments.map { it.key })
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.TooManyFiles(MessageLimits.MAX_IMAGES))), effects)
+    }
+
+    @Test
+    fun tooLargeAndUnreadableFilesAreReported() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val huge = video.copy(uri = "/picked/huge.mp4", sizeBytes = MessageLimits.MAX_FILE_BYTES + 1)
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(huge, video), source = AttachSource.Media, unreadableCount = 1))
+        runCurrent()
+
+        assertEquals(listOf(video.uri), viewModel.state.value.attachments.map { it.key })
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))), effects)
+    }
+
+    @Test
+    fun removedAttachmentIsNotSent() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2)), source = AttachSource.Media))
+
+        viewModel.onAction(ChatAction.RemoveAttachment(photo(1).uri))
+        viewModel.onAction(ChatAction.SendMessage(""))
+        runCurrent()
+
+        assertEquals(listOf<MessageDraft>(MessageDraft.Images(listOf(photo(2)))), messages.sent)
+    }
+
+    @Test
+    fun voiceRecordingIsSentWhenFinished() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(ChatAction.StartRecording)
+        runCurrent()
+        recorder.levels.emit(0.5f)
+        runCurrent()
+        assertEquals(listOf(0.5f), viewModel.recording.value?.levels)
+
+        viewModel.onAction(ChatAction.StopRecording(send = true))
+        runCurrent()
+
+        assertEquals(null, viewModel.recording.value)
+        assertEquals(listOf<MessageDraft>(MessageDraft.VoiceNote(recorder.recording)), messages.sent)
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun tooShortVoiceRecordingIsDiscarded() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        recorder.recording = recorder.recording.copy(durationMillis = 300)
+
+        viewModel.onAction(ChatAction.StartRecording)
+        runCurrent()
+        viewModel.onAction(ChatAction.StopRecording(send = true))
+        runCurrent()
+
+        assertTrue(messages.sent.isEmpty())
+        assertEquals(listOf(recorder.recording), recorder.discarded)
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowRecordingError(RecordingError.TooShort)), effects)
+    }
+
+    @Test
+    fun leavingTheScreenCancelsTheRecording() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        viewModel.onAction(ChatAction.StartRecording)
+        runCurrent()
+        assertTrue(recorder.isRecording)
+
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = false))
+        runCurrent()
+
+        assertFalse(recorder.isRecording)
+        assertTrue(messages.sent.isEmpty())
+    }
+
+    @Test
+    fun deniedMicrophoneIsReported() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(ChatAction.MicrophonePermissionDenied)
+        runCurrent()
+
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowRecordingError(RecordingError.PermissionDenied)), effects)
+    }
+
+    @Test
+    fun voiceMessageIsPlayedFromItsUrl() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(ChatAction.PrepareAudio(key = "m1", source = MediaSource.Remote("c/u/1/0.m4a")))
+        runCurrent()
+
+        assertEquals(listOf<ChatEffect>(ChatEffect.PlayAudio(key = "m1", uri = "https://storage.test/signed")), effects)
+    }
+
+    @Test
+    fun unplayableVoiceMessageIsReported() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        media.playbackResult = AppResult.Failure(MediaError.Network)
+
+        viewModel.onAction(ChatAction.PrepareAudio(key = "m1", source = MediaSource.Remote("c/u/1/0.m4a")))
+        runCurrent()
+
+        assertEquals(listOf<ChatEffect>(ChatEffect.AudioUnavailable(key = "m1", error = MediaError.Network)), effects)
+    }
+
+    @Test
+    fun documentIsDownloadedOnceAndOpened() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val source = MediaSource.Remote("c/u/1/0.pdf")
+
+        viewModel.onAction(ChatAction.OpenDocument(key = "m1", source = source, fileName = "cv.pdf"))
+        viewModel.onAction(ChatAction.OpenDocument(key = "m1", source = source, fileName = "cv.pdf")) // Ignored: already opening.
+        runCurrent()
+
+        assertEquals(listOf("c/u/1/0.pdf"), media.downloads)
+        assertEquals(listOf<ChatEffect>(ChatEffect.OpenFile("/cache/downloads/file.pdf")), effects)
+        assertEquals(null, viewModel.state.value.openingDocumentKey)
+    }
+
+    @Test
+    fun ownDocumentStillOnTheDeviceIsOpenedWithoutDownloading() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(ChatAction.OpenDocument(key = "m1", source = MediaSource.Local("/picked/cv.pdf"), fileName = "cv.pdf"))
+        runCurrent()
+
+        assertTrue(media.downloads.isEmpty())
+        assertEquals(listOf<ChatEffect>(ChatEffect.OpenFile("/picked/cv.pdf")), effects)
+    }
+
+    private fun key(message: Message) = "${message.senderId.value}:${message.clientId.value}"
+
+    @Test
+    fun longPressOffersWhatTheMessageAllows() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val mine = message(2, sender = "me")
+        val peers = message(1)
+        messages.timeline.emit(timeline(mine, peers))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenMessageActions(key(mine)))
+        runCurrent()
+        val ownActions = assertNotNull(viewModel.state.value.messageActions)
+        assertTrue(ownActions.canEdit)
+        assertTrue(ownActions.canReply)
+        assertEquals("Message 2", ownActions.copyText)
+        assertEquals(MessageActionPolicy.QUICK_REACTIONS, ownActions.reactions.toList())
+        // Texts have nothing to show in the media viewer.
+        assertFalse(ownActions.canOpenInViewer)
+
+        viewModel.onAction(ChatAction.OpenMessageActions(key(peers)))
+        runCurrent()
+        assertFalse(assertNotNull(viewModel.state.value.messageActions).canEdit)
+
+        viewModel.onAction(ChatAction.DismissMessageActions)
+        runCurrent()
+        assertNull(viewModel.state.value.messageActions)
+    }
+
+    @Test
+    fun voiceMessagesAndAudioFilesCanBeOpenedInTheViewerFromTheActions() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val voice = message(2).copy(
+            content = MessageContent.Audio(AudioAttachment(MediaSource.Remote("c/u/2/0.m4a"), durationMillis = 3_000)),
+        )
+        val song = message(1, sender = "me").copy(
+            content = MessageContent.AudioFile(AudioFileAttachment(MediaSource.Remote("c/u/1/0.mp3"), fileName = "Song.mp3"), caption = "Listen"),
+        )
+        messages.timeline.emit(timeline(voice, song))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenMessageActions(key(voice)))
+        runCurrent()
+        val voiceActions = assertNotNull(viewModel.state.value.messageActions)
+        assertTrue(voiceActions.canOpenInViewer)
+        assertNull(voiceActions.copyText)
+
+        viewModel.onAction(ChatAction.OpenMessageActions(key(song)))
+        runCurrent()
+        val songActions = assertNotNull(viewModel.state.value.messageActions)
+        assertTrue(songActions.canOpenInViewer)
+        // The caption is copied and can be edited, like other media.
+        assertEquals("Listen", songActions.copyText)
+        assertTrue(songActions.canEdit)
+    }
+
+    @Test
+    fun filesFromTheAudioPickerAreSentAsAudioFiles() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val song = LocalFile(uri = "/picked/song.mp3", name = "song.mp3", sizeBytes = 3_000, mimeType = "audio/mpeg")
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(song, pdf), source = AttachSource.Audio))
+        viewModel.onAction(ChatAction.SendMessage("Listen"))
+        runCurrent()
+
+        // The PDF slipped through the picker: it goes as a document.
+        assertEquals(listOf(MessageDraft.AudioFile(song, caption = "Listen"), MessageDraft.Document(pdf)), messages.sent)
+    }
+
+    @Test
+    fun aReplyQuotesTheMessageOnce() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val quoted = message(1)
+        messages.timeline.emit(timeline(quoted))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.StartReply(key(quoted)))
+        runCurrent()
+        val mode = viewModel.state.value.composerMode as? ComposerModeUi.Replying
+        assertEquals(quoted.id.value, mode?.reply?.messageId)
+
+        viewModel.onAction(ChatAction.SendMessage("Sure"))
+        viewModel.onAction(ChatAction.SendMessage("And another thing"))
+        runCurrent()
+
+        assertEquals(listOf(quoted.toReplyPreview(), null), messages.replies)
+        assertEquals(ComposerModeUi.Compose, viewModel.state.value.composerMode)
+    }
+
+    @Test
+    fun editingFillsTheFieldAndSavesTheText() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val mine = message(1, sender = "me")
+        messages.timeline.emit(timeline(mine))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.StartEdit(mine.id.value))
+        runCurrent()
+        assertEquals(listOf<ChatEffect>(ChatEffect.FillComposer("Message 1")), effects)
+        assertTrue(viewModel.state.value.composerMode is ComposerModeUi.Editing)
+
+        viewModel.onAction(ChatAction.SendMessage("Message 1, fixed"))
+        runCurrent()
+
+        assertEquals(listOf(mine.id to "Message 1, fixed"), messages.edits)
+        assertTrue(messages.sent.isEmpty())
+        assertEquals(ComposerModeUi.Compose, viewModel.state.value.composerMode)
+    }
+
+    @Test
+    fun aFailedEditKeepsTheText() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val mine = message(1, sender = "me")
+        messages.timeline.emit(timeline(mine))
+        advanceUntilIdle()
+        messages.actionResult = AppResult.Failure(MessageError.ActionNotAllowed)
+
+        viewModel.onAction(ChatAction.StartEdit(mine.id.value))
+        viewModel.onAction(ChatAction.SendMessage("Too late"))
+        runCurrent()
+
+        assertTrue(viewModel.state.value.composerMode is ComposerModeUi.Editing)
+        assertEquals(
+            listOf(
+                ChatEffect.FillComposer("Message 1"),
+                ChatEffect.FillComposer("Too late"),
+                ChatEffect.ShowMessageError(MessageError.ActionNotAllowed),
+            ),
+            effects,
+        )
+    }
+
+    @Test
+    fun tappingTheOwnReactionAgainRemovesIt() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val reacted = message(1).copy(reactions = listOf(MessageReaction(UserId("me"), "👍")))
+        messages.timeline.emit(timeline(reacted))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.ToggleReaction(reacted.id.value, "👍"))
+        viewModel.onAction(ChatAction.ToggleReaction(reacted.id.value, "❤️"))
+        runCurrent()
+
+        assertEquals(listOf(reacted.id to null, reacted.id to "❤️"), messages.reactions)
+    }
+
+    @Test
+    fun deletingAsksForMeOrForEveryone() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val mine = message(2, sender = "me")
+        val peers = message(1)
+        messages.timeline.emit(timeline(mine, peers))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenMessageActions(key(mine)))
+        viewModel.onAction(ChatAction.RequestMessageDeletion(key(mine)))
+        runCurrent()
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.state.value.messageDeletion)
+        viewModel.onAction(ChatAction.ConfirmMessageDeletion(forEveryone = true))
+        runCurrent()
+
+        viewModel.onAction(ChatAction.RequestMessageDeletion(key(peers)))
+        runCurrent()
+        assertEquals(MessageDeletionUi(peers.id.value, canDeleteForEveryone = false), viewModel.state.value.messageDeletion)
+        viewModel.onAction(ChatAction.ConfirmMessageDeletion(forEveryone = false))
+        runCurrent()
+
+        assertEquals(listOf(mine.id), messages.deletedForEveryone)
+        assertEquals(listOf(listOf(peers.id)), messages.deletedForMe)
+        assertNull(viewModel.state.value.messageDeletion)
+    }
+
+    @Test
+    fun deletingTheChatClosesTheScreen() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.RequestChatDeletion)
+        runCurrent()
+        assertTrue(viewModel.state.value.isDeleteChatDialogVisible)
+
+        viewModel.onAction(ChatAction.ConfirmChatDeletion)
+        runCurrent()
+
+        assertEquals(listOf(conversationId), conversations.deleted)
+        assertEquals(listOf<ChatEffect>(ChatEffect.ChatDeleted), effects)
+        assertFalse(viewModel.state.value.isDeleteChatDialogVisible)
+    }
+
+    @Test
+    fun recentPhotosAreStagedInTapOrderAndRemovedOnSecondTap() = runTest(dispatcher) {
+        library.items = listOf(DeviceMedia("a", isVideo = false), DeviceMedia("b", isVideo = true, durationMillis = 42_000))
+        val (viewModel, _) = createViewModel()
+
+        viewModel.onAction(ChatAction.LoadRecentMedia)
+        runCurrent()
+        assertEquals(
+            RecentMediaUi.Loaded(
+                items = persistentListOf(
+                    RecentMediaItemUi(id = "a", thumbnail = DeviceMediaThumbnail("a"), isVideo = false, duration = null),
+                    RecentMediaItemUi(id = "b", thumbnail = DeviceMediaThumbnail("b"), isVideo = true, duration = "0:42"),
+                ),
+                isLimited = false,
+            ),
+            viewModel.state.value.recentMedia,
+        )
+
+        viewModel.onAction(ChatAction.ToggleRecentMedia("b"))
+        runCurrent()
+        viewModel.onAction(ChatAction.ToggleRecentMedia("a"))
+        runCurrent()
+        assertEquals(listOf("b", "a"), viewModel.state.value.selectedRecentMedia)
+        assertEquals(listOf("b", "a"), viewModel.state.value.attachments.map { it.key })
+
+        viewModel.onAction(ChatAction.ToggleRecentMedia("b"))
+        runCurrent()
+        assertEquals(listOf("a"), viewModel.state.value.selectedRecentMedia)
+        assertEquals(listOf("a"), viewModel.state.value.attachments.map { it.key })
+        assertTrue(viewModel.state.value.importingRecentMedia.isEmpty())
+    }
+
+    @Test
+    fun recentPhotosAskForAccessAndRememberARefusal() = runTest(dispatcher) {
+        library.access = MediaLibraryAccess.Denied
+        val (viewModel, _) = createViewModel()
+
+        viewModel.onAction(ChatAction.LoadRecentMedia)
+        runCurrent()
+        assertEquals(RecentMediaUi.NeedsAccess(isDenied = false), viewModel.state.value.recentMedia)
+
+        viewModel.onAction(ChatAction.PhotoAccessDenied)
+        viewModel.onAction(ChatAction.LoadRecentMedia)
+        runCurrent()
+        assertEquals(RecentMediaUi.NeedsAccess(isDenied = true), viewModel.state.value.recentMedia)
+
+        library.access = MediaLibraryAccess.Limited
+        viewModel.onAction(ChatAction.LoadRecentMedia)
+        runCurrent()
+        assertEquals(RecentMediaUi.Loaded(items = persistentListOf(), isLimited = true), viewModel.state.value.recentMedia)
+    }
+
+    @Test
+    fun recentPhotosStayHiddenWithoutAPhotoLibrary() = runTest(dispatcher) {
+        library.isSupported = false
+        val (viewModel, _) = createViewModel()
+
+        viewModel.onAction(ChatAction.LoadRecentMedia)
+        runCurrent()
+
+        assertEquals(RecentMediaUi.Hidden, viewModel.state.value.recentMedia)
+    }
+
+    @Test
+    fun recentPhotoThatCannotBePreparedIsReported() = runTest(dispatcher) {
+        library.items = listOf(DeviceMedia("a", isVideo = false))
+        library.importResult = { AppResult.Failure(MediaLibraryError.Unavailable) }
+        val (viewModel, effects) = createViewModel()
+        viewModel.onAction(ChatAction.LoadRecentMedia)
+        runCurrent()
+
+        viewModel.onAction(ChatAction.ToggleRecentMedia("a"))
+        runCurrent()
+
+        assertTrue(viewModel.state.value.attachments.isEmpty())
+        assertTrue(viewModel.state.value.importingRecentMedia.isEmpty())
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMediaLibraryError(MediaLibraryError.Unavailable)), effects)
+    }
+}

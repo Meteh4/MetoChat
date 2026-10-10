@@ -1,0 +1,31 @@
+package com.metoly.metochat.core.data.di
+
+import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
+import com.metoly.metochat.core.data.connectivity.IosNetworkMonitor
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.media.AudioInspector
+import com.metoly.metochat.core.data.media.IosAudioInspector
+import com.metoly.metochat.core.data.media.IosVideoInspector
+import com.metoly.metochat.core.data.media.VideoInspector
+import com.metoly.metochat.core.data.media.library.IosDeviceMediaLibrary
+import com.metoly.metochat.core.data.media.recording.IosVoiceRecorder
+import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
+import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
+import org.koin.core.module.Module
+import org.koin.core.qualifier.named
+import org.koin.dsl.module
+
+// The NativeIdTokenSource and the DeviceLocationProvider wrap Swift code (AuthenticationServices,
+// GoogleSignIn SDK, Core Location delegates) and are therefore bound by the `:shared` framework
+// entry point (`initKoin(nativeSignIn:location:)`), not here.
+internal actual val platformDataModule: Module = module {
+    single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
+    single<NetworkMonitor> { IosNetworkMonitor(scope = get(named(APPLICATION_SCOPE))) }
+    single<VideoInspector> { IosVideoInspector() }
+    single<AudioInspector> { IosAudioInspector() }
+    single<VoiceRecorder> { IosVoiceRecorder(files = get(), scope = get(named(APPLICATION_SCOPE))) }
+    single<DeviceMediaLibrary> { IosDeviceMediaLibrary(ioDispatcher = get(named(IO_DISPATCHER))) }
+}

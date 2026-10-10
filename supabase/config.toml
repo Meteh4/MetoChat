@@ -1,0 +1,52 @@
+# Supabase CLI configuration (local development + `supabase config push` for the hosted project).
+# Only auth-related settings are listed; every other key uses the CLI defaults.
+project_id = "metochat"
+
+[auth]
+enabled = true
+# OAuth and email links return to the app through this URL (see AuthDeepLink in core:domain).
+site_url = "metochat://auth-callback"
+# Desktop OAuth uses a temporary localhost callback server on a random port.
+additional_redirect_urls = ["metochat://auth-callback", "http://localhost:*", "http://localhost:*/**"]
+jwt_expiry = 3600
+enable_refresh_token_rotation = true
+enable_signup = true
+# Must match PasswordPolicy in core:domain (8+ characters, letters and digits).
+minimum_password_length = 8
+password_requirements = "letters_digits"
+
+[auth.rate_limit]
+# Emails per hour (sign-up codes, resends, recovery codes). The app enforces a 60 s cooldown.
+email_sent = 30
+
+[auth.email]
+enable_signup = true
+# Sign-up requires the 6-digit code from the confirmation email.
+enable_confirmations = true
+double_confirm_changes = true
+secure_password_change = false
+max_frequency = "1m0s"
+# Must stay within OtpCodeValidator (6..10 digits) in core:domain.
+otp_length = 6
+otp_expiry = 3600
+
+[auth.email.template.confirmation]
+subject = "Your MetoChat verification code"
+content_path = "./supabase/templates/confirmation.html"
+
+[auth.email.template.recovery]
+subject = "Reset your MetoChat password"
+content_path = "./supabase/templates/recovery.html"
+
+# OAuth providers: set the env vars (e.g. in supabase/.env, git-ignored) and switch `enabled` to true.
+[auth.external.google]
+enabled = false
+client_id = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_GOOGLE_SECRET)"
+skip_nonce_check = false
+
+[auth.external.apple]
+enabled = false
+client_id = "env(SUPABASE_AUTH_EXTERNAL_APPLE_CLIENT_ID)"
+secret = "env(SUPABASE_AUTH_EXTERNAL_APPLE_SECRET)"
+skip_nonce_check = false

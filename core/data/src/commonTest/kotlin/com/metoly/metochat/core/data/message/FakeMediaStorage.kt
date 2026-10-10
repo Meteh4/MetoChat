@@ -1,0 +1,113 @@
+package com.metoly.metochat.core.data.message
+
+import com.metoly.metochat.core.data.media.ImageCompressor
+import com.metoly.metochat.core.data.media.LocalFileStore
+import com.metoly.metochat.core.data.media.VideoDetails
+import com.metoly.metochat.core.data.media.VideoInspector
+import com.metoly.metochat.core.network.media.MediaRemoteDataSource
+import com.metoly.metochat.core.network.media.StorageRejectedException
+import kotlin.time.Duration
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.io.Buffer
+import kotlinx.io.RawSink
+import kotlinx.io.RawSource
+import kotlinx.io.Source
+import kotlinx.io.readByteArray
+
+/** Files on the "device", by path. Directories are path prefixes. */
+internal class FakeLocalFileStore : LocalFileStore {
+
+    val files = mutableMapOf<String, ByteArray>()
+
+    override suspend fun readBytes(uri: String): ByteArray = files[uri] ?: throw NoSuchElementException(uri)
+
+    override fun open(uri: String): RawSource = Buffer().apply { write(files[uri] ?: throw NoSuchElementException(uri)) }
+
+    override fun size(uri: String): Long = files[uri]?.size?.toLong() ?: throw NoSuchElementException(uri)
+
+    override fun exists(uri: String): Boolean = uri in files
+
+    override fun child(directory: String, name: String): String = "$directory/$name"
+
+    override suspend fun write(directory: String, name: String, bytes: ByteArray): String =
+        child(directory, name).also { files[it] = bytes }
+
+    override fun createDirectory(path: String) = Unit
+
+    override fun create(path: String): RawSink = object : RawSink {
+        private val buffer = Buffer()
+        override fun write(source: Buffer, byteCount: Long) = buffer.write(source, byteCount)
+        override fun flush() = Unit
+        override fun close() {
+            files[path] = buffer.readByteArray()
+        }
+    }
+
+    override suspend fun move(from: String, to: String) {
+        files[to] = files.remove(from) ?: throw NoSuchElementException(from)
+    }
+
+    override suspend fun copy(from: String, to: String) {
+        files[to] = files[from]?.copyOf() ?: throw NoSuchElementException(from)
+    }
+
+    override suspend fun delete(path: String) {
+        files.keys.removeAll { it == path || it.startsWith("$path/") }
+    }
+
+    override fun outboxDirectory(clientId: String): String = "${outboxRoot()}/$clientId"
+
+    override fun outboxRoot(): String = "files/outbox"
+
+    override fun downloadsDirectory(): String = "cache/downloads"
+
+    override fun recordingsDirectory(): String = "cache/recordings"
+}
+
+/** The `chat-media` bucket in memory. */
+internal class FakeMediaRemoteDataSource : MediaRemoteDataSource {
+
+    val objects = mutableMapOf<String, ByteArray>()
+    val uploadedPaths = mutableListOf<String>()
+    val uploadedTypes = mutableListOf<String>()
+    val deletedPaths = mutableListOf<String>()
+    var uploadError: Throwable? = null
+
+    /** When set, uploads report half of their bytes and then wait for it. */
+    var uploadGate: CompletableDeferred<Unit>? = null
+
+    override fun authenticatedUrl(path: String): String = "https://storage.test/$path"
+
+    override fun authorizationHeaders(): Map<String, String> = mapOf("Authorization" to "Bearer test")
+
+    override suspend fun upload(path: String, content: Source, size: Long, contentType: String, onProgress: (sentBytes: Long) -> Unit) {
+        uploadError?.let { throw it }
+        uploadGate?.let { gate ->
+            onProgress(size / 2)
+            gate.await()
+        }
+        objects[path] = content.readByteArray()
+        uploadedPaths += path
+        uploadedTypes += contentType
+        onProgress(size)
+    }
+
+    override suspend fun signedUrl(path: String, expiresIn: Duration): String = "https://storage.test/signed/$path"
+
+    override suspend fun download(path: String, destination: RawSink) {
+        val bytes = objects[path] ?: throw StorageRejectedException(StorageRejectedException.Reason.NotFound, path)
+        destination.use { it.write(Buffer().apply { write(bytes) }, bytes.size.toLong()) }
+    }
+
+    override suspend fun delete(paths: List<String>) {
+        deletedPaths += paths
+        paths.forEach { objects.remove(it) }
+    }
+}
+
+/** "Compresses" by returning the photo as it is. */
+internal val PassThroughImageCompressor = ImageCompressor { bytes, _, _, _ -> bytes }
+
+internal class FakeVideoInspector(private val details: VideoDetails = VideoDetails()) : VideoInspector {
+    override suspend fun inspect(uri: String): VideoDetails = details
+}

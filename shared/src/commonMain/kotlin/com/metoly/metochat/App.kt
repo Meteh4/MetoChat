@@ -1,49 +1,86 @@
 package com.metoly.metochat
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Column
+import androidx.compose.animation.Crossfade
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.safeContentPadding
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.tooling.preview.Preview
-import org.jetbrains.compose.resources.painterResource
+import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil3.compose.setSingletonImageLoaderFactory
+import com.metoly.metochat.app.AppViewModel
+import com.metoly.metochat.app.RootState
+import com.metoly.metochat.core.designsystem.component.LocalMetoToaster
+import com.metoly.metochat.core.designsystem.component.MetoLoadingScreen
+import com.metoly.metochat.core.designsystem.component.MetoToastHost
+import com.metoly.metochat.core.designsystem.component.MetoToaster
+import com.metoly.metochat.core.designsystem.component.MetoToasterDefaults
+import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
+import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
+import com.metoly.metochat.core.domain.media.repository.MediaRepository
+import com.metoly.metochat.image.createMetoImageLoader
+import com.metoly.metochat.navigation.RootNavigation
+import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
+import org.koin.compose.viewmodel.koinViewModel
 
-import metochat.shared.generated.resources.Res
-import metochat.shared.generated.resources.compose_multiplatform
-
+/**
+ * Root composable shared by Android, iOS and Desktop.
+ * Requires [initKoin] to have been called by the platform entry point.
+ */
 @Composable
-@Preview
-fun App() {
-    MaterialTheme {
-        var showContent by remember { mutableStateOf(false) }
-        Column(
-            modifier = Modifier
-                .background(MaterialTheme.colorScheme.primaryContainer)
-                .safeContentPadding()
-                .fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Button(onClick = { showContent = !showContent }) {
-                Text("Click me!")
-            }
-            AnimatedVisibility(showContent) {
-                val greeting = remember { Greeting().greet() }
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Image(painterResource(Res.drawable.compose_multiplatform), null)
-                    Text("Compose: $greeting")
+public fun App() {
+    val mediaRepository = koinInject<MediaRepository>()
+    val deviceMediaLibrary = koinInject<DeviceMediaLibrary>()
+    setSingletonImageLoaderFactory { context -> createMetoImageLoader(context, mediaRepository, deviceMediaLibrary) }
+    MetoChatTheme {
+        val appViewModel = koinViewModel<AppViewModel>()
+        val rootState by appViewModel.rootState.collectAsStateWithLifecycle()
+        // Started = visible: renews live updates after the app was in the background.
+        LifecycleStartEffect(appViewModel) {
+            appViewModel.onForegroundChanged(isInForeground = true)
+            onStopOrDispose { appViewModel.onForegroundChanged(isInForeground = false) }
+        }
+        AppToastLayer {
+            Crossfade(targetState = rootState, label = "RootState") { root ->
+                when (root) {
+                    RootState.Loading -> MetoLoadingScreen()
+                    RootState.Auth, RootState.Main -> RootNavigation(root = root, appViewModel = appViewModel)
                 }
             }
         }
+    }
+}
+
+/** Provides [LocalMetoToaster] and shows its toasts above every screen. */
+@Composable
+private fun AppToastLayer(content: @Composable () -> Unit) {
+    val toastState = rememberMetoToastState()
+    val scope = rememberCoroutineScope()
+    val toaster = remember(toastState, scope) { MetoToaster { message, kind -> scope.launch { toastState.show(message, kind) } } }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        CompositionLocalProvider(LocalMetoToaster provides toaster, content = content)
+        MetoToastHost(
+            state = toastState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                .padding(horizontal = MetoSpacing.lg)
+                .padding(bottom = MetoToasterDefaults.BottomOffset),
+        )
     }
 }

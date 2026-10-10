@@ -1,0 +1,90 @@
+package com.metoly.metochat.core.designsystem.component
+
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.KeyboardActionHandler
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.TextObfuscationMode
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedSecureTextField
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.resources.Res
+import com.metoly.metochat.core.designsystem.resources.designsystem_hide_password
+import com.metoly.metochat.core.designsystem.resources.designsystem_show_password
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
+
+/**
+ * Secure password field with a show/hide toggle and autofill hints.
+ *
+ * @param isNewPassword `true` on sign-up / reset so password managers offer to generate and save.
+ */
+@Composable
+public fun MetoPasswordField(
+    state: TextFieldState,
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    errorText: String? = null,
+    supportingText: String? = null,
+    isNewPassword: Boolean = false,
+    imeAction: ImeAction = ImeAction.Done,
+    onKeyboardAction: KeyboardActionHandler? = null,
+) {
+    var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val shape = MaterialTheme.shapes.large
+    val isError = errorText != null
+    val glow = rememberFieldGlowModifier(interactionSource = interactionSource, shape = shape, isError = isError)
+
+    Column(modifier = modifier.fillMaxWidth()) {
+        OutlinedSecureTextField(
+            state = state,
+            modifier = Modifier
+                .fillMaxWidth()
+                .then(glow)
+                .semantics { contentType = if (isNewPassword) ContentType.NewPassword else ContentType.Password },
+            enabled = enabled,
+            label = { Text(label) },
+            leadingIcon = { Icon(painterResource(MetoIcons.Lock), contentDescription = null) },
+            trailingIcon = {
+                IconButton(onClick = { passwordVisible = !passwordVisible }) {
+                    Icon(
+                        painter = painterResource(if (passwordVisible) MetoIcons.VisibilityOff else MetoIcons.Visibility),
+                        contentDescription = stringResource(
+                            if (passwordVisible) Res.string.designsystem_hide_password else Res.string.designsystem_show_password,
+                        ),
+                    )
+                }
+            },
+            isError = isError,
+            textObfuscationMode = if (passwordVisible) TextObfuscationMode.Visible else TextObfuscationMode.RevealLastTyped,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                imeAction = imeAction,
+                autoCorrectEnabled = false,
+            ),
+            onKeyboardAction = onKeyboardAction,
+            shape = shape,
+            interactionSource = interactionSource,
+        )
+        MetoFieldSupportingText(errorText = errorText, supportingText = supportingText)
+    }
+}

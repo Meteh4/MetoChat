@@ -46,7 +46,6 @@ import com.metoly.metochat.core.designsystem.resources.ic_schedule
 import com.metoly.metochat.core.designsystem.resources.ic_search
 import com.metoly.metochat.core.designsystem.resources.ic_send
 import com.metoly.metochat.core.designsystem.resources.ic_share
-import com.metoly.metochat.core.designsystem.resources.ic_star
 import com.metoly.metochat.core.designsystem.resources.ic_videocam
 import com.metoly.metochat.core.designsystem.resources.ic_visibility
 import com.metoly.metochat.core.designsystem.resources.ic_visibility_off

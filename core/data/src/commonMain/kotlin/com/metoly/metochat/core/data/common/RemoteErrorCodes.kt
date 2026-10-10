@@ -1,0 +1,30 @@
+package com.metoly.metochat.core.data.common
+
+/**
+ * Custom SQLSTATE codes raised by the database RPCs.
+ * Source of truth: `supabase/migrations/20261008120000_social_graph_and_conversations.sql` (MC001–MC006,
+ * MC401), `supabase/migrations/20261008200000_messaging.sql` (MC007, MC008) and
+ * `supabase/migrations/20261009120000_media_messages.sql` (MC009) and
+ * `supabase/migrations/20261011120000_message_actions.sql` (MC010, MC011).
+ */
+internal object RemoteErrorCodes {
+    const val USER_NOT_FOUND: String = "MC001"
+    const val CANNOT_ADD_SELF: String = "MC002"
+    const val ALREADY_FRIENDS: String = "MC003"
+    const val REQUEST_ALREADY_SENT: String = "MC004"
+    const val REQUEST_NOT_FOUND: String = "MC005"
+    const val NOT_FRIENDS: String = "MC006"
+    const val CONVERSATION_NOT_FOUND: String = "MC007"
+    const val INVALID_MESSAGE: String = "MC008"
+
+    /** `send_message`: an attachment path has no uploaded file (upload again, then retry). */
+    const val ATTACHMENT_MISSING: String = "MC009"
+
+    /** Edit / delete / react refused: not the sender, too late, or the message was deleted. */
+    const val MESSAGE_ACTION_NOT_ALLOWED: String = "MC010"
+
+    /** The message does not exist in a conversation of the user. */
+    const val MESSAGE_NOT_FOUND: String = "MC011"
+
+    const val NOT_AUTHENTICATED: String = "MC401"
+}

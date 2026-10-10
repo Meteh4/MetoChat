@@ -1,0 +1,33 @@
+package com.metoly.metochat.core.network.conversation.dto
+
+import com.metoly.metochat.core.common.serialization.InstantIso8601Serializer
+import kotlin.time.Instant
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+/** Row returned by the `get_my_conversations(p_conversation_id)` RPC. */
+@Serializable
+public data class ConversationPreviewDto(
+    @SerialName("conversation_id") val conversationId: String,
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("created_at") val createdAt: Instant,
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("last_message_at") val lastMessageAt: Instant? = null,
+    @SerialName("peer_id") val peerId: String,
+    @SerialName("peer_username") val peerUsername: String,
+    @SerialName("peer_display_name") val peerDisplayName: String? = null,
+    @SerialName("peer_avatar_url") val peerAvatarUrl: String? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("peer_last_read_at") val peerLastReadAt: Instant? = null,
+    @SerialName("last_message_id") val lastMessageId: String? = null,
+    @SerialName("last_message_sender_id") val lastMessageSenderId: String? = null,
+    @SerialName("last_message_kind") val lastMessageKind: String? = null,
+    @SerialName("last_message_body") val lastMessageBody: String? = null,
+    @SerialName("last_message_attachment_count") val lastMessageAttachmentCount: Int = 0,
+    @SerialName("last_message_file_name") val lastMessageFileName: String? = null,
+    @SerialName("last_message_duration_ms") val lastMessageDurationMs: Long? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("last_message_created_at") val lastMessageCreatedAt: Instant? = null,
+    @SerialName("unread_count") val unreadCount: Int = 0,
+    @SerialName("last_message_deleted") val lastMessageDeleted: Boolean = false,
+)

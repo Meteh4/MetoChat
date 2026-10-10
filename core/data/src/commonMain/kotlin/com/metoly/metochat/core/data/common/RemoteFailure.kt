@@ -1,0 +1,60 @@
+package com.metoly.metochat.core.data.common
+
+import co.touchlab.kermit.Logger
+import io.github.jan.supabase.exceptions.HttpRequestException
+import io.github.jan.supabase.exceptions.RestException
+import io.github.jan.supabase.exceptions.UnauthorizedRestException
+import io.github.jan.supabase.postgrest.exception.PostgrestRestException
+import io.ktor.client.plugins.HttpRequestTimeoutException
+import kotlinx.serialization.Serializable
+
+private const val HTTP_UNAUTHORIZED = 401
+private const val DOMAIN_ERROR_CLASS = "MC"
+
+/** Infrastructure-level classification of a failed Supabase call, shared by the feature error mappers. */
+@Serializable
+internal sealed interface RemoteFailure {
+
+    /** A database RPC rejected the call with one of the [RemoteErrorCodes]. */
+    @Serializable
+    data class Domain(val code: String) : RemoteFailure
+
+    @Serializable
+    data object SessionExpired : RemoteFailure
+
+    @Serializable
+    data object Network : RemoteFailure
+
+    @Serializable
+    data object Unknown : RemoteFailure
+}
+
+internal fun Throwable.toRemoteFailure(): RemoteFailure = when (this) {
+    is PostgrestRestException -> postgrestFailure(code = code, statusCode = statusCode)
+    // Some services report 401 inside a 400 response; supabase-kt still uses this type.
+    is UnauthorizedRestException -> RemoteFailure.SessionExpired
+    is RestException -> if (statusCode == HTTP_UNAUTHORIZED) RemoteFailure.SessionExpired else RemoteFailure.Unknown
+    is HttpRequestTimeoutException, is HttpRequestException -> RemoteFailure.Network
+    else -> RemoteFailure.Unknown
+}
+
+/**
+ * PostgREST / Postgres codes meaning the database lacks a function, table or column the app
+ * needs, i.e. the project's migrations are behind the app.
+ */
+private val SchemaOutdatedCodes = setOf("PGRST202", "PGRST204", "PGRST205", "42883", "42P01", "42703")
+
+private val log = Logger.withTag("Supabase")
+
+private fun postgrestFailure(code: String?, statusCode: Int): RemoteFailure = when {
+    code in SchemaOutdatedCodes -> {
+        log.e {
+            "Database schema is out of date ($code): apply the SQL files in supabase/migrations " +
+                "(`supabase db push`, or run them in Dashboard > SQL Editor). See supabase/README.md."
+        }
+        RemoteFailure.Unknown
+    }
+    code == RemoteErrorCodes.NOT_AUTHENTICATED || statusCode == HTTP_UNAUTHORIZED -> RemoteFailure.SessionExpired
+    code != null && code.startsWith(DOMAIN_ERROR_CLASS) -> RemoteFailure.Domain(code)
+    else -> RemoteFailure.Unknown
+}

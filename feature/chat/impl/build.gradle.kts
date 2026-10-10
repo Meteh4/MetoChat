@@ -1,0 +1,28 @@
+plugins {
+    alias(libs.plugins.metochat.kmp.feature.impl)
+}
+
+kotlin {
+    sourceSets {
+        commonMain.dependencies {
+            implementation(projects.feature.chat.api)
+            // Photos and video thumbnails in bubbles and the viewer.
+            implementation(libs.coil.compose)
+            // Photo, video and document pickers, the camera, opening files in other apps.
+            implementation(libs.filekit.dialogs.compose)
+            // Pinch, double-tap and pan zoom of photos in the media viewer.
+            implementation(libs.telephoto.zoomable)
+            // Video playback (viewer) and voice message playback.
+            implementation(libs.composeMediaPlayer)
+            implementation(libs.composeMediaPlayer.audio)
+            // Back closes the attachment panel before it leaves the chat.
+            implementation(libs.androidx.navigationevent.compose)
+        }
+    }
+}
+
+compose.resources {
+    publicResClass = false
+    packageOfResClass = "com.metoly.metochat.feature.chat.impl.resources"
+    generateResClass = always
+}

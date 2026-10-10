@@ -1,0 +1,33 @@
+plugins {
+    alias(libs.plugins.metochat.kmp.compose)
+    alias(libs.plugins.kotlinSerialization)
+}
+
+kotlin {
+    explicitApi()
+
+    sourceSets {
+        commonMain.dependencies {
+            api(projects.core.designsystem)
+            api(projects.core.model)
+            api(libs.kotlinx.datetime)
+            implementation(projects.core.common)
+            implementation(libs.kotlinx.serialization.json)
+            implementation(libs.androidx.lifecycle.runtimeCompose)
+            implementation(libs.coil.compose)
+            // Request headers of OpenStreetMap tiles (identifying User-Agent).
+            implementation(libs.coil.network.core)
+        }
+        androidMain.dependencies {
+            // Runtime permission requests.
+            implementation(libs.androidx.activity.compose)
+            implementation(libs.androidx.core.ktx)
+        }
+    }
+}
+
+compose.resources {
+    publicResClass = false
+    packageOfResClass = "com.metoly.metochat.core.ui.resources"
+    generateResClass = always
+}

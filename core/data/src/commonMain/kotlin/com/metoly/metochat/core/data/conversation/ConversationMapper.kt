@@ -1,0 +1,56 @@
+package com.metoly.metochat.core.data.conversation
+
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.conversation.LastMessagePreview
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
+import com.metoly.metochat.core.network.message.dto.MessageKindDto
+
+internal fun ConversationPreviewDto.toDomain(): ConversationPreview = ConversationPreview(
+    id = ConversationId(conversationId),
+    peer = UserProfile(
+        id = UserId(peerId),
+        username = peerUsername,
+        displayName = peerDisplayName,
+        avatarUrl = peerAvatarUrl,
+    ),
+    lastActivityAt = lastMessageAt ?: createdAt,
+    lastMessage = lastMessagePreview(),
+    unreadCount = unreadCount.coerceAtLeast(0),
+    peerLastReadAt = peerLastReadAt,
+)
+
+private fun ConversationPreviewDto.lastMessagePreview(): LastMessagePreview? {
+    val id = lastMessageId ?: return null
+    val senderId = lastMessageSenderId ?: return null
+    val sentAt = lastMessageCreatedAt ?: return null
+    return LastMessagePreview(
+        id = MessageId(id),
+        senderId = UserId(senderId),
+        kind = if (lastMessageDeleted) MessageKind.Deleted else messageKindOf(lastMessageKind),
+        text = if (lastMessageDeleted) "" else lastMessageBody.orEmpty(),
+        sentAt = sentAt,
+        attachmentCount = lastMessageAttachmentCount.coerceAtLeast(0),
+        fileName = lastMessageFileName,
+        durationMillis = lastMessageDurationMs,
+    )
+}
+
+/** A `public.message_kind` value; `null` (servers before media messages) means text. */
+internal fun messageKindOf(value: String?): MessageKind = when (value) {
+    null, MessageKindDto.TEXT -> MessageKind.Text
+    MessageKindDto.IMAGE -> MessageKind.Image
+    MessageKindDto.MULTI_IMAGE -> MessageKind.MultiImage
+    MessageKindDto.VIDEO -> MessageKind.Video
+    MessageKindDto.AUDIO -> MessageKind.Audio
+    MessageKindDto.AUDIO_FILE -> MessageKind.AudioFile
+    MessageKindDto.DOCUMENT -> MessageKind.Document
+    MessageKindDto.LOCATION -> MessageKind.Location
+    MessageKindDto.STICKER -> MessageKind.Sticker
+    MessageKindDto.POLL -> MessageKind.Poll
+    else -> MessageKind.Unsupported
+}

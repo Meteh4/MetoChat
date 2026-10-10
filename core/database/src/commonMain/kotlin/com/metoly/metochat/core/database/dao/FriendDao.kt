@@ -1,0 +1,25 @@
+package com.metoly.metochat.core.database.dao
+
+import androidx.room3.Dao
+import androidx.room3.Query
+import androidx.room3.Upsert
+import com.metoly.metochat.core.database.entity.FriendEntity
+import com.metoly.metochat.core.database.entity.NameKeyRow
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+public interface FriendDao {
+
+    /** The first [limit] friends by name (the server's order: `sort_key`, then id, byte-wise). */
+    @Query("SELECT * FROM friends ORDER BY sort_key ASC, user_id ASC LIMIT :limit")
+    public fun observeFirst(limit: Int): Flow<List<FriendEntity>>
+
+    @Query("SELECT user_id AS id, sort_key FROM friends")
+    public suspend fun sortKeys(): List<NameKeyRow>
+
+    @Upsert
+    public suspend fun upsert(friends: List<FriendEntity>)
+
+    @Query("DELETE FROM friends WHERE user_id IN (:ids)")
+    public suspend fun delete(ids: List<String>)
+}

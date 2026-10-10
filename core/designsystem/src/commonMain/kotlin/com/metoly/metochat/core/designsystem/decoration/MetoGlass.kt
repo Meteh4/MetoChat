@@ -166,15 +166,16 @@ private val TabLensStyle: GlassStyle = GlassStyle.clear then GlassStyle {
     // Depth 0 removes the diffusion layer that Clear applies everywhere, so the centre stays sharp.
     // The surface profile refracts near the rim only; the fold below inverts it there.
     optics(
-        refractionStrength = 0.75f,
-        refractionHeightFraction = 0.75f,
-        refractionDisplacement = 12.dp,
-        depth = 1f,
+        refractionStrength = 0.85f,
+        refractionHeightFraction = 0.35f,
+        refractionDisplacement = 32.dp,
+        depth = 0f,
         blurRadius = 0.dp,
-        refractionDetailIntensity = 1f,
-        refractionProfile = RefractionProfile.Edge(16.dp),
+        refractionDetailIntensity = 0.76f,
+        refractionProfile = RefractionProfile.Surface,
         // Inverted edge fold: the rim samples the content outside the lens, so it bends the area
         // behind the bar rather than magnifying the lens' own content.
+        refractionFoldStrength = 1f,
     )
     // No interaction lighting: the lens does not show a light spot under the finger. It still
     // deepens its refraction and white point while pressed.

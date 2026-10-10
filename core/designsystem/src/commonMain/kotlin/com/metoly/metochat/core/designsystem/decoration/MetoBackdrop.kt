@@ -1,0 +1,106 @@
+package com.metoly.metochat.core.designsystem.decoration
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.unit.Constraints
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import kotlin.math.min
+import kotlin.math.roundToInt
+
+/**
+ * Connects a decorative backdrop ([MetoStarBackdrop]) with the glass surfaces drawn above it
+ * ([com.metoly.metochat.core.designsystem.component.MetoGlassSurface]).
+ *
+ * The blur engine is an implementation detail of the design system: callers only create, provide
+ * and pass this state around.
+ */
+@Stable
+public class MetoBackdropState internal constructor() {
+    internal val hazeState: HazeState = HazeState()
+}
+
+@Composable
+public fun rememberMetoBackdropState(): MetoBackdropState = remember { MetoBackdropState() }
+
+/**
+ * Captures everything this element draws as the blur source of [state], so glass surfaces drawn
+ * *above* it (siblings later in z-order, e.g. a floating navigation bar) can blur it.
+ */
+public fun Modifier.metoBackdropSource(state: MetoBackdropState): Modifier = hazeSource(state.hazeState)
+
+/**
+ * The backdrop glass surfaces should blur. `null` means there is no backdrop and glass surfaces
+ * fall back to an opaque container color.
+ */
+public val LocalMetoBackdropState: ProvidableCompositionLocal<MetoBackdropState?> =
+    staticCompositionLocalOf { null }
+
+/**
+ * The backdrop of overlays shown in their own window, such as menus and popups. It captures the
+ * whole screen of the current graph, so an overlay can blur whatever lies under it wherever it is
+ * placed. `null` means there is none and overlays use [LocalMetoBackdropState] or an opaque color.
+ */
+public val LocalMetoOverlayBackdropState: ProvidableCompositionLocal<MetoBackdropState?> =
+    staticCompositionLocalOf { null }
+
+/**
+ * Full-screen brand backdrop: one large, slowly spinning [RoundedStarShape] that bleeds off the
+ * top-start corner. Everything drawn here is captured as the blur source for [state].
+ */
+@Composable
+public fun MetoStarBackdrop(
+    state: MetoBackdropState,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val starBrush = remember(colors.primary) { SolidColor(colors.primary) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(colors.background)
+            .hazeSource(state.hazeState),
+    ) {
+        AnimatedRoundedStar(
+            brush = starBrush,
+            modifier = Modifier.bleedingDecoration(
+                sizeFraction = 1.3f,
+                centerFractionX = 0.12f,
+                centerFractionY = 0.14f,
+            ),
+        )
+    }
+}
+
+/**
+ * Lays out a square decoration whose side is [sizeFraction] of the parent's shorter side and whose
+ * center sits at the given fractions of the parent size, so it may extend past the parent bounds.
+ * Pure layout math: works on every window size without platform configuration APIs.
+ */
+private fun Modifier.bleedingDecoration(
+    sizeFraction: Float,
+    centerFractionX: Float,
+    centerFractionY: Float,
+): Modifier = layout { measurable, constraints ->
+    val width = constraints.maxWidth
+    val height = constraints.maxHeight
+    val side = (min(width, height) * sizeFraction).roundToInt()
+    val placeable = measurable.measure(Constraints.fixed(side, side))
+    layout(width, height) {
+        placeable.place(
+            x = (width * centerFractionX).roundToInt() - side / 2,
+            y = (height * centerFractionY).roundToInt() - side / 2,
+        )
+    }
+}

@@ -1,0 +1,272 @@
+package com.metoly.metochat.core.data.conversation
+
+import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.common.keepListening
+import com.metoly.metochat.core.data.common.retryDelay
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.local.PerUser
+import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
+import com.metoly.metochat.core.data.paging.KeysetPager
+import com.metoly.metochat.core.data.paging.NewestFirst
+import com.metoly.metochat.core.data.paging.PagedLocalSource
+import com.metoly.metochat.core.data.paging.PagerConfig
+import com.metoly.metochat.core.data.paging.StoredKey
+import com.metoly.metochat.core.data.paging.TimeKey
+import com.metoly.metochat.core.data.paging.toResult
+import com.metoly.metochat.core.data.paging.toStoredKey
+import com.metoly.metochat.core.database.LocalTransactions
+import com.metoly.metochat.core.database.dao.ConversationDao
+import com.metoly.metochat.core.database.dao.MessageDao
+import com.metoly.metochat.core.database.dao.PagingStateDao
+import com.metoly.metochat.core.database.dao.PendingReadDao
+import com.metoly.metochat.core.database.entity.ConversationEntity
+import com.metoly.metochat.core.database.entity.PendingReadEntity
+import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
+import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
+
+/**
+ * Conversations, offline first (PROJECT_RULES §8.8): the chat list is a [KeysetPager] over the
+ * `conversations` table, refreshed on every inbox signal; single conversations are refetched on
+ * their own signals. Read receipts are stored first (`pending_reads`, the badge clears at once)
+ * and sent in the background whenever the device is online.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class OfflineFirstConversationRepository(
+    private val remote: ConversationRemoteDataSource,
+    private val conversations: ConversationDao,
+    private val messages: MessageDao,
+    private val pendingReads: PendingReadDao,
+    private val pagingStates: PagingStateDao,
+    private val transactions: LocalTransactions,
+    private val owner: LocalDataOwner,
+    private val network: NetworkMonitor,
+    private val applicationScope: CoroutineScope,
+) : ConversationRepository {
+
+    private val log = Logger.withTag("ConversationRepository")
+
+    private val localList = object : PagedLocalSource<ConversationEntity, TimeKey> {
+        override fun observeFirst(limit: Int): Flow<List<ConversationEntity>> = conversations.observeFirst(limit)
+
+        override suspend fun storedKeys(): List<StoredKey<TimeKey>> = conversations.sortKeys().map { it.toStoredKey() }
+
+        override suspend fun upsert(items: List<ConversationEntity>) = conversations.upsert(items)
+
+        override suspend fun delete(ids: List<String>) = conversations.delete(ids)
+    }
+
+    private val pagers = PerUser { _ ->
+        KeysetPager(
+            listKey = LIST_KEY,
+            config = PagerConfig(
+                pageSize = PAGE_SIZE,
+                maxStoredItems = MAX_STORED,
+                resetOnGap = true,
+                // Peer names and avatars change in place.
+                revalidateStoredPages = true,
+            ),
+            local = localList,
+            pagingStates = pagingStates,
+            transactions = transactions,
+            keyOf = ConversationEntity::timeKey,
+            idOf = ConversationEntity::id,
+            order = NewestFirst,
+            keySerializer = TimeKey.serializer(),
+            applicationScope = applicationScope,
+        ) { after, limit ->
+            remote.fetchMyConversations(after?.toConversationCursor(), limit).map { it.toDomain().toEntity() }
+        }
+    }
+
+    init {
+        applicationScope.launch {
+            // Only a database failure ends it; start over after a pause.
+            while (true) {
+                suspendRunCatching { sendPendingReads() }.onFailure { log.e(it) { "Sending read receipts stopped" } }
+                delay(retryDelay(attempt = MAX_RETRY_ATTEMPT))
+            }
+        }
+    }
+
+    override fun observeConversations(): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
+        owner.userId.flatMapLatest { userId ->
+            if (userId == null) {
+                emptyFlow<AppResult<PagedList<ConversationPreview>, ConversationError>>()
+            } else {
+                pagers[userId]
+                    .observe(changes = remote.conversationChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
+                    .map { event -> event.toResult(Throwable::toConversationError, ConversationEntity::toDomain) }
+            }
+        }
+
+    override suspend fun loadMoreConversations(): EmptyResult<ConversationError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(ConversationError.SessionExpired)
+        return suspendRunCatching { pagers[userId].loadMore(network.isOnline.value) }.fold(
+            onSuccess = { AppResult.Success(Unit) },
+            onFailure = { error ->
+                log.w(error) { "Loading more conversations failed" }
+                AppResult.Failure(error.toConversationError())
+            },
+        )
+    }
+
+    override fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>> =
+        owner.userId.flatMapLatest { userId ->
+            if (userId == null) emptyFlow<AppResult<ConversationPreview?, ConversationError>>() else watchConversation(userId, id)
+        }
+
+    private fun watchConversation(
+        userId: String,
+        id: ConversationId,
+    ): Flow<AppResult<ConversationPreview?, ConversationError>> = channelFlow<AppResult<ConversationPreview?, ConversationError>> {
+        // The server said it does not exist (or the user left it).
+        val missing = MutableStateFlow(false)
+        launch {
+            network.isOnline.collectLatest { online ->
+                if (!online) return@collectLatest
+                remote.conversationChanges(userId, conversationId = id.value)
+                    .keepListening(log, description = "conversation ${id.value}")
+                    .onStart { emit(Unit) }
+                    .collectLatest {
+                        var attempt = 0
+                        while (true) {
+                            val error = suspendRunCatching {
+                                val fresh = remote.fetchConversation(id.value)
+                                if (fresh == null) conversations.delete(listOf(id.value)) else conversations.upsert(listOf(fresh.toDomain().toEntity()))
+                                missing.value = fresh == null
+                            }.exceptionOrNull() ?: break
+                            log.w(error) { "Refreshing a conversation failed" }
+                            if (attempt == 0 && network.isOnline.value) send(AppResult.Failure(error.toConversationError()))
+                            if (isFatal(error)) break
+                            delay(retryDelay(attempt++))
+                        }
+                    }
+            }
+        }
+        combine(conversations.observe(id.value), missing) { row, isMissing -> row to isMissing }
+            .collect { (row, isMissing) ->
+                when {
+                    row != null -> send(AppResult.Success(row.toDomain()))
+                    isMissing -> send(AppResult.Success(null))
+                    // Unknown yet: nothing stored and not fetched.
+                    else -> Unit
+                }
+            }
+    }.distinctUntilChanged()
+
+    override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> =
+        suspendRunCatching { remote.createDirectConversation(friendId.value) }.fold(
+            onSuccess = { AppResult.Success(ConversationId(it)) },
+            onFailure = { error ->
+                log.w(error) { "Creating a direct conversation failed" }
+                AppResult.Failure(error.toConversationError())
+            },
+        )
+
+    override suspend fun markAsRead(conversationId: ConversationId, lastMessageId: MessageId): EmptyResult<ConversationError> {
+        if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)
+        return suspendRunCatching {
+            transactions.write {
+                conversations.clearUnread(conversationId.value)
+                pendingReads.upsert(PendingReadEntity(conversationId.value, lastMessageId.value))
+            }
+        }.fold(
+            onSuccess = { AppResult.Success(Unit) },
+            onFailure = { error ->
+                log.w(error) { "Storing a read receipt failed" }
+                AppResult.Failure(ConversationError.Unknown)
+            },
+        )
+    }
+
+    override suspend fun deleteConversation(conversationId: ConversationId): EmptyResult<ConversationError> {
+        if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)
+        // Online only: the server decides what disappears (ADR 0005).
+        if (!network.isOnline.value) return AppResult.Failure(ConversationError.Network)
+        return suspendRunCatching {
+            remote.deleteConversation(conversationId.value)
+            transactions.write {
+                conversations.delete(listOf(conversationId.value))
+                messages.deleteConversation(conversationId.value)
+                pagingStates.delete(OfflineFirstMessageRepository.LIST_KEY_PREFIX + conversationId.value)
+            }
+        }.fold(
+            onSuccess = { AppResult.Success(Unit) },
+            onFailure = { error ->
+                log.w(error) { "Deleting a conversation failed" }
+                AppResult.Failure(error.toConversationError())
+            },
+        )
+    }
+
+    /**
+     * Sends stored read receipts while the device is online, one at a time: a receipt is removed
+     * once sent or rejected for good (which emits the next one); network failures are retried with
+     * backoff. A newer receipt for the same conversation replaces an unsent one.
+     */
+    private suspend fun sendPendingReads() {
+        owner.userId
+            .flatMapLatest { userId ->
+                if (userId == null) emptyFlow() else combine(network.isOnline, pendingReads.observeAll()) { online, reads -> online to reads }
+            }
+            .collectLatest { (online, reads) ->
+                val read = reads.firstOrNull()
+                if (!online || read == null) return@collectLatest
+                var attempt = 0
+                while (true) {
+                    val error = suspendRunCatching { remote.markAsRead(read.conversationId, read.lastMessageId) }.exceptionOrNull()
+                    when (error?.toConversationError()) {
+                        ConversationError.Network -> {
+                            log.w(error) { "Sending a read receipt failed; retrying" }
+                            delay(retryDelay(attempt++))
+                        }
+                        // Retried when the session changes.
+                        ConversationError.SessionExpired -> return@collectLatest
+                        else -> {
+                            if (error != null) log.w(error) { "A read receipt was rejected" }
+                            pendingReads.delete(read.conversationId, read.lastMessageId)
+                            return@collectLatest
+                        }
+                    }
+                }
+            }
+    }
+
+    private fun isFatal(error: Throwable): Boolean = error.toConversationError() == ConversationError.SessionExpired
+
+    internal companion object {
+        const val LIST_KEY: String = "conversations"
+
+        /** PROJECT_RULES §8.4: 30–50 per page. */
+        const val PAGE_SIZE: Int = 50
+
+        /** Kept on the device while the list is not shown. */
+        const val MAX_STORED: Int = 500
+
+        private const val MAX_RETRY_ATTEMPT = Int.MAX_VALUE
+    }
+}
