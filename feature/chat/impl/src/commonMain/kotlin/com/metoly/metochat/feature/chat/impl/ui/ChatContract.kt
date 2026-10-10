@@ -143,6 +143,7 @@ internal sealed interface ChatAction {
     /** Reacts with [emoji], or removes the reaction when it is already the user's. */
     @Serializable
     data class ToggleReaction(val messageId: String, val emoji: String) : ChatAction
+    data class ToggleStar(val messageId: String, val starred: Boolean) : ChatAction
 
     /** Swipe or "Reply": the next message quotes message [key]. */
     @Serializable

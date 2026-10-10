@@ -36,6 +36,7 @@ private class Entry(
     val uploadProgress: Float?,
     val reply: ReplyUi?,
     val isEdited: Boolean,
+    val isStarred: Boolean,
     val reactions: ImmutableList<ReactionUi>,
 )
 
@@ -71,6 +72,7 @@ internal fun buildChatItems(
             uploadProgress = (message.status as? OutgoingMessageStatus.Uploading)?.progress,
             reply = message.replyTo?.toReplyUi(timeline.viewerId),
             isEdited = false,
+            isStarred = false,
             reactions = persistentListOf(),
             timeZone = timeZone,
         )
@@ -94,6 +96,7 @@ internal fun buildChatItems(
             // A deleted message keeps neither its quote nor its reactions.
             reply = if (message.isDeleted) null else message.replyTo?.toReplyUi(timeline.viewerId),
             isEdited = message.editedAt != null && !message.isDeleted,
+            isStarred = message.isStarred,
             reactions = if (message.isDeleted) persistentListOf() else message.reactions.toReactionUi(timeline.viewerId),
             timeZone = timeZone,
         )
@@ -117,6 +120,7 @@ internal fun buildChatItems(
                 uploadProgress = entry.uploadProgress,
                 reply = entry.reply,
                 isEdited = entry.isEdited,
+                isStarred = entry.isStarred,
                 reactions = entry.reactions,
                 isFirstInGroup = older == null || !isSameGroup(older = older, newer = entry),
                 isLastInGroup = newer == null || !isSameGroup(older = entry, newer = newer),
@@ -144,6 +148,7 @@ private fun entry(
     uploadProgress: Float?,
     reply: ReplyUi?,
     isEdited: Boolean,
+    isStarred: Boolean,
     reactions: ImmutableList<ReactionUi>,
     timeZone: TimeZone,
 ): Entry = Entry(
@@ -160,6 +165,7 @@ private fun entry(
     uploadProgress = uploadProgress,
     reply = reply,
     isEdited = isEdited,
+    isStarred = isStarred,
     reactions = reactions,
 )
 

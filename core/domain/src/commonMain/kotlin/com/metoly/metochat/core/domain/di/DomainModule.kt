@@ -47,6 +47,7 @@ import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
+import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
@@ -95,6 +96,7 @@ public val domainModule: Module = module {
     factoryOf(::DeleteMessageForEveryoneUseCase)
     factoryOf(::DeleteMessagesForMeUseCase)
     factoryOf(::SetMessageReactionUseCase)
+    factoryOf(::SetMessageStarUseCase)
     factoryOf(::DeleteConversationUseCase)
     factoryOf(::ObserveTypingUsersUseCase)
     factoryOf(::SetTypingUseCase)

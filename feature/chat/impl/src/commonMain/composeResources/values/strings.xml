@@ -151,4 +151,7 @@
     <string name="chat_recent_unselect_label">Remove</string>
     <string name="chat_error_library_unavailable">This photo couldn’t be loaded. Check your connection and try again.</string>
     <string name="chat_error_library_access">Allow access to your photos to send them from here.</string>
+    <string name="chat_actions_star">Star</string>
+    <string name="chat_actions_unstar">Unstar</string>
+    <string name="chat_message_starred">Starred</string>
 </resources>

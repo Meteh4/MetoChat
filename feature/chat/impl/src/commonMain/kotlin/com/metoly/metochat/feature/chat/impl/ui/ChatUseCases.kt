@@ -21,6 +21,7 @@ import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
+import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 
@@ -41,6 +42,7 @@ internal class ChatUseCases(
     val deleteMessageForEveryone: DeleteMessageForEveryoneUseCase,
     val deleteMessagesForMe: DeleteMessagesForMeUseCase,
     val setMessageReaction: SetMessageReactionUseCase,
+    val setMessageStar: SetMessageStarUseCase,
     val deleteConversation: DeleteConversationUseCase,
     val media: ChatMediaUseCases,
 )

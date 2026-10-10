@@ -348,7 +348,7 @@ private fun BubbleBody(
     when (val body = message.body) {
         is MessageBodyUi.Text -> Column(modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)) {
             Text(text = body.text, style = MaterialTheme.typography.bodyLarge)
-            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End))
+            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End), isStarred = message.isStarred)
         }
 
         is MessageBodyUi.Images -> MediaColumn(message, body.caption, contentColor) {
@@ -381,7 +381,7 @@ private fun BubbleBody(
                 isSending = isSending,
                 onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
             )
-            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End))
+            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End), isStarred = message.isStarred)
         }
 
         is MessageBodyUi.AudioFile -> Column(modifier = Modifier.padding(MediaInset)) {
@@ -400,6 +400,7 @@ private fun BubbleBody(
                 message.isEdited,
                 contentColor,
                 Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+                isStarred = message.isStarred,
             )
         }
 
@@ -418,6 +419,7 @@ private fun BubbleBody(
                 message.isEdited,
                 contentColor,
                 Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+                isStarred = message.isStarred,
             )
         }
 
@@ -438,7 +440,7 @@ private fun BubbleBody(
                 style = MaterialTheme.typography.bodyMedium,
                 fontStyle = FontStyle.Italic,
             )
-            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End))
+            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End), isStarred = message.isStarred)
         }
     }
 }
@@ -460,6 +462,7 @@ private fun MediaColumn(
             message.isEdited,
             contentColor,
             Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+            isStarred = message.isStarred,
         )
     }
 }

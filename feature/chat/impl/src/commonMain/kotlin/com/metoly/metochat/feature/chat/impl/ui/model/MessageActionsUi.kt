@@ -54,6 +54,7 @@ internal data class MessageActionsUi(
     val copyText: String? = null,
     val canOpenInViewer: Boolean = false,
     val canDelete: Boolean = false,
+    val isStarred: Boolean = false,
 )
 
 /** The confirmation of deleting message [messageId]; [canDeleteForEveryone] offers both choices. */

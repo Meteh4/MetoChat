@@ -314,6 +314,7 @@ internal class ChatViewModel(
             is ChatAction.OpenMessageActions -> openMessageActions(action.key)
             ChatAction.DismissMessageActions -> localState.update { it.copy(messageActions = null) }
             is ChatAction.ToggleReaction -> toggleReaction(action.messageId, action.emoji)
+            is ChatAction.ToggleStar -> toggleStar(action.messageId, action.starred)
             is ChatAction.StartReply -> startReply(action.key)
             is ChatAction.StartEdit -> startEdit(action.messageId)
             ChatAction.CancelComposerMode -> localState.update { it.copy(composerMode = ComposerModeUi.Compose, replyTo = null) }
@@ -404,6 +405,7 @@ internal class ChatViewModel(
                 copyText = MessageActionPolicy.copyableText(stored),
                 canOpenInViewer = stored.content.isSound(),
                 canDelete = true,
+                isStarred = stored.isStarred,
             )
         } else {
             // Not stored yet: it can only be copied, or thrown away once it failed.
@@ -431,6 +433,14 @@ internal class ChatViewModel(
         val mine = message.reactions.firstOrNull { it.userId == current.viewerId }?.emoji
         viewModelScope.launch {
             useCases.setMessageReaction(conversationId, message.id, emoji.takeUnless { it == mine })
+                .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+        }
+    }
+
+    private fun toggleStar(messageId: String, starred: Boolean) {
+        localState.update { it.copy(messageActions = null) }
+        viewModelScope.launch {
+            useCases.setMessageStar(conversationId, MessageId(messageId), starred)
                 .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         }
     }

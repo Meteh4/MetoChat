@@ -49,6 +49,7 @@ internal data class MessageItemUi(
     val uploadProgress: Float? = null,
     val reply: ReplyUi? = null,
     val isEdited: Boolean = false,
+    val isStarred: Boolean = false,
     val reactions: ImmutableList<ReactionUi> = persistentListOf(),
     val isFirstInGroup: Boolean,
     val isLastInGroup: Boolean,
