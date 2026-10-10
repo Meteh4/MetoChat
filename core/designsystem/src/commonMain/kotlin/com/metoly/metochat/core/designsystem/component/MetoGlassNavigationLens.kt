@@ -35,7 +35,7 @@ import kotlin.math.abs
 internal class MetoLensState(
     initialPosition: Float,
     private val itemCount: Int,
-    val insetPx: Float,
+    val lensWidthPx: Float,
     val insetYPx: Float,
     private val scope: CoroutineScope,
     private val settleSpec: FiniteAnimationSpec<Float>,
@@ -101,7 +101,7 @@ internal class MetoLensState(
     fun lensRect(scaleX: Float, scaleY: Float): Rect {
         val cell = cellPx
         val height = barHeight.floatValue
-        val width = cell - 2f * insetPx
+        val width = lensWidthPx
         val lensHeight = height - 2f * insetYPx
         val centerX = (position + 0.5f) * cell
         val centerY = height / 2f
@@ -147,7 +147,7 @@ internal class MetoLensState(
 
     /** Presses the lens at its centre, as a finger would hold it. */
     private fun pressAtCentre() {
-        val halfWidth = (cellPx - 2f * insetPx) / 2f
+        val halfWidth = lensWidthPx / 2f
         val halfHeight = (barHeight.floatValue - 2f * insetYPx) / 2f
         press(Offset(halfWidth, halfHeight))
     }
@@ -237,16 +237,16 @@ internal class MetoLensState(
 internal fun rememberMetoLensState(
     selectedIndex: Int,
     itemCount: Int,
-    insetPx: Float,
+    lensWidthPx: Float,
     insetYPx: Float,
 ): MetoLensState {
     val scope = rememberCoroutineScope()
     val settleSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    return remember(itemCount, insetPx, insetYPx, settleSpec) {
+    return remember(itemCount, lensWidthPx, insetYPx, settleSpec) {
         MetoLensState(
             initialPosition = selectedIndex.toFloat(),
             itemCount = itemCount,
-            insetPx = insetPx,
+            lensWidthPx = lensWidthPx,
             insetYPx = insetYPx,
             scope = scope,
             settleSpec = settleSpec,

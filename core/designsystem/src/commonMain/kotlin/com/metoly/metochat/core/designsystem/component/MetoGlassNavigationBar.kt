@@ -63,6 +63,8 @@ import dev.chrisbanes.haze.hazeSource
 private val BAR_HEIGHT: Dp = 62.dp
 /** Width of one tab cell. The bar is as wide as its cells, so tighter cells make a narrower bar. */
 private val BAR_CELL_WIDTH: Dp = 72.dp
+/** Width of the lens' own tab cell. The lens keeps this size when the bar narrows. */
+private val LENS_CELL_WIDTH: Dp = 84.dp
 private val BAR_BOTTOM_INSET: Dp = 21.dp
 
 /** Gap between the lens and the bar's edge, and between the lens and its tab cell. */
@@ -131,11 +133,11 @@ public fun MetoGlassNavigationBar(
     val colors = MaterialTheme.colorScheme
     val backdrop = LocalMetoBackdropState.current
     val haptics = rememberMetoHaptics()
-    val insetPx = with(LocalDensity.current) { LENS_INSET_X.toPx() }
+    val lensWidthPx = with(LocalDensity.current) { (LENS_CELL_WIDTH - 2 * LENS_INSET_X).toPx() }
     val insetYPx = with(LocalDensity.current) { LENS_INSET_Y.toPx() }
     // A selection outside the tabs (fewer tabs now, or a stale index) is clamped to the nearest tab.
     val selected = selectedIndex.coerceIn(0, itemCount - 1)
-    val lens = rememberMetoLensState(selected, itemCount, insetPx, insetYPx)
+    val lens = rememberMetoLensState(selected, itemCount, lensWidthPx, insetYPx)
     val selectedState = rememberUpdatedState(selected)
     val onSelectState = rememberUpdatedState(onSelect)
     val touch = remember { MutableInteractionSource() }
@@ -293,7 +295,7 @@ private fun BoxWithConstraintsScope.BarLayers(
     Box(
         modifier = Modifier
             .align(Alignment.CenterStart)
-            .lensGeometry(lens, itemCount, lensPress)
+            .lensGeometry(lens, lensPress)
             .graphicsLayer { alpha = 1f - lensFade.value }
             .then(lensIdle),
     )
@@ -310,7 +312,7 @@ private fun BoxWithConstraintsScope.BarLayers(
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .lensGeometry(lens, itemCount, lensPress)
+                .lensGeometry(lens, lensPress)
                 .then(glass),
         )
     }
@@ -356,13 +358,13 @@ private fun BoxWithConstraintsScope.LensWindow(
 private fun lensOval(rect: Rect): Path = Path().apply { addOval(rect) }
 
 /** Places a lens-sized box on the lens' cell, scaled and translated with the lens. */
-private fun Modifier.lensGeometry(lens: MetoLensState, itemCount: Int, lensPress: State<Float>): Modifier =
+private fun Modifier.lensGeometry(lens: MetoLensState, lensPress: State<Float>): Modifier =
     fillMaxHeight()
         .padding(vertical = LENS_INSET_Y)
-        .fillMaxWidth(1f / itemCount)
-        .padding(horizontal = LENS_INSET_X)
+        .width(LENS_CELL_WIDTH - 2 * LENS_INSET_X)
         .graphicsLayer {
-            translationX = lens.position * lens.cellPx
+            // Centred on the bar cell, which is narrower than the lens' own cell.
+            translationX = lens.position * lens.cellPx + (lens.cellPx - lens.lensWidthPx) / 2f
             val press = lensPress.value
             scaleX = lens.lensScaleX(press)
             scaleY = lens.lensScaleY(press)

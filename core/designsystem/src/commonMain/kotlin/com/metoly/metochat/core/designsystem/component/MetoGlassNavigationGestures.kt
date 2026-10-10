@@ -43,7 +43,7 @@ internal fun Modifier.metoNavigationGestures(
         val touchPress = PressInteraction.Press(down.position)
         touch.tryEmit(touchPress)
         val lastIndex = itemCount - 1
-        val halfLens = (cell - 2f * lens.insetPx) / 2f
+        val halfLens = lens.lensWidthPx / 2f
         val touchSlop = viewConfiguration.touchSlop
 
         lens.cancelSettle()
