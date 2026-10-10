@@ -46,9 +46,9 @@ internal fun AnimatedGiphyStickerImage(
     if (animation == null) {
         if (result is StickerDecodeResult.Failed) {
             LaunchedEffect(mediaBytes) { onDecodeFailed() }
-            fallback(isLoading = false)
+            fallback(false)
         } else {
-            fallback(isLoading = true)
+            fallback(true)
         }
         return
     }
@@ -60,7 +60,7 @@ internal fun AnimatedGiphyStickerImage(
         var completedLoops = 0L
         while (loops == 0L || completedLoops < loops) {
             animation.bitmaps.indices.forEach { index ->
-                delay(animation.delaysMillis[index])
+                delay(animation.delaysMillis[index].toLong())
                 frameIndex = index
             }
             completedLoops++
