@@ -85,8 +85,8 @@ private val BORDER_WIDTH: Dp = 2.dp
 private const val UNSELECTED_ALPHA = 0.6f
 
 /**
- * Z-order of the layers the lens refracts. The page is at 0. The bar container is a source at
- * [CONTAINER_Z], so its tint and rim are part of what the lens sees. The lens window sits above it.
+ * Z-order of the layers the lens refracts. The page is at 0. The bar tint is a source at
+ * [CONTAINER_Z], unblurred, so the lens sees the sharp page through it. The lens window sits above.
  */
 private const val CONTAINER_Z = 1f
 private const val LENS_WINDOW_Z = 2f
@@ -149,8 +149,6 @@ public fun MetoGlassNavigationBar(
         backdrop = backdrop,
         shape = CircleShape,
         opaqueColor = colors.surfaceContainer,
-        // TEMP test: a strong blue tint so the lens refraction stands out. Remove after the check.
-        tint = TEST_BAR_TINT,
         withRim = true,
         sourceSelection = BACKDROP_ONLY,
     )
@@ -210,13 +208,14 @@ public fun MetoGlassNavigationBar(
                     .selectableGroup(),
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { scaleX = barScale.value; scaleY = barScale.value }) {
+                    Box(modifier = Modifier.fillMaxSize().clip(CircleShape).then(glass.modifier).then(border))
+                    // The tint is its own unblurred source, so the lens refracts the sharp page under it.
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .then(containerSource)
                             .clip(CircleShape)
-                            .then(glass.modifier)
-                            .then(border),
+                            .then(containerSource)
+                            .background(TEST_BAR_TINT),
                     )
                     BarLayers(
                         lens = lens,
