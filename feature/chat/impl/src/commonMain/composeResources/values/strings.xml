@@ -154,4 +154,10 @@
     <string name="chat_actions_star">Star</string>
     <string name="chat_actions_unstar">Unstar</string>
     <string name="chat_message_starred">Starred</string>
+    <string name="chat_menu_starred">Starred messages</string>
+    <string name="chat_starred_title">Starred messages</string>
+    <string name="chat_starred_empty">Messages you star show up here. Only you can see them.</string>
+    <string name="chat_starred_load_failed">Starred messages couldn’t be loaded.</string>
+    <string name="chat_starred_retry">Try again</string>
+    <string name="chat_starred_attachment">Attachment</string>
 </resources>

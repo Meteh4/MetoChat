@@ -134,6 +134,7 @@ internal class ChatNavigation(
     val onOpenMedia: (clientId: String, position: Int) -> Unit,
     val onOpenLocation: (LocationViewerRoute) -> Unit,
     val onPickLocation: () -> Unit,
+    val onOpenStarred: () -> Unit,
 )
 
 @Composable
@@ -379,6 +380,7 @@ internal fun ChatScreen(
                         isPeerOnline = state.isPeerOnline,
                         isPeerTyping = state.isPeerTyping,
                         onBack = navigation.onBack,
+                        onOpenStarred = navigation.onOpenStarred,
                         onDeleteChat = onDeleteChat,
                         modifier = Modifier
                             .align(Alignment.TopCenter)

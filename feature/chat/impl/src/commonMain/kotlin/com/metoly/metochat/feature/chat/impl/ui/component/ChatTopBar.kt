@@ -66,6 +66,7 @@ internal fun ChatTopBar(
     isPeerOnline: Boolean,
     isPeerTyping: Boolean,
     onBack: () -> Unit,
+    onOpenStarred: () -> Unit,
     onDeleteChat: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -89,7 +90,7 @@ internal fun ChatTopBar(
             PeerPill(peer = peer, isPeerOnline = isPeerOnline, isPeerTyping = isPeerTyping)
         }
         if (peer != null) {
-            ChatOptionsMenu(onDeleteChat = onDeleteChat)
+            ChatOptionsMenu(onOpenStarred = onOpenStarred, onDeleteChat = onDeleteChat)
         }
     }
 }
@@ -139,7 +140,7 @@ private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boo
 }
 
 @Composable
-private fun ChatOptionsMenu(onDeleteChat: () -> Unit) {
+private fun ChatOptionsMenu(onOpenStarred: () -> Unit, onDeleteChat: () -> Unit) {
     var isMenuOpen by remember { mutableStateOf(false) }
     Box {
         MetoGlassIconButton(onClick = { isMenuOpen = true }, tint = MetoGlassDefaults.chromeTint) {
@@ -149,6 +150,7 @@ private fun ChatOptionsMenu(onDeleteChat: () -> Unit) {
             )
         }
         MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
+            item(Res.string.chat_menu_starred, icon = MetoIcons.Star, onClick = onOpenStarred)
             item(Res.string.chat_delete_chat, icon = MetoIcons.Delete, isDestructive = true, onClick = onDeleteChat)
         }
     }
