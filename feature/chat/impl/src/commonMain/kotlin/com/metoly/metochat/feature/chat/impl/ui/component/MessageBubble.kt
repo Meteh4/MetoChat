@@ -62,6 +62,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.bubble.DocumentRow
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ImageAlbum
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LocationPreview
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.MediaBubbleWidth
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.StickerBody
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.MessageMeta
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ReactionChips
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ReplyQuote
@@ -140,8 +141,14 @@ internal fun MessageBubble(
     val isFailed = message.status == MessageStatusUi.Failed
     val isSending = message.status == MessageStatusUi.Sending
     val isActive = message.body != MessageBodyUi.Deleted && message.body != MessageBodyUi.Unsupported
-    val container = if (message.isMine) colors.primary else colors.surfaceContainerHigh
-    val content = if (message.isMine) colors.onPrimary else colors.onSurface
+    // A sticker has no bubble: it is drawn on the chat background, so its text uses the surface colors.
+    val isSticker = message.body is MessageBodyUi.Sticker
+    val container = when {
+        isSticker -> Color.Transparent
+        message.isMine -> colors.primary
+        else -> colors.surfaceContainerHigh
+    }
+    val content = if (message.isMine && !isSticker) colors.onPrimary else colors.onSurface
     var isMenuOpen by remember { mutableStateOf(false) }
     val haptics = rememberMetoHaptics()
     val scope = rememberCoroutineScope()
@@ -281,7 +288,7 @@ internal fun MessageBubble(
 /** Photos, videos, files and maps have a set width; the quote above them follows it. */
 private fun MessageBodyUi.hasFixedWidth(): Boolean = when (this) {
     is MessageBodyUi.Images, is MessageBodyUi.Video, is MessageBodyUi.AudioFile, is MessageBodyUi.Document,
-    is MessageBodyUi.Location,
+    is MessageBodyUi.Location, is MessageBodyUi.Sticker,
     -> true
     is MessageBodyUi.Text, is MessageBodyUi.Audio, MessageBodyUi.Unsupported, MessageBodyUi.Deleted -> false
 }
@@ -422,6 +429,13 @@ private fun BubbleBody(
                 isStarred = message.isStarred,
             )
         }
+
+        is MessageBodyUi.Sticker -> StickerBody(
+            message = message,
+            sticker = body.sticker,
+            contentColor = contentColor,
+            overlay = uploadOverlay,
+        )
 
         is MessageBodyUi.Location -> MediaColumn(message, caption = null, contentColor) {
             LocationPreview(

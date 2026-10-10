@@ -66,6 +66,17 @@ internal data class DaySeparatorUi(
 @Serializable
 internal enum class MessageStatusUi { Sending, Failed, Sent, Seen }
 
+/** The image of a sticker: an uploaded picture, or a bundled sticker named by its id. */
+@Immutable
+@Serializable
+internal sealed interface StickerUi {
+    @Serializable
+    data class Uploaded(val image: ImageUi) : StickerUi
+
+    @Serializable
+    data class Bundled(val id: String) : StickerUi
+}
+
 /** What a bubble shows, one subtype per message kind. */
 @Immutable
 @Serializable
@@ -125,6 +136,10 @@ internal sealed interface MessageBodyUi {
 
     @Serializable
     data class Location(val latitude: Double, val longitude: Double, val label: String?) : MessageBodyUi
+
+    /** A sticker: no bubble, just its image. */
+    @Serializable
+    data class Sticker(val sticker: StickerUi) : MessageBodyUi
 
     /** A message kind this app version cannot show. */
     @Serializable

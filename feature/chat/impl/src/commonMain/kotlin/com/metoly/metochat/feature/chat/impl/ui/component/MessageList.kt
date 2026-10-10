@@ -63,6 +63,7 @@ private fun MessageBodyUi.kindName(): String = when (this) {
     is MessageBodyUi.AudioFile -> "audio_file"
     is MessageBodyUi.Document -> "document"
     is MessageBodyUi.Location -> "location"
+    is MessageBodyUi.Sticker -> "sticker"
     MessageBodyUi.Unsupported -> "unsupported"
     MessageBodyUi.Deleted -> "deleted"
 }

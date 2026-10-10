@@ -160,4 +160,15 @@
     <string name="chat_starred_load_failed">Starred messages couldn’t be loaded.</string>
     <string name="chat_starred_retry">Try again</string>
     <string name="chat_starred_attachment">Attachment</string>
+    <string name="chat_attach_sticker">Sticker</string>
+    <string name="chat_sticker_picker_title">Stickers</string>
+    <string name="chat_sticker_upload">Upload an image as sticker</string>
+    <string name="chat_sticker_uploaded">Sticker</string>
+    <string name="chat_sticker_heart">Heart sticker</string>
+    <string name="chat_sticker_star">Star sticker</string>
+    <string name="chat_sticker_sun">Sun sticker</string>
+    <string name="chat_sticker_cloud">Cloud sticker</string>
+    <string name="chat_sticker_moon">Moon sticker</string>
+    <string name="chat_sticker_bolt">Lightning sticker</string>
+    <string name="chat_reply_sticker">Sticker</string>
 </resources>

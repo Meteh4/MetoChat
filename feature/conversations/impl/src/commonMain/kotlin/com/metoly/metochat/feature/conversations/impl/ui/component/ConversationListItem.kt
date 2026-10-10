@@ -168,6 +168,7 @@ private fun lastMessageLabel(message: LastMessageUi): String {
         MessageKind.AudioFile -> detail ?: stringResource(Res.string.conversations_preview_audio)
         MessageKind.Document -> detail ?: stringResource(Res.string.conversations_preview_document)
         MessageKind.Location -> stringResource(Res.string.conversations_preview_location)
+        MessageKind.Sticker -> stringResource(Res.string.conversations_preview_sticker)
         MessageKind.Unsupported -> stringResource(Res.string.conversations_preview_unsupported)
         MessageKind.Deleted -> stringResource(Res.string.conversations_preview_deleted)
     }
@@ -180,6 +181,7 @@ private fun MessageKind.icon(): DrawableResource? = when (this) {
     MessageKind.AudioFile -> MetoIcons.Audiotrack
     MessageKind.Document -> MetoIcons.Description
     MessageKind.Location -> MetoIcons.LocationOn
+    MessageKind.Sticker -> MetoIcons.Image
     MessageKind.Deleted -> MetoIcons.Block
     MessageKind.Text, MessageKind.Unsupported -> null
 }

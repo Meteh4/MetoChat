@@ -2,6 +2,7 @@ package com.metoly.metochat.feature.chat.impl.ui.model
 
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
@@ -204,6 +205,7 @@ internal fun MessageContent.toBodyUi(): MessageBodyUi = when (this) {
         caption = caption,
     )
     is MessageContent.Location -> MessageBodyUi.Location(point.latitude, point.longitude, label)
+    is MessageContent.Sticker -> MessageBodyUi.Sticker(art.toStickerUi())
     MessageContent.Unsupported -> MessageBodyUi.Unsupported
     MessageContent.Deleted -> MessageBodyUi.Deleted
 }
@@ -242,3 +244,8 @@ internal fun documentDetails(fileName: String, sizeBytes: Long?): String {
 }
 
 private const val MAX_EXTENSION_LABEL_LENGTH = 5
+
+private fun StickerArt.toStickerUi(): StickerUi = when (this) {
+    is StickerArt.Uploaded -> StickerUi.Uploaded(image.toImageUi())
+    is StickerArt.Bundled -> StickerUi.Bundled(id)
+}

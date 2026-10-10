@@ -37,14 +37,15 @@ internal fun ConversationPreview.toItemUi(
 
 internal fun LastMessagePreview.toLastMessageUi(): LastMessageUi = LastMessageUi(
     kind = kind,
-    // Single line in the list: line breaks of the message would only be cut off.
-    text = text.replace(LINE_BREAKS, " ").trim(),
+    // Single line in the list: line breaks of the message would only be cut off. A sticker's body is
+    // its bundled id, never text to show: its label is used instead.
+    text = if (kind == MessageKind.Sticker) "" else text.replace(LINE_BREAKS, " ").trim(),
     attachmentCount = attachmentCount,
     detail = when (kind) {
         MessageKind.Document, MessageKind.AudioFile -> fileName
         MessageKind.Audio, MessageKind.Video -> durationMillis?.let(MediaFormatter::duration)
         MessageKind.Text, MessageKind.Image, MessageKind.MultiImage, MessageKind.Location, MessageKind.Unsupported,
-        MessageKind.Deleted,
+        MessageKind.Deleted, MessageKind.Sticker,
         -> null
     },
 )
