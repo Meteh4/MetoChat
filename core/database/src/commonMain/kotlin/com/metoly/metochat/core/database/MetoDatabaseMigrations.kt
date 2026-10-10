@@ -27,7 +27,20 @@ internal object MetoDatabaseMigrations {
         )
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2)
+    /**
+     * 2 → 3, personal stars: each stored message carries whether the user starred it. Cached
+     * messages lack the flag, so they are dropped together with their paging state and
+     * downloaded again with it.
+     */
+    val MIGRATION_2_3: Migration = Migration(2, 3) { connection ->
+        connection.execAll(
+            "ALTER TABLE `messages` ADD COLUMN `is_starred` INTEGER NOT NULL DEFAULT 0",
+            "DELETE FROM `messages`",
+            "DELETE FROM `paging_state` WHERE `list_key` LIKE 'messages:%'",
+        )
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
 
     private fun SQLiteConnection.execAll(vararg statements: String) {
         for (statement in statements) execSQL(statement)

@@ -13,6 +13,7 @@ import kotlinx.serialization.Serializable
  * @property replyTo the message this one quotes, `null` when it is not a reply.
  * @property editedAt when the sender last changed the text or caption, `null` if never.
  * @property reactions one per user, oldest first.
+ * @property isStarred whether the signed-in user starred the message (personal, never sent to others).
  */
 @Serializable
 public data class Message(
@@ -27,6 +28,7 @@ public data class Message(
     @Serializable(with = InstantIso8601Serializer::class)
     val editedAt: Instant? = null,
     val reactions: List<MessageReaction> = emptyList(),
+    val isStarred: Boolean = false,
 )
 
 /** `true` when the message was deleted for everyone and only a placeholder remains. */

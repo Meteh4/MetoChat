@@ -307,6 +307,7 @@ internal class OfflineFirstMessageRepository(
     override suspend fun setStarred(conversationId: ConversationId, messageId: MessageId, starred: Boolean): EmptyResult<MessageError> =
         runAction("Starring a message") {
             remote.setStar(messageId.value, starred)
+            transactions.write { messages.setStarred(messageId.value, starred) }
         }
 
     override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> {

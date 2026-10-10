@@ -33,6 +33,7 @@ internal fun MessageDto.toDomain(): Message = Message(
     replyTo = replyTo?.toDomain(),
     editedAt = editedAt,
     reactions = reactions.map { MessageReaction(userId = UserId(it.userId), emoji = it.emoji) },
+    isStarred = starred,
 )
 
 /** A quote; once the quoted message was deleted for everyone it shows nothing of it. */

@@ -23,6 +23,9 @@ public interface MessageDao {
     @Upsert
     public suspend fun upsert(messages: List<MessageEntity>)
 
+    @Query("UPDATE messages SET is_starred = :starred WHERE id = :id")
+    public suspend fun setStarred(id: String, starred: Boolean)
+
     @Query("DELETE FROM messages WHERE id IN (:ids)")
     public suspend fun delete(ids: List<String>)
 
