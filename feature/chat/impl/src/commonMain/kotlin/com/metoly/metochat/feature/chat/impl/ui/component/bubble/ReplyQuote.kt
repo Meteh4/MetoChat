@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,7 +23,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -46,10 +44,9 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-private val AccentWidth = 3.dp
-private val ThumbnailSize = 44.dp
-private val KindIconSize = 16.dp
-private val QuoteShape = RoundedCornerShape(10.dp)
+private val AccentWidth = MetoSpacing.xxs
+private val ThumbnailSize = MetoSpacing.touchTarget
+private val KindIconSize = MetoSpacing.lg
 
 /**
  * The quoted message: who wrote it, its text (or what it is: "Photo", "Voice message 0:12"…) and
@@ -70,7 +67,7 @@ internal fun ReplyQuote(
 ) {
     Row(
         modifier = modifier
-            .clip(QuoteShape)
+            .clip(MaterialTheme.shapes.medium)
             .background(container)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .height(IntrinsicSize.Min),

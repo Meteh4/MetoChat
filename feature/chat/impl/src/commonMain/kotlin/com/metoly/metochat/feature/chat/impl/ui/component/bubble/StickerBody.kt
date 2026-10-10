@@ -14,7 +14,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
@@ -26,7 +25,7 @@ import com.metoly.metochat.feature.chat.impl.ui.sticker.BundledStickers
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-private val StickerSize = 140.dp
+private val StickerSize = MetoSpacing.messageStickerSize
 
 /** A sticker: its image without a bubble, then time and state below it. [overlay] shows the upload progress. */
 @Composable

@@ -21,7 +21,6 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_typing_indicator_description
@@ -31,9 +30,14 @@ private const val DOT_COUNT = 3
 private const val BOUNCE_MILLIS = 450
 private const val DOT_DELAY_MILLIS = 150
 private const val MIN_DOT_ALPHA = 0.3f
-private val DotSize = 7.dp
-private val BounceHeight = 4.dp
-private val IndicatorShape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp, bottomEnd = 18.dp, bottomStart = 4.dp)
+private val DotSize = MetoSpacing.sm
+private val BounceHeight = MetoSpacing.xs
+private val IndicatorShape = RoundedCornerShape(
+    topStart = MetoSpacing.xl,
+    topEnd = MetoSpacing.xl,
+    bottomEnd = MetoSpacing.xl,
+    bottomStart = MetoSpacing.xs,
+)
 
 /**
  * Three bouncing dots in a peer bubble. The animation is read in the draw / layer phase only,

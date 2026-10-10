@@ -18,7 +18,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.format.MediaFormatter
@@ -31,10 +30,10 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-private val VoiceWidth = 240.dp
-private val WaveformHeight = 28.dp
-private val ButtonSize = 40.dp
-private val ProgressStroke = 2.dp
+private val VoiceWidth = MetoSpacing.messageMediaWidth - MetoSpacing.xxl
+private val WaveformHeight = MetoSpacing.touchTarget
+private val ButtonSize = MetoSpacing.touchTarget
+private val ProgressStroke = MetoSpacing.xxs
 
 /**
  * A voice message: play / pause, its waveform (filling as it plays; tap to jump) and its length
@@ -78,6 +77,7 @@ internal fun VoiceMessage(
                 bars = audio.waveform,
                 progress = { if (playback.activeKey == messageKey) playback.progress else 0f },
                 playedColor = color,
+                enabled = isActive,
                 onSeek = { fraction -> playback.seek(messageKey, fraction) },
                 modifier = Modifier.fillMaxWidth().height(WaveformHeight),
             )

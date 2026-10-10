@@ -18,7 +18,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_multiple_hint
@@ -28,7 +27,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.PollOptionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.PollUi
 import org.jetbrains.compose.resources.stringResource
 
-private val PollWidth = 260.dp
+private val PollWidth = MetoSpacing.messageMediaWidth
 
 /**
  * A poll: the question, its options with their share of the votes, and the time and state below.

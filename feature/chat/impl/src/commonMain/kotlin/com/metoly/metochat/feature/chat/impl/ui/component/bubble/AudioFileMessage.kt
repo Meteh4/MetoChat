@@ -20,7 +20,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.format.MediaFormatter
@@ -33,8 +32,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-private val ButtonBoxSize = 44.dp
-private val ProgressStroke = 2.dp
+private val ButtonBoxSize = MetoSpacing.touchTarget
+private val ProgressStroke = MetoSpacing.xxs
 private const val BUTTON_BOX_ALPHA = 0.15f
 
 /**

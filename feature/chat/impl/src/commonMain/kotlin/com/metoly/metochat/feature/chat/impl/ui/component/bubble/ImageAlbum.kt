@@ -19,8 +19,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_more
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_photo
@@ -28,9 +28,9 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ImageUi
 import kotlinx.collections.immutable.ImmutableList
 import org.jetbrains.compose.resources.stringResource
 
-private val Gap = 2.dp
-private val TallCell = 160.dp
-private val ShortCell = 120.dp
+private val Gap = MetoSpacing.xxs
+private val TallCell = MetoSpacing.messageAlbumTallTileHeight
+private val ShortCell = MetoSpacing.messageAlbumShortTileHeight
 private const val MIN_SINGLE_RATIO = 0.75f
 private const val MAX_SINGLE_RATIO = 1.9f
 private const val MAX_TILES = 4

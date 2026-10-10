@@ -17,7 +17,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -31,7 +30,7 @@ private const val DEFAULT_RATIO = 16f / 9f
 private const val MIN_RATIO = 0.75f
 private const val MAX_RATIO = 1.9f
 private const val BADGE_ALPHA = 0.55f
-private val PlayButtonSize = 52.dp
+private val PlayButtonSize = MetoSpacing.touchTarget + MetoSpacing.xs
 
 /**
  * The poster frame of a video with a play button and its length. The video itself plays in the

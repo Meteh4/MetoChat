@@ -13,9 +13,13 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -36,7 +40,6 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
@@ -46,7 +49,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ReactionUi
 import kotlinx.collections.immutable.ImmutableList
 import org.jetbrains.compose.resources.stringResource
 
-private val ChipBorder = 1.5.dp
+private val ChipBorder = MetoSpacing.xxs / 2f
 
 /** A new chip grows from this scale. */
 private const val CHIP_ENTER_SCALE = 0.3f
@@ -68,7 +71,9 @@ internal fun ReactionChips(
 ) {
     val initialEmojis = remember { reactions.mapTo(HashSet()) { it.emoji } }
     Row(
-        modifier = modifier.animateContentSize(MaterialTheme.motionScheme.fastSpatialSpec()),
+        modifier = modifier
+            .horizontalScroll(rememberScrollState())
+            .animateContentSize(MaterialTheme.motionScheme.fastSpatialSpec()),
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
     ) {
         reactions.forEach { reaction ->
@@ -112,61 +117,68 @@ private fun ReactionChip(reaction: ReactionUi, popsIn: Boolean, enabled: Boolean
     )
 
     // Animated values are read in the layer / draw phase only (no recomposition per frame).
-    Row(
+    Box(
         modifier = Modifier
-            .graphicsLayer {
-                val progress = appearance.value
-                val scale = CHIP_ENTER_SCALE + (1f - CHIP_ENTER_SCALE) * progress
-                scaleX = scale
-                scaleY = scale
-                alpha = progress.coerceIn(0f, 1f)
-            }
+            .sizeIn(minWidth = MetoSpacing.touchTarget, minHeight = MetoSpacing.touchTarget)
             .clip(CircleShape)
-            .drawBehind {
-                drawRect(container)
-                val stroke = ChipBorder.toPx()
-                drawRoundRect(
-                    color = border,
-                    topLeft = Offset(stroke / 2, stroke / 2),
-                    size = Size(size.width - stroke, size.height - stroke),
-                    cornerRadius = CornerRadius(size.height / 2),
-                    style = Stroke(stroke),
-                )
-            }
             .clickable(enabled = enabled, role = Role.Button) {
                 haptics.toggled(isOn = !reaction.isMine)
                 onToggle(reaction.emoji)
             }
-            .semantics { contentDescription = description }
-            .padding(horizontal = MetoSpacing.sm, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center,
     ) {
-        val textStyle = MaterialTheme.typography.labelMedium
-        Text(text = reaction.emoji, style = textStyle, color = colors.onSurface)
-        AnimatedVisibility(
-            visible = reaction.count > 1,
-            enter = expandHorizontally(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
-            exit = shrinkHorizontally(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+        Row(
+            modifier = Modifier
+                .graphicsLayer {
+                    val progress = appearance.value
+                    val scale = CHIP_ENTER_SCALE + (1f - CHIP_ENTER_SCALE) * progress
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = progress.coerceIn(0f, 1f)
+                }
+                .clip(CircleShape)
+                .drawBehind {
+                    drawRect(container)
+                    val stroke = ChipBorder.toPx()
+                    drawRoundRect(
+                        color = border,
+                        topLeft = Offset(stroke / 2, stroke / 2),
+                        size = Size(size.width - stroke, size.height - stroke),
+                        cornerRadius = CornerRadius(size.height / 2),
+                        style = Stroke(stroke),
+                    )
+                }
+                .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            // While the count hides (2 → 1) the last shown number stays.
-            AnimatedContent(
-                targetState = reaction.count.coerceAtLeast(2),
-                transitionSpec = {
-                    val direction = if (targetState > initialState) 1 else -1
-                    (slideInVertically(motion.fastSpatialSpec()) { height -> height * direction } + fadeIn(motion.fastEffectsSpec()))
-                        .togetherWith(
-                            slideOutVertically(motion.fastSpatialSpec()) { height -> -height * direction } +
-                                fadeOut(motion.fastEffectsSpec()),
-                        )
-                },
-                label = "reactionCount",
-            ) { count ->
-                Text(
-                    text = count.toString(),
-                    style = textStyle,
-                    color = colors.onSurface,
-                    modifier = Modifier.padding(start = MetoSpacing.xxs),
-                )
+            val textStyle = MaterialTheme.typography.labelMedium
+            Text(text = reaction.emoji, style = textStyle, color = colors.onSurface)
+            AnimatedVisibility(
+                visible = reaction.count > 1,
+                enter = expandHorizontally(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                exit = shrinkHorizontally(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+            ) {
+                // While the count hides (2 → 1) the last shown number stays.
+                AnimatedContent(
+                    targetState = reaction.count.coerceAtLeast(2),
+                    transitionSpec = {
+                        val direction = if (targetState > initialState) 1 else -1
+                        (slideInVertically(motion.fastSpatialSpec()) { height -> height * direction } + fadeIn(motion.fastEffectsSpec()))
+                            .togetherWith(
+                                slideOutVertically(motion.fastSpatialSpec()) { height -> -height * direction } +
+                                    fadeOut(motion.fastEffectsSpec()),
+                            )
+                    },
+                    label = "reactionCount",
+                ) { count ->
+                    Text(
+                        text = count.toString(),
+                        style = textStyle,
+                        color = colors.onSurface,
+                        modifier = Modifier.padding(start = MetoSpacing.xxs),
+                    )
+                }
             }
         }
     }
