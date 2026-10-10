@@ -143,7 +143,6 @@ internal fun glassLens(
     backdrop: MetoBackdropState?,
     interactionSource: InteractionSource,
     opacity: Float = 1f,
-    lensTint: Color? = null,
 ): Modifier? {
     if (backdrop == null || !isGlassRenderingSupported) return null
     // Every source, so the lens refracts the bar's own content as well as the backdrop.
@@ -151,9 +150,8 @@ internal fun glassLens(
         HazeInput.Sources(backdrop.hazeState, selection = HazeSourceSelection.All)
     }
     // Haze applies the style's alpha to the whole glass, so the lens can fade in and out with it.
-    val style = remember(opacity, lensTint) {
-        val base = if (lensTint == null) TabLensStyle else TabLensStyle then GlassStyle { tint(lensTint) }
-        if (opacity >= 1f) base else base then GlassStyle { alpha(opacity.coerceIn(0f, 1f)) }
+    val style = remember(opacity) {
+        if (opacity >= 1f) TabLensStyle else TabLensStyle then GlassStyle { alpha(opacity.coerceIn(0f, 1f)) }
     }
     return Modifier.hazeGlass(input = input, style = style, interactionSource = interactionSource)
 }

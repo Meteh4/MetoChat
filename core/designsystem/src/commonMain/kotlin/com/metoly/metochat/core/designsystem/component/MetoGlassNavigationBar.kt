@@ -85,8 +85,8 @@ private val BORDER_WIDTH: Dp = 2.dp
 private const val UNSELECTED_ALPHA = 0.6f
 
 /**
- * Z-order of the sources. The page is at 0 and the bar container samples only it. The lens window
- * is at [LENS_WINDOW_Z]. The bar tint now belongs to the glass itself, not to a source layer.
+ * Z-order of the layers the lens refracts. The page is at 0. The bar tint is a source at
+ * [CONTAINER_Z], unblurred, so the lens sees the sharp page through it. The lens window sits above.
  */
 private const val CONTAINER_Z = 1f
 private const val LENS_WINDOW_Z = 2f
@@ -151,7 +151,6 @@ public fun MetoGlassNavigationBar(
         opaqueColor = colors.surfaceContainer,
         // Frosted: the bar blurs the page fully. The lens below stays clear.
         fullyBlurred = true,
-        tint = colors.surface.copy(alpha = BAR_TINT_ALPHA),
         withRim = true,
         sourceSelection = BACKDROP_ONLY,
     )
@@ -168,14 +167,14 @@ public fun MetoGlassNavigationBar(
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
     )
     val glassComposed by remember { derivedStateOf { glassFade.value > 0f } }
-    val lensGlass = glassLens(
-        backdrop = backdrop,
-        interactionSource = lens.interactionSource,
-        opacity = glassFade.value,
-        lensTint = colors.surface.copy(alpha = BAR_TINT_ALPHA),
-    )
+    val lensGlass = glassLens(backdrop, lens.interactionSource, opacity = glassFade.value)
     val lensSource = if (backdrop != null && glassAvailable) {
         Modifier.hazeSource(backdrop.hazeState, zIndex = LENS_WINDOW_Z)
+    } else {
+        Modifier
+    }
+    val containerSource = if (backdrop != null) {
+        Modifier.hazeSource(backdrop.hazeState, zIndex = CONTAINER_Z)
     } else {
         Modifier
     }
@@ -212,6 +211,17 @@ public fun MetoGlassNavigationBar(
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { scaleX = barScale.value; scaleY = barScale.value }) {
                     Box(modifier = Modifier.fillMaxSize().clip(CircleShape).then(glass.modifier).then(border))
+                    // The tint is its own unblurred source, so the lens refracts the sharp page under it.
+                    // The source is the outer box and the capsule clip is inside it, so the lens sees the
+                    // capsule and not a rectangle.
+                    Box(modifier = Modifier.fillMaxSize().then(containerSource)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(colors.surface.copy(alpha = BAR_TINT_ALPHA)),
+                        )
+                    }
                     BarLayers(
                         lens = lens,
                         itemCount = itemCount,
