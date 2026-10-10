@@ -85,17 +85,18 @@ private val BORDER_WIDTH: Dp = 2.dp
 private const val UNSELECTED_ALPHA = 0.6f
 
 /**
- * Z-order of the lens' tab window. Only the lens refracts it, so it is captured above the
- * backdrop and the bar's container, which samples the backdrop alone.
+ * Z-order of the layers the lens refracts. The page is at 0. The bar container is a source at
+ * [CONTAINER_Z], so its tint and rim are part of what the lens sees. The lens window sits above it.
  */
-private const val LENS_WINDOW_Z = 1f
+private const val CONTAINER_Z = 1f
+private const val LENS_WINDOW_Z = 2f
 
 /** TEMP: tint of the bar container for the refraction test. */
 private val TEST_BAR_TINT: Color = Color(0x991E88E5)
 
 /** The bar's own container blurs the backdrop only, never the tabs it holds. */
 private val BACKDROP_ONLY: HazeSourceSelection =
-    HazeSourceSelection.All.where { source -> source.zIndex < LENS_WINDOW_Z }
+    HazeSourceSelection.All.where { source -> source.zIndex < CONTAINER_Z }
 
 /**
  * Floating liquid-glass navigation bar matching the iOS 26 tab bar.
@@ -172,6 +173,11 @@ public fun MetoGlassNavigationBar(
     } else {
         Modifier
     }
+    val containerSource = if (backdrop != null) {
+        Modifier.hazeSource(backdrop.hazeState, zIndex = CONTAINER_Z)
+    } else {
+        Modifier
+    }
     val unselectedColor = colors.onSurfaceVariant.copy(alpha = UNSELECTED_ALPHA)
 
     // Tab positions are indices from the left, so the bar keeps left-to-right layout: a right-to-left
@@ -204,7 +210,14 @@ public fun MetoGlassNavigationBar(
                     .selectableGroup(),
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { scaleX = barScale.value; scaleY = barScale.value }) {
-                    Box(modifier = Modifier.fillMaxSize().clip(CircleShape).then(glass.modifier).then(border))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .then(containerSource)
+                            .clip(CircleShape)
+                            .then(glass.modifier)
+                            .then(border),
+                    )
                     BarLayers(
                         lens = lens,
                         itemCount = itemCount,
