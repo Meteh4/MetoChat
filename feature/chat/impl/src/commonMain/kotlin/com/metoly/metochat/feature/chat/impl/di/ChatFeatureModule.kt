@@ -9,6 +9,7 @@ import com.metoly.metochat.feature.chat.impl.ui.ChatViewModel
 import com.metoly.metochat.feature.chat.impl.ui.location.LocationPickerViewModel
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerUseCases
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerViewModel
+import com.metoly.metochat.feature.chat.impl.ui.starred.StarredMessagesViewModel
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.factoryOf
 import org.koin.core.module.dsl.viewModel
@@ -45,5 +46,6 @@ public val chatFeatureModule: Module = module {
             sendMessage = get(),
         )
     }
+    viewModel { StarredMessagesViewModel(loadStarredMessages = get()) }
     single<EntryProviderInstaller>(named("chat")) { ChatEntryProviderInstaller() }
 }

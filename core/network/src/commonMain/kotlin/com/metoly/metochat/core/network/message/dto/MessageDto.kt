@@ -36,6 +36,10 @@ public data class MessageDto(
     @SerialName("updated_at") val updatedAt: Instant? = null,
     @SerialName("reply_to") val replyTo: ReplyPreviewDto? = null,
     @SerialName("reactions") val reactions: List<ReactionDto> = emptyList(),
+    /** Whether the signed-in user starred the message (`message_details.starred`). */
+    @SerialName("starred") val starred: Boolean = false,
+    /** The poll of a `poll` message (`message_details.poll`). */
+    @SerialName("poll") val poll: PollDto? = null,
 )
 
 /** `message_details.reply_to`: what a reply shows of the message it quotes. */
@@ -86,4 +90,26 @@ public object MessageKindDto {
     public const val AUDIO_FILE: String = "audio_file"
     public const val DOCUMENT: String = "document"
     public const val LOCATION: String = "location"
+
+    /** An uploaded image (one attachment) or a bundled sticker (no attachment, the body is its id). */
+    public const val STICKER: String = "sticker"
+    /** A poll: its body is the question, its options are in `poll`. */
+    public const val POLL: String = "poll"
 }
+
+/** `message_details.poll`: the options (in order) with their votes, and the choice mode. */
+@Serializable
+public data class PollDto(
+    @SerialName("multiple") val multiple: Boolean = false,
+    @SerialName("options") val options: List<PollOptionDto> = emptyList(),
+)
+
+/** One element of [PollDto.options]. */
+@Serializable
+public data class PollOptionDto(
+    @SerialName("id") val id: String,
+    @SerialName("text") val text: String,
+    @SerialName("position") val position: Int = 0,
+    @SerialName("votes") val votes: Int = 0,
+    @SerialName("selected") val selected: Boolean = false,
+)

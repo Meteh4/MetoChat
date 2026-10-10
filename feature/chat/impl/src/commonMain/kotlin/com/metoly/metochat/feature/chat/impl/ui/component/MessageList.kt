@@ -63,6 +63,8 @@ private fun MessageBodyUi.kindName(): String = when (this) {
     is MessageBodyUi.AudioFile -> "audio_file"
     is MessageBodyUi.Document -> "document"
     is MessageBodyUi.Location -> "location"
+    is MessageBodyUi.Sticker -> "sticker"
+    is MessageBodyUi.Poll -> "poll"
     MessageBodyUi.Unsupported -> "unsupported"
     MessageBodyUi.Deleted -> "deleted"
 }
@@ -210,7 +212,13 @@ private fun AutoScrollToNewest(
         val previousKey = followState.followedKey
         followState.followedKey = newestKey
         if (previousKey == null || previousKey == newestKey) return@LaunchedEffect
-        if (isOwnMessage || listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
+        if (isOwnMessage) {
+            // Instant, not animated: an animated scroll races with the placement animation of the row
+            // it reveals, which can leave that row empty until the next scroll.
+            listState.scrollToItem(0)
+        } else if (listState.firstVisibleItemIndex <= 1) {
+            listState.animateScrollToItem(0)
+        }
     }
     val currentIsPeerTyping by rememberUpdatedState(isPeerTyping)
     LaunchedEffect(listState) {

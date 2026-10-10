@@ -23,4 +23,6 @@ internal class MessageCallbacks(
     /** Tap on a quote: show the quoted message. */
     val onOpenQuote: (messageId: String) -> Unit,
     val onToggleReaction: (messageId: String, emoji: String) -> Unit,
+    /** Votes on a poll: the chosen option ids replace the earlier choices (empty withdraws the vote). */
+    val onVotePoll: (messageId: String, optionIds: List<String>) -> Unit,
 )

@@ -42,4 +42,7 @@ public data class MessageEntity(
     val editedAtMicros: Long? = null,
     @ColumnInfo(name = "reactions_json")
     val reactionsJson: String? = null,
+    /** Whether the signed-in user starred the message. */
+    @ColumnInfo(name = "is_starred", defaultValue = "0")
+    val isStarred: Boolean = false,
 )

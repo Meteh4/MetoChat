@@ -27,6 +27,7 @@ internal suspend fun messageErrorText(error: MessageError): String = when (error
     MessageError.UnsupportedFile -> getString(Res.string.chat_error_unsupported_file)
     MessageError.FileUnreadable -> getString(Res.string.chat_error_file_unreadable)
     MessageError.InvalidLocation -> getString(Res.string.chat_error_invalid_location)
+    MessageError.InvalidPoll -> getString(Res.string.chat_error_invalid_poll)
     MessageError.ConversationNotFound -> getString(Res.string.chat_error_conversation_not_found)
     MessageError.SessionExpired -> getString(Res.string.chat_error_session_expired)
     MessageError.Network -> getString(Res.string.chat_error_network)

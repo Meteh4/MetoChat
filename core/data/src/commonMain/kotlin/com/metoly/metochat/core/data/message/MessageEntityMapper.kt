@@ -31,6 +31,7 @@ internal fun Message.toEntity(): MessageEntity = MessageEntity(
     replyJson = replyTo?.let { LocalJson.encodeToString(ReplyPreview.serializer(), it) },
     editedAtMicros = editedAt?.toEpochMicros(),
     reactionsJson = reactions.takeIf { it.isNotEmpty() }?.let { LocalJson.encodeToString(ReactionsSerializer, it) },
+    isStarred = isStarred,
 )
 
 private val ReactionsSerializer = ListSerializer(MessageReaction.serializer())
@@ -54,6 +55,7 @@ internal fun MessageEntity.toDomain(): Message = Message(
     replyTo = replyJson?.let { json -> decodeOrNull { LocalJson.decodeFromString(ReplyPreview.serializer(), json) } },
     editedAt = editedAtMicros?.let(::instantOfEpochMicros),
     reactions = reactionsJson?.let { json -> decodeOrNull { LocalJson.decodeFromString(ReactionsSerializer, json) } }.orEmpty(),
+    isStarred = isStarred,
 )
 
 /** Optional parts stored by another app version that this one cannot read are left out. */

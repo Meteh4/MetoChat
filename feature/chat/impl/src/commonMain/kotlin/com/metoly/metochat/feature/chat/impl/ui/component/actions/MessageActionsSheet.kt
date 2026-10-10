@@ -51,6 +51,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_actions_open_in_view
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_react
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_remove_reaction
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_reply
+import com.metoly.metochat.feature.chat.impl.resources.chat_actions_star
+import com.metoly.metochat.feature.chat.impl.resources.chat_actions_unstar
 import com.metoly.metochat.feature.chat.impl.ui.ChatAction
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import kotlinx.coroutines.delay
@@ -138,6 +140,12 @@ internal fun MessageActionsSheet(
                         onCopied()
                     }
                 }
+            }
+            if (messageId != null) {
+                ActionRow(
+                    MetoIcons.Star,
+                    if (actions.isStarred) Res.string.chat_actions_unstar else Res.string.chat_actions_star,
+                ) { closeThen(ChatAction.ToggleStar(messageId, starred = !actions.isStarred)) }
             }
             if (actions.canEdit && messageId != null) {
                 ActionRow(MetoIcons.Edit, Res.string.chat_actions_edit) { closeThen(ChatAction.StartEdit(messageId)) }

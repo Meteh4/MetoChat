@@ -8,6 +8,7 @@ import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.auth.AuthUser
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
+import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
@@ -133,6 +134,20 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         hiddenIds += messageIds
         stored.removeAll { it.id in messageIds }
     }
+
+    val starredIds = mutableSetOf<String>()
+
+    override suspend fun setStar(messageId: String, starred: Boolean) {
+        actionError?.let { throw it }
+        if (starred) starredIds += messageId else starredIds -= messageId
+    }
+
+    override suspend fun createPoll(conversationId: String, clientId: String, request: CreatePollRequestDto): MessageDto =
+        error("Polls are not faked: test them through the repository with their own fake")
+
+    override suspend fun votePoll(messageId: String, optionIds: List<String>) = Unit
+
+    override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> = emptyList()
 
     override suspend fun setReaction(messageId: String, emoji: String?): MessageDto {
         actionError?.let { throw it }

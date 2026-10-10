@@ -74,6 +74,7 @@ public object MetoIcons {
     public val DoneAll: DrawableResource get() = Res.drawable.ic_done_all
     public val Download: DrawableResource get() = Res.drawable.ic_download
     public val Edit: DrawableResource get() = Res.drawable.ic_edit
+    public val Star: DrawableResource get() = Res.drawable.ic_star
     public val Error: DrawableResource get() = Res.drawable.ic_error
     public val Groups: DrawableResource get() = Res.drawable.ic_groups
     public val Image: DrawableResource get() = Res.drawable.ic_image

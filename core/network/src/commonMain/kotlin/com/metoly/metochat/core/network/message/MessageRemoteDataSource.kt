@@ -1,5 +1,6 @@
 package com.metoly.metochat.core.network.message
 
+import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
@@ -39,6 +40,21 @@ public interface MessageRemoteDataSource {
 
     /** Sets the user's reaction to a message, or removes it with `null`; returns the stored row. */
     public suspend fun setReaction(messageId: String, emoji: String?): MessageDto
+
+    /** Stars or unstars a message for the signed-in user only. Idempotent. */
+    public suspend fun setStar(messageId: String, starred: Boolean)
+
+    /** Creates a poll message (`create_poll`); returns it as stored. */
+    public suspend fun createPoll(conversationId: String, clientId: String, request: CreatePollRequestDto): MessageDto
+
+    /** Replaces the signed-in user's votes on a poll (`vote_poll`). */
+    public suspend fun votePoll(messageId: String, optionIds: List<String>)
+
+    /**
+     * The signed-in user's starred messages, newest first. [beforeCreatedAt] is the `createdAt`
+     * of the last row of the previous page, or `null` for the first page.
+     */
+    public suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto>
 
     /**
      * Emits when a message is added to [conversationId], and after every (re)join of the

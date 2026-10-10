@@ -133,4 +133,19 @@ class MessageDraftValidatorTest {
         assertEquals(MessageLimits.MAX_LOCATION_LABEL_LENGTH, (long as MessageDraft.Location).label?.length)
         assertNull((blank as MessageDraft.Location).label)
     }
+
+    @Test
+    fun pollsNeedAQuestionAndTwoToTenDistinctOptions() {
+        assertNull(validated(MessageDraft.Poll(" Lunch? ", listOf(" Soup ", "Salad"), multiple = false)))
+        assertEquals(MessageError.InvalidPoll, validated(MessageDraft.Poll("  ", listOf("A", "B"), multiple = true)))
+        assertEquals(MessageError.InvalidPoll, validated(MessageDraft.Poll("Q?", listOf("A"), multiple = false)))
+        assertEquals(
+            MessageError.InvalidPoll,
+            validated(MessageDraft.Poll("Q?", List(MessageLimits.MAX_POLL_OPTIONS + 1) { "$it" }, multiple = false)),
+        )
+        assertEquals(MessageError.InvalidPoll, validated(MessageDraft.Poll("Q?", listOf("A", " "), multiple = false)))
+        // Options are compared after trimming only: "A" and "a " differ, so both are kept.
+        assertNull(validated(MessageDraft.Poll("Q?", listOf("A", "a "), multiple = false)))
+        assertEquals(MessageError.InvalidPoll, validated(MessageDraft.Poll("Q?", listOf("A", " A "), multiple = false)))
+    }
 }

@@ -34,6 +34,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_message_failed
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_seen
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_sending
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_sent
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_starred
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -49,13 +50,33 @@ private val ProgressSize = 48.dp
 
 /** "Edited", the time and (for own messages) delivery state, at the bottom end of a bubble. */
 @Composable
-internal fun MessageMeta(time: String, status: MessageStatusUi?, isEdited: Boolean, color: Color, modifier: Modifier = Modifier) {
+internal fun MessageMeta(
+    time: String,
+    status: MessageStatusUi?,
+    isEdited: Boolean,
+    color: Color,
+    modifier: Modifier = Modifier,
+    isStarred: Boolean = false,
+) {
     Row(
         modifier = modifier,
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val motion = MaterialTheme.motionScheme
+        // Shown as is when the row appears; slides in when the message is starred on screen.
+        AnimatedVisibility(
+            visible = isStarred,
+            enter = expandHorizontally(motion.fastSpatialSpec(), expandFrom = Alignment.End) + fadeIn(motion.fastEffectsSpec()),
+            exit = shrinkHorizontally(motion.fastSpatialSpec(), shrinkTowards = Alignment.End) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            Icon(
+                painter = painterResource(MetoIcons.Star),
+                contentDescription = stringResource(Res.string.chat_message_starred),
+                tint = color,
+                modifier = Modifier.size(12.dp),
+            )
+        }
         // Shown as is when the row appears; slides in when the message is edited on screen.
         AnimatedVisibility(
             visible = isEdited,

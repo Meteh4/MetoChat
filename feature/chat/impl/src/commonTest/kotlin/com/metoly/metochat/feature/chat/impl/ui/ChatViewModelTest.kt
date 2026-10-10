@@ -23,7 +23,9 @@ import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
+import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
+import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -160,6 +162,8 @@ class ChatViewModelTest {
                 deleteMessageForEveryone = DeleteMessageForEveryoneUseCase(messages),
                 deleteMessagesForMe = DeleteMessagesForMeUseCase(messages),
                 setMessageReaction = SetMessageReactionUseCase(messages),
+                setMessageStar = SetMessageStarUseCase(messages),
+                voteOnPoll = VoteOnPollUseCase(messages),
                 deleteConversation = DeleteConversationUseCase(conversations),
                 media = ChatMediaUseCases(
                     startVoiceRecording = StartVoiceRecordingUseCase(recorder),

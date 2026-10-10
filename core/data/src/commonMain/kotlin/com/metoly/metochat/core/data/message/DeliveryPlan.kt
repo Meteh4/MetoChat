@@ -2,6 +2,7 @@ package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import kotlinx.serialization.Serializable
 
@@ -28,6 +29,8 @@ internal data class DeliveryPlan(
     val uploads: List<PendingUpload>,
     val request: SendMessageRequestDto,
     val scratchFiles: List<String> = emptyList(),
+    /** A poll is stored by `create_poll` (its options are not a message body): set for polls only. */
+    val poll: CreatePollRequestDto? = null,
 ) {
     val totalUploadBytes: Long get() = uploads.sumOf { it.sizeBytes }
 }

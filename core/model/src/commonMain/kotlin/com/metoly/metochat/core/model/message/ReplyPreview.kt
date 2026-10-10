@@ -35,7 +35,9 @@ public fun Message.toReplyPreview(maxTextLength: Int = ReplyPreviewDefaults.MAX_
         is MessageContent.AudioFile -> content.caption
         is MessageContent.Document -> content.caption
         is MessageContent.Location -> content.label
-        is MessageContent.Audio, MessageContent.Unsupported, MessageContent.Deleted -> null
+        is MessageContent.Audio, is MessageContent.Sticker, is MessageContent.Poll,
+        MessageContent.Unsupported, MessageContent.Deleted,
+        -> null
     }
     return ReplyPreview(
         messageId = id,
@@ -57,6 +59,7 @@ public fun Message.toReplyPreview(maxTextLength: Int = ReplyPreviewDefaults.MAX_
             is MessageContent.Image -> content.image.source
             is MessageContent.MultiImage -> content.images.firstOrNull()?.source
             is MessageContent.Video -> content.video.thumbnail
+            is MessageContent.Sticker -> (content.art as? StickerArt.Uploaded)?.image?.source
             else -> null
         },
     )

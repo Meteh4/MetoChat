@@ -25,6 +25,9 @@ internal enum class AttachSource {
 
     /** The audio picker. */
     Audio,
+
+    /** The sticker panel's upload: the picked image is sent as a sticker, never staged. */
+    Sticker,
 }
 
 /**
@@ -53,6 +56,7 @@ internal fun attachmentKindOf(file: LocalFile, source: AttachSource): Attachment
     AttachSource.Media -> mediaKindOf(file)
     AttachSource.Documents -> AttachmentKind.Document
     AttachSource.Audio -> audioKindOf(file)
+    AttachSource.Sticker -> mediaKindOf(file)
 }
 
 /**
@@ -110,7 +114,9 @@ private fun MessageDraft.withCaption(caption: String): MessageDraft = when (this
     is MessageDraft.Video -> copy(caption = caption)
     is MessageDraft.AudioFile -> copy(caption = caption)
     is MessageDraft.Document -> copy(caption = caption)
-    is MessageDraft.Text, is MessageDraft.VoiceNote, is MessageDraft.Location -> this
+    is MessageDraft.Text, is MessageDraft.VoiceNote, is MessageDraft.Location,
+    is MessageDraft.UploadedSticker, is MessageDraft.BundledSticker, is MessageDraft.Poll,
+    -> this
 }
 
 private val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp")

@@ -11,7 +11,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 
-private val PreviewPickers = AttachmentPickers(pickMedia = {}, takePhoto = {}, pickDocuments = {}, pickAudio = {})
+private val PreviewPickers = AttachmentPickers(pickMedia = {}, takePhoto = {}, pickDocuments = {}, pickAudio = {}, pickSticker = {})
 private val PreviewAccess = PhotoLibraryAccess(request = {}, openSettings = {}, editSelection = {})
 
 private val PreviewRecent = RecentMediaUi.Loaded(
@@ -38,6 +38,8 @@ private fun AttachPanelPreview(recent: RecentMediaUi, darkTheme: Boolean) {
             photoAccess = PreviewAccess,
             onToggleRecentMedia = {},
             onPickLocation = {},
+            onPickSticker = {},
+            onPickPoll = {},
             onChosen = {},
             onYielded = {},
         )

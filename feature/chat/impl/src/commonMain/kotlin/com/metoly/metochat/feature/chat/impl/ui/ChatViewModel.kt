@@ -22,6 +22,7 @@ import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
@@ -298,6 +299,9 @@ internal class ChatViewModel(
     fun onAction(action: ChatAction) {
         when (action) {
             is ChatAction.SendMessage -> send(action.text)
+            is ChatAction.SendSticker -> sendOne(action.draft)
+            is ChatAction.SendPoll -> sendOne(action.draft)
+            is ChatAction.VoteOnPoll -> votePoll(action.messageId, action.optionIds)
             is ChatAction.InputChanged -> composerEdits.tryEmit(action.hasText)
             is ChatAction.AttachFiles -> attach(action.files, action.source, action.unreadableCount)
             is ChatAction.RemoveAttachment -> removeAttachment(action.key)
@@ -314,6 +318,7 @@ internal class ChatViewModel(
             is ChatAction.OpenMessageActions -> openMessageActions(action.key)
             ChatAction.DismissMessageActions -> localState.update { it.copy(messageActions = null) }
             is ChatAction.ToggleReaction -> toggleReaction(action.messageId, action.emoji)
+            is ChatAction.ToggleStar -> toggleStar(action.messageId, action.starred)
             is ChatAction.StartReply -> startReply(action.key)
             is ChatAction.StartEdit -> startEdit(action.messageId)
             ChatAction.CancelComposerMode -> localState.update { it.copy(composerMode = ComposerModeUi.Compose, replyTo = null) }
@@ -339,6 +344,18 @@ internal class ChatViewModel(
                 }
             }
         }
+    }
+
+    /** Sends one message that is not staged (a sticker or a poll), validated like any message; the reply it quotes is used up. */
+    private fun sendOne(draft: MessageDraft) {
+        val normalized = MessageDraftValidator.normalize(draft)
+        MessageDraftValidator.validate(normalized)?.let { error ->
+            emit(ChatEffect.ShowMessageError(error))
+            return
+        }
+        useCases.sendMessage(conversationId, normalized, replyTo = localState.value.replyTo)
+            .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+        localState.update { it.copy(replyTo = null) }
     }
 
     /**
@@ -404,6 +421,7 @@ internal class ChatViewModel(
                 copyText = MessageActionPolicy.copyableText(stored),
                 canOpenInViewer = stored.content.isSound(),
                 canDelete = true,
+                isStarred = stored.isStarred,
             )
         } else {
             // Not stored yet: it can only be copied, or thrown away once it failed.
@@ -431,6 +449,21 @@ internal class ChatViewModel(
         val mine = message.reactions.firstOrNull { it.userId == current.viewerId }?.emoji
         viewModelScope.launch {
             useCases.setMessageReaction(conversationId, message.id, emoji.takeUnless { it == mine })
+                .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+        }
+    }
+
+    private fun votePoll(messageId: String, optionIds: List<String>) {
+        viewModelScope.launch {
+            useCases.voteOnPoll(conversationId, MessageId(messageId), optionIds)
+                .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+        }
+    }
+
+    private fun toggleStar(messageId: String, starred: Boolean) {
+        localState.update { it.copy(messageActions = null) }
+        viewModelScope.launch {
+            useCases.setMessageStar(conversationId, MessageId(messageId), starred)
                 .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         }
     }

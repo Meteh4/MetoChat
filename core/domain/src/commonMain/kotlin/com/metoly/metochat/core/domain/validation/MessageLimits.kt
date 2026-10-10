@@ -20,6 +20,11 @@ public object MessageLimits {
     public const val MAX_CAPTION_LENGTH: Int = MessageValidator.MAX_LENGTH
 
     public const val MAX_LOCATION_LABEL_LENGTH: Int = 200
+    /** Poll question and option lengths, as `send_message`'s poll rules (`create_poll`) accept them. */
+    public const val MAX_POLL_QUESTION_LENGTH: Int = 300
+    public const val MAX_POLL_OPTION_LENGTH: Int = 100
+    public const val MIN_POLL_OPTIONS: Int = 2
+    public const val MAX_POLL_OPTIONS: Int = 10
 
     /** Shorter recordings are discarded (an accidental tap). */
     public val MIN_VOICE_DURATION: Duration = 1.seconds

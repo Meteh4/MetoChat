@@ -40,6 +40,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
@@ -69,6 +70,7 @@ import com.metoly.metochat.feature.chat.impl.resources.media_viewer_share_failed
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.messageErrorText
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
+import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
@@ -193,6 +195,13 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions) {
     val rotations = remember { mutableStateMapOf<String, Int>() }
     val replyState = rememberTextFieldState()
     var replyBarHeight by remember { mutableIntStateOf(0) }
+    // The video the chrome gives controls to: the settled page, when it is a video.
+    var activeVideo by remember { mutableStateOf<VideoPlayerState?>(null) }
+    val onVideoActiveChange = remember {
+        { player: VideoPlayerState, isActive: Boolean ->
+            activeVideo = if (isActive) player else activeVideo.takeUnless { it === player }
+        }
+    }
     // The pages only: the glass chrome above blurs the photo without capturing itself.
     val backdrop = rememberMetoBackdropState()
 
@@ -223,11 +232,10 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions) {
                 is MediaContentUi.Video -> VideoPage(
                     video = content,
                     isCurrent = { pagerState.settledPage == index },
-                    controlsVisible = chromeVisible,
                     quarterTurns = rotations[page.key] ?: 0,
-                    bottomInset = contentBottomInset,
                     onTap = toggleChrome,
                     onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key)) },
+                    onActiveChange = onVideoActiveChange,
                 )
                 is MediaContentUi.Audio -> AudioPage(
                     pageKey = page.key,
@@ -250,6 +258,8 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions) {
                 actions = actions,
                 onRotate = { key -> rotations[key] = (rotations[key] ?: 0) + 1 },
                 onReplyBarHeightChanged = { replyBarHeight = it },
+                activeVideo = activeVideo,
+                videoInset = contentBottomInset,
             )
         }
     }
@@ -265,8 +275,11 @@ private fun BoxScope.MediaViewerChromeHost(
     actions: MediaViewerActions,
     onRotate: (key: String) -> Unit,
     onReplyBarHeightChanged: (Int) -> Unit,
+    activeVideo: VideoPlayerState?,
+    videoInset: Dp,
 ) {
     val motion = MaterialTheme.motionScheme
+    VideoControlsHost(player = activeVideo, chromeVisible = chromeVisible, videoInset = videoInset)
     AnimatedVisibility(
         visible = chromeVisible,
         enter = fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { -it / 2 },

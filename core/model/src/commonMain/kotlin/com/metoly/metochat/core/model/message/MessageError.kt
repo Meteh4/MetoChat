@@ -33,6 +33,9 @@ public sealed interface MessageError {
     /** A location outside the valid coordinate range. */
     @Serializable
     public data object InvalidLocation : MessageError
+    /** A poll without a usable question or options (blank, too few or too many, or a duplicate option). */
+    @Serializable
+    public data object InvalidPoll : MessageError
 
     /** The conversation does not exist or the user is not a participant (anymore). */
     @Serializable

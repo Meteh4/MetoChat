@@ -21,7 +21,11 @@ import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.MessagePoll
+import com.metoly.metochat.core.model.message.MessagePollOption
+import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.VideoAttachment
+import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import com.metoly.metochat.core.network.message.dto.NewAttachmentDto
 import com.metoly.metochat.core.network.message.dto.NewLocationDto
@@ -74,8 +78,19 @@ internal class MessagePreparer(
                 location = NewLocationDto(draft.point.latitude, draft.point.longitude, draft.label),
             ),
         )
+        is MessageDraft.BundledSticker -> DeliveryPlan(
+            content = MessageContent.Sticker(StickerArt.Bundled(draft.id)),
+            uploads = emptyList(),
+            request = SendMessageRequestDto(kind = MessageKindDto.STICKER, body = draft.id),
+        )
+        is MessageDraft.Poll -> DeliveryPlan(
+            content = pollContent(draft),
+            uploads = emptyList(),
+            request = SendMessageRequestDto(kind = MessageKindDto.POLL, body = draft.question),
+            poll = CreatePollRequestDto(question = draft.question, options = draft.options, multiple = draft.multiple),
+        )
         is MessageDraft.Images, is MessageDraft.Video, is MessageDraft.Document, is MessageDraft.AudioFile,
-        is MessageDraft.VoiceNote,
+        is MessageDraft.VoiceNote, is MessageDraft.UploadedSticker,
         -> null
     }
 
@@ -94,6 +109,11 @@ internal class MessagePreparer(
         is MessageDraft.Document -> MessageContent.Document(draft.file.toDocument(), draft.caption)
         is MessageDraft.AudioFile -> MessageContent.AudioFile(draft.file.toAudioFile(), draft.caption)
         is MessageDraft.VoiceNote -> MessageContent.Audio(draft.recording.toAudio())
+        is MessageDraft.UploadedSticker -> MessageContent.Sticker(
+            StickerArt.Uploaded(ImageAttachment(MediaSource.Local(draft.file.uri), sizeBytes = draft.file.sizeBytes)),
+        )
+        is MessageDraft.BundledSticker -> MessageContent.Sticker(StickerArt.Bundled(draft.id))
+        is MessageDraft.Poll -> pollContent(draft)
     }
 
     /**
@@ -111,7 +131,9 @@ internal class MessagePreparer(
                 is MessageDraft.Document -> prepareDocument(draft, remoteFolder, workDirectory)
                 is MessageDraft.AudioFile -> prepareAudioFile(draft, remoteFolder, workDirectory)
                 is MessageDraft.VoiceNote -> prepareVoiceNote(draft, remoteFolder, workDirectory)
-                is MessageDraft.Text, is MessageDraft.Location -> error("Handled by planWithoutFiles")
+                is MessageDraft.UploadedSticker -> prepareSticker(draft, remoteFolder, workDirectory)
+                is MessageDraft.Text, is MessageDraft.Location, is MessageDraft.BundledSticker, is MessageDraft.Poll ->
+                    error("Handled by planWithoutFiles")
             }
         }
     }
@@ -165,6 +187,27 @@ internal class MessagePreparer(
             mimeType = contentType,
         )
         return PreparedImage(upload, attachment, size)
+    }
+
+    /** A sticker is one image, compressed like a photo (a PNG keeps its transparency); it has no caption. */
+    private suspend fun prepareSticker(
+        draft: MessageDraft.UploadedSticker,
+        remoteFolder: String,
+        workDirectory: String,
+    ): DeliveryPlan {
+        val prepared = prepareImage(0, draft.file, remoteFolder, workDirectory)
+        val request = SendMessageRequestDto(
+            kind = MessageKindDto.STICKER,
+            attachments = listOf(
+                NewAttachmentDto(path = prepared.upload.remotePath, width = prepared.size?.width, height = prepared.size?.height),
+            ),
+        )
+        return DeliveryPlan(
+            content = MessageContent.Sticker(StickerArt.Uploaded(prepared.attachment)),
+            uploads = listOf(prepared.upload),
+            request = request,
+            scratchFiles = listOf(workDirectory),
+        )
     }
 
     private suspend fun prepareVideo(draft: MessageDraft.Video, remoteFolder: String, workDirectory: String): DeliveryPlan {
@@ -355,3 +398,12 @@ internal class MessagePreparer(
         val STORABLE_TYPES = listOf("image/", "video/", "audio/", "application/", "text/")
     }
 }
+
+/** A poll as the sender sees it until the stored copy arrives: its options have no ids or votes yet. */
+private fun pollContent(draft: MessageDraft.Poll): MessageContent.Poll = MessageContent.Poll(
+    MessagePoll(
+        question = draft.question,
+        multiple = draft.multiple,
+        options = draft.options.mapIndexed { index, text -> MessagePollOption(id = "pending-$index", text = text) },
+    ),
+)

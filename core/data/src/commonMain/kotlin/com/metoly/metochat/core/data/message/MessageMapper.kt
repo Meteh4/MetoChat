@@ -13,8 +13,12 @@ import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.model.message.MessagePoll
+import com.metoly.metochat.core.model.message.MessagePollOption
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.StickerArt
+import com.metoly.metochat.core.model.message.StickerIds
 import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
@@ -33,6 +37,7 @@ internal fun MessageDto.toDomain(): Message = Message(
     replyTo = replyTo?.toDomain(),
     editedAt = editedAt,
     reactions = reactions.map { MessageReaction(userId = UserId(it.userId), emoji = it.emoji) },
+    isStarred = starred,
 )
 
 /** A quote; once the quoted message was deleted for everyone it shows nothing of it. */
@@ -73,6 +78,24 @@ internal fun MessageDto.toContent(): MessageContent {
             val lat = latitude
             val lon = longitude
             if (lat != null && lon != null) MessageContent.Location(GeoPoint(lat, lon), locationLabel?.takeIf { it.isNotBlank() }) else null
+        }
+        MessageKindDto.STICKER -> when {
+            // An uploaded sticker has one image; a bundled one has no file and a valid id as its body.
+            first != null -> MessageContent.Sticker(StickerArt.Uploaded(first.toImage()))
+            else -> body?.takeIf { StickerIds.isValid(it) }?.let { MessageContent.Sticker(StickerArt.Bundled(it)) }
+        }
+        MessageKindDto.POLL -> poll?.let { details ->
+            body?.let { question ->
+                MessageContent.Poll(
+                    MessagePoll(
+                        question = question,
+                        multiple = details.multiple,
+                        options = details.options.sortedBy { it.position }.map { option ->
+                            MessagePollOption(id = option.id, text = option.text, votes = option.votes, selected = option.selected)
+                        },
+                    ),
+                )
+            }
         }
         else -> null
     } ?: MessageContent.Unsupported

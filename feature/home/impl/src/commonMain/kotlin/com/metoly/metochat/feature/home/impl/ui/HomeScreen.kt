@@ -2,6 +2,7 @@ package com.metoly.metochat.feature.home.impl.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -82,16 +83,18 @@ internal fun HomeScreen(modifier: Modifier = Modifier) {
 
 @Composable
 private fun HomeBottomBar(tabsState: HomeTabsState, modifier: Modifier = Modifier) {
+    val tabs = HomeTab.entries
     val selectedTab = tabsState.selectedTab
     MetoGlassNavigationBar(
         selectedIndex = selectedTab.ordinal,
-        itemCount = HomeTab.entries.size,
+        itemCount = tabs.size,
+        onSelect = { index -> tabsState.select(tabs[index]) },
         modifier = modifier,
     ) {
-        HomeTab.entries.forEach { tab ->
+        tabs.forEach { tab ->
             MetoGlassNavigationBarItem(
                 selected = tab == selectedTab,
-                onClick = { tabsState.select(tab) },
+                onSelect = { tabsState.select(tab) },
                 icon = tab.icon,
                 label = stringResource(tab.label),
             )

@@ -38,6 +38,13 @@ public sealed interface MessageContent {
     @Serializable
     public data class Location(val point: GeoPoint, val label: String? = null) : MessageContent
 
+    /** A sticker: shown without a bubble, never with a caption. */
+    @Serializable
+    public data class Sticker(val art: StickerArt) : MessageContent
+
+    /** A poll: its question is the body of the message, its options and votes are in [poll]. */
+    @Serializable
+    public data class Poll(val poll: MessagePoll) : MessageContent
     /** A kind this app version does not know yet. */
     @Serializable
     public data object Unsupported : MessageContent
@@ -58,6 +65,8 @@ public val MessageContent.kind: MessageKind
         is MessageContent.AudioFile -> MessageKind.AudioFile
         is MessageContent.Document -> MessageKind.Document
         is MessageContent.Location -> MessageKind.Location
+        is MessageContent.Sticker -> MessageKind.Sticker
+        is MessageContent.Poll -> MessageKind.Poll
         MessageContent.Unsupported -> MessageKind.Unsupported
         MessageContent.Deleted -> MessageKind.Deleted
     }

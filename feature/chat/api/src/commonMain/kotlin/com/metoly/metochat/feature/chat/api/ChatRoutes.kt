@@ -28,11 +28,16 @@ public data class LocationPickerRoute(val conversationId: String) : NavKey
 @Serializable
 public data class LocationViewerRoute(val latitude: Double, val longitude: Double, val label: String? = null) : NavKey
 
+/** The signed-in user's starred messages across all conversations. */
+@Serializable
+public data object StarredMessagesRoute : NavKey
+
 public val chatNavKeySerializers: SerializersModule = SerializersModule {
     polymorphic(NavKey::class) {
         subclass(ChatRoute::class, ChatRoute.serializer())
         subclass(MediaViewerRoute::class, MediaViewerRoute.serializer())
         subclass(LocationPickerRoute::class, LocationPickerRoute.serializer())
         subclass(LocationViewerRoute::class, LocationViewerRoute.serializer())
+        subclass(StarredMessagesRoute::class, StarredMessagesRoute.serializer())
     }
 }

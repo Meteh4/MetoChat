@@ -62,6 +62,8 @@ import com.metoly.metochat.feature.chat.impl.ui.component.bubble.DocumentRow
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ImageAlbum
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LocationPreview
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.MediaBubbleWidth
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.PollBody
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.StickerBody
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.MessageMeta
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ReactionChips
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ReplyQuote
@@ -140,8 +142,14 @@ internal fun MessageBubble(
     val isFailed = message.status == MessageStatusUi.Failed
     val isSending = message.status == MessageStatusUi.Sending
     val isActive = message.body != MessageBodyUi.Deleted && message.body != MessageBodyUi.Unsupported
-    val container = if (message.isMine) colors.primary else colors.surfaceContainerHigh
-    val content = if (message.isMine) colors.onPrimary else colors.onSurface
+    // A sticker has no bubble: it is drawn on the chat background, so its text uses the surface colors.
+    val isSticker = message.body is MessageBodyUi.Sticker
+    val container = when {
+        isSticker -> Color.Transparent
+        message.isMine -> colors.primary
+        else -> colors.surfaceContainerHigh
+    }
+    val content = if (message.isMine && !isSticker) colors.onPrimary else colors.onSurface
     var isMenuOpen by remember { mutableStateOf(false) }
     val haptics = rememberMetoHaptics()
     val scope = rememberCoroutineScope()
@@ -281,7 +289,7 @@ internal fun MessageBubble(
 /** Photos, videos, files and maps have a set width; the quote above them follows it. */
 private fun MessageBodyUi.hasFixedWidth(): Boolean = when (this) {
     is MessageBodyUi.Images, is MessageBodyUi.Video, is MessageBodyUi.AudioFile, is MessageBodyUi.Document,
-    is MessageBodyUi.Location,
+    is MessageBodyUi.Location, is MessageBodyUi.Sticker, is MessageBodyUi.Poll,
     -> true
     is MessageBodyUi.Text, is MessageBodyUi.Audio, MessageBodyUi.Unsupported, MessageBodyUi.Deleted -> false
 }
@@ -348,7 +356,7 @@ private fun BubbleBody(
     when (val body = message.body) {
         is MessageBodyUi.Text -> Column(modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)) {
             Text(text = body.text, style = MaterialTheme.typography.bodyLarge)
-            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End))
+            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End), isStarred = message.isStarred)
         }
 
         is MessageBodyUi.Images -> MediaColumn(message, body.caption, contentColor) {
@@ -381,7 +389,7 @@ private fun BubbleBody(
                 isSending = isSending,
                 onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
             )
-            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End))
+            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End), isStarred = message.isStarred)
         }
 
         is MessageBodyUi.AudioFile -> Column(modifier = Modifier.padding(MediaInset)) {
@@ -400,6 +408,7 @@ private fun BubbleBody(
                 message.isEdited,
                 contentColor,
                 Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+                isStarred = message.isStarred,
             )
         }
 
@@ -418,8 +427,22 @@ private fun BubbleBody(
                 message.isEdited,
                 contentColor,
                 Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+                isStarred = message.isStarred,
             )
         }
+
+        is MessageBodyUi.Sticker -> StickerBody(
+            message = message,
+            sticker = body.sticker,
+            contentColor = contentColor,
+            overlay = uploadOverlay,
+        )
+        is MessageBodyUi.Poll -> PollBody(
+            message = message,
+            poll = body.poll,
+            contentColor = contentColor,
+            onVote = { optionIds -> message.messageId?.let { callbacks.onVotePoll(it, optionIds) } },
+        )
 
         is MessageBodyUi.Location -> MediaColumn(message, caption = null, contentColor) {
             LocationPreview(
@@ -438,7 +461,7 @@ private fun BubbleBody(
                 style = MaterialTheme.typography.bodyMedium,
                 fontStyle = FontStyle.Italic,
             )
-            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End))
+            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End), isStarred = message.isStarred)
         }
     }
 }
@@ -460,6 +483,7 @@ private fun MediaColumn(
             message.isEdited,
             contentColor,
             Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+            isStarred = message.isStarred,
         )
     }
 }

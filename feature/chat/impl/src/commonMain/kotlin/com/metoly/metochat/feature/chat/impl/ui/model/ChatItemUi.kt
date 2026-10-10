@@ -49,6 +49,7 @@ internal data class MessageItemUi(
     val uploadProgress: Float? = null,
     val reply: ReplyUi? = null,
     val isEdited: Boolean = false,
+    val isStarred: Boolean = false,
     val reactions: ImmutableList<ReactionUi> = persistentListOf(),
     val isFirstInGroup: Boolean,
     val isLastInGroup: Boolean,
@@ -64,6 +65,36 @@ internal data class DaySeparatorUi(
 
 @Serializable
 internal enum class MessageStatusUi { Sending, Failed, Sent, Seen }
+
+/** The image of a sticker: an uploaded picture, or a bundled sticker named by its id. */
+@Immutable
+@Serializable
+internal sealed interface StickerUi {
+    @Serializable
+    data class Uploaded(val image: ImageUi) : StickerUi
+
+    @Serializable
+    data class Bundled(val id: String) : StickerUi
+}
+
+/** A poll as shown: its question and options in order. */
+@Immutable
+@Serializable
+internal data class PollUi(
+    val question: String,
+    val multiple: Boolean,
+    val options: ImmutableList<PollOptionUi>,
+)
+
+/** One option of a poll, with its votes and whether the signed-in user chose it. */
+@Immutable
+@Serializable
+internal data class PollOptionUi(
+    val id: String,
+    val text: String,
+    val votes: Int,
+    val selected: Boolean,
+)
 
 /** What a bubble shows, one subtype per message kind. */
 @Immutable
@@ -124,6 +155,14 @@ internal sealed interface MessageBodyUi {
 
     @Serializable
     data class Location(val latitude: Double, val longitude: Double, val label: String?) : MessageBodyUi
+
+    /** A sticker: no bubble, just its image. */
+    @Serializable
+    data class Sticker(val sticker: StickerUi) : MessageBodyUi
+
+    /** A poll: the question, its options with their votes, and whether the user can vote yet. */
+    @Serializable
+    data class Poll(val poll: PollUi) : MessageBodyUi
 
     /** A message kind this app version cannot show. */
     @Serializable

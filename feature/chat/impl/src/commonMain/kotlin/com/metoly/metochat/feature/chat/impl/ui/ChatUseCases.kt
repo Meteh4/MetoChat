@@ -21,7 +21,9 @@ import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
+import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
+import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 
 /** Everything the chat screen can do, grouped to keep the ViewModel constructor readable. */
@@ -41,6 +43,8 @@ internal class ChatUseCases(
     val deleteMessageForEveryone: DeleteMessageForEveryoneUseCase,
     val deleteMessagesForMe: DeleteMessagesForMeUseCase,
     val setMessageReaction: SetMessageReactionUseCase,
+    val setMessageStar: SetMessageStarUseCase,
+    val voteOnPoll: VoteOnPollUseCase,
     val deleteConversation: DeleteConversationUseCase,
     val media: ChatMediaUseCases,
 )

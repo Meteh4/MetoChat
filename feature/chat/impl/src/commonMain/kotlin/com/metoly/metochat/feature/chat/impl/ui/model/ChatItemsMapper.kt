@@ -2,6 +2,8 @@ package com.metoly.metochat.feature.chat.impl.ui.model
 
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessagePoll
+import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
@@ -36,6 +38,7 @@ private class Entry(
     val uploadProgress: Float?,
     val reply: ReplyUi?,
     val isEdited: Boolean,
+    val isStarred: Boolean,
     val reactions: ImmutableList<ReactionUi>,
 )
 
@@ -71,6 +74,7 @@ internal fun buildChatItems(
             uploadProgress = (message.status as? OutgoingMessageStatus.Uploading)?.progress,
             reply = message.replyTo?.toReplyUi(timeline.viewerId),
             isEdited = false,
+            isStarred = false,
             reactions = persistentListOf(),
             timeZone = timeZone,
         )
@@ -94,6 +98,7 @@ internal fun buildChatItems(
             // A deleted message keeps neither its quote nor its reactions.
             reply = if (message.isDeleted) null else message.replyTo?.toReplyUi(timeline.viewerId),
             isEdited = message.editedAt != null && !message.isDeleted,
+            isStarred = message.isStarred,
             reactions = if (message.isDeleted) persistentListOf() else message.reactions.toReactionUi(timeline.viewerId),
             timeZone = timeZone,
         )
@@ -117,6 +122,7 @@ internal fun buildChatItems(
                 uploadProgress = entry.uploadProgress,
                 reply = entry.reply,
                 isEdited = entry.isEdited,
+                isStarred = entry.isStarred,
                 reactions = entry.reactions,
                 isFirstInGroup = older == null || !isSameGroup(older = older, newer = entry),
                 isLastInGroup = newer == null || !isSameGroup(older = entry, newer = newer),
@@ -144,6 +150,7 @@ private fun entry(
     uploadProgress: Float?,
     reply: ReplyUi?,
     isEdited: Boolean,
+    isStarred: Boolean,
     reactions: ImmutableList<ReactionUi>,
     timeZone: TimeZone,
 ): Entry = Entry(
@@ -160,6 +167,7 @@ private fun entry(
     uploadProgress = uploadProgress,
     reply = reply,
     isEdited = isEdited,
+    isStarred = isStarred,
     reactions = reactions,
 )
 
@@ -198,6 +206,8 @@ internal fun MessageContent.toBodyUi(): MessageBodyUi = when (this) {
         caption = caption,
     )
     is MessageContent.Location -> MessageBodyUi.Location(point.latitude, point.longitude, label)
+    is MessageContent.Sticker -> MessageBodyUi.Sticker(art.toStickerUi())
+    is MessageContent.Poll -> MessageBodyUi.Poll(poll.toPollUi())
     MessageContent.Unsupported -> MessageBodyUi.Unsupported
     MessageContent.Deleted -> MessageBodyUi.Deleted
 }
@@ -236,3 +246,14 @@ internal fun documentDetails(fileName: String, sizeBytes: Long?): String {
 }
 
 private const val MAX_EXTENSION_LABEL_LENGTH = 5
+
+private fun StickerArt.toStickerUi(): StickerUi = when (this) {
+    is StickerArt.Uploaded -> StickerUi.Uploaded(image.toImageUi())
+    is StickerArt.Bundled -> StickerUi.Bundled(id)
+}
+
+private fun MessagePoll.toPollUi(): PollUi = PollUi(
+    question = question,
+    multiple = multiple,
+    options = options.map { PollOptionUi(it.id, it.text, it.votes, it.selected) }.toImmutableList(),
+)

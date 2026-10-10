@@ -140,6 +140,8 @@ private fun MessageKind.label(): String = stringResource(
         MessageKind.AudioFile -> Res.string.chat_reply_audio
         MessageKind.Document -> Res.string.chat_reply_document
         MessageKind.Location -> Res.string.chat_reply_location
+        MessageKind.Sticker -> Res.string.chat_reply_sticker
+        MessageKind.Poll -> Res.string.chat_reply_poll
         MessageKind.Deleted -> Res.string.chat_reply_deleted
         MessageKind.Unsupported -> Res.string.chat_reply_unsupported
     },
@@ -152,6 +154,8 @@ private fun MessageKind.icon(): DrawableResource? = when (this) {
     MessageKind.AudioFile -> MetoIcons.Audiotrack
     MessageKind.Document -> MetoIcons.Description
     MessageKind.Location -> MetoIcons.LocationOn
+    MessageKind.Sticker -> MetoIcons.Image
+    MessageKind.Poll -> MetoIcons.CheckCircle
     MessageKind.Deleted -> MetoIcons.Block
     MessageKind.Text, MessageKind.Unsupported -> null
 }
