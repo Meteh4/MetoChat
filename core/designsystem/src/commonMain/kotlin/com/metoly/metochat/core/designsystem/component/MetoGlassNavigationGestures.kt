@@ -55,7 +55,7 @@ internal fun Modifier.metoNavigationGestures(
         val tracker = VelocityTracker()
         tracker.addPosition(down.uptimeMillis, down.position)
         if (insideLens) {
-            lens.press(Offset(halfLens + grab, down.position.y - lens.insetPx))
+            lens.press(Offset(halfLens + grab, down.position.y - lens.insetYPx))
         }
 
         var dragging = false
@@ -71,7 +71,7 @@ internal fun Modifier.metoNavigationGestures(
                 if (!insideLens) {
                     // A drag that started off the lens takes it under the finger's centre.
                     grab = 0f
-                    lens.press(Offset(halfLens, change.position.y - lens.insetPx))
+                    lens.press(Offset(halfLens, change.position.y - lens.insetYPx))
                 }
                 lens.beginDrag()
             }

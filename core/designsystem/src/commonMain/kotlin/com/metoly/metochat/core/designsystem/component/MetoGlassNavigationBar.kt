@@ -66,7 +66,10 @@ private val BAR_CELL_WIDTH: Dp = 84.dp
 private val BAR_BOTTOM_INSET: Dp = 21.dp
 
 /** Gap between the lens and the bar's edge, and between the lens and its tab cell. */
-private val LENS_INSET: Dp = 2.dp
+/** Horizontal gap between the lens and its tab cell: a narrower lens, so the bar reads shorter. */
+private val LENS_INSET_X: Dp = 6.dp
+/** Vertical gap: none, so the lens reaches the bar's full height and reads taller. */
+private val LENS_INSET_Y: Dp = 0.dp
 
 /**
  * The lens swells to this size under the finger. At rest it is 54dp tall inside the 62dp bar;
@@ -128,10 +131,11 @@ public fun MetoGlassNavigationBar(
     val colors = MaterialTheme.colorScheme
     val backdrop = LocalMetoBackdropState.current
     val haptics = rememberMetoHaptics()
-    val insetPx = with(LocalDensity.current) { LENS_INSET.toPx() }
+    val insetPx = with(LocalDensity.current) { LENS_INSET_X.toPx() }
+    val insetYPx = with(LocalDensity.current) { LENS_INSET_Y.toPx() }
     // A selection outside the tabs (fewer tabs now, or a stale index) is clamped to the nearest tab.
     val selected = selectedIndex.coerceIn(0, itemCount - 1)
-    val lens = rememberMetoLensState(selected, itemCount, insetPx)
+    val lens = rememberMetoLensState(selected, itemCount, insetPx, insetYPx)
     val selectedState = rememberUpdatedState(selected)
     val onSelectState = rememberUpdatedState(onSelect)
     val touch = remember { MutableInteractionSource() }
@@ -354,9 +358,9 @@ private fun lensOval(rect: Rect): Path = Path().apply { addOval(rect) }
 /** Places a lens-sized box on the lens' cell, scaled and translated with the lens. */
 private fun Modifier.lensGeometry(lens: MetoLensState, itemCount: Int, lensPress: State<Float>): Modifier =
     fillMaxHeight()
-        .padding(vertical = LENS_INSET)
+        .padding(vertical = LENS_INSET_Y)
         .fillMaxWidth(1f / itemCount)
-        .padding(horizontal = LENS_INSET)
+        .padding(horizontal = LENS_INSET_X)
         .graphicsLayer {
             translationX = lens.position * lens.cellPx
             val press = lensPress.value

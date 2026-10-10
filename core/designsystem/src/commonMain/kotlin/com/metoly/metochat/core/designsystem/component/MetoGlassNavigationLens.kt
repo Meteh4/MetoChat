@@ -36,6 +36,7 @@ internal class MetoLensState(
     initialPosition: Float,
     private val itemCount: Int,
     val insetPx: Float,
+    val insetYPx: Float,
     private val scope: CoroutineScope,
     private val settleSpec: FiniteAnimationSpec<Float>,
 ) {
@@ -101,7 +102,7 @@ internal class MetoLensState(
         val cell = cellPx
         val height = barHeight.floatValue
         val width = cell - 2f * insetPx
-        val lensHeight = height - 2f * insetPx
+        val lensHeight = height - 2f * insetYPx
         val centerX = (position + 0.5f) * cell
         val centerY = height / 2f
         return Rect(
@@ -147,7 +148,7 @@ internal class MetoLensState(
     /** Presses the lens at its centre, as a finger would hold it. */
     private fun pressAtCentre() {
         val halfWidth = (cellPx - 2f * insetPx) / 2f
-        val halfHeight = (barHeight.floatValue - 2f * insetPx) / 2f
+        val halfHeight = (barHeight.floatValue - 2f * insetYPx) / 2f
         press(Offset(halfWidth, halfHeight))
     }
 
@@ -233,14 +234,20 @@ internal class MetoLensState(
 
 /** Remembers the [MetoLensState] of a bar that shows [itemCount] tabs, starting at [selectedIndex]. */
 @Composable
-internal fun rememberMetoLensState(selectedIndex: Int, itemCount: Int, insetPx: Float): MetoLensState {
+internal fun rememberMetoLensState(
+    selectedIndex: Int,
+    itemCount: Int,
+    insetPx: Float,
+    insetYPx: Float,
+): MetoLensState {
     val scope = rememberCoroutineScope()
     val settleSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    return remember(itemCount, insetPx, settleSpec) {
+    return remember(itemCount, insetPx, insetYPx, settleSpec) {
         MetoLensState(
             initialPosition = selectedIndex.toFloat(),
             itemCount = itemCount,
             insetPx = insetPx,
+            insetYPx = insetYPx,
             scope = scope,
             settleSpec = settleSpec,
         )

@@ -27,7 +27,7 @@ draggable glass thumb is driven from pointer input.
    (`Role.Tab`, `selected`, `onClick`). Taps and drags therefore never compete.
    The bar is `BAR_CELL_WIDTH` (84dp) times the item count wide and centred. Tabs are not stretched
    to the screen, so the space between icons is set by that one constant.
-2. **Lens geometry.** The lens sits one tab cell wide, inset by 2dp, and is positioned in tab cells
+2. **Lens geometry.** The lens sits one tab cell wide, inset by 6dp horizontally and not at all vertically, and is positioned in tab cells
    (`MetoLensState.position`). A grab offset keeps the point the finger holds under the lens
    constant while dragging, so the lens never jumps under a finger that started on it.
 3. **Drag and selection.** While a finger drags, the lens follows it and the selection changes when
