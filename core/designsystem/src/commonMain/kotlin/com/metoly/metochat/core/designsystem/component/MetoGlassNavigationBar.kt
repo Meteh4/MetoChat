@@ -40,10 +40,12 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
@@ -56,6 +58,7 @@ import com.metoly.metochat.core.designsystem.decoration.isGlassRenderingSupporte
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import dev.chrisbanes.haze.HazeSourceSelection
 import dev.chrisbanes.haze.hazeSource
+import kotlin.math.roundToInt
 
 // ---------------------------------------------------------------------------
 // iOS 26 tab bar metrics (measured from FabBar / Apple HIG / the iOS 26 UI Kit)
@@ -67,6 +70,9 @@ private val BAR_BOTTOM_INSET: Dp = 21.dp
 
 /** Gap between the lens and the bar's edge, and between the lens and its tab cell. */
 private val LENS_INSET: Dp = 2.dp
+
+/** Extra glass around the lens, so its rim samples the content just outside the bar. */
+private val GLASS_OUTSET: Dp = 12.dp
 
 /**
  * The lens swells to this size under the finger. At rest it is 54dp tall inside the 62dp bar;
@@ -306,7 +312,7 @@ private fun BoxWithConstraintsScope.BarLayers(
         Box(
             modifier = Modifier
                 .align(Alignment.CenterStart)
-                .lensGeometry(lens, itemCount, lensPress)
+                .glassGeometry(lens, lensPress)
                 .then(glass),
         )
     }
@@ -347,6 +353,25 @@ private fun BoxWithConstraintsScope.LensWindow(
         CompositionLocalProvider(LocalContentColor provides color) { content() }
     }
 }
+
+/**
+ * The glass box: the lens' box grown by [GLASS_OUTSET] on every side and centred on the lens, so the
+ * glass rim reaches past the bar and samples the content around it. Scaled with the lens.
+ */
+private fun Modifier.glassGeometry(lens: MetoLensState, lensPress: State<Float>): Modifier =
+    layout { measurable, _ ->
+        val inset = LENS_INSET.toPx()
+        val outset = GLASS_OUTSET.toPx()
+        val width = (lens.cellPx - 2f * inset + 2f * outset).roundToInt().coerceAtLeast(0)
+        val height = (lens.barHeight.floatValue - 2f * inset + 2f * outset).roundToInt().coerceAtLeast(0)
+        val placeable = measurable.measure(Constraints.fixed(width, height))
+        layout(width, height) { placeable.place(0, 0) }
+    }.graphicsLayer {
+        translationX = lens.position * lens.cellPx + (LENS_INSET - GLASS_OUTSET).toPx()
+        val press = lensPress.value
+        scaleX = lens.lensScaleX(press)
+        scaleY = lens.lensScaleY(press)
+    }
 
 /** The lens outline: an oval filling [rect], the same shape as the glass and the lens tint. */
 private fun lensOval(rect: Rect): Path = Path().apply { addOval(rect) }
