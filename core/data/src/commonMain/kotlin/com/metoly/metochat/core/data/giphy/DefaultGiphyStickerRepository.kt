@@ -1,5 +1,6 @@
 package com.metoly.metochat.core.data.giphy
 
+import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.common.suspendRunCatching
@@ -19,6 +20,8 @@ internal class DefaultGiphyStickerRepository(
     private val remote: GiphyRemoteDataSource,
 ) : GiphyStickerRepository {
 
+    private val log = Logger.withTag("GiphyStickerRepository")
+
     override suspend fun search(query: String, limit: Int): AppResult<List<GiphySticker>, GiphyError> =
         suspendRunCatching {
             remote.search(query, limit)
@@ -27,7 +30,7 @@ internal class DefaultGiphyStickerRepository(
         }
             .fold(
                 onSuccess = { AppResult.Success(it) },
-                onFailure = ::failure,
+                onFailure = { failure("search", it) },
             )
 
     override suspend fun getById(id: String): AppResult<GiphySticker, GiphyError> {
@@ -35,7 +38,7 @@ internal class DefaultGiphyStickerRepository(
         return suspendRunCatching { remote.getById(id)?.toDomain() }
             .fold(
                 onSuccess = { sticker -> sticker?.let { AppResult.Success(it) } ?: AppResult.Failure(GiphyError.NotFound) },
-                onFailure = ::failure,
+                onFailure = { failure("sticker lookup", it) },
             )
     }
 
@@ -43,17 +46,37 @@ internal class DefaultGiphyStickerRepository(
         suspendRunCatching { remote.loadMedia(url) }
             .fold(
                 onSuccess = { AppResult.Success(it) },
-                onFailure = ::failure,
+                onFailure = { failure("media download", it) },
             )
 
     override suspend fun registerAction(url: String): EmptyResult<GiphyError> =
         suspendRunCatching { remote.registerAction(url) }
             .fold(
                 onSuccess = { AppResult.Success(Unit) },
-                onFailure = { AppResult.Failure(mapError(it)) },
+                onFailure = {
+                    logFailure("analytics registration", it)
+                    AppResult.Failure(mapError(it))
+                },
             )
 
-    private fun failure(throwable: Throwable): AppResult.Failure<GiphyError> = AppResult.Failure(mapError(throwable))
+    private fun failure(operation: String, throwable: Throwable): AppResult.Failure<GiphyError> {
+        logFailure(operation, throwable)
+        return AppResult.Failure(mapError(throwable))
+    }
+
+    /** Log status/type only: exception messages can contain request URLs and API query parameters. */
+    private fun logFailure(operation: String, throwable: Throwable) {
+        log.w { "GIPHY $operation failed: ${throwable.safeFailureSummary()}" }
+    }
+
+    private fun Throwable.safeFailureSummary(): String = when (this) {
+        is GiphyApiKeyMissingException -> "API key is not configured for this target"
+        is GiphyBetaBudgetExceededException -> "local hourly request budget is exhausted"
+        is GiphyInvalidProviderUrlException -> "provider URL failed HTTPS/host validation"
+        is GiphyMediaTooLargeException -> "rendition exceeded the 12 MiB in-memory limit"
+        is GiphyServiceException -> "HTTP $statusCode"
+        else -> "${this::class.simpleName ?: "unknown exception"} (message omitted to avoid logging request secrets)"
+    }
 
     private fun mapError(throwable: Throwable): GiphyError = when (throwable) {
         is GiphyApiKeyMissingException -> GiphyError.NotConfigured

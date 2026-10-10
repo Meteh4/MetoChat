@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import co.touchlab.kermit.Logger
 import io.github.yuroyami.imagekodec.ImageKodec
 import io.github.yuroyami.imagekodec.KiteAnimation
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,7 @@ private const val MAX_FRAME_COUNT = 120
 private const val MAX_DIMENSION = 1_024
 private const val MAX_TOTAL_PIXELS = 6_000_000L
 private const val MIN_FRAME_DELAY_MILLIS = 20
+private val log = Logger.withTag("GiphyStickerImage")
 
 /** Decodes a GIPHY rendition only for this visible composition; bytes/frames are never cached. */
 @Composable
@@ -87,6 +89,10 @@ private suspend fun decodeStickerAnimation(bytes: ByteArray): DecodedStickerAnim
             info.frameCount !in 1..MAX_FRAME_COUNT ||
             info.width.toLong() * info.height.toLong() * info.frameCount > MAX_TOTAL_PIXELS
         ) {
+            log.w {
+                "Rejected GIPHY rendition: decodable=${info.isDecodable}, " +
+                    "dimensions=${info.width}x${info.height}, frames=${info.frameCount}"
+            }
             return null
         }
         context.ensureActive()
@@ -107,7 +113,8 @@ private suspend fun decodeStickerAnimation(bytes: ByteArray): DecodedStickerAnim
         )
     } catch (cancellation: CancellationException) {
         throw cancellation
-    } catch (_: Exception) {
+    } catch (error: Exception) {
+        log.w(error) { "ImageKodec failed to decode or convert a GIPHY rendition" }
         null
     }
 }

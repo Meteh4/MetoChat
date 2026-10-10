@@ -622,6 +622,7 @@ internal class ChatViewModel(
                     val sticker = stickerResult.data
                     val mediaUrls = listOfNotNull(sticker.mediaUrl) + sticker.fallbackMediaUrls
                     if (mediaUrls.isEmpty()) {
+                        log.w { "GIPHY sticker id=$id resolved without a supported WebP rendition" }
                         setGiphyAssetError(messageKey, id, GiphyError.Unavailable, sticker)
                         return@launch
                     }
@@ -666,6 +667,7 @@ internal class ChatViewModel(
         val asset = localState.value.giphyStickerAssets.firstOrNull { it.messageKey == messageKey && it.id == id } ?: return
         val fallbackUrls = asset.fallbackMediaUrls
         if (fallbackUrls.isEmpty()) {
+            log.w { "GIPHY sticker id=$id could not be decoded and no lower-size WebP rendition remains" }
             localState.update { local ->
                 local.copy(
                     giphyStickerAssets = local.giphyStickerAssets.map { current ->
@@ -743,6 +745,7 @@ internal class ChatViewModel(
         sticker: GiphySticker? = null,
     ) {
         if (!isVisible.value) return
+        log.w { "GIPHY sticker id=$id unavailable in message bubble: $error" }
         localState.update { local ->
             local.copy(
                 giphyStickerAssets = local.giphyStickerAssets.map { asset ->
