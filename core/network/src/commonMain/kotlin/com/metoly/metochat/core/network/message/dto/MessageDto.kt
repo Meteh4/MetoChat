@@ -36,6 +36,8 @@ public data class MessageDto(
     @SerialName("updated_at") val updatedAt: Instant? = null,
     @SerialName("reply_to") val replyTo: ReplyPreviewDto? = null,
     @SerialName("reactions") val reactions: List<ReactionDto> = emptyList(),
+    /** Whether the signed-in user starred the message (`message_details.starred`). */
+    @SerialName("starred") val starred: Boolean = false,
 )
 
 /** `message_details.reply_to`: what a reply shows of the message it quotes. */
