@@ -47,7 +47,7 @@ public object MessageActionPolicy {
         is MessageContent.AudioFile -> content.caption
         is MessageContent.Document -> content.caption
         is MessageContent.Location -> content.label
-        is MessageContent.Audio, MessageContent.Unsupported, MessageContent.Deleted -> null
+        is MessageContent.Audio, is MessageContent.Sticker, MessageContent.Unsupported, MessageContent.Deleted -> null
     }
 
     /** The current text or caption, the starting point of an edit. */
@@ -61,6 +61,8 @@ public object MessageActionPolicy {
             is MessageContent.Text, is MessageContent.Image, is MessageContent.MultiImage,
             is MessageContent.Video, is MessageContent.AudioFile, is MessageContent.Document,
             -> true
-            is MessageContent.Audio, is MessageContent.Location, MessageContent.Unsupported, MessageContent.Deleted -> false
+            is MessageContent.Audio, is MessageContent.Location, is MessageContent.Sticker,
+            MessageContent.Unsupported, MessageContent.Deleted,
+            -> false
         }
 }

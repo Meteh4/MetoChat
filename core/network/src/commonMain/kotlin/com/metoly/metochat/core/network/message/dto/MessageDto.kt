@@ -88,4 +88,7 @@ public object MessageKindDto {
     public const val AUDIO_FILE: String = "audio_file"
     public const val DOCUMENT: String = "document"
     public const val LOCATION: String = "location"
+
+    /** An uploaded image (one attachment) or a bundled sticker (no attachment, the body is its id). */
+    public const val STICKER: String = "sticker"
 }

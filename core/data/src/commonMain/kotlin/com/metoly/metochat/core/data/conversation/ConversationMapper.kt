@@ -50,5 +50,6 @@ internal fun messageKindOf(value: String?): MessageKind = when (value) {
     MessageKindDto.AUDIO_FILE -> MessageKind.AudioFile
     MessageKindDto.DOCUMENT -> MessageKind.Document
     MessageKindDto.LOCATION -> MessageKind.Location
+    MessageKindDto.STICKER -> MessageKind.Sticker
     else -> MessageKind.Unsupported
 }

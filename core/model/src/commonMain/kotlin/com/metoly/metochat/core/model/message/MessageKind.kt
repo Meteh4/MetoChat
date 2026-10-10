@@ -17,6 +17,9 @@ public enum class MessageKind {
     Document,
     Location,
 
+    /** A sticker: an uploaded image or a bundled one, shown without a bubble. */
+    Sticker,
+
     /** A kind this app version does not know yet. */
     Unsupported,
 

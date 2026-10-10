@@ -15,6 +15,8 @@ import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.StickerArt
+import com.metoly.metochat.core.model.message.StickerIds
 import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
@@ -74,6 +76,11 @@ internal fun MessageDto.toContent(): MessageContent {
             val lat = latitude
             val lon = longitude
             if (lat != null && lon != null) MessageContent.Location(GeoPoint(lat, lon), locationLabel?.takeIf { it.isNotBlank() }) else null
+        }
+        MessageKindDto.STICKER -> when {
+            // An uploaded sticker has one image; a bundled one has no file and a valid id as its body.
+            first != null -> MessageContent.Sticker(StickerArt.Uploaded(first.toImage()))
+            else -> body?.takeIf { StickerIds.isValid(it) }?.let { MessageContent.Sticker(StickerArt.Bundled(it)) }
         }
         else -> null
     } ?: MessageContent.Unsupported
