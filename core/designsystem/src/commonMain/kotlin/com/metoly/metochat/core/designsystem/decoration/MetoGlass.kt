@@ -165,14 +165,14 @@ private val TabLensStyle: GlassStyle = GlassStyle.clear then GlassStyle {
     optics(
         refractionStrength = 0.85f,
         refractionHeightFraction = 0.35f,
-        refractionDisplacement = 12.dp,
+        refractionDisplacement = 32.dp, // TEMP diagnostic: stronger to see whether the checker bends at all
         depth = 0f,
         blurRadius = 0.dp,
         refractionDetailIntensity = 0.76f,
         refractionProfile = RefractionProfile.Surface,
         // Inverted edge fold: the rim samples the content outside the lens, so it bends the area
         // behind the bar rather than magnifying the lens' own content.
-        refractionFoldStrength = 0.6f,
+        refractionFoldStrength = 1f, // TEMP diagnostic
     )
     // No interaction lighting: the lens does not show a light spot under the finger. It still
     // deepens its refraction and white point while pressed.
