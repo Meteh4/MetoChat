@@ -48,7 +48,7 @@ internal class MetoLensState(
     private val dragVelocity = mutableFloatStateOf(0f)
     private val dragging = mutableStateOf(false)
     private val barWidth = mutableFloatStateOf(0f)
-    private val barHeight = mutableFloatStateOf(0f)
+    val barHeight = mutableFloatStateOf(0f)
     private var settleJob: Job? = null
     private var travelling = false
     private var currentPress: PressInteraction.Press? = null

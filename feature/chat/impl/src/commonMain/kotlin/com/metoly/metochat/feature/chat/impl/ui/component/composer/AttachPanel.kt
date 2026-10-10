@@ -64,6 +64,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_attach_camera
 import com.metoly.metochat.feature.chat.impl.resources.chat_attach_document
 import com.metoly.metochat.feature.chat.impl.resources.chat_attach_location
 import com.metoly.metochat.feature.chat.impl.resources.chat_attach_media
+import com.metoly.metochat.feature.chat.impl.resources.chat_attach_poll
+import com.metoly.metochat.feature.chat.impl.resources.chat_attach_sticker
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.attachment.PhotoLibraryAccess
 import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi

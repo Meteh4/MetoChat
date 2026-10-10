@@ -9,6 +9,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_conversation_n
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_file_too_large
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_file_unreadable
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_invalid_location
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_invalid_poll
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_message_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired

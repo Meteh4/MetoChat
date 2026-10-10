@@ -32,6 +32,8 @@ import com.metoly.metochat.feature.conversations.impl.resources.conversations_pr
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_location
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_photo
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_photos
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_poll
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_sticker
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_unsupported
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_video
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_video_duration

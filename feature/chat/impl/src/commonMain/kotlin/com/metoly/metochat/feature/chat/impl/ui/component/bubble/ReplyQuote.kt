@@ -35,6 +35,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_reply_deleted
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_document
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_location
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_photo
+import com.metoly.metochat.feature.chat.impl.resources.chat_reply_poll
+import com.metoly.metochat.feature.chat.impl.resources.chat_reply_sticker
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_unsupported
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_video
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_voice

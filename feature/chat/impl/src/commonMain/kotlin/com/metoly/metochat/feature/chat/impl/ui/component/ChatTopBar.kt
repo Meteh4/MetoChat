@@ -35,6 +35,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat
+import com.metoly.metochat.feature.chat.impl.resources.chat_menu_starred
 import com.metoly.metochat.feature.chat.impl.resources.chat_more_options
 import com.metoly.metochat.feature.chat.impl.resources.chat_navigate_back
 import com.metoly.metochat.feature.chat.impl.resources.chat_status_online

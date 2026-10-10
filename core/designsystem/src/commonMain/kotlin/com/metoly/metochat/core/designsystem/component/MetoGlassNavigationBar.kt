@@ -38,6 +38,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
@@ -47,6 +48,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.times
 import com.metoly.metochat.core.designsystem.decoration.GlassKind
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.glassFill
@@ -290,7 +292,7 @@ private fun BoxWithConstraintsScope.BarLayers(
         modifier = Modifier.fillMaxSize().drawWithContent {
             // Unselected tabs show everywhere except under the lens, which shows the selected ones.
             val rect = lens.lensRect(lens.lensScaleX(lensPress.value), lens.lensScaleY(lensPress.value))
-            clipPath(lensOval(rect), ClipOp.Difference) { drawContent() }
+            clipPath(lensOval(rect), ClipOp.Difference) { this@drawWithContent.drawContent() }
         },
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -351,7 +353,7 @@ private fun BoxWithConstraintsScope.LensWindow(
             }
             .drawWithContent {
                 // Unscaled rectangle: the layer scales it along with the tabs.
-                clipPath(lensOval(lens.lensRect(scaleX = 1f, scaleY = 1f)), ClipOp.Intersect) { drawContent() }
+                clipPath(lensOval(lens.lensRect(scaleX = 1f, scaleY = 1f)), ClipOp.Intersect) { this@drawWithContent.drawContent() }
             },
         verticalAlignment = Alignment.CenterVertically,
     ) {
