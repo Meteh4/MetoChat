@@ -62,9 +62,8 @@ draggable glass thumb is driven from pointer input.
    as the glass. While the lens is
    active, that window is the Haze source (`zIndex = 2`), and the glass refracts it. The lens
    therefore refracts the primary-coloured tab, not the unselected one. The container samples only
-   the page (`zIndex < 1`). The bar container is a source at `zIndex = 1` on the same
-   node as its glass, so the lens also refracts the container's tint and rim (Haze's overlapping-effects
-   pattern). The window has cleared semantics, so each tab is
+   the page (`zIndex < 1`). The bar tint is a separate, unblurred source at `zIndex = 1`, so the lens
+   refracts the sharp page under it. The container glass only blurs; it is not a lens source. The window has cleared semantics, so each tab is
    announced once.
 10. **Bar touch.** Any touch on the bar presses it, and the whole bar swells to 1.04 with the
    motion scheme's fast spring. This value is an estimate tuned by eye, not measured from Apple.
