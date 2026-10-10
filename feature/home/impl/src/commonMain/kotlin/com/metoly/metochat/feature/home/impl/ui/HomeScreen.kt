@@ -2,7 +2,6 @@ package com.metoly.metochat.feature.home.impl.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -11,11 +10,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
@@ -75,16 +69,6 @@ internal fun HomeScreen(modifier: Modifier = Modifier) {
                 entryProvider = tabEntryProvider,
             )
         }
-        // TEMP test: a high-contrast strip behind the bottom bar, to see whether the lens bends the
-        // backdrop outside the bar. Remove after the check.
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(TEST_STRIP_HEIGHT)
-                .metoBackdropSource(backdropState)
-                .drawBehind { drawChecker() },
-        )
         CompositionLocalProvider(LocalMetoBackdropState provides backdropState) {
             HomeBottomBar(
                 tabsState = tabsState,
@@ -115,30 +99,5 @@ private fun HomeBottomBar(tabsState: HomeTabsState, modifier: Modifier = Modifie
                 label = stringResource(tab.label),
             )
         }
-    }
-}
-
-/** TEMP: height of the test strip. */
-private val TEST_STRIP_HEIGHT = 110.dp
-
-/** TEMP: side of one checker square, so the lens bending shows against a pattern. */
-private val TEST_CHECKER_CELL = 16.dp
-
-/** TEMP: a red and white checker, so refraction at the lens rim is visible. */
-private fun DrawScope.drawChecker() {
-    val cell = TEST_CHECKER_CELL.toPx()
-    var row = 0
-    var y = 0f
-    while (y < size.height) {
-        var col = 0
-        var x = 0f
-        while (x < size.width) {
-            val color = if ((row + col) % 2 == 0) Color(0xFFE53935) else Color.White
-            drawRect(color = color, topLeft = Offset(x, y), size = Size(cell, cell))
-            x += cell
-            col++
-        }
-        y += cell
-        row++
     }
 }
