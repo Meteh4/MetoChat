@@ -9,6 +9,7 @@ import com.metoly.metochat.core.data.connectivity.NetworkConnectivityRepository
 import com.metoly.metochat.core.data.connectivity.RealtimeLiveUpdatesRepository
 import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
 import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
+import com.metoly.metochat.core.data.giphy.DefaultGiphyStickerRepository
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.SessionLocalDataOwner
 import com.metoly.metochat.core.data.location.OsmLocationRepository
@@ -34,6 +35,7 @@ import com.metoly.metochat.core.domain.connectivity.repository.ConnectivityRepos
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
 import com.metoly.metochat.core.domain.friend.repository.FriendRepository
+import com.metoly.metochat.core.domain.giphy.repository.GiphyStickerRepository
 import com.metoly.metochat.core.domain.location.repository.LocationRepository
 import com.metoly.metochat.core.domain.media.library.DeviceMediaSaver
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
@@ -145,6 +147,7 @@ public val dataModule: Module = module {
     single<LocationRepository> {
         OsmLocationRepository(device = get(), geocoding = get(), languageTag = ::deviceLanguageTag)
     }
+    single<GiphyStickerRepository> { DefaultGiphyStickerRepository(remote = get()) }
     single { OutboxWriter(outbox = get(), owner = get(), scope = get(named(APPLICATION_SCOPE))) }
     // Eager: messages left in the outbox by the previous run are sent without opening their chat.
     single<MessageRepository>(createdAtStart = true) {

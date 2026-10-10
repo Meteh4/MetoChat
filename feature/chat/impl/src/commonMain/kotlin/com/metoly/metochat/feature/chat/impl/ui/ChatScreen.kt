@@ -249,6 +249,8 @@ internal fun ChatScreen(
     var isPollSheetOpen by rememberSaveable { mutableStateOf(false) }
     var highlightedKey by remember { mutableStateOf<String?>(null) }
     val currentItems by rememberUpdatedState(state.items)
+    val giphyStickerAssets by rememberUpdatedState(state.giphyStickerAssets)
+    val isScreenVisible by rememberUpdatedState(state.isScreenVisible)
     val peerName = state.peer?.title.orEmpty()
 
     // Stable callbacks: created once per onAction (R-PERF-9), so list rows can skip.
@@ -290,6 +292,11 @@ internal fun ChatScreen(
             },
             onToggleReaction = { messageId, emoji -> onAction(ChatAction.ToggleReaction(messageId, emoji)) },
             onVotePoll = { messageId, optionIds -> onAction(ChatAction.VoteOnPoll(messageId, optionIds)) },
+            giphyStickerAssetForMessage = { key -> giphyStickerAssets.firstOrNull { it.messageKey == key } },
+            isScreenVisible = { isScreenVisible },
+            onLoadGiphyStickerAsset = { key, id -> onAction(ChatAction.LoadGiphyStickerAsset(key, id)) },
+            onFallbackGiphyStickerAsset = { key, id -> onAction(ChatAction.FallbackGiphyStickerAsset(key, id)) },
+            onUnloadGiphyStickerAsset = { key -> onAction(ChatAction.UnloadGiphyStickerAsset(key)) },
         )
     }
     val composerActions = remember(onAction, requestMicrophone, playback, keyboard, focusManager, haptics) {
@@ -440,7 +447,10 @@ internal fun ChatScreen(
                     photoAccess = photoAccess,
                     onToggleRecentMedia = onToggleRecentMedia,
                     onPickLocation = navigation.onPickLocation,
-                    onPickSticker = { isStickerSheetOpen = true },
+                    onPickSticker = {
+                        isStickerSheetOpen = true
+                        onAction(ChatAction.OpenStickerPicker)
+                    },
                     onPickPoll = { isPollSheetOpen = true },
                     onChosen = { attachPanel = AttachPanelState.Closed },
                     onYielded = { if (attachPanel == AttachPanelState.YieldingToKeyboard) attachPanel = AttachPanelState.Closed },
@@ -451,15 +461,31 @@ internal fun ChatScreen(
 
     if (isStickerSheetOpen) {
         StickerPickerSheet(
+            giphyState = state.giphyStickerPicker,
+            isScreenVisible = state.isScreenVisible,
+            onQueryChange = { query -> onAction(ChatAction.SearchGiphyStickers(query)) },
             onPickBundled = { id ->
                 isStickerSheetOpen = false
+                onAction(ChatAction.DismissStickerPicker)
                 onAction(ChatAction.SendSticker(MessageDraft.BundledSticker(id)))
             },
+            onPickGiphy = { sticker ->
+                isStickerSheetOpen = false
+                onAction(ChatAction.DismissStickerPicker)
+                onAction(ChatAction.SendGiphySticker(sticker.id, sticker.onClickUrl, sticker.onSendUrl))
+            },
+            onLoadGiphyPreview = { id, url -> onAction(ChatAction.LoadGiphyStickerPreview(id, url)) },
+            onFallbackGiphyPreview = { id -> onAction(ChatAction.FallbackGiphyStickerPreview(id)) },
+            onUnloadGiphyPreview = { id, url -> onAction(ChatAction.UnloadGiphyStickerPreview(id, url)) },
             onUpload = {
                 isStickerSheetOpen = false
+                onAction(ChatAction.DismissStickerPicker)
                 pickers.pickSticker()
             },
-            onDismiss = { isStickerSheetOpen = false },
+            onDismiss = {
+                isStickerSheetOpen = false
+                onAction(ChatAction.DismissStickerPicker)
+            },
         )
     }
 

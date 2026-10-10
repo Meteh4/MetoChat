@@ -14,6 +14,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(projects.core.domain)
+            implementation(libs.ktor.client.core)
             api(libs.supabase.auth)
             api(libs.supabase.postgrest)
             api(libs.supabase.realtime)
@@ -105,5 +106,8 @@ buildkonfig {
         buildConfigField(STRING, "SUPABASE_URL", supabaseUrl)
         buildConfigField(STRING, "SUPABASE_PUBLISHABLE_KEY", supabasePublishableKey)
         buildConfigField(STRING, "GOOGLE_WEB_CLIENT_ID", googleWebClientId)
+        buildConfigField(STRING, "GIPHY_API_KEY_ANDROID", secret("GIPHY_API_KEY_ANDROID"))
+        buildConfigField(STRING, "GIPHY_API_KEY_IOS", secret("GIPHY_API_KEY_IOS"))
+        buildConfigField(STRING, "GIPHY_API_KEY_DESKTOP", secret("GIPHY_API_KEY_DESKTOP"))
     }
 }

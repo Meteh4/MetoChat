@@ -3,6 +3,7 @@ package com.metoly.metochat.core.data.message
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
@@ -110,6 +111,22 @@ class MessageMapperTest {
         val content = dto(MessageKindDto.LOCATION, latitude = 41.2867, longitude = 36.33, label = "Samsun").toContent()
 
         assertEquals(MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun"), content)
+    }
+
+    @Test
+    fun stickerBodyWithGiphyPrefixMapsOnlyTheProviderId() {
+        val content = dto(MessageKindDto.STICKER, body = "giphy:YsTs5ltWtEhnq").toContent() as MessageContent.Sticker
+
+        assertEquals(StickerArt.Giphy("YsTs5ltWtEhnq"), content.art)
+    }
+
+    @Test
+    fun uppercaseWithoutGiphyPrefixDoesNotBypassBundledStickerValidation() {
+        assertEquals(MessageContent.Unsupported, dto(MessageKindDto.STICKER, body = "YsTs5ltWtEhnq").toContent())
+        assertEquals(
+            StickerArt.Bundled("heart"),
+            (dto(MessageKindDto.STICKER, body = "heart").toContent() as MessageContent.Sticker).art,
+        )
     }
 
     @Test

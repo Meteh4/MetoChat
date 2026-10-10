@@ -24,7 +24,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
@@ -39,14 +38,14 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** Width of photo, video, document and location bubbles. */
-internal val MediaBubbleWidth = 260.dp
+/** Default width for photo, video, audio-file, document, location and poll bubbles. */
+internal val MediaBubbleWidth = MetoSpacing.messageMediaWidth
 
-internal const val SECONDARY_CONTENT_ALPHA = 0.7f
+internal const val SECONDARY_CONTENT_ALPHA = 0.82f
 private const val SCRIM_ALPHA = 0.45f
-private val StatusIconSize = 14.dp
+private val StatusIconSize = MetoSpacing.md
 private const val STATUS_ENTER_SCALE = 0.5f
-private val ProgressSize = 48.dp
+private val ProgressSize = MetoSpacing.touchTarget
 
 /** "Edited", the time and (for own messages) delivery state, at the bottom end of a bubble. */
 @Composable
@@ -74,7 +73,7 @@ internal fun MessageMeta(
                 painter = painterResource(MetoIcons.Star),
                 contentDescription = stringResource(Res.string.chat_message_starred),
                 tint = color,
-                modifier = Modifier.size(12.dp),
+                modifier = Modifier.size(MetoSpacing.md),
             )
         }
         // Shown as is when the row appears; slides in when the message is edited on screen.

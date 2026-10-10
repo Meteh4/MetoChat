@@ -43,7 +43,7 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -86,32 +86,32 @@ private const val HIGHLIGHT_ALPHA = 0.18f
 private const val PRESSED_SCALE = 0.96f
 private const val REACTIONS_ENTER_SCALE = 0.5f
 private const val QUOTE_ALPHA = 0.12f
-private val ReactionOverlap = 6.dp
-private val DeletedIconSize = 16.dp
-private val Round = 18.dp
-private val Joined = 4.dp
+private val ReactionOverlap = MetoSpacing.xs + MetoSpacing.xxs
+private val DeletedIconSize = MetoSpacing.lg
+private val Round = MetoSpacing.xl
+private val Joined = MetoSpacing.xs
 
-/** Space between the bubble edge and photos, videos and maps. */
-private val MediaInset = 3.dp
-private val MediaCorner = Round - MediaInset
+/** Space between the bubble edge and media and attachment cards. */
+private val MediaInset = MetoSpacing.xxs
 
-// On the sender's side the bottom corner is tight (the "tail", or the joint to the next bubble),
-// and so is the top corner unless the bubble starts a group.
-private val MineFirst = RoundedCornerShape(topStart = Round, topEnd = Round, bottomEnd = Joined, bottomStart = Round)
-private val MineFollowing = RoundedCornerShape(topStart = Round, topEnd = Joined, bottomEnd = Joined, bottomStart = Round)
-private val PeerFirst = RoundedCornerShape(topStart = Round, topEnd = Round, bottomEnd = Round, bottomStart = Joined)
-private val PeerFollowing = RoundedCornerShape(topStart = Joined, topEnd = Round, bottomEnd = Round, bottomStart = Joined)
-private val MediaShape = RoundedCornerShape(MediaCorner)
-
-private fun bubbleShape(isMine: Boolean, isFirstInGroup: Boolean): RoundedCornerShape = when {
-    isMine && isFirstInGroup -> MineFirst
-    isMine -> MineFollowing
-    isFirstInGroup -> PeerFirst
-    else -> PeerFollowing
+// The media inset is subtracted from every outer corner, keeping its clip parallel to the bubble edge.
+private fun bubbleShape(
+    isMine: Boolean,
+    isFirstInGroup: Boolean,
+    inset: Dp = Dp.Zero,
+): RoundedCornerShape {
+    val round = (Round - inset).coerceAtLeast(Dp.Zero)
+    val joined = (Joined - inset).coerceAtLeast(Dp.Zero)
+    return when {
+        isMine && isFirstInGroup -> RoundedCornerShape(topStart = round, topEnd = round, bottomEnd = joined, bottomStart = round)
+        isMine -> RoundedCornerShape(topStart = round, topEnd = joined, bottomEnd = joined, bottomStart = round)
+        isFirstInGroup -> RoundedCornerShape(topStart = round, topEnd = round, bottomEnd = round, bottomStart = joined)
+        else -> RoundedCornerShape(topStart = joined, topEnd = round, bottomEnd = round, bottomStart = joined)
+    }
 }
 
 /**
- * A chat bubble: own messages on the end side in the primary color, the peer's on the start side.
+ * A chat bubble: own messages on the end side in the primary container, the peer's on the start side.
  * The body depends on the message kind; time and delivery state sit at the bottom, a quoted
  * message on top and reactions underneath.
  *
@@ -146,10 +146,10 @@ internal fun MessageBubble(
     val isSticker = message.body is MessageBodyUi.Sticker
     val container = when {
         isSticker -> Color.Transparent
-        message.isMine -> colors.primary
+        message.isMine -> colors.primaryContainer
         else -> colors.surfaceContainerHigh
     }
-    val content = if (message.isMine && !isSticker) colors.onPrimary else colors.onSurface
+    val content = if (message.isMine && !isSticker) colors.onPrimaryContainer else colors.onSurface
     var isMenuOpen by remember { mutableStateOf(false) }
     val haptics = rememberMetoHaptics()
     val scope = rememberCoroutineScope()
@@ -346,6 +346,7 @@ private fun BubbleBody(
     fadesInDeletion: Boolean,
 ) {
     val isSending = message.status == MessageStatusUi.Sending
+    val mediaShape = bubbleShape(message.isMine, message.isFirstInGroup, MediaInset)
     val onCancel = { callbacks.onDelete(message.clientId) }
     val uploadOverlay: (@Composable () -> Unit)? = if (isSending) {
         { UploadOverlay(progress = message.uploadProgress, onCancel = onCancel) }
@@ -365,7 +366,7 @@ private fun BubbleBody(
                     images = body.images,
                     enabled = interactive,
                     onOpen = { index -> callbacks.onOpenMedia(message.clientId, index) },
-                    modifier = Modifier.clip(MediaShape),
+                    modifier = Modifier.clip(mediaShape),
                 )
                 uploadOverlay?.invoke()
             }
@@ -376,7 +377,7 @@ private fun BubbleBody(
                 video = body,
                 enabled = interactive && !isSending,
                 onOpen = { callbacks.onOpenMedia(message.clientId, 0) },
-                modifier = Modifier.clip(MediaShape),
+                modifier = Modifier.clip(mediaShape),
                 overlay = uploadOverlay,
             )
         }
@@ -388,6 +389,7 @@ private fun BubbleBody(
                 playback = playback,
                 isSending = isSending,
                 onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
+                shape = bubbleShape(message.isMine, message.isFirstInGroup, MetoSpacing.sm),
             )
             MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End), isStarred = message.isStarred)
         }
@@ -400,6 +402,7 @@ private fun BubbleBody(
                 isSending = isSending,
                 uploadProgress = message.uploadProgress,
                 onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
+                shape = mediaShape,
             )
             Caption(body.caption)
             MessageMeta(
@@ -419,6 +422,7 @@ private fun BubbleBody(
                 uploadProgress = message.uploadProgress,
                 enabled = interactive,
                 onOpen = { callbacks.onOpenDocument(message.key, body.source, body.fileName) },
+                shape = mediaShape,
             )
             Caption(body.caption)
             MessageMeta(
@@ -436,6 +440,11 @@ private fun BubbleBody(
             sticker = body.sticker,
             contentColor = contentColor,
             overlay = uploadOverlay,
+            giphyAsset = callbacks.giphyStickerAssetForMessage(message.key),
+            isScreenVisible = callbacks.isScreenVisible(),
+            onLoadGiphyStickerAsset = callbacks.onLoadGiphyStickerAsset,
+            onFallbackGiphyStickerAsset = callbacks.onFallbackGiphyStickerAsset,
+            onUnloadGiphyStickerAsset = callbacks.onUnloadGiphyStickerAsset,
         )
         is MessageBodyUi.Poll -> PollBody(
             message = message,
@@ -449,7 +458,7 @@ private fun BubbleBody(
                 location = body,
                 enabled = interactive,
                 onOpen = { callbacks.onOpenLocation(body.latitude, body.longitude, body.label) },
-                modifier = Modifier.clip(MediaShape),
+                modifier = Modifier.clip(mediaShape),
             )
         }
 

@@ -13,3 +13,10 @@ SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxxxxxxxxxxxxxxxxxxxxxxx
 # Google Cloud Console > APIs & Services > Credentials > OAuth client ID of type *Web application*
 # (the same client whose ID/secret are entered in Supabase > Authentication > Providers > Google).
 GOOGLE_WEB_CLIENT_ID=1234567890-xxxxxxxxxxxxxxxx.apps.googleusercontent.com
+
+# GIPHY sticker picker keys. Create a separate beta key for each platform/section in the GIPHY dashboard.
+# Beta keys allow 100 API calls/hour; the app debounces search and locally budgets 90/hour per process.
+# Media is fetched from GIPHY directly by the client; never put a private/server key here.
+GIPHY_API_KEY_ANDROID=
+GIPHY_API_KEY_IOS=
+GIPHY_API_KEY_DESKTOP=

@@ -16,6 +16,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.GiphyStickerAssetUi
+import com.metoly.metochat.feature.chat.impl.ui.model.GiphyStickerPickerUiState
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
@@ -23,6 +25,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.UseSerializers
 
 /**
@@ -69,6 +72,9 @@ internal data class ChatUiState(
     val recentMedia: RecentMediaUi = RecentMediaUi.Hidden,
     val selectedRecentMedia: ImmutableList<String> = persistentListOf(),
     val importingRecentMedia: ImmutableList<String> = persistentListOf(),
+    val giphyStickerPicker: GiphyStickerPickerUiState = GiphyStickerPickerUiState(),
+    val giphyStickerAssets: ImmutableList<GiphyStickerAssetUi> = persistentListOf(),
+    val isScreenVisible: Boolean = false,
 )
 
 @Serializable
@@ -79,9 +85,59 @@ internal sealed interface ChatAction {
     data class SendMessage(val text: String) : ChatAction
 
     /** Sends a sticker at once: stickers are never staged above the composer. */
+    @Serializable
     data class SendSticker(val draft: com.metoly.metochat.core.model.message.MessageDraft) : ChatAction
 
+    /** GIPHY selection: send only the provider id, while using returned analytics URLs transiently. */
+    @Serializable
+    data class SendGiphySticker(
+        val id: String,
+        @Transient val onClickUrl: String? = null,
+        @Transient val onSendUrl: String? = null,
+    ) : ChatAction
+
+    /** Opens the sticker sheet and loads trending GIPHY stickers. */
+    @Serializable
+    data object OpenStickerPicker : ChatAction
+
+    /** Debounced GIPHY search phrase; an empty phrase requests trending stickers. */
+    @Serializable
+    data class SearchGiphyStickers(val query: String) : ChatAction
+
+    /** Closes the sheet and releases its in-memory provider URLs. */
+    @Serializable
+    data object DismissStickerPicker : ChatAction
+
+    /** Records an action URL supplied by GIPHY. */
+    @Serializable
+    data class RegisterGiphyAction(@Transient val url: String = "") : ChatAction
+
+    /** Fetches a fixed-size WebP preview directly while this picker result is visible. */
+    @Serializable
+    data class LoadGiphyStickerPreview(val id: String, @Transient val url: String = "") : ChatAction
+
+    /** Uses the alternate fixed-size WebP if ImageKodec cannot decode the first preview. */
+    @Serializable
+    data class FallbackGiphyStickerPreview(val id: String) : ChatAction
+
+    /** Releases a preview when its picker cell leaves composition. */
+    @Serializable
+    data class UnloadGiphyStickerPreview(val id: String, @Transient val url: String = "") : ChatAction
+
+    /** Fetches high-quality media by id only while the message is visible in the timeline. */
+    @Serializable
+    data class LoadGiphyStickerAsset(val messageKey: String, val id: String) : ChatAction
+
+    /** Tries the next lower-size WebP rendition if this platform cannot decode the current one. */
+    @Serializable
+    data class FallbackGiphyStickerAsset(val messageKey: String, val id: String) : ChatAction
+
+    /** Releases the transient data for a message that left the visible timeline. */
+    @Serializable
+    data class UnloadGiphyStickerAsset(val messageKey: String) : ChatAction
+
     /** Creates a poll at once: polls are stored by the server, never staged above the composer. */
+    @Serializable
     data class SendPoll(val draft: com.metoly.metochat.core.model.message.MessageDraft.Poll) : ChatAction
 
     /** Votes on a poll: [optionIds] replace the earlier choices; an empty list withdraws the vote. */

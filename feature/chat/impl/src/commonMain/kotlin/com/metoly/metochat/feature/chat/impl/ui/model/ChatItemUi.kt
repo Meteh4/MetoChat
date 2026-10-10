@@ -75,6 +75,10 @@ internal sealed interface StickerUi {
 
     @Serializable
     data class Bundled(val id: String) : StickerUi
+
+    /** GIPHY reference; media and attribution are fetched only while the row is visible. */
+    @Serializable
+    data class Giphy(val id: String) : StickerUi
 }
 
 /** A poll as shown: its question and options in order. */

@@ -25,6 +25,10 @@ import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
+import com.metoly.metochat.core.domain.giphy.usecase.GetGiphyStickerUseCase
+import com.metoly.metochat.core.domain.giphy.usecase.LoadGiphyStickerMediaUseCase
+import com.metoly.metochat.core.domain.giphy.usecase.RegisterGiphyStickerActionUseCase
+import com.metoly.metochat.core.domain.giphy.usecase.SearchGiphyStickersUseCase
 import com.metoly.metochat.core.domain.location.usecase.DescribeLocationUseCase
 import com.metoly.metochat.core.domain.location.usecase.GetCurrentLocationUseCase
 import com.metoly.metochat.core.domain.location.usecase.SearchPlacesUseCase
@@ -116,4 +120,9 @@ public val domainModule: Module = module {
     factoryOf(::GetCurrentLocationUseCase)
     factoryOf(::DescribeLocationUseCase)
     factoryOf(::SearchPlacesUseCase)
+
+    factoryOf(::SearchGiphyStickersUseCase)
+    factoryOf(::GetGiphyStickerUseCase)
+    factoryOf(::LoadGiphyStickerMediaUseCase)
+    factoryOf(::RegisterGiphyStickerActionUseCase)
 }

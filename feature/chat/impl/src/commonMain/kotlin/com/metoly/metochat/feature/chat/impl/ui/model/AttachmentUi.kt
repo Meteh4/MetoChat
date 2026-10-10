@@ -115,7 +115,7 @@ private fun MessageDraft.withCaption(caption: String): MessageDraft = when (this
     is MessageDraft.AudioFile -> copy(caption = caption)
     is MessageDraft.Document -> copy(caption = caption)
     is MessageDraft.Text, is MessageDraft.VoiceNote, is MessageDraft.Location,
-    is MessageDraft.UploadedSticker, is MessageDraft.BundledSticker, is MessageDraft.Poll,
+    is MessageDraft.UploadedSticker, is MessageDraft.BundledSticker, is MessageDraft.GiphySticker, is MessageDraft.Poll,
     -> this
 }
 

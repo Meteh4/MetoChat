@@ -16,6 +16,7 @@ import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.MessagePoll
 import com.metoly.metochat.core.model.message.MessagePollOption
 import com.metoly.metochat.core.model.message.MessageReaction
+import com.metoly.metochat.core.model.message.GiphyStickerIds
 import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.StickerIds
@@ -80,9 +81,10 @@ internal fun MessageDto.toContent(): MessageContent {
             if (lat != null && lon != null) MessageContent.Location(GeoPoint(lat, lon), locationLabel?.takeIf { it.isNotBlank() }) else null
         }
         MessageKindDto.STICKER -> when {
-            // An uploaded sticker has one image; a bundled one has no file and a valid id as its body.
+            // Uploaded stickers have one image. Reference-only bodies distinguish bundled and GIPHY ids.
             first != null -> MessageContent.Sticker(StickerArt.Uploaded(first.toImage()))
-            else -> body?.takeIf { StickerIds.isValid(it) }?.let { MessageContent.Sticker(StickerArt.Bundled(it)) }
+            else -> GiphyStickerIds.fromBody(body)?.let { MessageContent.Sticker(StickerArt.Giphy(it)) }
+                ?: body?.takeIf { StickerIds.isValid(it) }?.let { MessageContent.Sticker(StickerArt.Bundled(it)) }
         }
         MessageKindDto.POLL -> poll?.let { details ->
             body?.let { question ->

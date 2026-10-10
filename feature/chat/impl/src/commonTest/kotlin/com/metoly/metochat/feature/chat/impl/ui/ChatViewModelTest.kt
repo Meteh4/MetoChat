@@ -5,6 +5,10 @@ import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityU
 import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
+import com.metoly.metochat.core.domain.giphy.usecase.GetGiphyStickerUseCase
+import com.metoly.metochat.core.domain.giphy.usecase.LoadGiphyStickerMediaUseCase
+import com.metoly.metochat.core.domain.giphy.usecase.RegisterGiphyStickerActionUseCase
+import com.metoly.metochat.core.domain.giphy.usecase.SearchGiphyStickersUseCase
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
@@ -55,6 +59,7 @@ import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConnectivityRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeDeviceMediaLibrary
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeGiphyStickerRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMessageRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakePresenceRepository
@@ -112,6 +117,7 @@ class ChatViewModelTest {
     private val recorder = FakeVoiceRecorder()
     private val connectivity = FakeConnectivityRepository()
     private val library = FakeDeviceMediaLibrary()
+    private val giphy = FakeGiphyStickerRepository()
 
     @BeforeTest
     fun setUp() {
@@ -173,6 +179,12 @@ class ChatViewModelTest {
                     getOpenableFile = GetOpenableFileUseCase(media),
                     loadRecentDeviceMedia = LoadRecentDeviceMediaUseCase(library),
                     importDeviceMedia = ImportDeviceMediaUseCase(library),
+                ),
+                giphy = ChatGiphyUseCases(
+                    search = SearchGiphyStickersUseCase(giphy),
+                    getById = GetGiphyStickerUseCase(giphy),
+                    loadMedia = LoadGiphyStickerMediaUseCase(giphy),
+                    registerAction = RegisterGiphyStickerActionUseCase(giphy),
                 ),
             ),
             clock = object : Clock {
@@ -253,6 +265,61 @@ class ChatViewModelTest {
         assertEquals(listOf<MessageDraft>(MessageDraft.Text("Hello")), messages.sent)
         assertEquals(listOf(true, false), typing.signals)
         assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun giphySearchIsDebouncedAndKeepsTheExactQuery() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
+        viewModel.onAction(ChatAction.OpenStickerPicker)
+        runCurrent()
+        assertEquals(listOf("" to 24), giphy.searchRequests)
+
+        val exactQuery = " red fox & friends? "
+        viewModel.onAction(ChatAction.SearchGiphyStickers(exactQuery))
+        runCurrent()
+        assertEquals(1, giphy.searchRequests.size)
+        advanceTimeBy(349)
+        runCurrent()
+        assertEquals(1, giphy.searchRequests.size)
+        advanceTimeBy(1)
+        runCurrent()
+
+        assertEquals(listOf("" to 24, exactQuery to 24), giphy.searchRequests)
+        assertEquals(exactQuery, viewModel.state.value.giphyStickerPicker.query)
+        assertEquals("YsTs5ltWtEhnq", viewModel.state.value.giphyStickerPicker.stickers.single().id)
+    }
+
+    @Test
+    fun selectedGiphyStickerSendsOnlyItsIdAndRegistersReturnedActions() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val clickUrl = "https://giphy-analytics.giphy.com/on-click"
+        val sendUrl = "https://giphy-analytics.giphy.com/on-send"
+
+        viewModel.onAction(ChatAction.SendGiphySticker("YsTs5ltWtEhnq", clickUrl, sendUrl))
+        runCurrent()
+
+        assertEquals(listOf<MessageDraft>(MessageDraft.GiphySticker("YsTs5ltWtEhnq")), messages.sent)
+        assertEquals(listOf(clickUrl, sendUrl), giphy.actionRequests)
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun giphyMediaIsLoadedOnlyWhileVisibleAndReleasedWhenTheScreenLeaves() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        viewModel.onAction(ChatAction.LoadGiphyStickerAsset("jane:client-1", giphy.sticker.id))
+        runCurrent()
+        assertTrue(giphy.mediaRequests.isEmpty())
+
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
+        viewModel.onAction(ChatAction.LoadGiphyStickerAsset("jane:client-1", giphy.sticker.id))
+        advanceUntilIdle()
+
+        assertEquals(listOf(giphy.sticker.mediaUrl), giphy.mediaRequests)
+        assertEquals(byteArrayOf(1, 2, 3).toList(), viewModel.state.value.giphyStickerAssets.single().mediaBytes?.toList())
+
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = false))
+        assertTrue(viewModel.state.value.giphyStickerAssets.isEmpty())
     }
 
     @Test

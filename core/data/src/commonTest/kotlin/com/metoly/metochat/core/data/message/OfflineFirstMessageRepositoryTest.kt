@@ -23,6 +23,7 @@ import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
@@ -136,6 +137,21 @@ class OfflineFirstMessageRepositoryTest {
             val shownTwice = timeline.outgoing.map { it.clientId }.intersect(timeline.messages.map { it.clientId }.toSet())
             assertTrue(shownTwice.isEmpty(), "A message was shown twice: $shownTwice")
         }
+    }
+
+    @Test
+    fun giphyStickerMessageStoresOnlyTheProviderId() = runTest {
+        val repository = repository()
+        observe(repository)
+
+        repository.sendMessage(conversationId, MessageDraft.GiphySticker("AbC_123"))
+        runCurrent()
+
+        val request = remote.sentRequests.single()
+        assertEquals(MessageKindDto.STICKER, request.kind)
+        assertEquals("giphy:AbC_123", request.body)
+        assertTrue(request.attachments.isEmpty())
+        assertEquals(MessageContent.Sticker(StickerArt.Giphy("AbC_123")), latest.messages.single().content)
     }
 
     @Test

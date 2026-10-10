@@ -3,6 +3,7 @@ package com.metoly.metochat.feature.chat.impl.di
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.feature.chat.impl.navigation.ChatEntryProviderInstaller
+import com.metoly.metochat.feature.chat.impl.ui.ChatGiphyUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatMediaUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatViewModel
@@ -18,6 +19,7 @@ import org.koin.dsl.module
 
 public val chatFeatureModule: Module = module {
     factoryOf(::ChatMediaUseCases)
+    factoryOf(::ChatGiphyUseCases)
     factoryOf(::ChatUseCases)
     factoryOf(::MediaViewerUseCases)
     // Ids arrive as Strings: Koin cannot look up parameters by value-class type.

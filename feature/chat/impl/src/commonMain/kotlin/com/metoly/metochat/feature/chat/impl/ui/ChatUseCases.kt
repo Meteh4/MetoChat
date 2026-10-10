@@ -11,6 +11,10 @@ import com.metoly.metochat.core.domain.media.usecase.ImportDeviceMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.LoadRecentDeviceMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.giphy.usecase.GetGiphyStickerUseCase
+import com.metoly.metochat.core.domain.giphy.usecase.LoadGiphyStickerMediaUseCase
+import com.metoly.metochat.core.domain.giphy.usecase.RegisterGiphyStickerActionUseCase
+import com.metoly.metochat.core.domain.giphy.usecase.SearchGiphyStickersUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
@@ -47,6 +51,7 @@ internal class ChatUseCases(
     val voteOnPoll: VoteOnPollUseCase,
     val deleteConversation: DeleteConversationUseCase,
     val media: ChatMediaUseCases,
+    val giphy: ChatGiphyUseCases,
 )
 
 /** Voice messages, received files and the device photo library. */
@@ -58,4 +63,12 @@ internal class ChatMediaUseCases(
     val getOpenableFile: GetOpenableFileUseCase,
     val loadRecentDeviceMedia: LoadRecentDeviceMediaUseCase,
     val importDeviceMedia: ImportDeviceMediaUseCase,
+)
+
+/** GIPHY search, id resolution, uncached media loading, and action registration. */
+internal class ChatGiphyUseCases(
+    val search: SearchGiphyStickersUseCase,
+    val getById: GetGiphyStickerUseCase,
+    val loadMedia: LoadGiphyStickerMediaUseCase,
+    val registerAction: RegisterGiphyStickerActionUseCase,
 )

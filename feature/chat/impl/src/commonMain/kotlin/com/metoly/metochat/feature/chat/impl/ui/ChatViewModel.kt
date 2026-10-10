@@ -10,6 +10,9 @@ import com.metoly.metochat.core.common.onFailure
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.TypingTimings
+import com.metoly.metochat.core.model.giphy.GiphyError
+import com.metoly.metochat.core.model.giphy.GiphySticker
+import com.metoly.metochat.core.model.message.GiphyStickerIds
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -36,6 +39,11 @@ import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.GiphyStickerAssetErrorUi
+import com.metoly.metochat.feature.chat.impl.ui.model.GiphyStickerAssetUi
+import com.metoly.metochat.feature.chat.impl.ui.model.GiphyStickerPickerErrorUi
+import com.metoly.metochat.feature.chat.impl.ui.model.GiphyStickerPickerUiState
+import com.metoly.metochat.feature.chat.impl.ui.model.GiphyStickerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
@@ -53,12 +61,14 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -100,6 +110,11 @@ private sealed interface ConversationState {
     data class Loaded(val preview: ConversationPreview) : ConversationState
 }
 
+private data class LoadedGiphyRendition(
+    val mediaBytes: ByteArray,
+    val fallbackUrls: List<String>,
+)
+
 /**
  * State that only this screen changes (composer, document opening, message and chat actions).
  *
@@ -119,6 +134,8 @@ private data class LocalState(
     val isDeletingChat: Boolean = false,
     val recentMedia: RecentMediaUi = RecentMediaUi.Hidden,
     val importingRecentMedia: ImmutableList<String> = persistentListOf(),
+    val giphyStickerPicker: GiphyStickerPickerUiState = GiphyStickerPickerUiState(),
+    val giphyStickerAssets: ImmutableList<GiphyStickerAssetUi> = persistentListOf(),
 )
 
 /** [LocalState] with the paging status and connectivity. */
@@ -127,6 +144,7 @@ private data class ScreenState(
     val local: LocalState,
     val loadOlderStatus: LoadMoreStatus,
     val isOffline: Boolean,
+    val isScreenVisible: Boolean,
 )
 
 /** The message list part of [ChatUiState]. */
@@ -177,6 +195,9 @@ internal class ChatViewModel(
     /** The recent photos last loaded, by id (what [ChatAction.ToggleRecentMedia] imports). */
     private var recentDeviceMedia: Map<String, DeviceMedia> = emptyMap()
     private var recentMediaJob: Job? = null
+    private var giphySearchJob: Job? = null
+    private val giphyStickerPreviewJobs = mutableMapOf<String, Job>()
+    private val giphyStickerAssetJobs = mutableMapOf<String, Job>()
     private val composerEdits = MutableSharedFlow<Boolean>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     private val olderMessages = LoadMoreController(
@@ -190,7 +211,10 @@ internal class ChatViewModel(
         localState,
         olderMessages.status,
         useCases.observeConnectivity().onStart { emit(true) },
-    ) { local, loadOlderStatus, isOnline -> ScreenState(local, loadOlderStatus, isOffline = !isOnline) }
+        isVisible,
+    ) { local, loadOlderStatus, isOnline, isScreenVisible ->
+        ScreenState(local, loadOlderStatus, isOffline = !isOnline, isScreenVisible = isScreenVisible)
+    }
 
     /**
      * Keeps the last good value when a refresh fails, and reports the failure once. A state flow,
@@ -284,6 +308,9 @@ internal class ChatViewModel(
             recentMedia = local.recentMedia,
             selectedRecentMedia = local.attachments.mapNotNull { it.libraryId }.toImmutableList(),
             importingRecentMedia = local.importingRecentMedia,
+            giphyStickerPicker = local.giphyStickerPicker,
+            giphyStickerAssets = local.giphyStickerAssets,
+            isScreenVisible = screen.isScreenVisible,
         )
     }.stateIn(
         viewModelScope,
@@ -300,6 +327,17 @@ internal class ChatViewModel(
         when (action) {
             is ChatAction.SendMessage -> send(action.text)
             is ChatAction.SendSticker -> sendOne(action.draft)
+            is ChatAction.SendGiphySticker -> sendGiphySticker(action)
+            ChatAction.OpenStickerPicker -> openGiphyStickerPicker()
+            is ChatAction.SearchGiphyStickers -> searchGiphyStickers(action.query)
+            ChatAction.DismissStickerPicker -> dismissGiphyStickerPicker()
+            is ChatAction.RegisterGiphyAction -> registerGiphyAction(action.url)
+            is ChatAction.LoadGiphyStickerPreview -> loadGiphyStickerPreview(action.id, action.url)
+            is ChatAction.FallbackGiphyStickerPreview -> fallbackGiphyStickerPreview(action.id)
+            is ChatAction.UnloadGiphyStickerPreview -> unloadGiphyStickerPreview(action.id, action.url)
+            is ChatAction.LoadGiphyStickerAsset -> loadGiphyStickerAsset(action.messageKey, action.id)
+            is ChatAction.FallbackGiphyStickerAsset -> fallbackGiphyStickerAsset(action.messageKey, action.id)
+            is ChatAction.UnloadGiphyStickerAsset -> unloadGiphyStickerAsset(action.messageKey)
             is ChatAction.SendPoll -> sendOne(action.draft)
             is ChatAction.VoteOnPoll -> votePoll(action.messageId, action.optionIds)
             is ChatAction.InputChanged -> composerEdits.tryEmit(action.hasText)
@@ -341,6 +379,8 @@ internal class ChatViewModel(
                     composerEdits.tryEmit(false)
                     // Leaving the screen (or the app) never records or sends behind the user's back.
                     stopRecording(send = false)
+                    clearGiphyStickerPreviews()
+                    clearGiphyStickerAssets()
                 }
             }
         }
@@ -356,6 +396,381 @@ internal class ChatViewModel(
         useCases.sendMessage(conversationId, normalized, replyTo = localState.value.replyTo)
             .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         localState.update { it.copy(replyTo = null) }
+    }
+
+    private fun openGiphyStickerPicker() {
+        localState.update { it.copy(giphyStickerPicker = GiphyStickerPickerUiState(isLoading = true)) }
+        searchGiphyStickers("")
+    }
+
+    /** Exact user query, capped at the provider's 50-character maximum. */
+    private fun searchGiphyStickers(query: String) {
+        val exactQuery = query.take(MAX_GIPHY_QUERY_LENGTH)
+        clearGiphyStickerPreviews()
+        giphySearchJob?.cancel()
+        localState.update { local ->
+            local.copy(
+                giphyStickerPicker = GiphyStickerPickerUiState(query = exactQuery, isLoading = true),
+            )
+        }
+        giphySearchJob = viewModelScope.launch {
+            if (exactQuery.isNotEmpty()) delay(GIPHY_SEARCH_DEBOUNCE_MILLIS)
+            if (localState.value.giphyStickerPicker.query != exactQuery) return@launch
+            when (val result = useCases.giphy.search(exactQuery)) {
+                is AppResult.Success -> {
+                    val stickers = result.data
+                        .filter { GiphyStickerIds.isValid(it.id) }
+                        .map(GiphySticker::toPickerUi)
+                        .toImmutableList()
+                    localState.update { local ->
+                        if (local.giphyStickerPicker.query != exactQuery) local else {
+                            local.copy(
+                                giphyStickerPicker = local.giphyStickerPicker.copy(
+                                    stickers = stickers,
+                                    isLoading = false,
+                                    error = null,
+                                ),
+                            )
+                        }
+                    }
+                }
+                is AppResult.Failure -> localState.update { local ->
+                    if (local.giphyStickerPicker.query != exactQuery) local else {
+                        local.copy(
+                            giphyStickerPicker = local.giphyStickerPicker.copy(
+                                isLoading = false,
+                                error = result.error.toPickerError(),
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private fun dismissGiphyStickerPicker() {
+        clearGiphyStickerPreviews()
+        giphySearchJob?.cancel()
+        giphySearchJob = null
+        localState.update { it.copy(giphyStickerPicker = GiphyStickerPickerUiState()) }
+    }
+
+    private fun sendGiphySticker(action: ChatAction.SendGiphySticker) {
+        if (!GiphyStickerIds.isValid(action.id)) {
+            sendOne(MessageDraft.GiphySticker(action.id))
+            return
+        }
+        sendOne(MessageDraft.GiphySticker(action.id))
+        action.onClickUrl?.let(::registerGiphyAction)
+        action.onSendUrl?.let(::registerGiphyAction)
+    }
+
+    private fun registerGiphyAction(url: String) {
+        if (url.isBlank()) return
+        viewModelScope.launch {
+            useCases.giphy.registerAction(url).onFailure { error ->
+                log.w { "GIPHY analytics registration failed: $error" }
+            }
+        }
+    }
+
+    private fun loadGiphyStickerPreview(id: String, url: String) {
+        if (!isVisible.value || url.isBlank()) return
+        val result = localState.value.giphyStickerPicker.stickers.firstOrNull {
+            it.id == id && it.previewUrl == url
+        } ?: return
+        if (result.isLoading || result.mediaBytes != null) return
+
+        giphyStickerPreviewJobs.remove(id)?.cancel()
+        localState.update { local ->
+            local.copy(
+                giphyStickerPicker = local.giphyStickerPicker.copy(
+                    stickers = local.giphyStickerPicker.stickers.map { sticker ->
+                        if (sticker.id == id) sticker.copy(isLoading = true, isUnavailable = false) else sticker
+                    }.toImmutableList(),
+                ),
+            )
+        }
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            when (val mediaResult = useCases.giphy.loadMedia(url)) {
+                is AppResult.Failure -> localState.update { local ->
+                    local.copy(
+                        giphyStickerPicker = local.giphyStickerPicker.copy(
+                            stickers = local.giphyStickerPicker.stickers.map { sticker ->
+                                if (sticker.id != id || sticker.previewUrl != url || !sticker.isLoading) sticker
+                                else sticker.previewFallbackUrl?.let { fallbackUrl ->
+                                    sticker.copy(
+                                        previewUrl = fallbackUrl,
+                                        previewFallbackUrl = null,
+                                        isLoading = false,
+                                        mediaBytes = null,
+                                    )
+                                } ?: sticker.copy(isLoading = false, isUnavailable = true)
+                            }.toImmutableList(),
+                        ),
+                    )
+                }
+                is AppResult.Success -> {
+                    val stillRequested = isVisible.value && localState.value.giphyStickerPicker.stickers.any {
+                        it.id == id && it.previewUrl == url && it.isLoading
+                    }
+                    if (!stillRequested) return@launch
+                    localState.update { local ->
+                        local.copy(
+                            giphyStickerPicker = local.giphyStickerPicker.copy(
+                                stickers = local.giphyStickerPicker.stickers.map { sticker ->
+                                    if (sticker.id == id && sticker.previewUrl == url) {
+                                        sticker.copy(isLoading = false, isUnavailable = false, mediaBytes = mediaResult.data)
+                                    } else sticker
+                                }.toImmutableList(),
+                            ),
+                        )
+                    }
+                    result.onLoadUrl?.let(::registerGiphyAction)
+                }
+            }
+        }
+        giphyStickerPreviewJobs[id] = job
+        job.invokeOnCompletion {
+            if (giphyStickerPreviewJobs[id] === job) giphyStickerPreviewJobs.remove(id)
+        }
+        job.start()
+    }
+
+    private fun fallbackGiphyStickerPreview(id: String) {
+        val sticker = localState.value.giphyStickerPicker.stickers.firstOrNull { it.id == id } ?: return
+        val fallbackUrl = sticker.previewFallbackUrl
+        if (fallbackUrl == null) {
+            localState.update { local ->
+                local.copy(
+                    giphyStickerPicker = local.giphyStickerPicker.copy(
+                        stickers = local.giphyStickerPicker.stickers.map { item ->
+                            if (item.id == id) item.copy(isUnavailable = true, isLoading = false, mediaBytes = null) else item
+                        }.toImmutableList(),
+                    ),
+                )
+            }
+            return
+        }
+        giphyStickerPreviewJobs.remove(id)?.cancel()
+        localState.update { local ->
+            local.copy(
+                giphyStickerPicker = local.giphyStickerPicker.copy(
+                    stickers = local.giphyStickerPicker.stickers.map { item ->
+                        if (item.id == id) item.copy(
+                            previewUrl = fallbackUrl,
+                            previewFallbackUrl = null,
+                            isLoading = false,
+                            isUnavailable = false,
+                            mediaBytes = null,
+                        ) else item
+                    }.toImmutableList(),
+                ),
+            )
+        }
+    }
+
+    private fun unloadGiphyStickerPreview(id: String, url: String) {
+        val requested = localState.value.giphyStickerPicker.stickers.any {
+            it.id == id && it.previewUrl == url
+        }
+        if (!requested) return
+        giphyStickerPreviewJobs.remove(id)?.cancel()
+        localState.update { local ->
+            local.copy(
+                giphyStickerPicker = local.giphyStickerPicker.copy(
+                    stickers = local.giphyStickerPicker.stickers.map { sticker ->
+                        if (sticker.id == id && sticker.previewUrl == url) {
+                            sticker.copy(isLoading = false, mediaBytes = null)
+                        } else sticker
+                    }.toImmutableList(),
+                ),
+            )
+        }
+    }
+
+    private fun clearGiphyStickerPreviews() {
+        giphyStickerPreviewJobs.values.forEach { it.cancel() }
+        giphyStickerPreviewJobs.clear()
+        localState.update { local ->
+            local.copy(
+                giphyStickerPicker = local.giphyStickerPicker.copy(
+                    stickers = local.giphyStickerPicker.stickers.map { it.copy(isLoading = false, mediaBytes = null) }.toImmutableList(),
+                ),
+            )
+        }
+    }
+
+    private fun loadGiphyStickerAsset(messageKey: String, id: String) {
+        if (!isVisible.value || !GiphyStickerIds.isValid(id)) return
+        val existing = localState.value.giphyStickerAssets.firstOrNull { it.messageKey == messageKey }
+        if (existing?.id == id && (existing.isLoading || existing.mediaBytes != null)) return
+
+        giphyStickerAssetJobs.remove(messageKey)?.cancel()
+        localState.update { local ->
+            local.copy(
+                giphyStickerAssets = local.giphyStickerAssets
+                    .filterNot { it.messageKey == messageKey }
+                    .plus(GiphyStickerAssetUi(messageKey = messageKey, id = id, title = "", isLoading = true))
+                    .toImmutableList(),
+            )
+        }
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            when (val stickerResult = useCases.giphy.getById(id)) {
+                is AppResult.Failure -> setGiphyAssetError(messageKey, id, stickerResult.error)
+                is AppResult.Success -> {
+                    val sticker = stickerResult.data
+                    val mediaUrls = listOfNotNull(sticker.mediaUrl) + sticker.fallbackMediaUrls
+                    if (mediaUrls.isEmpty()) {
+                        setGiphyAssetError(messageKey, id, GiphyError.Unavailable, sticker)
+                        return@launch
+                    }
+                    when (val mediaResult = loadGiphyRendition(mediaUrls)) {
+                        is AppResult.Failure -> setGiphyAssetError(messageKey, id, mediaResult.error, sticker)
+                        is AppResult.Success -> {
+                            val stillRequested = isVisible.value && localState.value.giphyStickerAssets.any {
+                                it.messageKey == messageKey && it.id == id && it.isLoading
+                            }
+                            if (!stillRequested) return@launch
+                            localState.update { local ->
+                                local.copy(
+                                    giphyStickerAssets = local.giphyStickerAssets.map { asset ->
+                                        if (asset.messageKey == messageKey && asset.id == id) {
+                                            GiphyStickerAssetUi(
+                                                messageKey = messageKey,
+                                                id = id,
+                                                title = sticker.title,
+                                                attributionName = sticker.attributionName,
+                                                mediaBytes = mediaResult.data.mediaBytes,
+                                                fallbackMediaUrls = mediaResult.data.fallbackUrls,
+                                            )
+                                        } else asset
+                                    }.toImmutableList(),
+                                )
+                            }
+                            sticker.analytics?.onLoadUrl?.let(::registerGiphyAction)
+                        }
+                    }
+                }
+            }
+        }
+        giphyStickerAssetJobs[messageKey] = job
+        job.invokeOnCompletion {
+            if (giphyStickerAssetJobs[messageKey] === job) giphyStickerAssetJobs.remove(messageKey)
+        }
+        job.start()
+    }
+
+    private fun fallbackGiphyStickerAsset(messageKey: String, id: String) {
+        if (!isVisible.value) return
+        val asset = localState.value.giphyStickerAssets.firstOrNull { it.messageKey == messageKey && it.id == id } ?: return
+        val fallbackUrls = asset.fallbackMediaUrls
+        if (fallbackUrls.isEmpty()) {
+            localState.update { local ->
+                local.copy(
+                    giphyStickerAssets = local.giphyStickerAssets.map { current ->
+                        if (current.messageKey == messageKey && current.id == id) {
+                            current.copy(mediaBytes = null, isLoading = false, error = GiphyStickerAssetErrorUi.Unavailable)
+                        } else current
+                    }.toImmutableList(),
+                )
+            }
+            return
+        }
+
+        giphyStickerAssetJobs.remove(messageKey)?.cancel()
+        localState.update { local ->
+            local.copy(
+                giphyStickerAssets = local.giphyStickerAssets.map { current ->
+                    if (current.messageKey == messageKey && current.id == id) {
+                        current.copy(mediaBytes = null, isLoading = true, error = null, fallbackMediaUrls = emptyList())
+                    } else current
+                }.toImmutableList(),
+            )
+        }
+        val job = viewModelScope.launch(start = CoroutineStart.LAZY) {
+            when (val result = loadGiphyRendition(fallbackUrls)) {
+                is AppResult.Failure -> setGiphyAssetError(messageKey, id, result.error)
+                is AppResult.Success -> {
+                    val stillRequested = isVisible.value && localState.value.giphyStickerAssets.any {
+                        it.messageKey == messageKey && it.id == id && it.isLoading
+                    }
+                    if (!stillRequested) return@launch
+                    localState.update { local ->
+                        local.copy(
+                            giphyStickerAssets = local.giphyStickerAssets.map { current ->
+                                if (current.messageKey == messageKey && current.id == id) {
+                                    current.copy(
+                                        mediaBytes = result.data.mediaBytes,
+                                        fallbackMediaUrls = result.data.fallbackUrls,
+                                        isLoading = false,
+                                        error = null,
+                                    )
+                                } else current
+                            }.toImmutableList(),
+                        )
+                    }
+                }
+            }
+        }
+        giphyStickerAssetJobs[messageKey] = job
+        job.invokeOnCompletion {
+            if (giphyStickerAssetJobs[messageKey] === job) giphyStickerAssetJobs.remove(messageKey)
+        }
+        job.start()
+    }
+
+    private suspend fun loadGiphyRendition(urls: List<String>): AppResult<LoadedGiphyRendition, GiphyError> {
+        var lastError: GiphyError = GiphyError.Unavailable
+        for (index in urls.indices) {
+            when (val result = useCases.giphy.loadMedia(urls[index])) {
+                is AppResult.Success -> return AppResult.Success(
+                    LoadedGiphyRendition(mediaBytes = result.data, fallbackUrls = urls.drop(index + 1)),
+                )
+                is AppResult.Failure -> {
+                    lastError = result.error
+                    if (result.error == GiphyError.NotConfigured) return AppResult.Failure(lastError)
+                }
+            }
+        }
+        return AppResult.Failure(lastError)
+    }
+
+    private fun setGiphyAssetError(
+        messageKey: String,
+        id: String,
+        error: GiphyError,
+        sticker: GiphySticker? = null,
+    ) {
+        if (!isVisible.value) return
+        localState.update { local ->
+            local.copy(
+                giphyStickerAssets = local.giphyStickerAssets.map { asset ->
+                    if (asset.messageKey == messageKey && asset.id == id && asset.isLoading) {
+                        GiphyStickerAssetUi(
+                            messageKey = messageKey,
+                            id = id,
+                            title = sticker?.title.orEmpty(),
+                            attributionName = sticker?.attributionName,
+                            error = error.toAssetError(),
+                        )
+                    } else asset
+                }.toImmutableList(),
+            )
+        }
+    }
+
+    private fun unloadGiphyStickerAsset(messageKey: String) {
+        giphyStickerAssetJobs.remove(messageKey)?.cancel()
+        localState.update { local ->
+            local.copy(giphyStickerAssets = local.giphyStickerAssets.filterNot { it.messageKey == messageKey }.toImmutableList())
+        }
+    }
+
+    private fun clearGiphyStickerAssets() {
+        giphyStickerAssetJobs.values.forEach { it.cancel() }
+        giphyStickerAssetJobs.clear()
+        localState.update { it.copy(giphyStickerAssets = persistentListOf()) }
     }
 
     /**
@@ -761,10 +1176,38 @@ internal class ChatViewModel(
 
         val QuickReactions: ImmutableList<String> = MessageActionPolicy.QUICK_REACTIONS.toImmutableList()
         const val MARK_READ_DEBOUNCE_MILLIS = 300L
+        const val GIPHY_SEARCH_DEBOUNCE_MILLIS = 350L
 
         /** Level bars of the live recording meter. */
         const val RECORDING_LEVELS = 32
     }
+}
+
+private const val MAX_GIPHY_QUERY_LENGTH = 50
+
+private fun GiphySticker.toPickerUi(): GiphyStickerUi = GiphyStickerUi(
+    id = id,
+    title = title,
+    previewUrl = previewUrl,
+    previewFallbackUrl = previewFallbackUrl,
+    attributionName = attributionName,
+    isUnavailable = previewUrl == null,
+    attributionUrl = attributionUrl,
+    onLoadUrl = analytics?.onLoadUrl,
+    onClickUrl = analytics?.onClickUrl,
+    onSendUrl = analytics?.onSendUrl,
+)
+
+private fun GiphyError.toPickerError(): GiphyStickerPickerErrorUi = when (this) {
+    GiphyError.NotConfigured -> GiphyStickerPickerErrorUi.NotConfigured
+    GiphyError.RateLimited -> GiphyStickerPickerErrorUi.RateLimited
+    else -> GiphyStickerPickerErrorUi.Unavailable
+}
+
+private fun GiphyError.toAssetError(): GiphyStickerAssetErrorUi = when (this) {
+    GiphyError.NotConfigured -> GiphyStickerAssetErrorUi.NotConfigured
+    GiphyError.NotFound -> GiphyStickerAssetErrorUi.NotFound
+    else -> GiphyStickerAssetErrorUi.Unavailable
 }
 
 /** The list key of a stored message (see [buildChatItems]). */

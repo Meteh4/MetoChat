@@ -3,9 +3,18 @@ plugins {
 }
 
 kotlin {
+    applyDefaultHierarchyTemplate()
+
     sourceSets {
+        val skikoMain by creating {
+            dependsOn(commonMain.get())
+        }
+        getByName("jvmMain").dependsOn(skikoMain)
+        getByName("iosMain").dependsOn(skikoMain)
+
         commonMain.dependencies {
             implementation(projects.feature.chat.api)
+            implementation(libs.imagekodec.core)
             // Photos and video thumbnails in bubbles and the viewer.
             implementation(libs.coil.compose)
             // Photo, video and document pickers, the camera, opening files in other apps.

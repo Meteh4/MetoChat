@@ -28,6 +28,7 @@ kotlinx-serialization = "1.11.0"
 # KSP2 versions are decoupled from Kotlin; 2.3.x supports Kotlin 2.4.
 ksp = "2.3.12"
 ktor = "3.6.0"
+imagekodec = "0.3.0"
 # Latest Material 3 release aligned with Compose Multiplatform 1.12.x.
 # 1.13.0-alpha01 requires the Compose 1.13 runtime; bump together with composeMultiplatform.
 material3 = "1.12.0-alpha03"
@@ -123,8 +124,12 @@ composeMediaPlayer = { module = "io.github.kdroidfilter:composemediaplayer", ver
 composeMediaPlayer-audio = { module = "io.github.kdroidfilter:composemediaplayer-audio", version.ref = "composeMediaPlayer" }
 
 # Ktor engines (one per platform, required by supabase-kt)
+ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "ktor" }
+
+# Transparent animated WebP decoder (core only; Compose conversion/player are maintained in this feature).
+imagekodec-core = { module = "io.github.yuroyami:imagekodec", version.ref = "imagekodec" }
 
 # Logging
 kermit = { module = "co.touchlab:kermit", version.ref = "kermit" }

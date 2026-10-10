@@ -3,6 +3,7 @@ package com.metoly.metochat.core.domain.validation
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.GiphyStickerIds
 import com.metoly.metochat.core.model.message.StickerIds
 
 /** Rules for every [MessageDraft] (mirror `send_message` and the `chat-media` bucket). */
@@ -15,7 +16,9 @@ public object MessageDraftValidator {
         is MessageDraft.Video -> draft.copy(caption = normalizeCaption(draft.caption))
         is MessageDraft.Document -> draft.copy(caption = normalizeCaption(draft.caption))
         is MessageDraft.AudioFile -> draft.copy(caption = normalizeCaption(draft.caption))
-        is MessageDraft.VoiceNote, is MessageDraft.UploadedSticker, is MessageDraft.BundledSticker -> draft
+        is MessageDraft.VoiceNote, is MessageDraft.UploadedSticker, is MessageDraft.BundledSticker,
+        is MessageDraft.GiphySticker,
+        -> draft
         is MessageDraft.Poll -> draft.copy(
             question = draft.question.trim(),
             options = draft.options.map { it.trim() },
@@ -41,9 +44,10 @@ public object MessageDraftValidator {
             else -> validateFile(draft.recording.file, AUDIO)
         }
         is MessageDraft.Location -> if (draft.point.isValid) null else MessageError.InvalidLocation
-        // A sticker is one picked image, or a bundled id: only an id the database accepts can be sent.
+        // Stickers are one picked image, a bundled id, or a GIPHY provider id; each is checked server-side too.
         is MessageDraft.UploadedSticker -> validateFile(draft.file, IMAGE)
         is MessageDraft.BundledSticker -> if (StickerIds.isValid(draft.id)) null else MessageError.ActionNotAllowed
+        is MessageDraft.GiphySticker -> if (GiphyStickerIds.isValid(draft.id)) null else MessageError.ActionNotAllowed
         is MessageDraft.Poll -> validatePoll(draft)
     }
 
