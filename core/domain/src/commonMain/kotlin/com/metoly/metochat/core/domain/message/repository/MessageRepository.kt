@@ -10,6 +10,8 @@ import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.ReplyPreview
 import kotlinx.coroutines.flow.Flow
+import com.metoly.metochat.core.model.message.Message
+import kotlin.time.Instant
 
 /** Messages of the signed-in user's conversations. */
 public interface MessageRepository {
@@ -58,4 +60,13 @@ public interface MessageRepository {
 
     /** Sets the user's reaction to a message, replacing an earlier one; `null` removes it. */
     public suspend fun setReaction(conversationId: ConversationId, messageId: MessageId, emoji: String?): EmptyResult<MessageError>
+
+    /** Stars or unstars a message for the signed-in user only. */
+    public suspend fun setStarred(conversationId: ConversationId, messageId: MessageId, starred: Boolean): EmptyResult<MessageError>
+
+    /**
+     * One page of the signed-in user's starred messages, newest first. [before] is the send time of the
+     * last message of the previous page, or `null` for the first page.
+     */
+    public suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError>
 }

@@ -35,6 +35,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
+import com.metoly.metochat.core.model.message.Message
+import kotlin.time.Instant
 
 class FakeConversationRepository : ConversationRepository {
     val conversation = MutableStateFlow<AppResult<ConversationPreview?, ConversationError>?>(null)
@@ -104,6 +106,12 @@ class FakeMessageRepository : MessageRepository {
         deletedForMe += messageIds
         return actionResult
     }
+
+    override suspend fun setStarred(conversationId: ConversationId, messageId: MessageId, starred: Boolean): EmptyResult<MessageError> =
+        actionResult
+
+    override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> =
+        AppResult.Success(emptyList())
 
     override suspend fun setReaction(conversationId: ConversationId, messageId: MessageId, emoji: String?): EmptyResult<MessageError> {
         reactions += messageId to emoji

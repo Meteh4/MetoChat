@@ -304,6 +304,25 @@ internal class OfflineFirstMessageRepository(
             storeIfPresent(remote.setReaction(messageId.value, emoji).toDomain())
         }
 
+    override suspend fun setStarred(conversationId: ConversationId, messageId: MessageId, starred: Boolean): EmptyResult<MessageError> =
+        runAction("Starring a message") {
+            remote.setStar(messageId.value, starred)
+        }
+
+    override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> {
+        if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
+        return suspendRunCatching {
+            remote.fetchStarredMessages(before?.toString(), STARRED_PAGE_SIZE).map { it.toDomain() }
+        }.fold(
+            onSuccess = { AppResult.Success(it) },
+            onFailure = { error ->
+                log.w(error) { "Loading starred messages failed" }
+                AppResult.Failure(error.toMessageError())
+            },
+        )
+    }
+
     /** Runs an online-only action for the signed-in user and maps its failure. */
     private suspend fun runAction(description: String, action: suspend () -> Unit): EmptyResult<MessageError> {
         if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
@@ -624,6 +643,7 @@ internal class OfflineFirstMessageRepository(
 
         /** `delete_messages_for_me` takes at most this many ids per call. */
         private const val MAX_IDS_PER_DELETE = 100
+        private const val STARRED_PAGE_SIZE = 30
 
         /** SQLite limits the number of bound parameters per statement. */
         private const val MAX_IDS_PER_STATEMENT = 500
