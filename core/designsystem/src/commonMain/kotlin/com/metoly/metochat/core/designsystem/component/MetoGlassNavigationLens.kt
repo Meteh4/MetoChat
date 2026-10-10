@@ -89,7 +89,11 @@ internal class MetoLensState(
     }
 
     /** Horizontal scale of the lens: pressed swell, plus a stretch along the direction of motion. */
-    fun lensScaleX(pressScale: Float): Float = pressScale * (1f + stretch())
+    fun lensScaleX(pressScale: Float): Float {
+        // Active lens widens horizontally on top of the press swell; height is unchanged.
+        val pressed = ((pressScale - 1f) / PRESS_SCALE_SPAN).coerceIn(0f, 1f)
+        return pressScale * (1f + stretch()) * (1f + PRESSED_WIDEN * pressed)
+    }
 
     /** Vertical scale of the lens: pressed swell, squeezed a little while it stretches. */
     fun lensScaleY(pressScale: Float): Float = pressScale * (1f - stretch() * SQUASH)
@@ -272,6 +276,12 @@ private const val MAX_STRETCH = 0.12f
 
 /** Stretch per tab cell per second of lens velocity. */
 private const val STRETCH_PER_CELL_PER_SECOND = 0.02f
+
+/** Extra horizontal growth of the lens at full press, on top of the press swell. */
+private const val PRESSED_WIDEN = 0.15f
+
+/** Press scale range above 1 (the bar's pressed scale minus one). */
+private const val PRESS_SCALE_SPAN = 0.3f
 
 /** Share of the stretch taken from the lens' height. */
 private const val SQUASH = 0.5f
