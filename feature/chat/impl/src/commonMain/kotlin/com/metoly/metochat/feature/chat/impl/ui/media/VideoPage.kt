@@ -182,23 +182,25 @@ private fun PlayPauseButton(player: VideoPlayerState) {
 
 @Composable
 private fun SeekBar(player: VideoPlayerState, bottomInset: Dp) {
-    Column(
+    // A glass panel floating above the bottom inset.
+    MetoGlassSurface(
         modifier = Modifier
             .fillMaxWidth()
-            .background(Color.Black.copy(alpha = CONTROLS_ALPHA))
             .padding(bottom = bottomInset)
-            .padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm),
+            .padding(horizontal = MetoSpacing.md),
     ) {
-        Slider(
-            value = player.sliderPos,
-            onValueChange = { player.seekStart(it) },
-            onValueChangeFinished = { player.seekFinished() },
-            valueRange = 0f..SLIDER_MAX,
-            colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White),
-        )
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text(text = player.positionText, style = MaterialTheme.typography.labelMedium, color = Color.White)
-            Text(text = player.durationText, style = MaterialTheme.typography.labelMedium, color = Color.White)
+        Column(modifier = Modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm)) {
+            Slider(
+                value = player.sliderPos,
+                onValueChange = { player.seekStart(it) },
+                onValueChangeFinished = { player.seekFinished() },
+                valueRange = 0f..SLIDER_MAX,
+                colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White),
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(text = player.positionText, style = MaterialTheme.typography.labelMedium, color = Color.White)
+                Text(text = player.durationText, style = MaterialTheme.typography.labelMedium, color = Color.White)
+            }
         }
     }
 }
