@@ -1,0 +1,131 @@
+package com.metoly.metochat.feature.chat.impl.ui.component.bubble
+
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_cancel_upload
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_edited
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_failed
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_seen
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_sending
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_sent
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
+
+/** Width of photo, video, document and location bubbles. */
+internal val MediaBubbleWidth = 260.dp
+
+internal const val SECONDARY_CONTENT_ALPHA = 0.7f
+private const val SCRIM_ALPHA = 0.45f
+private val StatusIconSize = 14.dp
+private const val STATUS_ENTER_SCALE = 0.5f
+private val ProgressSize = 48.dp
+
+/** "Edited", the time and (for own messages) delivery state, at the bottom end of a bubble. */
+@Composable
+internal fun MessageMeta(time: String, status: MessageStatusUi?, isEdited: Boolean, color: Color, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        val motion = MaterialTheme.motionScheme
+        // Shown as is when the row appears; slides in when the message is edited on screen.
+        AnimatedVisibility(
+            visible = isEdited,
+            enter = expandHorizontally(motion.fastSpatialSpec(), expandFrom = Alignment.End) + fadeIn(motion.fastEffectsSpec()),
+            exit = shrinkHorizontally(motion.fastSpatialSpec(), shrinkTowards = Alignment.End) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            Text(
+                text = stringResource(Res.string.chat_message_edited),
+                style = MaterialTheme.typography.labelSmall,
+                fontStyle = FontStyle.Italic,
+                color = color.copy(alpha = SECONDARY_CONTENT_ALPHA),
+            )
+        }
+        Text(text = time, style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = SECONDARY_CONTENT_ALPHA))
+        if (status != null) {
+            // Sending → sent → seen: each new tick pops in over the previous one.
+            AnimatedContent(
+                targetState = status,
+                transitionSpec = {
+                    (scaleIn(motion.fastSpatialSpec(), initialScale = STATUS_ENTER_SCALE) + fadeIn(motion.fastEffectsSpec()))
+                        .togetherWith(fadeOut(motion.fastEffectsSpec()))
+                },
+                contentAlignment = Alignment.Center,
+                label = "messageStatus",
+            ) { shown ->
+                StatusIcon(status = shown, tint = color)
+            }
+        }
+    }
+}
+
+@Composable
+private fun StatusIcon(status: MessageStatusUi, tint: Color) {
+    val (icon, description) = when (status) {
+        MessageStatusUi.Sending -> MetoIcons.Schedule to Res.string.chat_message_sending
+        MessageStatusUi.Sent -> MetoIcons.Check to Res.string.chat_message_sent
+        MessageStatusUi.Seen -> MetoIcons.DoneAll to Res.string.chat_message_seen
+        MessageStatusUi.Failed -> MetoIcons.Error to Res.string.chat_message_failed
+    }
+    Icon(
+        painter = painterResource(icon),
+        contentDescription = stringResource(description),
+        tint = if (status == MessageStatusUi.Failed) MaterialTheme.colorScheme.error else tint,
+        modifier = Modifier.size(StatusIconSize),
+    )
+}
+
+/**
+ * Upload state over a photo or video of an own message: a ring filling with the upload
+ * ([progress] 0..1, spinning while `null`) around a button that cancels sending.
+ */
+@Composable
+internal fun UploadOverlay(progress: Float?, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+    Box(
+        modifier = modifier
+            .size(ProgressSize)
+            .background(Color.Black.copy(alpha = SCRIM_ALPHA), CircleShape),
+        contentAlignment = Alignment.Center,
+    ) {
+        if (progress != null) {
+            CircularProgressIndicator(progress = { progress }, color = Color.White, trackColor = Color.Transparent)
+        } else {
+            CircularProgressIndicator(color = Color.White)
+        }
+        IconButton(onClick = onCancel) {
+            Icon(
+                painter = painterResource(MetoIcons.Close),
+                contentDescription = stringResource(Res.string.chat_media_cancel_upload),
+                tint = Color.White,
+            )
+        }
+    }
+}

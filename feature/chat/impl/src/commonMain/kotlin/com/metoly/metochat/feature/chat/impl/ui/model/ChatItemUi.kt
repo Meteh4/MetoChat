@@ -1,0 +1,163 @@
+@file:UseSerializers(ImmutableListSerializer::class)
+
+package com.metoly.metochat.feature.chat.impl.ui.model
+
+import androidx.compose.runtime.Immutable
+import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.ui.time.DateLabel
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.persistentListOf
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.UseSerializers
+
+/** One row of the message list, ready to render (R-PERF-8). */
+@Immutable
+@Serializable
+internal sealed interface ChatItemUi {
+
+    /** Stable `LazyColumn` key; never changes while a message goes from sending to seen. */
+    val key: String
+}
+
+/**
+ * A message bubble.
+ *
+ * @property clientId identifies the message for retry / delete.
+ * @property messageId server id; `null` until the message is stored (it cannot be replied to,
+ *   edited or reacted to before).
+ * @property time e.g. "14:05".
+ * @property status delivery state of the user's own messages, `null` for the peer's.
+ * @property uploadProgress 0..1 while the files of an own message upload; `null` otherwise.
+ * @property reply the quoted message, `null` when this is not a reply.
+ * @property isEdited the sender changed the text or caption after sending.
+ * @property reactions grouped by emoji, in the order they were first given.
+ * @property isFirstInGroup oldest bubble of a run of messages from the same sender.
+ * @property isLastInGroup newest bubble of such a run (gets the bubble "tail").
+ */
+@Immutable
+@Serializable
+internal data class MessageItemUi(
+    override val key: String,
+    val clientId: String,
+    val messageId: String? = null,
+    val body: MessageBodyUi,
+    val time: String,
+    val isMine: Boolean,
+    val status: MessageStatusUi?,
+    val uploadProgress: Float? = null,
+    val reply: ReplyUi? = null,
+    val isEdited: Boolean = false,
+    val reactions: ImmutableList<ReactionUi> = persistentListOf(),
+    val isFirstInGroup: Boolean,
+    val isLastInGroup: Boolean,
+) : ChatItemUi
+
+/** Heading above the first message of a day. */
+@Immutable
+@Serializable
+internal data class DaySeparatorUi(
+    override val key: String,
+    val label: DateLabel,
+) : ChatItemUi
+
+@Serializable
+internal enum class MessageStatusUi { Sending, Failed, Sent, Seen }
+
+/** What a bubble shows, one subtype per message kind. */
+@Immutable
+@Serializable
+internal sealed interface MessageBodyUi {
+
+    @Serializable
+    data class Text(val text: String) : MessageBodyUi
+
+    /** One photo or an album. */
+    @Serializable
+    data class Images(val images: ImmutableList<ImageUi>, val caption: String?) : MessageBodyUi
+
+    /**
+     * @property durationLabel e.g. "1:05", `null` when unknown.
+     * @property aspectRatio width / height, `null` when unknown.
+     */
+    @Serializable
+    data class Video(
+        val source: MediaSource,
+        val thumbnail: MediaSource?,
+        val aspectRatio: Float?,
+        val durationLabel: String?,
+        val caption: String?,
+    ) : MessageBodyUi
+
+    /** A voice message; [waveform] has 0..100 per bar (may be empty). */
+    @Serializable
+    data class Audio(
+        val source: MediaSource,
+        val durationMillis: Long,
+        val waveform: ImmutableList<Int>,
+    ) : MessageBodyUi
+
+    /**
+     * A picked audio file (music, a recording from another app).
+     *
+     * @property durationMillis its length, `null` when unknown (then read while it plays).
+     * @property details e.g. "MP3 · 3.2 MB".
+     */
+    @Serializable
+    data class AudioFile(
+        val source: MediaSource,
+        val fileName: String,
+        val durationMillis: Long?,
+        val details: String,
+        val caption: String?,
+    ) : MessageBodyUi
+
+    /** @property details e.g. "PDF · 1.2 MB". */
+    @Serializable
+    data class Document(
+        val source: MediaSource,
+        val fileName: String,
+        val details: String,
+        val caption: String?,
+    ) : MessageBodyUi
+
+    @Serializable
+    data class Location(val latitude: Double, val longitude: Double, val label: String?) : MessageBodyUi
+
+    /** A message kind this app version cannot show. */
+    @Serializable
+    data object Unsupported : MessageBodyUi
+
+    /** Deleted for everyone by its sender. */
+    @Serializable
+    data object Deleted : MessageBodyUi
+}
+
+/**
+ * The quote of another message, above a reply or in the composer.
+ *
+ * @property isFromMe the quoted message is the user's own (shown as "You").
+ * @property text its text, caption or place name; empty when it has none.
+ * @property detail what describes it when [text] is empty: a file name or a duration ("0:42").
+ */
+@Immutable
+@Serializable
+internal data class ReplyUi(
+    val messageId: String,
+    val isFromMe: Boolean,
+    val kind: MessageKind,
+    val text: String,
+    val detail: String? = null,
+    val thumbnail: MediaSource? = null,
+)
+
+/** One emoji under a bubble; [isMine]: the user gave it (tapping it removes it). */
+@Immutable
+@Serializable
+internal data class ReactionUi(val emoji: String, val count: Int, val isMine: Boolean)
+
+/** @property aspectRatio width / height, `null` when unknown. */
+@Immutable
+@Serializable
+internal data class ImageUi(val source: MediaSource, val aspectRatio: Float?)

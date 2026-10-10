@@ -1,0 +1,60 @@
+package com.metoly.metochat.core.model.message
+
+import kotlinx.serialization.Serializable
+
+/** Errors of messaging. Infrastructure exceptions are mapped to these in `core:data`. */
+@Serializable
+public sealed interface MessageError {
+
+    /** The text is empty or only whitespace. */
+    @Serializable
+    public data object Blank : MessageError
+
+    /** The text (or caption) is longer than the allowed maximum. */
+    @Serializable
+    public data class TooLong(val maxLength: Int) : MessageError
+
+    /** More files than one message can carry (e.g. more than 10 photos). */
+    @Serializable
+    public data class TooManyFiles(val maxCount: Int) : MessageError
+
+    /** A file is bigger than the upload limit. */
+    @Serializable
+    public data class FileTooLarge(val maxBytes: Long) : MessageError
+
+    /** A file has the wrong type for the message (e.g. a PDF picked as a photo). */
+    @Serializable
+    public data object UnsupportedFile : MessageError
+
+    /** A file could not be read (deleted meanwhile, no access, or corrupt). */
+    @Serializable
+    public data object FileUnreadable : MessageError
+
+    /** A location outside the valid coordinate range. */
+    @Serializable
+    public data object InvalidLocation : MessageError
+
+    /** The conversation does not exist or the user is not a participant (anymore). */
+    @Serializable
+    public data object ConversationNotFound : MessageError
+
+    /**
+     * The action is not possible for this message (any more): not the user's own message, the
+     * time to edit or delete it for everyone has passed, or it was deleted meanwhile.
+     */
+    @Serializable
+    public data object ActionNotAllowed : MessageError
+
+    /** The message does not exist (any more) in a conversation of the user. */
+    @Serializable
+    public data object MessageNotFound : MessageError
+
+    @Serializable
+    public data object SessionExpired : MessageError
+
+    @Serializable
+    public data object Network : MessageError
+
+    @Serializable
+    public data object Unknown : MessageError
+}

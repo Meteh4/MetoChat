@@ -1,0 +1,134 @@
+package com.metoly.metochat.core.network.message
+
+import com.metoly.metochat.core.network.message.dto.MessageChangesDto
+import com.metoly.metochat.core.network.message.dto.MessageCursorDto
+import com.metoly.metochat.core.network.message.dto.MessageDto
+import com.metoly.metochat.core.network.message.dto.NewAttachmentDto
+import com.metoly.metochat.core.network.message.dto.NewLocationDto
+import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
+import com.metoly.metochat.core.network.realtime.RealtimeTopics
+import com.metoly.metochat.core.network.realtime.SharedRealtimeChannels
+import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.postgrest.postgrest
+import kotlin.time.Instant
+import kotlinx.coroutines.flow.Flow
+import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.put
+
+internal class SupabaseMessageRemoteDataSource(
+    private val supabase: SupabaseClient,
+    private val channels: SharedRealtimeChannels,
+) : MessageRemoteDataSource {
+
+    private val json = Json {
+        ignoreUnknownKeys = true
+        explicitNulls = false
+    }
+
+    override suspend fun fetchMessages(conversationId: String, before: MessageCursorDto?, limit: Int): List<MessageDto> =
+        supabase.postgrest
+            .rpc(
+                "get_messages",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_before_created_at", before?.createdAt?.toString())
+                    put("p_before_id", before?.id)
+                    put("p_limit", limit)
+                },
+            )
+            .decodeList<MessageDto>()
+
+    override suspend fun sendMessage(conversationId: String, clientId: String, request: SendMessageRequestDto): MessageDto {
+        val response = supabase.postgrest
+            .rpc(
+                "send_message",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_client_id", clientId)
+                    put("p_kind", request.kind)
+                    put("p_body", request.body)
+                    put("p_attachments", json.encodeToJsonElement(ListSerializer(NewAttachmentDto.serializer()), request.attachments))
+                    put(
+                        "p_location",
+                        request.location?.let { json.encodeToJsonElement(NewLocationDto.serializer(), it) } ?: JsonNull,
+                    )
+                    put("p_reply_to_id", request.replyToId)
+                },
+            )
+            .decodeAs<JsonElement>()
+        return singleRow(response, "send_message")
+    }
+
+    override suspend fun fetchChanges(conversationId: String, since: Instant, limit: Int): MessageChangesDto {
+        val response = supabase.postgrest
+            .rpc(
+                "get_message_changes",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_since", since.toString())
+                    put("p_limit", limit)
+                },
+            )
+            .decodeAs<JsonElement>()
+        return json.decodeFromJsonElement(MessageChangesDto.serializer(), response)
+    }
+
+    override suspend fun editMessage(messageId: String, body: String?): MessageDto {
+        val response = supabase.postgrest
+            .rpc(
+                "edit_message",
+                buildJsonObject {
+                    put("p_message_id", messageId)
+                    put("p_body", body)
+                },
+            )
+            .decodeAs<JsonElement>()
+        return singleRow(response, "edit_message")
+    }
+
+    override suspend fun deleteMessageForEveryone(messageId: String): List<String> {
+        val response = supabase.postgrest
+            .rpc("delete_message_for_everyone", buildJsonObject { put("p_message_id", messageId) })
+            .decodeAs<JsonElement>()
+        return (response as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+    }
+
+    override suspend fun deleteMessagesForMe(messageIds: List<String>) {
+        supabase.postgrest.rpc(
+            "delete_messages_for_me",
+            buildJsonObject { put("p_message_ids", JsonArray(messageIds.map { JsonPrimitive(it) })) },
+        )
+    }
+
+    override suspend fun setReaction(messageId: String, emoji: String?): MessageDto {
+        val response = supabase.postgrest
+            .rpc(
+                "set_message_reaction",
+                buildJsonObject {
+                    put("p_message_id", messageId)
+                    put("p_emoji", emoji)
+                },
+            )
+            .decodeAs<JsonElement>()
+        return singleRow(response, "set_message_reaction")
+    }
+
+    /** `setof` functions are answered with an array; tolerates a single object too. */
+    private fun singleRow(response: JsonElement, function: String): MessageDto {
+        val row = (response as? JsonArray)?.firstOrNull() ?: response
+        check(row !is JsonNull) { "$function returned no row" }
+        return json.decodeFromJsonElement(MessageDto.serializer(), row)
+    }
+
+    override fun messageChanges(conversationId: String): Flow<Unit> = channels.signals(
+        topic = RealtimeTopics.conversation(conversationId),
+        event = RealtimeTopics.MESSAGES_CHANGED,
+    )
+}

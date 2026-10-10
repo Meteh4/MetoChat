@@ -1,0 +1,49 @@
+package com.metoly.metochat.feature.chat.impl.di
+
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.navigation.EntryProviderInstaller
+import com.metoly.metochat.feature.chat.impl.navigation.ChatEntryProviderInstaller
+import com.metoly.metochat.feature.chat.impl.ui.ChatMediaUseCases
+import com.metoly.metochat.feature.chat.impl.ui.ChatUseCases
+import com.metoly.metochat.feature.chat.impl.ui.ChatViewModel
+import com.metoly.metochat.feature.chat.impl.ui.location.LocationPickerViewModel
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerUseCases
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerViewModel
+import org.koin.core.module.Module
+import org.koin.core.module.dsl.factoryOf
+import org.koin.core.module.dsl.viewModel
+import org.koin.core.qualifier.named
+import org.koin.dsl.module
+
+public val chatFeatureModule: Module = module {
+    factoryOf(::ChatMediaUseCases)
+    factoryOf(::ChatUseCases)
+    factoryOf(::MediaViewerUseCases)
+    // Ids arrive as Strings: Koin cannot look up parameters by value-class type.
+    viewModel { (conversationId: String) ->
+        ChatViewModel(
+            conversationId = ConversationId(conversationId),
+            useCases = get(),
+            clock = get(),
+        )
+    }
+    viewModel { (conversationId: String, clientId: String, position: Int) ->
+        MediaViewerViewModel(
+            conversationId = ConversationId(conversationId),
+            startClientId = clientId,
+            startPosition = position,
+            useCases = get(),
+            clock = get(),
+        )
+    }
+    viewModel { (conversationId: String) ->
+        LocationPickerViewModel(
+            conversationId = ConversationId(conversationId),
+            describeLocation = get(),
+            searchPlaces = get(),
+            getCurrentLocation = get(),
+            sendMessage = get(),
+        )
+    }
+    single<EntryProviderInstaller>(named("chat")) { ChatEntryProviderInstaller() }
+}

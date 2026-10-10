@@ -1,0 +1,34 @@
+package com.metoly.metochat.core.model.message
+
+import com.metoly.metochat.core.common.serialization.InstantIso8601Serializer
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.user.UserId
+import kotlin.time.Instant
+import kotlinx.serialization.Serializable
+
+/**
+ * A message stored on the server.
+ *
+ * @property sentAt server time; messages are ordered by ([sentAt], [id]).
+ * @property replyTo the message this one quotes, `null` when it is not a reply.
+ * @property editedAt when the sender last changed the text or caption, `null` if never.
+ * @property reactions one per user, oldest first.
+ */
+@Serializable
+public data class Message(
+    val id: MessageId,
+    val clientId: ClientMessageId,
+    val conversationId: ConversationId,
+    val senderId: UserId,
+    val content: MessageContent,
+    @Serializable(with = InstantIso8601Serializer::class)
+    val sentAt: Instant,
+    val replyTo: ReplyPreview? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
+    val editedAt: Instant? = null,
+    val reactions: List<MessageReaction> = emptyList(),
+)
+
+/** `true` when the message was deleted for everyone and only a placeholder remains. */
+public val Message.isDeleted: Boolean
+    get() = content == MessageContent.Deleted

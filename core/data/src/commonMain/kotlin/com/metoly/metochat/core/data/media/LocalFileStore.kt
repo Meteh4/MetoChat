@@ -1,0 +1,56 @@
+package com.metoly.metochat.core.data.media
+
+import kotlinx.io.RawSink
+import kotlinx.io.RawSource
+
+/**
+ * Files on this device, addressed by absolute path or platform URI (`content://` on Android).
+ * An interface so the delivery pipeline can be tested without a file system.
+ */
+internal interface LocalFileStore {
+
+    suspend fun readBytes(uri: String): ByteArray
+
+    /** Opens [uri] for streaming; the caller closes the source. */
+    fun open(uri: String): RawSource
+
+    fun size(uri: String): Long
+
+    fun exists(uri: String): Boolean
+
+    /** Path of [name] inside [directory]. */
+    fun child(directory: String, name: String): String
+
+    /** Writes [bytes] to `<directory>/<name>` (creating the directory) and returns the file's path. */
+    suspend fun write(directory: String, name: String, bytes: ByteArray): String
+
+    /** Creates [path] and its parents as directories when missing. */
+    fun createDirectory(path: String)
+
+    /** Opens a new file for writing, creating its directory. */
+    fun create(path: String): RawSink
+
+    suspend fun move(from: String, to: String)
+
+    /** Copies [from] (a path or URI) to the path [to], creating its directory. */
+    suspend fun copy(from: String, to: String)
+
+    /** Deletes a file or a directory with its contents. Missing files are ignored. */
+    suspend fun delete(path: String)
+
+    /**
+     * Work directory for the files of one outgoing message, removed once it is stored or
+     * discarded. Inside [outboxRoot], which is persistent (not a cache): messages waiting for a
+     * connection survive app restarts and the system clearing caches.
+     */
+    fun outboxDirectory(clientId: String): String
+
+    /** Parent of every [outboxDirectory]. */
+    fun outboxRoot(): String
+
+    /** Directory of downloaded documents (cache). */
+    fun downloadsDirectory(): String
+
+    /** Directory of voice recordings that are not sent yet (cache). */
+    fun recordingsDirectory(): String
+}

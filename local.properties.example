@@ -1,0 +1,15 @@
+# Copy this file to `local.properties` (git-ignored) and fill in your Supabase project values.
+# Dashboard > Project Settings > API (Data API / API Keys).
+#
+# ONLY the publishable (anon) key belongs here. NEVER put the service_role / secret key in the app.
+# CI can provide the same names as environment variables instead.
+
+# sdk.dir=/path/to/Android/sdk   (Android Studio adds this line automatically)
+
+SUPABASE_URL=https://your-project-ref.supabase.co
+SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxxxxxxxxxxxxxxxxxxxxxxx
+
+# Native "Sign in with Google" on Android (optional; empty = browser OAuth fallback).
+# Google Cloud Console > APIs & Services > Credentials > OAuth client ID of type *Web application*
+# (the same client whose ID/secret are entered in Supabase > Authentication > Providers > Google).
+GOOGLE_WEB_CLIENT_ID=1234567890-xxxxxxxxxxxxxxxx.apps.googleusercontent.com

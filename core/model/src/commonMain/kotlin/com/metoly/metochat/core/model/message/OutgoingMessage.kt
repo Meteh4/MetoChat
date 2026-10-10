@@ -1,0 +1,46 @@
+package com.metoly.metochat.core.model.message
+
+import com.metoly.metochat.core.common.serialization.InstantIso8601Serializer
+import com.metoly.metochat.core.model.conversation.ConversationId
+import kotlin.time.Instant
+import kotlinx.serialization.Serializable
+
+/**
+ * A message of the signed-in user that the server has not confirmed yet.
+ *
+ * Media point to files on this device ([com.metoly.metochat.core.model.media.MediaSource.Local])
+ * until the server has stored the message.
+ *
+ * @property createdAt device time when the user pressed send; only used for display.
+ * @property replyTo the message this one quotes, `null` when it is not a reply.
+ */
+@Serializable
+public data class OutgoingMessage(
+    val clientId: ClientMessageId,
+    val conversationId: ConversationId,
+    val content: MessageContent,
+    @Serializable(with = InstantIso8601Serializer::class)
+    val createdAt: Instant,
+    val status: OutgoingMessageStatus,
+    val replyTo: ReplyPreview? = null,
+)
+
+@Serializable
+public sealed interface OutgoingMessageStatus {
+
+    /** Being prepared (e.g. photos compressed) or handed to the server. */
+    @Serializable
+    public data object Sending : OutgoingMessageStatus
+
+    /**
+     * Files are being uploaded.
+     *
+     * @property progress 0..1 over all files of the message.
+     */
+    @Serializable
+    public data class Uploading(val progress: Float) : OutgoingMessageStatus
+
+    /** Not delivered; the user can retry or discard it. */
+    @Serializable
+    public data class Failed(val error: MessageError) : OutgoingMessageStatus
+}

@@ -1,0 +1,55 @@
+package com.metoly.metochat.core.domain.conversation.repository
+
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.model.user.UserId
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Conversations the signed-in user participates in.
+ *
+ * Offline first (PROJECT_RULES §8.8): what was loaded before is stored on the device and shown at
+ * once, also without a connection; while online it is kept fresh in the background.
+ */
+public interface ConversationRepository {
+
+    /**
+     * Direct conversations, most recent first, page by page: starts with the first page and grows
+     * with [loadMoreConversations]. Live-updated while collected.
+     *
+     * A failed refresh while online emits [AppResult.Failure] once (the stored list stays and is
+     * emitted again on the next change); nothing is reported while offline.
+     */
+    public fun observeConversations(): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>>
+
+    /** Adds the next page to [observeConversations]. Does nothing when there is nothing more. */
+    public suspend fun loadMoreConversations(): EmptyResult<ConversationError>
+
+    /**
+     * One conversation, live-updated while collected (new messages, unread count, the peer's read
+     * receipts). `null` when the server says it does not exist or the user is not a participant;
+     * nothing is emitted while that is unknown (not stored and offline).
+     */
+    public fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>>
+
+    /** Returns the direct conversation with [friendId], creating it when it does not exist yet. */
+    public suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError>
+
+    /**
+     * Marks every message up to and including [lastMessageId] as read by the signed-in user. The
+     * unread badge clears at once; offline, the receipt is stored and sent when the connection
+     * returns.
+     */
+    public suspend fun markAsRead(conversationId: ConversationId, lastMessageId: MessageId): EmptyResult<ConversationError>
+
+    /**
+     * Deletes the conversation for the signed-in user only (online only): its messages so far are
+     * gone for them and it leaves the list until a new message arrives. The peer keeps everything.
+     */
+    public suspend fun deleteConversation(conversationId: ConversationId): EmptyResult<ConversationError>
+}

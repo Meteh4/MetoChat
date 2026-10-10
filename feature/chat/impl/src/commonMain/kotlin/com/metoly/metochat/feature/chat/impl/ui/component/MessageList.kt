@@ -1,0 +1,248 @@
+package com.metoly.metochat.feature.chat.impl.ui.component
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyItemScope
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Stable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.component.MetoShimmer
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.ui.paging.LoadMoreFooter
+import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
+import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
+import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
+
+private const val KEY_TYPING = "typing"
+private const val KEY_LOADING_OLDER = "loading_older"
+private const val CONTENT_TYPE_MINE = "mine"
+private const val CONTENT_TYPE_PEER = "peer"
+private const val CONTENT_TYPE_DAY = "day"
+private const val CONTENT_TYPE_TYPING = "typing"
+private const val CONTENT_TYPE_LOADING = "loading"
+
+/** Rows are reused only between bubbles of the same side and kind (similar layouts). */
+private fun ChatItemUi.contentType(): String = when (this) {
+    is MessageItemUi -> (if (isMine) CONTENT_TYPE_MINE else CONTENT_TYPE_PEER) + ":" + body.kindName() + (if (reply != null) ":reply" else "")
+    is DaySeparatorUi -> CONTENT_TYPE_DAY
+}
+
+private fun MessageBodyUi.kindName(): String = when (this) {
+    is MessageBodyUi.Text -> "text"
+    is MessageBodyUi.Images -> "images"
+    is MessageBodyUi.Video -> "video"
+    is MessageBodyUi.Audio -> "audio"
+    is MessageBodyUi.AudioFile -> "audio_file"
+    is MessageBodyUi.Document -> "document"
+    is MessageBodyUi.Location -> "location"
+    MessageBodyUi.Unsupported -> "unsupported"
+    MessageBodyUi.Deleted -> "deleted"
+}
+
+/**
+ * Inserted, removed and moved rows animate their placement and fade out, but **do not fade in**:
+ * a row that appears while the list scrolls to it (`animateScrollToItem(0)` after sending) can
+ * keep the alpha of its fade-in at 0 and stay invisible, leaving an empty gap until it is
+ * recomposed. New rows are introduced by the scroll that brings them into view instead.
+ */
+private fun LazyItemScope.rowAnimation(): Modifier = Modifier.animateItem(fadeInSpec = null)
+
+/**
+ * The newest message the list has already followed (or shown on opening). Saved with the screen
+ * (hoisted out of [MessageList], which leaves composition while the chat loads), so coming back
+ * to the chat (from the media viewer, another app, a configuration change) keeps the reading
+ * position instead of treating the newest message as a new one and jumping to it.
+ *
+ * Not snapshot state: it is read and written only by [AutoScrollToNewest]'s effect.
+ */
+@Stable
+internal class MessageListFollowState(followedKey: String? = null) {
+
+    internal var followedKey: String? = followedKey
+
+    companion object {
+        val Saver: Saver<MessageListFollowState, String> = Saver(
+            save = { it.followedKey },
+            restore = { MessageListFollowState(it) },
+        )
+    }
+}
+
+@Composable
+internal fun rememberMessageListFollowState(): MessageListFollowState =
+    rememberSaveable(saver = MessageListFollowState.Saver) { MessageListFollowState() }
+
+/**
+ * The list's padding, plus [topInset] and [bottomInset] for what floats over the list (the top
+ * bar and the composer). They are read only while the list measures, so a growing composer
+ * relays the list out without recomposing it.
+ */
+@Stable
+private class MessageListPadding(private val topInset: () -> Dp, private val bottomInset: () -> Dp) : PaddingValues {
+    override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = MetoSpacing.lg
+    override fun calculateTopPadding(): Dp = MetoSpacing.sm + topInset()
+    override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = MetoSpacing.lg
+    override fun calculateBottomPadding(): Dp = MetoSpacing.sm + bottomInset()
+}
+
+/**
+ * The conversation, newest at the bottom (`reverseLayout`, index 0 = newest). Rows are keyed, so
+ * a new message composes one row and leaves the others untouched (PROJECT_RULES §12.3).
+ *
+ * @param topInset The height of what floats over the top of the list, e.g. the top bar.
+ * @param bottomInset The height of what floats over the bottom of the list, e.g. the composer.
+ */
+@Composable
+internal fun MessageList(
+    items: ImmutableList<ChatItemUi>,
+    isPeerTyping: Boolean,
+    canLoadOlder: Boolean,
+    loadOlderStatus: LoadMoreStatus,
+    listState: LazyListState,
+    followState: MessageListFollowState,
+    onLoadOlder: () -> Unit,
+    onRetryLoadOlder: () -> Unit,
+    callbacks: MessageCallbacks,
+    playback: AudioPlayback,
+    openingDocumentKey: String?,
+    peerName: String,
+    highlightedKey: String?,
+    modifier: Modifier = Modifier,
+    topInset: () -> Dp = { 0.dp },
+    bottomInset: () -> Dp = { 0.dp },
+) {
+    val contentPadding = remember(topInset, bottomInset) { MessageListPadding(topInset, bottomInset) }
+    AutoScrollToNewest(items = items, isPeerTyping = isPeerTyping, listState = listState, followState = followState)
+    // Index 0 is the newest message, so the end of the list is the oldest loaded one.
+    LoadMoreNearEnd(
+        listState = listState,
+        canLoadMore = canLoadOlder,
+        status = loadOlderStatus,
+        onLoadMore = onLoadOlder,
+    )
+
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        state = listState,
+        reverseLayout = true,
+        contentPadding = contentPadding,
+    ) {
+        if (isPeerTyping) {
+            item(key = KEY_TYPING, contentType = CONTENT_TYPE_TYPING) {
+                TypingIndicator(modifier = rowAnimation())
+            }
+        }
+        items(items = items, key = { it.key }, contentType = { it.contentType() }) { item ->
+            when (item) {
+                is MessageItemUi -> MessageBubble(
+                    message = item,
+                    peerName = peerName,
+                    isHighlighted = item.key == highlightedKey,
+                    callbacks = callbacks,
+                    playback = playback,
+                    isOpeningDocument = item.key == openingDocumentKey,
+                    modifier = rowAnimation(),
+                )
+                is DaySeparatorUi -> DaySeparator(separator = item, modifier = rowAnimation())
+            }
+        }
+        if (loadOlderStatus != LoadMoreStatus.Idle) {
+            item(key = KEY_LOADING_OLDER, contentType = CONTENT_TYPE_LOADING) {
+                LoadMoreFooter(status = loadOlderStatus, onRetry = onRetryLoadOlder)
+            }
+        }
+    }
+}
+
+/**
+ * Follows the conversation: when a new message or the typing bubble appears and the user was at
+ * the bottom, or the new message is their own, scrolls to it. Otherwise the position is kept, so
+ * reading older messages is never interrupted.
+ *
+ * Only a **change** of the newest message counts ([followState] remembers the last one, also
+ * while the chat is out of composition): when the chat is opened, or shown again after the media
+ * viewer or another app, the list stays where the user left it.
+ *
+ * The list keeps its first visible row when a row is inserted below it, so "was at the bottom"
+ * means index 0 before the new row is laid out, or 1 after.
+ */
+@Composable
+private fun AutoScrollToNewest(
+    items: ImmutableList<ChatItemUi>,
+    isPeerTyping: Boolean,
+    listState: LazyListState,
+    followState: MessageListFollowState,
+) {
+    val newest = items.firstOrNull()
+    val newestKey = newest?.key
+    val isOwnMessage = (newest as? MessageItemUi)?.isMine == true
+    LaunchedEffect(newestKey) {
+        // An empty list (still loading, or cleared) keeps the last followed message.
+        if (newestKey == null) return@LaunchedEffect
+        val previousKey = followState.followedKey
+        followState.followedKey = newestKey
+        if (previousKey == null || previousKey == newestKey) return@LaunchedEffect
+        if (isOwnMessage || listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0)
+    }
+    val currentIsPeerTyping by rememberUpdatedState(isPeerTyping)
+    LaunchedEffect(listState) {
+        // Skips the value on entering composition: only the bubble appearing now is followed.
+        snapshotFlow { currentIsPeerTyping }
+            .drop(1)
+            .filter { it }
+            .collect { if (listState.firstVisibleItemIndex <= 1) listState.animateScrollToItem(0) }
+    }
+}
+
+/** Placeholder bubbles while the first page loads. */
+@Composable
+internal fun MessageListPlaceholder(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.fillMaxSize().padding(MetoSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.Bottom),
+    ) {
+        PlaceholderWidths.forEachIndexed { index, fraction ->
+            val isMine = index % 2 == 1
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = if (isMine) Alignment.CenterEnd else Alignment.CenterStart,
+            ) {
+                MetoShimmer(
+                    modifier = Modifier.fillMaxWidth(fraction).height(PlaceholderHeight),
+                    shape = MaterialTheme.shapes.large,
+                )
+            }
+        }
+    }
+}
+
+private val PlaceholderWidths = listOf(0.55f, 0.4f, 0.7f, 0.35f, 0.6f, 0.45f)
+private val PlaceholderHeight = 40.dp
