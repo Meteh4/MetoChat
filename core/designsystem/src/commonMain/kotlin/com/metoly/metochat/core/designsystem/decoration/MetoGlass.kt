@@ -159,6 +159,10 @@ internal fun glassLens(
 @OptIn(ExperimentalHazeApi::class)
 private val TabLensStyle: GlassStyle = GlassStyle.clear then GlassStyle {
     shape(CircleShape)
+    // No rim artefacts: the lens' outer ring is drawn by the glass rim and its edge shadow, so both
+    // are off. The refraction itself stays.
+    specularIntensity(0f)
+    edgeShadow(Color.Transparent)
     // Depth 0 removes the diffusion layer that Clear applies everywhere, so the centre stays sharp.
     // The surface profile refracts near the rim only; the fold below inverts it there.
     optics(
