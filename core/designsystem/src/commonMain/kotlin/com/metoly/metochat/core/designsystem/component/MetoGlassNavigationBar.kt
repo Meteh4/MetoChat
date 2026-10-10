@@ -91,8 +91,8 @@ private const val UNSELECTED_ALPHA = 0.6f
 private const val CONTAINER_Z = 1f
 private const val LENS_WINDOW_Z = 2f
 
-/** TEMP: tint of the bar container for the refraction test. */
-private val TEST_BAR_TINT: Color = Color(0x991E88E5)
+/** Opacity of the bar's surface tint over the frosted backdrop. */
+private const val BAR_TINT_ALPHA = 0.6f
 
 /** The bar's own container blurs the backdrop only, never the tabs it holds. */
 private val BACKDROP_ONLY: HazeSourceSelection =
@@ -149,6 +149,8 @@ public fun MetoGlassNavigationBar(
         backdrop = backdrop,
         shape = CircleShape,
         opaqueColor = colors.surfaceContainer,
+        // Frosted: the bar blurs the page fully. The lens below stays clear.
+        fullyBlurred = true,
         withRim = true,
         sourceSelection = BACKDROP_ONLY,
     )
@@ -210,13 +212,16 @@ public fun MetoGlassNavigationBar(
                 BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { scaleX = barScale.value; scaleY = barScale.value }) {
                     Box(modifier = Modifier.fillMaxSize().clip(CircleShape).then(glass.modifier).then(border))
                     // The tint is its own unblurred source, so the lens refracts the sharp page under it.
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(CircleShape)
-                            .then(containerSource)
-                            .background(TEST_BAR_TINT),
-                    )
+                    // The source is the outer box and the capsule clip is inside it, so the lens sees the
+                    // capsule and not a rectangle.
+                    Box(modifier = Modifier.fillMaxSize().then(containerSource)) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(CircleShape)
+                                .background(colors.surface.copy(alpha = BAR_TINT_ALPHA)),
+                        )
+                    }
                     BarLayers(
                         lens = lens,
                         itemCount = itemCount,
