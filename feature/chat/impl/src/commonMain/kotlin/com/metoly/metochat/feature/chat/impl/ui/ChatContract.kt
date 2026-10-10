@@ -81,6 +81,12 @@ internal sealed interface ChatAction {
     /** Sends a sticker at once: stickers are never staged above the composer. */
     data class SendSticker(val draft: com.metoly.metochat.core.model.message.MessageDraft) : ChatAction
 
+    /** Creates a poll at once: polls are stored by the server, never staged above the composer. */
+    data class SendPoll(val draft: com.metoly.metochat.core.model.message.MessageDraft.Poll) : ChatAction
+
+    /** Votes on a poll: [optionIds] replace the earlier choices; an empty list withdraws the vote. */
+    data class VoteOnPoll(val messageId: String, val optionIds: List<String>) : ChatAction
+
     /** The composer text changed (not stored: R-PERF-10); drives the typing indicator. */
     @Serializable
     data class InputChanged(val hasText: Boolean) : ChatAction

@@ -39,6 +39,7 @@ private fun AttachPanelPreview(recent: RecentMediaUi, darkTheme: Boolean) {
             onToggleRecentMedia = {},
             onPickLocation = {},
             onPickSticker = {},
+            onPickPoll = {},
             onChosen = {},
             onYielded = {},
         )

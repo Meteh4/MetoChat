@@ -110,6 +110,12 @@ class FakeMessageRepository : MessageRepository {
     override suspend fun setStarred(conversationId: ConversationId, messageId: MessageId, starred: Boolean): EmptyResult<MessageError> =
         actionResult
 
+    override suspend fun voteOnPoll(
+        conversationId: ConversationId,
+        messageId: MessageId,
+        optionIds: List<String>,
+    ): EmptyResult<MessageError> = actionResult
+
     override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> =
         AppResult.Success(emptyList())
 

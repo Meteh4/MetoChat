@@ -64,6 +64,7 @@ private fun MessageBodyUi.kindName(): String = when (this) {
     is MessageBodyUi.Document -> "document"
     is MessageBodyUi.Location -> "location"
     is MessageBodyUi.Sticker -> "sticker"
+    is MessageBodyUi.Poll -> "poll"
     MessageBodyUi.Unsupported -> "unsupported"
     MessageBodyUi.Deleted -> "deleted"
 }

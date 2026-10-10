@@ -111,6 +111,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.rememberMessageListFol
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
+import com.metoly.metochat.feature.chat.impl.ui.poll.CreatePollSheet
 import com.metoly.metochat.feature.chat.impl.ui.sticker.StickerPickerSheet
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
@@ -245,6 +246,7 @@ internal fun ChatScreen(
     HapticOnNewValue(isRecording.takeIf { it }) { started() }
     var attachPanel by rememberSaveable { mutableStateOf(AttachPanelState.Closed) }
     var isStickerSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var isPollSheetOpen by rememberSaveable { mutableStateOf(false) }
     var highlightedKey by remember { mutableStateOf<String?>(null) }
     val currentItems by rememberUpdatedState(state.items)
     val peerName = state.peer?.title.orEmpty()
@@ -287,6 +289,7 @@ internal fun ChatScreen(
                 }
             },
             onToggleReaction = { messageId, emoji -> onAction(ChatAction.ToggleReaction(messageId, emoji)) },
+            onVotePoll = { messageId, optionIds -> onAction(ChatAction.VoteOnPoll(messageId, optionIds)) },
         )
     }
     val composerActions = remember(onAction, requestMicrophone, playback, keyboard, focusManager, haptics) {
@@ -438,6 +441,7 @@ internal fun ChatScreen(
                     onToggleRecentMedia = onToggleRecentMedia,
                     onPickLocation = navigation.onPickLocation,
                     onPickSticker = { isStickerSheetOpen = true },
+                    onPickPoll = { isPollSheetOpen = true },
                     onChosen = { attachPanel = AttachPanelState.Closed },
                     onYielded = { if (attachPanel == AttachPanelState.YieldingToKeyboard) attachPanel = AttachPanelState.Closed },
                 )
@@ -456,6 +460,16 @@ internal fun ChatScreen(
                 pickers.pickSticker()
             },
             onDismiss = { isStickerSheetOpen = false },
+        )
+    }
+
+    if (isPollSheetOpen) {
+        CreatePollSheet(
+            onSend = { question, options, multiple ->
+                isPollSheetOpen = false
+                onAction(ChatAction.SendPoll(MessageDraft.Poll(question, options, multiple)))
+            },
+            onDismiss = { isPollSheetOpen = false },
         )
     }
 

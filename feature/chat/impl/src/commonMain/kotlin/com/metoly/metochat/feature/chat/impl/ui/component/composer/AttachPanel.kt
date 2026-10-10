@@ -101,7 +101,7 @@ private const val ANIMATION_MILLIS = 250
 
 /** Delay between the attachment choices popping in, one after another. */
 private const val CHOICE_STAGGER_MILLIS = 35L
-private const val MAX_CHOICES = 6
+private const val MAX_CHOICES = 7
 private const val CHOICE_ENTER_SCALE = 0.6f
 private val ChoiceEnterOffset = 12.dp
 
@@ -140,6 +140,7 @@ internal fun AttachPanel(
     onToggleRecentMedia: (id: String) -> Unit,
     onPickLocation: () -> Unit,
     onPickSticker: () -> Unit,
+    onPickPoll: () -> Unit,
     onChosen: () -> Unit,
     onYielded: () -> Unit,
     modifier: Modifier = Modifier,
@@ -244,6 +245,7 @@ internal fun AttachPanel(
                         onPickAudio = { choose(pickers.pickAudio) },
                         onPickLocation = { choose(onPickLocation) },
                         onPickSticker = { choose(onPickSticker) },
+                        onPickPoll = { choose(onPickPoll) },
                     )
                 }
                 if (recentMedia != RecentMediaUi.Hidden) {
@@ -274,6 +276,7 @@ private fun AttachChoices(
     onPickAudio: () -> Unit,
     onPickLocation: () -> Unit,
     onPickSticker: () -> Unit,
+    onPickPoll: () -> Unit,
 ) {
     // Equal shares of the width, so five choices fit narrow phones too.
     Row(
@@ -289,6 +292,7 @@ private fun AttachChoices(
         AttachChoice(MetoIcons.Description, Res.string.chat_attach_document, MetoAttachmentColors.Document, appearance[index++], onPickDocuments, choice)
         AttachChoice(MetoIcons.Audiotrack, Res.string.chat_attach_audio, MetoAttachmentColors.Audio, appearance[index++], onPickAudio, choice)
         AttachChoice(MetoIcons.Star, Res.string.chat_attach_sticker, MetoAttachmentColors.Sticker, appearance[index++], onPickSticker, choice)
+        AttachChoice(MetoIcons.CheckCircle, Res.string.chat_attach_poll, MetoAttachmentColors.Poll, appearance[index++], onPickPoll, choice)
         AttachChoice(MetoIcons.LocationOn, Res.string.chat_attach_location, MetoAttachmentColors.Location, appearance[index], onPickLocation, choice)
     }
 }

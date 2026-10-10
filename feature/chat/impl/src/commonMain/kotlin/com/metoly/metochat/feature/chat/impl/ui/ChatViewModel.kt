@@ -299,7 +299,9 @@ internal class ChatViewModel(
     fun onAction(action: ChatAction) {
         when (action) {
             is ChatAction.SendMessage -> send(action.text)
-            is ChatAction.SendSticker -> sendSticker(action.draft)
+            is ChatAction.SendSticker -> sendOne(action.draft)
+            is ChatAction.SendPoll -> sendOne(action.draft)
+            is ChatAction.VoteOnPoll -> votePoll(action.messageId, action.optionIds)
             is ChatAction.InputChanged -> composerEdits.tryEmit(action.hasText)
             is ChatAction.AttachFiles -> attach(action.files, action.source, action.unreadableCount)
             is ChatAction.RemoveAttachment -> removeAttachment(action.key)
@@ -344,8 +346,8 @@ internal class ChatViewModel(
         }
     }
 
-    /** Sends one sticker, validated like any message; the reply it quotes is used up. */
-    private fun sendSticker(draft: MessageDraft) {
+    /** Sends one message that is not staged (a sticker or a poll), validated like any message; the reply it quotes is used up. */
+    private fun sendOne(draft: MessageDraft) {
         val normalized = MessageDraftValidator.normalize(draft)
         MessageDraftValidator.validate(normalized)?.let { error ->
             emit(ChatEffect.ShowMessageError(error))
@@ -447,6 +449,13 @@ internal class ChatViewModel(
         val mine = message.reactions.firstOrNull { it.userId == current.viewerId }?.emoji
         viewModelScope.launch {
             useCases.setMessageReaction(conversationId, message.id, emoji.takeUnless { it == mine })
+                .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+        }
+    }
+
+    private fun votePoll(messageId: String, optionIds: List<String>) {
+        viewModelScope.launch {
+            useCases.voteOnPoll(conversationId, MessageId(messageId), optionIds)
                 .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         }
     }

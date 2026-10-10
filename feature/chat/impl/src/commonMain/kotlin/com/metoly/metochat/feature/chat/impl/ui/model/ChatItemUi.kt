@@ -77,6 +77,25 @@ internal sealed interface StickerUi {
     data class Bundled(val id: String) : StickerUi
 }
 
+/** A poll as shown: its question and options in order. */
+@Immutable
+@Serializable
+internal data class PollUi(
+    val question: String,
+    val multiple: Boolean,
+    val options: ImmutableList<PollOptionUi>,
+)
+
+/** One option of a poll, with its votes and whether the signed-in user chose it. */
+@Immutable
+@Serializable
+internal data class PollOptionUi(
+    val id: String,
+    val text: String,
+    val votes: Int,
+    val selected: Boolean,
+)
+
 /** What a bubble shows, one subtype per message kind. */
 @Immutable
 @Serializable
@@ -140,6 +159,10 @@ internal sealed interface MessageBodyUi {
     /** A sticker: no bubble, just its image. */
     @Serializable
     data class Sticker(val sticker: StickerUi) : MessageBodyUi
+
+    /** A poll: the question, its options with their votes, and whether the user can vote yet. */
+    @Serializable
+    data class Poll(val poll: PollUi) : MessageBodyUi
 
     /** A message kind this app version cannot show. */
     @Serializable

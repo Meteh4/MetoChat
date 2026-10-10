@@ -62,6 +62,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.bubble.DocumentRow
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ImageAlbum
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LocationPreview
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.MediaBubbleWidth
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.PollBody
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.StickerBody
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.MessageMeta
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ReactionChips
@@ -288,7 +289,7 @@ internal fun MessageBubble(
 /** Photos, videos, files and maps have a set width; the quote above them follows it. */
 private fun MessageBodyUi.hasFixedWidth(): Boolean = when (this) {
     is MessageBodyUi.Images, is MessageBodyUi.Video, is MessageBodyUi.AudioFile, is MessageBodyUi.Document,
-    is MessageBodyUi.Location, is MessageBodyUi.Sticker,
+    is MessageBodyUi.Location, is MessageBodyUi.Sticker, is MessageBodyUi.Poll,
     -> true
     is MessageBodyUi.Text, is MessageBodyUi.Audio, MessageBodyUi.Unsupported, MessageBodyUi.Deleted -> false
 }
@@ -435,6 +436,12 @@ private fun BubbleBody(
             sticker = body.sticker,
             contentColor = contentColor,
             overlay = uploadOverlay,
+        )
+        is MessageBodyUi.Poll -> PollBody(
+            message = message,
+            poll = body.poll,
+            contentColor = contentColor,
+            onVote = { optionIds -> message.messageId?.let { callbacks.onVotePoll(it, optionIds) } },
         )
 
         is MessageBodyUi.Location -> MediaColumn(message, caption = null, contentColor) {

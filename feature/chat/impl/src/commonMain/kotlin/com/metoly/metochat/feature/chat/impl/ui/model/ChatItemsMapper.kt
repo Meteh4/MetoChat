@@ -2,6 +2,7 @@ package com.metoly.metochat.feature.chat.impl.ui.model
 
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessagePoll
 import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
@@ -206,6 +207,7 @@ internal fun MessageContent.toBodyUi(): MessageBodyUi = when (this) {
     )
     is MessageContent.Location -> MessageBodyUi.Location(point.latitude, point.longitude, label)
     is MessageContent.Sticker -> MessageBodyUi.Sticker(art.toStickerUi())
+    is MessageContent.Poll -> MessageBodyUi.Poll(poll.toPollUi())
     MessageContent.Unsupported -> MessageBodyUi.Unsupported
     MessageContent.Deleted -> MessageBodyUi.Deleted
 }
@@ -249,3 +251,9 @@ private fun StickerArt.toStickerUi(): StickerUi = when (this) {
     is StickerArt.Uploaded -> StickerUi.Uploaded(image.toImageUi())
     is StickerArt.Bundled -> StickerUi.Bundled(id)
 }
+
+private fun MessagePoll.toPollUi(): PollUi = PollUi(
+    question = question,
+    multiple = multiple,
+    options = options.map { PollOptionUi(it.id, it.text, it.votes, it.selected) }.toImmutableList(),
+)

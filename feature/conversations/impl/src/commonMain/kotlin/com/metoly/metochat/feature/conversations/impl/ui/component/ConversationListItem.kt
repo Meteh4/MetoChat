@@ -169,6 +169,7 @@ private fun lastMessageLabel(message: LastMessageUi): String {
         MessageKind.Document -> detail ?: stringResource(Res.string.conversations_preview_document)
         MessageKind.Location -> stringResource(Res.string.conversations_preview_location)
         MessageKind.Sticker -> stringResource(Res.string.conversations_preview_sticker)
+        MessageKind.Poll -> stringResource(Res.string.conversations_preview_poll)
         MessageKind.Unsupported -> stringResource(Res.string.conversations_preview_unsupported)
         MessageKind.Deleted -> stringResource(Res.string.conversations_preview_deleted)
     }
@@ -182,6 +183,7 @@ private fun MessageKind.icon(): DrawableResource? = when (this) {
     MessageKind.Document -> MetoIcons.Description
     MessageKind.Location -> MetoIcons.LocationOn
     MessageKind.Sticker -> MetoIcons.Image
+    MessageKind.Poll -> MetoIcons.CheckCircle
     MessageKind.Deleted -> MetoIcons.Block
     MessageKind.Text, MessageKind.Unsupported -> null
 }
