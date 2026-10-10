@@ -65,6 +65,7 @@ import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.RecordingError
+import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
@@ -107,8 +108,10 @@ import com.metoly.metochat.feature.chat.impl.ui.component.composer.AttachPanelSt
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerActions
 import com.metoly.metochat.feature.chat.impl.ui.component.rememberMessageListFollowState
+import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
+import com.metoly.metochat.feature.chat.impl.ui.sticker.StickerPickerSheet
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.openFileWithDefaultApplication
@@ -151,7 +154,13 @@ internal fun ChatDestination(
     val playback = rememberAudioPlayback()
     val onAction: (ChatAction) -> Unit = remember(viewModel) { viewModel::onAction }
     val pickers = rememberAttachmentPickers { picked, source ->
-        onAction(ChatAction.AttachFiles(picked.files, source, picked.unreadableCount))
+        if (source == AttachSource.Sticker) {
+            picked.files.firstOrNull()?.let { file ->
+                onAction(ChatAction.SendSticker(MessageDraft.UploadedSticker(file)))
+            }
+        } else {
+            onAction(ChatAction.AttachFiles(picked.files, source, picked.unreadableCount))
+        }
     }
     val requestMicrophone = rememberPermissionRequest(AppPermission.Microphone) { granted ->
         onAction(if (granted) ChatAction.StartRecording else ChatAction.MicrophonePermissionDenied)
@@ -235,6 +244,7 @@ internal fun ChatScreen(
     // Recording starts after the permission prompt, so it is felt when it really begins.
     HapticOnNewValue(isRecording.takeIf { it }) { started() }
     var attachPanel by rememberSaveable { mutableStateOf(AttachPanelState.Closed) }
+    var isStickerSheetOpen by rememberSaveable { mutableStateOf(false) }
     var highlightedKey by remember { mutableStateOf<String?>(null) }
     val currentItems by rememberUpdatedState(state.items)
     val peerName = state.peer?.title.orEmpty()
@@ -427,11 +437,26 @@ internal fun ChatScreen(
                     photoAccess = photoAccess,
                     onToggleRecentMedia = onToggleRecentMedia,
                     onPickLocation = navigation.onPickLocation,
+                    onPickSticker = { isStickerSheetOpen = true },
                     onChosen = { attachPanel = AttachPanelState.Closed },
                     onYielded = { if (attachPanel == AttachPanelState.YieldingToKeyboard) attachPanel = AttachPanelState.Closed },
                 )
             }
         }
+    }
+
+    if (isStickerSheetOpen) {
+        StickerPickerSheet(
+            onPickBundled = { id ->
+                isStickerSheetOpen = false
+                onAction(ChatAction.SendSticker(MessageDraft.BundledSticker(id)))
+            },
+            onUpload = {
+                isStickerSheetOpen = false
+                pickers.pickSticker()
+            },
+            onDismiss = { isStickerSheetOpen = false },
+        )
     }
 
     state.messageActions?.let { actions ->

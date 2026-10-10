@@ -137,7 +137,7 @@ private val PreviewNavigation = ChatNavigation(
     onPickLocation = {},
     onOpenStarred = {},
 )
-private val PreviewPickers = AttachmentPickers(pickMedia = {}, takePhoto = {}, pickDocuments = {}, pickAudio = {})
+private val PreviewPickers = AttachmentPickers(pickMedia = {}, takePhoto = {}, pickDocuments = {}, pickAudio = {}, pickSticker = {})
 private val PreviewPhotoAccess = PhotoLibraryAccess(request = {}, openSettings = {}, editSelection = null)
 
 @Composable

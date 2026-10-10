@@ -78,6 +78,9 @@ internal sealed interface ChatAction {
     @Serializable
     data class SendMessage(val text: String) : ChatAction
 
+    /** Sends a sticker at once: stickers are never staged above the composer. */
+    data class SendSticker(val draft: com.metoly.metochat.core.model.message.MessageDraft) : ChatAction
+
     /** The composer text changed (not stored: R-PERF-10); drives the typing indicator. */
     @Serializable
     data class InputChanged(val hasText: Boolean) : ChatAction

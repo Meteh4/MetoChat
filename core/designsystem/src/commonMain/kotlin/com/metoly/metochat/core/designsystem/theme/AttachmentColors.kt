@@ -12,5 +12,6 @@ public object MetoAttachmentColors {
     public val Document: Color = Color(0xFF3D8BFF)
     public val Audio: Color = Color(0xFFFF8A1F)
     public val Location: Color = Color(0xFF1FB36B)
+    public val Sticker: Color = Color(0xFF00B8D4)
     public val OnAttachment: Color = Color.White
 }

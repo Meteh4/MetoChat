@@ -22,6 +22,7 @@ import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
@@ -298,6 +299,7 @@ internal class ChatViewModel(
     fun onAction(action: ChatAction) {
         when (action) {
             is ChatAction.SendMessage -> send(action.text)
+            is ChatAction.SendSticker -> sendSticker(action.draft)
             is ChatAction.InputChanged -> composerEdits.tryEmit(action.hasText)
             is ChatAction.AttachFiles -> attach(action.files, action.source, action.unreadableCount)
             is ChatAction.RemoveAttachment -> removeAttachment(action.key)
@@ -340,6 +342,18 @@ internal class ChatViewModel(
                 }
             }
         }
+    }
+
+    /** Sends one sticker, validated like any message; the reply it quotes is used up. */
+    private fun sendSticker(draft: MessageDraft) {
+        val normalized = MessageDraftValidator.normalize(draft)
+        MessageDraftValidator.validate(normalized)?.let { error ->
+            emit(ChatEffect.ShowMessageError(error))
+            return
+        }
+        useCases.sendMessage(conversationId, normalized, replyTo = localState.value.replyTo)
+            .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+        localState.update { it.copy(replyTo = null) }
     }
 
     /**

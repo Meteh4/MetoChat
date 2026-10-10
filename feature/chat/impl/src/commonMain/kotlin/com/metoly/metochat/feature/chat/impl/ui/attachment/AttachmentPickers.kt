@@ -26,6 +26,7 @@ internal class AttachmentPickers(
     val takePhoto: (() -> Unit)?,
     val pickDocuments: () -> Unit,
     val pickAudio: () -> Unit,
+    val pickSticker: () -> Unit,
 )
 
 /**
@@ -60,13 +61,18 @@ internal fun rememberAttachmentPickers(
         mode = FileKitMode.Multiple(maxItems = MessageLimits.MAX_IMAGES),
     ) { files -> files?.let { deliver(it, AttachSource.Audio) } }
     val camera = rememberCameraLauncher { file -> file?.let { deliver(listOf(it), AttachSource.Media) } }
+    val sticker = rememberFilePickerLauncher(
+        type = FileKitType.Image,
+        mode = FileKitMode.Single,
+    ) { file -> file?.let { deliver(listOf(it), AttachSource.Sticker) } }
 
-    return remember(media, documents, audio, camera) {
+    return remember(media, documents, audio, camera, sticker) {
         AttachmentPickers(
             pickMedia = { media.launch() },
             takePhoto = camera,
             pickDocuments = { documents.launch() },
             pickAudio = { audio.launch() },
+            pickSticker = { sticker.launch() },
         )
     }
 }
