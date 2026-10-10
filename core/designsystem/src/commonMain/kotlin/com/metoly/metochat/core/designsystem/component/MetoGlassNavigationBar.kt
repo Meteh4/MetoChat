@@ -64,7 +64,7 @@ private val BAR_HEIGHT: Dp = 62.dp
 /** Width of one tab cell. The bar is as wide as its cells, so tighter cells make a narrower bar. */
 private val BAR_CELL_WIDTH: Dp = 72.dp
 /** Gap between the idle disc and the bar's edges, on every side. */
-private val IDLE_INSET: Dp = 2.dp
+private val IDLE_INSET: Dp = 4.dp
 /** Width of the lens' own tab cell. The lens keeps this size when the bar narrows. */
 private val LENS_CELL_WIDTH: Dp = 84.dp
 private val BAR_BOTTOM_INSET: Dp = 21.dp
