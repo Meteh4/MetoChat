@@ -35,6 +35,8 @@
     <string name="chat_recording_description">Recording</string>
     <string name="chat_voice_play">Play voice message</string>
     <string name="chat_voice_pause">Pause voice message</string>
+    <string name="chat_audio_file_play">Play audio file</string>
+    <string name="chat_audio_file_pause">Pause audio file</string>
     <string name="chat_voice_seek_position">Voice message progress</string>
     <string name="chat_audio_seek_position">Audio file progress</string>
     <string name="chat_audio_seek_backward">Seek backward 10 percent</string>
