@@ -63,6 +63,8 @@ import dev.chrisbanes.haze.hazeSource
 private val BAR_HEIGHT: Dp = 62.dp
 /** Width of one tab cell. The bar is as wide as its cells, so tighter cells make a narrower bar. */
 private val BAR_CELL_WIDTH: Dp = 72.dp
+/** Gap between the bar's left and right edges and the outer lens positions. */
+private val BAR_INNER_PADDING: Dp = 2.dp
 /** Width of the lens' own tab cell. The lens keeps this size when the bar narrows. */
 private val LENS_CELL_WIDTH: Dp = 84.dp
 private val BAR_BOTTOM_INSET: Dp = 21.dp
@@ -203,38 +205,46 @@ public fun MetoGlassNavigationBar(
         ) {
             Box(
                 modifier = Modifier
-                    .width(BAR_CELL_WIDTH * itemCount)
-                    .height(BAR_HEIGHT)
-                    .onSizeChanged { size -> lens.updateBarSize(size.width.toFloat(), size.height.toFloat()) }
-                    .metoNavigationGestures(
-                        lens = lens,
-                        itemCount = itemCount,
-                        selectedIndex = selectedState,
-                        onSelect = onSelectState,
-                        haptics = haptics,
-                        touch = touch,
-                    )
-                    .selectableGroup(),
+                    .width(BAR_CELL_WIDTH * itemCount + BAR_INNER_PADDING * 2)
+                    .height(BAR_HEIGHT),
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { scaleX = barScale.value; scaleY = barScale.value }) {
                     // The frosted, tinted bar is a source at CONTAINER_Z. The lens reads it through Backdrop
                     // input, so it refracts the bar's own layer. The clip sits inside the source box, so the
-                    // source is the capsule and not a rectangle.
+                    // source is the capsule and not a rectangle. The capsule spans the padded outer width.
                     Box(modifier = Modifier.fillMaxSize().then(containerSource)) {
                         Box(modifier = Modifier.fillMaxSize().clip(CircleShape).then(glass.modifier).then(border))
                     }
-                    BarLayers(
-                        lens = lens,
-                        itemCount = itemCount,
-                        lensSource = if (glassComposed) lensSource else Modifier,
-                        lensGlass = if (glassComposed) lensGlass else null,
-                        lensIdle = lensIdle,
-                        lensFade = glassFade,
-                        lensPress = lensPress,
-                        unselectedColor = unselectedColor,
-                        selectedColor = colors.primary,
-                        content = content,
-                    )
+                    // The cell area is the lens' coordinate space: its size and touch origin are measured here.
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .width(BAR_CELL_WIDTH * itemCount)
+                            .fillMaxHeight()
+                            .onSizeChanged { size -> lens.updateBarSize(size.width.toFloat(), size.height.toFloat()) }
+                            .metoNavigationGestures(
+                                lens = lens,
+                                itemCount = itemCount,
+                                selectedIndex = selectedState,
+                                onSelect = onSelectState,
+                                haptics = haptics,
+                                touch = touch,
+                            )
+                            .selectableGroup(),
+                    ) {
+                        BarLayers(
+                            lens = lens,
+                            itemCount = itemCount,
+                            lensSource = if (glassComposed) lensSource else Modifier,
+                            lensGlass = if (glassComposed) lensGlass else null,
+                            lensIdle = lensIdle,
+                            lensFade = glassFade,
+                            lensPress = lensPress,
+                            unselectedColor = unselectedColor,
+                            selectedColor = colors.primary,
+                            content = content,
+                        )
+                    }
                 }
             }
         }
