@@ -63,8 +63,8 @@ import dev.chrisbanes.haze.hazeSource
 private val BAR_HEIGHT: Dp = 62.dp
 /** Width of one tab cell. The bar is as wide as its cells, so tighter cells make a narrower bar. */
 private val BAR_CELL_WIDTH: Dp = 72.dp
-/** Horizontal gap between the idle disc and the bar's edge on each side. */
-private val IDLE_INSET_X: Dp = 2.dp
+/** Gap between the idle disc and the bar's edges, on every side. */
+private val IDLE_INSET: Dp = 2.dp
 /** Width of the lens' own tab cell. The lens keeps this size when the bar narrows. */
 private val LENS_CELL_WIDTH: Dp = 84.dp
 private val BAR_BOTTOM_INSET: Dp = 21.dp
@@ -167,7 +167,7 @@ public fun MetoGlassNavigationBar(
 
     // The idle disc is inset from the bar's edges; the lens itself keeps its full size when active.
     val lensIdle = Modifier
-        .padding(horizontal = IDLE_INSET_X)
+        .padding(IDLE_INSET)
         .background(colors.primary.copy(alpha = FALLBACK_LENS_ALPHA), CircleShape)
     val lensPress = glassPressScale(lens.interactionSource, pressedScale = LENS_PRESSED_SCALE)
     val lensActive by lens.isActive
