@@ -151,6 +151,7 @@ public fun MetoGlassNavigationBar(
         opaqueColor = colors.surfaceContainer,
         // Frosted: the bar blurs the page fully. The lens below stays clear.
         fullyBlurred = true,
+        tint = colors.surface.copy(alpha = BAR_TINT_ALPHA),
         withRim = true,
         sourceSelection = BACKDROP_ONLY,
     )
@@ -210,17 +211,11 @@ public fun MetoGlassNavigationBar(
                     .selectableGroup(),
             ) {
                 BoxWithConstraints(Modifier.fillMaxSize().graphicsLayer { scaleX = barScale.value; scaleY = barScale.value }) {
-                    Box(modifier = Modifier.fillMaxSize().clip(CircleShape).then(glass.modifier).then(border))
-                    // The tint is its own unblurred source, so the lens refracts the sharp page under it.
-                    // The source is the outer box and the capsule clip is inside it, so the lens sees the
-                    // capsule and not a rectangle.
+                    // The frosted, tinted bar is a source at CONTAINER_Z. The lens reads it through Backdrop
+                    // input, so it refracts the bar's own layer. The clip sits inside the source box, so the
+                    // source is the capsule and not a rectangle.
                     Box(modifier = Modifier.fillMaxSize().then(containerSource)) {
-                        Box(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .clip(CircleShape)
-                                .background(colors.surface.copy(alpha = BAR_TINT_ALPHA)),
-                        )
+                        Box(modifier = Modifier.fillMaxSize().clip(CircleShape).then(glass.modifier).then(border))
                     }
                     BarLayers(
                         lens = lens,
