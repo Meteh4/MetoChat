@@ -1,5 +1,6 @@
 package com.metoly.metochat.core.network.message
 
+import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
@@ -13,6 +14,7 @@ import io.github.jan.supabase.postgrest.postgrest
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.builtins.ListSerializer
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -126,6 +128,33 @@ internal class SupabaseMessageRemoteDataSource(
             buildJsonObject {
                 put("p_message_id", messageId)
                 put("p_starred", starred)
+            },
+        )
+    }
+
+    override suspend fun createPoll(conversationId: String, clientId: String, request: CreatePollRequestDto): MessageDto {
+        val response = supabase.postgrest
+            .rpc(
+                "create_poll",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_client_id", clientId)
+                    put("p_question", request.question)
+                    put("p_options", json.encodeToJsonElement(ListSerializer(String.serializer()), request.options))
+                    put("p_multiple", request.multiple)
+                    put("p_reply_to_id", request.replyToId)
+                },
+            )
+            .decodeAs<JsonElement>()
+        return singleRow(response, "create_poll")
+    }
+
+    override suspend fun votePoll(messageId: String, optionIds: List<String>) {
+        supabase.postgrest.rpc(
+            "vote_poll",
+            buildJsonObject {
+                put("p_message_id", messageId)
+                put("p_option_ids", json.encodeToJsonElement(ListSerializer(String.serializer()), optionIds))
             },
         )
     }

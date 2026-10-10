@@ -44,7 +44,7 @@ private fun MutableList<ConversationMediaItem>.addMediaOf(
         is MessageContent.Video -> listOf(MediaFile.Video(content.video))
         is MessageContent.Audio -> listOf(MediaFile.Voice(content.audio))
         is MessageContent.AudioFile -> listOf(MediaFile.Audio(content.audio))
-        is MessageContent.Text, is MessageContent.Document, is MessageContent.Location, is MessageContent.Sticker,
+        is MessageContent.Text, is MessageContent.Document, is MessageContent.Location, is MessageContent.Sticker, is MessageContent.Poll,
         MessageContent.Unsupported, MessageContent.Deleted,
         -> return
     }

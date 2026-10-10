@@ -1,5 +1,6 @@
 package com.metoly.metochat.core.network.message
 
+import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
@@ -42,6 +43,12 @@ public interface MessageRemoteDataSource {
 
     /** Stars or unstars a message for the signed-in user only. Idempotent. */
     public suspend fun setStar(messageId: String, starred: Boolean)
+
+    /** Creates a poll message (`create_poll`); returns it as stored. */
+    public suspend fun createPoll(conversationId: String, clientId: String, request: CreatePollRequestDto): MessageDto
+
+    /** Replaces the signed-in user's votes on a poll (`vote_poll`). */
+    public suspend fun votePoll(messageId: String, optionIds: List<String>)
 
     /**
      * The signed-in user's starred messages, newest first. [beforeCreatedAt] is the `createdAt`

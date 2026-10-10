@@ -19,6 +19,8 @@ class MessageKindMappingTest {
                 MessageKind.AudioFile,
                 MessageKind.Document,
                 MessageKind.Location,
+                MessageKind.Sticker,
+                MessageKind.Poll,
             ),
             listOf(
                 MessageKindDto.TEXT,
@@ -29,6 +31,8 @@ class MessageKindMappingTest {
                 MessageKindDto.AUDIO_FILE,
                 MessageKindDto.DOCUMENT,
                 MessageKindDto.LOCATION,
+                MessageKindDto.STICKER,
+                MessageKindDto.POLL,
             ).map(::messageKindOf),
         )
     }
@@ -36,6 +40,6 @@ class MessageKindMappingTest {
     @Test
     fun missingKindMeansTextAndNewKindsAreUnsupported() {
         assertEquals(MessageKind.Text, messageKindOf(null))
-        assertEquals(MessageKind.Unsupported, messageKindOf("poll"))
+        assertEquals(MessageKind.Unsupported, messageKindOf("future_kind"))
     }
 }

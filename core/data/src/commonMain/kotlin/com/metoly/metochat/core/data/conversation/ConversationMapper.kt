@@ -51,5 +51,6 @@ internal fun messageKindOf(value: String?): MessageKind = when (value) {
     MessageKindDto.DOCUMENT -> MessageKind.Document
     MessageKindDto.LOCATION -> MessageKind.Location
     MessageKindDto.STICKER -> MessageKind.Sticker
+    MessageKindDto.POLL -> MessageKind.Poll
     else -> MessageKind.Unsupported
 }

@@ -64,6 +64,13 @@ public interface MessageRepository {
     /** Stars or unstars a message for the signed-in user only. */
     public suspend fun setStarred(conversationId: ConversationId, messageId: MessageId, starred: Boolean): EmptyResult<MessageError>
 
+    /** Replaces the signed-in user's votes on a poll; an empty [optionIds] withdraws the vote. */
+    public suspend fun voteOnPoll(
+        conversationId: ConversationId,
+        messageId: MessageId,
+        optionIds: List<String>,
+    ): EmptyResult<MessageError>
+
     /**
      * One page of the signed-in user's starred messages, newest first. [before] is the send time of the
      * last message of the previous page, or `null` for the first page.

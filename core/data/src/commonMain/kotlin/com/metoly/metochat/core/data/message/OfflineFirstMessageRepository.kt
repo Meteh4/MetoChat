@@ -310,6 +310,17 @@ internal class OfflineFirstMessageRepository(
             transactions.write { messages.setStarred(messageId.value, starred) }
         }
 
+    override suspend fun voteOnPoll(
+        conversationId: ConversationId,
+        messageId: MessageId,
+        optionIds: List<String>,
+    ): EmptyResult<MessageError> =
+        runAction("Voting on a poll") {
+            remote.votePoll(messageId.value, optionIds)
+            // The counts changed on the server: pull the change now rather than at the next sync.
+            syncChanges(conversationId.value)
+        }
+
     override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> {
         if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
@@ -524,7 +535,12 @@ internal class OfflineFirstMessageRepository(
                 if (!store.updateDelivery(clientId) { it.copy(committing = true) }) return
                 persist(store, clientId)
                 val replyToId = store.deliveries.value[clientId]?.replyTo?.messageId?.value
-                remote.sendMessage(store.conversationId.value, clientId.value, plan.request.copy(replyToId = replyToId))
+                val poll = plan.poll
+                if (poll != null) {
+                    remote.createPoll(store.conversationId.value, clientId.value, poll.copy(replyToId = replyToId))
+                } else {
+                    remote.sendMessage(store.conversationId.value, clientId.value, plan.request.copy(replyToId = replyToId))
+                }
             }
             // Stored first: the timeline never shows the message twice or not at all.
             store.pager.insert(listOf(stored.toDomain().toEntity()))
