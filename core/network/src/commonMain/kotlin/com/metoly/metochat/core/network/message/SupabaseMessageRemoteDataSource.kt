@@ -120,6 +120,27 @@ internal class SupabaseMessageRemoteDataSource(
         return singleRow(response, "set_message_reaction")
     }
 
+    override suspend fun setStar(messageId: String, starred: Boolean) {
+        supabase.postgrest.rpc(
+            "set_message_star",
+            buildJsonObject {
+                put("p_message_id", messageId)
+                put("p_starred", starred)
+            },
+        )
+    }
+
+    override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> =
+        supabase.postgrest
+            .rpc(
+                "get_starred_messages",
+                buildJsonObject {
+                    put("p_before", beforeCreatedAt)
+                    put("p_limit", limit)
+                },
+            )
+            .decodeList<MessageDto>()
+
     /** `setof` functions are answered with an array; tolerates a single object too. */
     private fun singleRow(response: JsonElement, function: String): MessageDto {
         val row = (response as? JsonArray)?.firstOrNull() ?: response

@@ -40,6 +40,15 @@ public interface MessageRemoteDataSource {
     /** Sets the user's reaction to a message, or removes it with `null`; returns the stored row. */
     public suspend fun setReaction(messageId: String, emoji: String?): MessageDto
 
+    /** Stars or unstars a message for the signed-in user only. Idempotent. */
+    public suspend fun setStar(messageId: String, starred: Boolean)
+
+    /**
+     * The signed-in user's starred messages, newest first. [beforeCreatedAt] is the `createdAt`
+     * of the last row of the previous page, or `null` for the first page.
+     */
+    public suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto>
+
     /**
      * Emits when a message is added to [conversationId], and after every (re)join of the
      * underlying Realtime channel. Conflated.

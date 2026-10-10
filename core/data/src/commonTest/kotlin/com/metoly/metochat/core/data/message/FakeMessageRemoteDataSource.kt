@@ -134,6 +134,15 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         stored.removeAll { it.id in messageIds }
     }
 
+    val starredIds = mutableSetOf<String>()
+
+    override suspend fun setStar(messageId: String, starred: Boolean) {
+        actionError?.let { throw it }
+        if (starred) starredIds += messageId else starredIds -= messageId
+    }
+
+    override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> = emptyList()
+
     override suspend fun setReaction(messageId: String, emoji: String?): MessageDto {
         actionError?.let { throw it }
         return update(messageId) { message ->
