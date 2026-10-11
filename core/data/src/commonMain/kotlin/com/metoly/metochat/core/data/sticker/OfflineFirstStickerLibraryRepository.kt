@@ -193,7 +193,7 @@ internal class OfflineFirstStickerLibraryRepository(
         id = id,
         name = name,
         createdAtMillis = createdAtMillis,
-        stickers = items.sortedBy(StickerPackItemEntity::position).map(StickerPackItemEntity::toDomain),
+        stickers = items.sortedBy(StickerPackItemEntity::position).map { it.toDomain() },
     )
 
     private fun StickerPackItemEntity.toDomain(): StickerPackItem = StickerPackItem(
