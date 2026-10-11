@@ -47,6 +47,7 @@ private val PollWidth = MetoSpacing.messageMediaWidth
 private val PollCardShape = RoundedCornerShape(MetoSpacing.lg)
 private val PollOptionShape = RoundedCornerShape(MetoSpacing.md)
 private val PollCheckboxShape = RoundedCornerShape(MetoSpacing.xxs)
+private val PollCardPadding = MetoSpacing.md + MetoSpacing.xxs
 private val PollIndicatorSize = MetoSpacing.lg + MetoSpacing.xs
 private val PollBorderWidth = MetoSpacing.xxs / 2f
 private const val POLL_CARD_OUTLINE_ALPHA = 0.3f
@@ -85,7 +86,7 @@ internal fun PollBody(
                     color = colors.outlineVariant.copy(alpha = POLL_CARD_OUTLINE_ALPHA),
                     shape = PollCardShape,
                 )
-                .padding(MetoSpacing.md),
+                .padding(PollCardPadding),
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
