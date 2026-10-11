@@ -2,7 +2,7 @@ package com.metoly.metochat.feature.chat.impl.ui.component
 
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.model.media.MediaSource
-import com.metoly.metochat.feature.chat.impl.ui.model.GiphyStickerAssetUi
+import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 
 /**
  * What a tap inside a message does. One instance per screen (created with `remember`), so
@@ -26,9 +26,12 @@ internal class MessageCallbacks(
     val onToggleReaction: (messageId: String, emoji: String) -> Unit,
     /** Votes on a poll: the chosen option ids replace the earlier choices (empty withdraws the vote). */
     val onVotePoll: (messageId: String, optionIds: List<String>) -> Unit,
-    val giphyStickerAssetForMessage: (messageKey: String) -> GiphyStickerAssetUi?,
+    /** The loaded original bytes for [messageKey], if its sticker is visible. */
+    val stickerAssetForMessage: (messageKey: String) -> StickerAssetUi?,
+    /** Whether the chat destination is currently resumed. */
     val isScreenVisible: () -> Boolean,
-    val onLoadGiphyStickerAsset: (messageKey: String, id: String) -> Unit,
-    val onFallbackGiphyStickerAsset: (messageKey: String, id: String) -> Unit,
-    val onUnloadGiphyStickerAsset: (messageKey: String) -> Unit,
+    /** Loads original sticker bytes while the bubble is visible. */
+    val onLoadStickerAsset: (messageKey: String, source: MediaSource) -> Unit,
+    /** Releases original bytes when the bubble leaves composition. */
+    val onUnloadStickerAsset: (messageKey: String) -> Unit,
 )

@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -14,14 +15,14 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -29,54 +30,76 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
-import com.metoly.metochat.feature.chat.impl.resources.chat_giphy_sticker_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_bundled_title
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_giphy_attribution
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_giphy_empty
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_giphy_not_configured
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_giphy_rate_limited
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_giphy_search_label
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_giphy_unavailable
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_cancel
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_create
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_create_from_photo
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_delete
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_delete_confirm
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_empty
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_import
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_name
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_no_stickers
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_save
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_picker_title
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_upload
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_uploaded
-import com.metoly.metochat.feature.chat.impl.ui.model.GiphyStickerPickerErrorUi
-import com.metoly.metochat.feature.chat.impl.ui.model.GiphyStickerPickerUiState
-import com.metoly.metochat.feature.chat.impl.ui.model.GiphyStickerUi
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_remove
+import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
+import io.github.vinceglb.filekit.PlatformFile
+import io.github.vinceglb.filekit.readBytes
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private val StickerCellSize = 96.dp
-private const val STICKERS_PER_ROW = 3
-private const val MAX_QUERY_LENGTH = 50
+private const val STICKER_PACK_NAME_MAX_LENGTH = 40
 
-/** Bundled/uploaded stickers and live GIPHY results; provider URLs and bytes live only in chat state. */
-@OptIn(ExperimentalMaterial3Api::class)
+/** A device-local picker and manager for the user's own sticker packs. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun StickerPickerSheet(
-    giphyState: GiphyStickerPickerUiState,
-    isScreenVisible: Boolean,
-    onQueryChange: (String) -> Unit,
+    packs: List<StickerPackUi>,
+    activePackId: String?,
+    canRemoveBackground: Boolean,
+    onSelectPack: (String) -> Unit,
+    onCreatePack: (String) -> Unit,
+    onDeletePack: (String) -> Unit,
+    onImportStickers: (String) -> Unit,
+    onCreateFromPhoto: (String) -> Unit,
+    onRemoveSticker: (packId: String, stickerId: String) -> Unit,
+    onPickSticker: (StickerPackItemUi) -> Unit,
     onPickBundled: (id: String) -> Unit,
-    onPickGiphy: (GiphyStickerUi) -> Unit,
-    onLoadGiphyPreview: (id: String, url: String) -> Unit,
-    onFallbackGiphyPreview: (id: String) -> Unit,
-    onUnloadGiphyPreview: (id: String, url: String) -> Unit,
-    onUpload: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    val selectedPack = packs.firstOrNull { it.id == activePackId } ?: packs.firstOrNull()
+    LaunchedEffect(activePackId, packs) {
+        if (selectedPack != null && selectedPack.id != activePackId) onSelectPack(selectedPack.id)
+    }
+    var isCreateDialogVisible by rememberSaveable { mutableStateOf(false) }
+    var isDeleteDialogVisible by rememberSaveable { mutableStateOf(false) }
+
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
@@ -91,71 +114,95 @@ internal fun StickerPickerSheet(
                 style = MaterialTheme.typography.titleMedium,
             )
             Spacer(modifier = Modifier.height(MetoSpacing.md))
-            OutlinedTextField(
-                value = giphyState.query,
-                onValueChange = { onQueryChange(it.take(MAX_QUERY_LENGTH)) },
-                label = { Text(stringResource(Res.string.chat_sticker_giphy_search_label)) },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+                verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
                 modifier = Modifier.fillMaxWidth(),
-            )
-            Spacer(modifier = Modifier.height(MetoSpacing.sm))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text(
-                    text = stringResource(Res.string.chat_sticker_giphy_attribution),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                if (giphyState.isLoading) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(MetoSpacing.md),
-                        strokeWidth = 2.dp,
+                packs.forEach { pack ->
+                    FilterChip(
+                        selected = pack.id == selectedPack?.id,
+                        onClick = { onSelectPack(pack.id) },
+                        label = { Text(pack.name, maxLines = 1) },
                     )
                 }
-            }
-            giphyState.error?.let { error ->
-                Spacer(modifier = Modifier.height(MetoSpacing.xs))
-                Text(
-                    text = when (error) {
-                        GiphyStickerPickerErrorUi.NotConfigured -> stringResource(Res.string.chat_sticker_giphy_not_configured)
-                        GiphyStickerPickerErrorUi.RateLimited -> stringResource(Res.string.chat_sticker_giphy_rate_limited)
-                        GiphyStickerPickerErrorUi.Unavailable -> stringResource(Res.string.chat_sticker_giphy_unavailable)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
+                FilterChip(
+                    selected = false,
+                    onClick = { isCreateDialogVisible = true },
+                    label = { Text(stringResource(Res.string.chat_sticker_pack_create)) },
+                    leadingIcon = { androidx.compose.material3.Icon(painterResource(MetoIcons.Add), contentDescription = null) },
                 )
             }
-            if (giphyState.stickers.isEmpty() && !giphyState.isLoading && giphyState.error == null) {
-                Spacer(modifier = Modifier.height(MetoSpacing.sm))
+
+            if (selectedPack == null) {
+                Spacer(modifier = Modifier.height(MetoSpacing.md))
                 Text(
-                    text = stringResource(Res.string.chat_sticker_giphy_empty),
-                    style = MaterialTheme.typography.bodySmall,
+                    text = stringResource(Res.string.chat_sticker_pack_empty),
+                    style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = MetoSpacing.xl),
                 )
-            }
-            LazyVerticalGrid(
-                columns = GridCells.Fixed(STICKERS_PER_ROW),
-                modifier = Modifier.fillMaxWidth().height(270.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(vertical = MetoSpacing.sm),
-                horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.CenterHorizontally),
-                verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-            ) {
-                items(giphyState.stickers, key = { it.id }) { sticker ->
-                    GiphyStickerCell(
-                        sticker = sticker,
-                        isScreenVisible = isScreenVisible,
-                        onPick = { onPickGiphy(sticker) },
-                        onLoad = onLoadGiphyPreview,
-                        onFallback = onFallbackGiphyPreview,
-                        onUnload = onUnloadGiphyPreview,
+            } else {
+                Spacer(modifier = Modifier.height(MetoSpacing.md))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Text(selectedPack.name, style = MaterialTheme.typography.titleSmall)
+                    TextButton(onClick = { isDeleteDialogVisible = true }) {
+                        Text(stringResource(Res.string.chat_sticker_pack_delete))
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+                ) {
+                    FilledTonalButton(
+                        onClick = { onImportStickers(selectedPack.id) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        androidx.compose.material3.Icon(painterResource(MetoIcons.Image), contentDescription = null)
+                        Spacer(modifier = Modifier.size(MetoSpacing.xs))
+                        Text(stringResource(Res.string.chat_sticker_pack_import))
+                    }
+                    if (canRemoveBackground) {
+                        FilledTonalButton(
+                            onClick = { onCreateFromPhoto(selectedPack.id) },
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            androidx.compose.material3.Icon(painterResource(MetoIcons.Image), contentDescription = null)
+                            Spacer(modifier = Modifier.size(MetoSpacing.xs))
+                            Text(stringResource(Res.string.chat_sticker_pack_create_from_photo))
+                        }
+                    }
+                }
+                if (selectedPack.stickers.isEmpty()) {
+                    Text(
+                        text = stringResource(Res.string.chat_sticker_pack_no_stickers),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = MetoSpacing.lg),
                     )
+                } else {
+                    LazyVerticalGrid(
+                        columns = GridCells.Adaptive(minSize = StickerCellSize),
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
+                        contentPadding = PaddingValues(vertical = MetoSpacing.sm),
+                        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+                        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+                    ) {
+                        items(selectedPack.stickers, key = { it.id }) { sticker ->
+                            StickerLibraryCell(
+                                sticker = sticker,
+                                onPick = { onPickSticker(sticker) },
+                                onRemove = { onRemoveSticker(selectedPack.id, sticker.id) },
+                            )
+                        }
+                    }
                 }
             }
+
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             Spacer(modifier = Modifier.height(MetoSpacing.md))
             Text(
@@ -166,7 +213,7 @@ internal fun StickerPickerSheet(
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.CenterHorizontally),
                 verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-                maxItemsInEachRow = STICKERS_PER_ROW,
+                maxItemsInEachRow = 3,
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 BundledStickers.all.forEach { sticker ->
@@ -184,73 +231,118 @@ internal fun StickerPickerSheet(
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(MetoSpacing.md))
-            FilledTonalButton(onClick = onUpload, modifier = Modifier.fillMaxWidth()) {
-                Icon(painter = painterResource(MetoIcons.Image), contentDescription = null)
-                Spacer(modifier = Modifier.size(MetoSpacing.sm))
-                Text(text = stringResource(Res.string.chat_sticker_upload))
-            }
         }
+    }
+
+    if (isCreateDialogVisible) {
+        CreatePackDialog(
+            onDismiss = { isCreateDialogVisible = false },
+            onCreate = { name ->
+                isCreateDialogVisible = false
+                onCreatePack(name)
+            },
+        )
+    }
+    if (isDeleteDialogVisible && selectedPack != null) {
+        AlertDialog(
+            onDismissRequest = { isDeleteDialogVisible = false },
+            title = { Text(stringResource(Res.string.chat_sticker_pack_delete)) },
+            text = { Text(stringResource(Res.string.chat_sticker_pack_delete_confirm, selectedPack.name)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    isDeleteDialogVisible = false
+                    onDeletePack(selectedPack.id)
+                }) { Text(stringResource(Res.string.chat_sticker_pack_delete)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { isDeleteDialogVisible = false }) {
+Text(stringResource(Res.string.chat_sticker_cancel))
+                }
+            },
+        )
     }
 }
 
 @Composable
-private fun GiphyStickerCell(
-    sticker: GiphyStickerUi,
-    isScreenVisible: Boolean,
+private fun StickerLibraryCell(
+    sticker: StickerPackItemUi,
     onPick: () -> Unit,
-    onLoad: (id: String, url: String) -> Unit,
-    onFallback: (id: String) -> Unit,
-    onUnload: (id: String, url: String) -> Unit,
+    onRemove: () -> Unit,
 ) {
-    val url = sticker.previewUrl
-    if (url != null) {
-        DisposableEffect(sticker.id, url, isScreenVisible) {
-            if (isScreenVisible) onLoad(sticker.id, url)
-            onDispose {
-                if (isScreenVisible) onUnload(sticker.id, url)
+    val bytes by produceState<ByteArray?>(initialValue = null, key1 = sticker.uri) {
+        value = withContext(Dispatchers.IO) {
+            try {
+                PlatformFile(sticker.uri).readBytes()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (_: Exception) {
+                null
             }
         }
     }
-
-    Box(
-        modifier = Modifier
-            .size(StickerCellSize)
-            .clickable(
-                role = Role.Button,
-                enabled = sticker.previewUrl != null && !sticker.isUnavailable,
-            ) { onPick() }
-            .padding(MetoSpacing.xs),
-        contentAlignment = Alignment.Center,
-    ) {
-        when {
-            sticker.mediaBytes != null -> AnimatedGiphyStickerImage(
-                mediaBytes = sticker.mediaBytes,
-                contentDescription = sticker.title.ifBlank { stringResource(Res.string.chat_sticker_uploaded) },
-                modifier = Modifier.fillMaxSize(),
-                onDecodeFailed = { onFallback(sticker.id) },
-                fallback = { isLoading ->
-                    if (isLoading) {
-                        MetoShimmer(modifier = Modifier.fillMaxSize(), shape = MaterialTheme.shapes.small)
-                    } else {
-                        UnavailablePreview(onRetry = url?.let { previewUrl -> { onLoad(sticker.id, previewUrl) } })
-                    }
-                },
-            )
-            sticker.isUnavailable -> UnavailablePreview(
-                onRetry = url?.let { previewUrl -> { onLoad(sticker.id, previewUrl) } },
-            )
-            else -> MetoShimmer(modifier = Modifier.fillMaxSize(), shape = MaterialTheme.shapes.small)
+    val stickerBytes = bytes
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier
+                .size(StickerCellSize)
+                .clickable(role = Role.Button, onClick = onPick)
+                .padding(MetoSpacing.xs),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (stickerBytes == null) {
+                MetoShimmer(modifier = Modifier.fillMaxSize(), shape = MaterialTheme.shapes.small)
+            } else {
+                AnimatedStickerImage(
+                    mediaBytes = stickerBytes,
+                    contentDescription = sticker.name,
+                    modifier = Modifier.fillMaxSize(),
+                    onDecodeFailed = {},
+                    fallback = { isLoading ->
+                        if (isLoading) {
+                            MetoShimmer(modifier = Modifier.fillMaxSize(), shape = MaterialTheme.shapes.small)
+                        } else {
+                            AsyncImage(
+                                model = sticker.uri,
+                                contentDescription = sticker.name,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+                    },
+                )
+            }
+        }
+        TextButton(onClick = onRemove) {
+            Text(stringResource(Res.string.chat_sticker_remove), style = MaterialTheme.typography.labelSmall)
         }
     }
 }
 
 @Composable
-private fun UnavailablePreview(onRetry: (() -> Unit)? = null) {
-    Text(
-        text = stringResource(Res.string.chat_giphy_sticker_unavailable),
-        style = MaterialTheme.typography.labelSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = if (onRetry == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onRetry),
+private fun CreatePackDialog(
+    onDismiss: () -> Unit,
+    onCreate: (String) -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(stringResource(Res.string.chat_sticker_pack_create)) },
+        text = {
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(STICKER_PACK_NAME_MAX_LENGTH) },
+                label = { Text(stringResource(Res.string.chat_sticker_pack_name)) },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            )
+        },
+        confirmButton = {
+            TextButton(onClick = { onCreate(name) }, enabled = name.isNotBlank()) {
+                Text(stringResource(Res.string.chat_sticker_pack_save))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(Res.string.chat_sticker_cancel)) }
+        },
     )
 }

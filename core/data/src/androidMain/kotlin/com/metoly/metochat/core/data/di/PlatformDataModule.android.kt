@@ -14,6 +14,8 @@ import com.metoly.metochat.core.data.media.AudioInspector
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.library.AndroidDeviceMediaLibrary
 import com.metoly.metochat.core.data.media.recording.AndroidVoiceRecorder
+import com.metoly.metochat.core.data.sticker.AndroidStickerBackgroundRemover
+import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.network.OAuthClientIds
@@ -46,4 +48,5 @@ internal actual val platformDataModule: Module = module {
     }
     single<DeviceLocationProvider> { AndroidDeviceLocationProvider(androidContext()) }
     single<DeviceMediaLibrary> { AndroidDeviceMediaLibrary(context = androidContext(), ioDispatcher = get(named(IO_DISPATCHER))) }
+    single<StickerBackgroundRemover> { AndroidStickerBackgroundRemover() }
 }

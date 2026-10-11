@@ -65,6 +65,7 @@ import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.RecordingError
+import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
@@ -87,6 +88,15 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_too_
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsupported
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_cutout_unavailable
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_file_too_large
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_file_unreadable
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_invalid_pack_name
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_pack_not_found
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_processing_failed
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_storage_failure
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_sticker_not_found
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_unsupported_file
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
 import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
@@ -154,13 +164,16 @@ internal fun ChatDestination(
     val scope = rememberCoroutineScope()
     val playback = rememberAudioPlayback()
     val onAction: (ChatAction) -> Unit = remember(viewModel) { viewModel::onAction }
+    var stickerImportTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val pickers = rememberAttachmentPickers { picked, source ->
-        if (source == AttachSource.Sticker) {
-            picked.files.firstOrNull()?.let { file ->
-                onAction(ChatAction.SendSticker(MessageDraft.UploadedSticker(file)))
+        when (source) {
+            AttachSource.Sticker -> stickerImportTarget?.let { packId ->
+                onAction(ChatAction.ImportStickerFiles(packId, picked.files, picked.unreadableCount))
             }
-        } else {
-            onAction(ChatAction.AttachFiles(picked.files, source, picked.unreadableCount))
+            AttachSource.StickerPhoto -> stickerImportTarget?.let { packId ->
+                picked.files.firstOrNull()?.let { file -> onAction(ChatAction.CreateStickerFromPhoto(packId, file)) }
+            }
+            else -> onAction(ChatAction.AttachFiles(picked.files, source, picked.unreadableCount))
         }
     }
     val requestMicrophone = rememberPermissionRequest(AppPermission.Microphone) { granted ->
@@ -204,6 +217,14 @@ internal fun ChatDestination(
         toastState = toastState,
         playback = playback,
         pickers = pickers,
+        onImportStickers = { packId ->
+            stickerImportTarget = packId
+            pickers.pickStickers()
+        },
+        onCreateStickerFromPhoto = { packId ->
+            stickerImportTarget = packId
+            pickers.pickStickerPhoto()
+        },
         requestMicrophone = requestMicrophone,
         photoAccess = photoAccess,
         onAction = onAction,
@@ -227,6 +248,8 @@ internal fun ChatScreen(
     toastState: MetoToastState,
     playback: AudioPlayback,
     pickers: AttachmentPickers,
+    onImportStickers: (packId: String) -> Unit,
+    onCreateStickerFromPhoto: (packId: String) -> Unit,
     requestMicrophone: () -> Unit,
     photoAccess: PhotoLibraryAccess,
     onAction: (ChatAction) -> Unit,
@@ -249,8 +272,8 @@ internal fun ChatScreen(
     var isPollSheetOpen by rememberSaveable { mutableStateOf(false) }
     var highlightedKey by remember { mutableStateOf<String?>(null) }
     val currentItems by rememberUpdatedState(state.items)
-    val giphyStickerAssets by rememberUpdatedState(state.giphyStickerAssets)
-    val isScreenVisible by rememberUpdatedState(state.isScreenVisible)
+    val currentStickerAssets by rememberUpdatedState(state.stickerAssets)
+    val currentScreenVisible by rememberUpdatedState(state.isScreenVisible)
     val peerName = state.peer?.title.orEmpty()
 
     // Stable callbacks: created once per onAction (R-PERF-9), so list rows can skip.
@@ -292,11 +315,10 @@ internal fun ChatScreen(
             },
             onToggleReaction = { messageId, emoji -> onAction(ChatAction.ToggleReaction(messageId, emoji)) },
             onVotePoll = { messageId, optionIds -> onAction(ChatAction.VoteOnPoll(messageId, optionIds)) },
-            giphyStickerAssetForMessage = { key -> giphyStickerAssets.firstOrNull { it.messageKey == key } },
-            isScreenVisible = { isScreenVisible },
-            onLoadGiphyStickerAsset = { key, id -> onAction(ChatAction.LoadGiphyStickerAsset(key, id)) },
-            onFallbackGiphyStickerAsset = { key, id -> onAction(ChatAction.FallbackGiphyStickerAsset(key, id)) },
-            onUnloadGiphyStickerAsset = { key -> onAction(ChatAction.UnloadGiphyStickerAsset(key)) },
+            stickerAssetForMessage = { key -> currentStickerAssets.firstOrNull { it.messageKey == key } },
+            isScreenVisible = { currentScreenVisible },
+            onLoadStickerAsset = { key, source -> onAction(ChatAction.LoadStickerAsset(key, source)) },
+            onUnloadStickerAsset = { key -> onAction(ChatAction.UnloadStickerAsset(key)) },
         )
     }
     val composerActions = remember(onAction, requestMicrophone, playback, keyboard, focusManager, haptics) {
@@ -447,10 +469,7 @@ internal fun ChatScreen(
                     photoAccess = photoAccess,
                     onToggleRecentMedia = onToggleRecentMedia,
                     onPickLocation = navigation.onPickLocation,
-                    onPickSticker = {
-                        isStickerSheetOpen = true
-                        onAction(ChatAction.OpenStickerPicker)
-                    },
+                    onPickSticker = { isStickerSheetOpen = true },
                     onPickPoll = { isPollSheetOpen = true },
                     onChosen = { attachPanel = AttachPanelState.Closed },
                     onYielded = { if (attachPanel == AttachPanelState.YieldingToKeyboard) attachPanel = AttachPanelState.Closed },
@@ -461,31 +480,24 @@ internal fun ChatScreen(
 
     if (isStickerSheetOpen) {
         StickerPickerSheet(
-            giphyState = state.giphyStickerPicker,
-            isScreenVisible = state.isScreenVisible,
-            onQueryChange = { query -> onAction(ChatAction.SearchGiphyStickers(query)) },
+            packs = state.stickerPacks,
+            activePackId = state.activeStickerPackId,
+            canRemoveBackground = state.canRemoveStickerBackground,
+            onSelectPack = { packId -> onAction(ChatAction.SelectStickerPack(packId)) },
+            onCreatePack = { name -> onAction(ChatAction.CreateStickerPack(name)) },
+            onDeletePack = { packId -> onAction(ChatAction.DeleteStickerPack(packId)) },
+            onImportStickers = onImportStickers,
+            onCreateFromPhoto = onCreateStickerFromPhoto,
+            onRemoveSticker = { packId, stickerId -> onAction(ChatAction.RemoveSticker(packId, stickerId)) },
+            onPickSticker = { item ->
+                isStickerSheetOpen = false
+                onAction(ChatAction.SendSticker(MessageDraft.UploadedSticker(item.toLocalFile())))
+            },
             onPickBundled = { id ->
                 isStickerSheetOpen = false
-                onAction(ChatAction.DismissStickerPicker)
                 onAction(ChatAction.SendSticker(MessageDraft.BundledSticker(id)))
             },
-            onPickGiphy = { sticker ->
-                isStickerSheetOpen = false
-                onAction(ChatAction.DismissStickerPicker)
-                onAction(ChatAction.SendGiphySticker(sticker.id, sticker.onClickUrl, sticker.onSendUrl))
-            },
-            onLoadGiphyPreview = { id, url -> onAction(ChatAction.LoadGiphyStickerPreview(id, url)) },
-            onFallbackGiphyPreview = { id -> onAction(ChatAction.FallbackGiphyStickerPreview(id)) },
-            onUnloadGiphyPreview = { id, url -> onAction(ChatAction.UnloadGiphyStickerPreview(id, url)) },
-            onUpload = {
-                isStickerSheetOpen = false
-                onAction(ChatAction.DismissStickerPicker)
-                pickers.pickSticker()
-            },
-            onDismiss = {
-                isStickerSheetOpen = false
-                onAction(ChatAction.DismissStickerPicker)
-            },
+            onDismiss = { isStickerSheetOpen = false },
         )
     }
 
@@ -608,6 +620,17 @@ private suspend fun ChatEffect.message(): String = when (this) {
         MediaLibraryError.AccessDenied -> getString(Res.string.chat_error_library_access)
         MediaLibraryError.Unavailable -> getString(Res.string.chat_error_library_unavailable)
         MediaLibraryError.Unsupported, MediaLibraryError.Unknown -> getString(Res.string.chat_error_unknown)
+    }
+    is ChatEffect.ShowStickerLibraryError -> when (error) {
+        StickerLibraryError.InvalidPackName -> getString(Res.string.chat_sticker_error_invalid_pack_name)
+        StickerLibraryError.PackNotFound -> getString(Res.string.chat_sticker_error_pack_not_found)
+        StickerLibraryError.StickerNotFound -> getString(Res.string.chat_sticker_error_sticker_not_found)
+        StickerLibraryError.UnsupportedFile -> getString(Res.string.chat_sticker_error_unsupported_file)
+        StickerLibraryError.FileTooLarge -> getString(Res.string.chat_sticker_error_file_too_large)
+        StickerLibraryError.FileUnreadable -> getString(Res.string.chat_sticker_error_file_unreadable)
+        StickerLibraryError.BackgroundRemovalUnavailable -> getString(Res.string.chat_sticker_error_cutout_unavailable)
+        StickerLibraryError.ProcessingFailed -> getString(Res.string.chat_sticker_error_processing_failed)
+        StickerLibraryError.StorageFailure -> getString(Res.string.chat_sticker_error_storage_failure)
     }
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer, ChatEffect.ChatDeleted -> ""

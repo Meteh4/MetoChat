@@ -3,6 +3,7 @@ package com.metoly.metochat.core.domain.media.repository
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.model.media.AuthorizedUrl
 import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaSource
 
 /**
  * Access to files stored for messages (private Storage bucket). Stored files never change, so
@@ -21,6 +22,9 @@ public interface MediaRepository {
      * for a while, so asking again is cheap.
      */
     public suspend fun playbackUrl(path: String): AppResult<String, MediaError>
+
+    /** Reads a small image from the local device or the private message-media bucket. */
+    public suspend fun loadImageBytes(source: MediaSource): AppResult<ByteArray, MediaError>
 
     /**
      * Downloads the file at [path] into the app's cache (once) so other apps can open it, and

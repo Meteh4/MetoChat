@@ -137,7 +137,7 @@ private val PreviewNavigation = ChatNavigation(
     onPickLocation = {},
     onOpenStarred = {},
 )
-private val PreviewPickers = AttachmentPickers(pickMedia = {}, takePhoto = {}, pickDocuments = {}, pickAudio = {}, pickSticker = {})
+private val PreviewPickers = AttachmentPickers(pickMedia = {}, takePhoto = {}, pickDocuments = {}, pickAudio = {}, pickStickers = {}, pickStickerPhoto = {})
 private val PreviewPhotoAccess = PhotoLibraryAccess(request = {}, openSettings = {}, editSelection = null)
 
 @Composable
@@ -150,6 +150,8 @@ private fun ChatPreview(state: ChatUiState, darkTheme: Boolean) {
             // Never plays in a preview, so no native player is created.
             playback = remember { AudioPlayback(createPlayer = ::AudioPlayer) },
             pickers = PreviewPickers,
+            onImportStickers = {},
+            onCreateStickerFromPhoto = {},
             requestMicrophone = {},
             photoAccess = PreviewPhotoAccess,
             onAction = {},

@@ -18,6 +18,7 @@ import com.metoly.metochat.core.model.media.AuthorizedUrl
 import com.metoly.metochat.core.model.media.DeviceMedia
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.MediaLibraryAccess
 import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.MediaSaveError
@@ -158,12 +159,19 @@ class FakePresenceRepository : PresenceRepository {
 class FakeMediaRepository : MediaRepository {
     var playbackResult: AppResult<String, MediaError> = AppResult.Success("https://storage.test/signed")
     var downloadResult: AppResult<String, MediaError> = AppResult.Success("/cache/downloads/file.pdf")
+    var imageBytesResult: AppResult<ByteArray, MediaError> = AppResult.Success(byteArrayOf(1, 2, 3))
+    val loadedImages = mutableListOf<MediaSource>()
     val downloads = mutableListOf<String>()
     val downloadNames = mutableListOf<String>()
 
     override fun authorizedUrl(path: String): AuthorizedUrl = error("Not used")
 
     override suspend fun playbackUrl(path: String): AppResult<String, MediaError> = playbackResult
+
+    override suspend fun loadImageBytes(source: MediaSource): AppResult<ByteArray, MediaError> {
+        loadedImages += source
+        return imageBytesResult
+    }
 
     override suspend fun downloadToCache(path: String, fileName: String): AppResult<String, MediaError> {
         downloads += path

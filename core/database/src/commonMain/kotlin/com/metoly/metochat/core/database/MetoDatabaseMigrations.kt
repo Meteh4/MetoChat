@@ -40,7 +40,35 @@ internal object MetoDatabaseMigrations {
         )
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+    /** 3 → 4, the local sticker library. Existing cached messages and outbox entries are untouched. */
+    val MIGRATION_3_4: Migration = Migration(3, 4) { connection ->
+        connection.execAll(
+            """
+            CREATE TABLE IF NOT EXISTS `sticker_packs` (
+                `id` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `created_at_millis` INTEGER NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+            """
+            CREATE TABLE IF NOT EXISTS `sticker_pack_items` (
+                `id` TEXT NOT NULL,
+                `pack_id` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `uri` TEXT NOT NULL,
+                `mime_type` TEXT NOT NULL,
+                `size_bytes` INTEGER NOT NULL,
+                `position` INTEGER NOT NULL,
+                PRIMARY KEY(`id`),
+                FOREIGN KEY(`pack_id`) REFERENCES `sticker_packs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+            "CREATE INDEX IF NOT EXISTS `index_sticker_pack_items_pack_id` ON `sticker_pack_items` (`pack_id`)",
+        )
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
 
     private fun SQLiteConnection.execAll(vararg statements: String) {
         for (statement in statements) execSQL(statement)

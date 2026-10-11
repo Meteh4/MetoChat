@@ -114,14 +114,12 @@ class MessageMapperTest {
     }
 
     @Test
-    fun stickerBodyWithGiphyPrefixMapsOnlyTheProviderId() {
-        val content = dto(MessageKindDto.STICKER, body = "giphy:YsTs5ltWtEhnq").toContent() as MessageContent.Sticker
-
-        assertEquals(StickerArt.Giphy("YsTs5ltWtEhnq"), content.art)
+    fun legacyProviderStickerBodyIsUnsupportedAndDoesNotResolveAProviderAsset() {
+        assertEquals(MessageContent.Unsupported, dto(MessageKindDto.STICKER, body = "giphy:YsTs5ltWtEhnq").toContent())
     }
 
     @Test
-    fun uppercaseWithoutGiphyPrefixDoesNotBypassBundledStickerValidation() {
+    fun uppercaseWithoutBundledStickerValidationDoesNotBypassIdRules() {
         assertEquals(MessageContent.Unsupported, dto(MessageKindDto.STICKER, body = "YsTs5ltWtEhnq").toContent())
         assertEquals(
             StickerArt.Bundled("heart"),

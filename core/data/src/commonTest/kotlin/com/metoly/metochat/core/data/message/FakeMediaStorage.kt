@@ -62,6 +62,8 @@ internal class FakeLocalFileStore : LocalFileStore {
     override fun downloadsDirectory(): String = "cache/downloads"
 
     override fun recordingsDirectory(): String = "cache/recordings"
+
+    override fun stickerLibraryDirectory(): String = "files/sticker_library"
 }
 
 /** The `chat-media` bucket in memory. */

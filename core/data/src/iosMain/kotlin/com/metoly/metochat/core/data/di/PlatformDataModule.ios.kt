@@ -9,6 +9,8 @@ import com.metoly.metochat.core.data.media.IosVideoInspector
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.library.IosDeviceMediaLibrary
 import com.metoly.metochat.core.data.media.recording.IosVoiceRecorder
+import com.metoly.metochat.core.data.sticker.IosStickerBackgroundRemover
+import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import kotlinx.coroutines.CoroutineDispatcher
@@ -28,4 +30,5 @@ internal actual val platformDataModule: Module = module {
     single<AudioInspector> { IosAudioInspector() }
     single<VoiceRecorder> { IosVoiceRecorder(files = get(), scope = get(named(APPLICATION_SCOPE))) }
     single<DeviceMediaLibrary> { IosDeviceMediaLibrary(ioDispatcher = get(named(IO_DISPATCHER))) }
+    single<StickerBackgroundRemover> { IosStickerBackgroundRemover() }
 }

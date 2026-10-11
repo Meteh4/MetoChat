@@ -24,6 +24,7 @@ import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
 import com.metoly.metochat.core.data.message.OutboxWriter
 import com.metoly.metochat.core.data.message.SupabaseTypingRepository
 import com.metoly.metochat.core.data.presence.SupabasePresenceRepository
+import com.metoly.metochat.core.data.sticker.OfflineFirstStickerLibraryRepository
 import com.metoly.metochat.core.data.user.OfflineFirstUserRepository
 import com.metoly.metochat.core.database.di.databaseModule
 import com.metoly.metochat.core.domain.auth.AuthCallbackHandler
@@ -42,6 +43,7 @@ import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
+import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository
 import com.metoly.metochat.core.domain.user.repository.UserRepository
 import com.metoly.metochat.core.network.di.networkModule
 import kotlin.time.Clock
@@ -132,6 +134,14 @@ public val dataModule: Module = module {
     single<LocalFileStore> { FileKitLocalFileStore() }
     single<ImageCompressor> { FileKitImageCompressor() }
     single<DeviceMediaSaver> { FileKitDeviceMediaSaver() }
+    single<StickerLibraryRepository> {
+        OfflineFirstStickerLibraryRepository(
+            dao = get(),
+            files = get(),
+            clock = get(),
+            backgroundRemover = get(),
+        )
+    }
     single {
         MessagePreparer(
             files = get(),

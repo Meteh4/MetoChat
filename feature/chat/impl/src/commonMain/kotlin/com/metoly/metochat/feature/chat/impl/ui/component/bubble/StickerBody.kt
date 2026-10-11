@@ -1,7 +1,6 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,83 +15,55 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontStyle
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.font.FontWeight
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.feature.chat.impl.resources.Res
-import com.metoly.metochat.feature.chat.impl.resources.chat_giphy_sticker_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_unsupported
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_giphy_attribution
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_uploaded
-import com.metoly.metochat.feature.chat.impl.ui.model.GiphyStickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerUi
-import com.metoly.metochat.feature.chat.impl.ui.sticker.AnimatedGiphyStickerImage
+import com.metoly.metochat.feature.chat.impl.ui.sticker.AnimatedStickerImage
 import com.metoly.metochat.feature.chat.impl.ui.sticker.BundledStickers
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private val StickerSize = MetoSpacing.messageStickerSize
 
-/** A sticker: its image without a bubble, then time and state below it. [overlay] shows the upload progress. */
+/** A sticker is media without a bubble; delivery time and upload state remain below the image. */
 @Composable
 internal fun StickerBody(
     message: MessageItemUi,
     sticker: StickerUi,
     contentColor: Color,
     overlay: (@Composable () -> Unit)?,
-    giphyAsset: GiphyStickerAssetUi?,
+    stickerAsset: StickerAssetUi?,
     isScreenVisible: Boolean,
-    onLoadGiphyStickerAsset: (messageKey: String, id: String) -> Unit,
-    onFallbackGiphyStickerAsset: (messageKey: String, id: String) -> Unit,
-    onUnloadGiphyStickerAsset: (messageKey: String) -> Unit,
+    onLoadStickerAsset: (messageKey: String, source: MediaSource) -> Unit,
+    onUnloadStickerAsset: (messageKey: String) -> Unit,
 ) {
-    if (sticker is StickerUi.Giphy) {
-        DisposableEffect(message.key, sticker.id, isScreenVisible) {
-            if (isScreenVisible) onLoadGiphyStickerAsset(message.key, sticker.id)
-            onDispose {
-                if (isScreenVisible) onUnloadGiphyStickerAsset(message.key)
-            }
+    val uploaded = sticker as? StickerUi.Uploaded
+    DisposableEffect(message.key, uploaded?.image?.source, isScreenVisible) {
+        if (isScreenVisible && uploaded != null) onLoadStickerAsset(message.key, uploaded.image.source)
+        onDispose {
+            if (isScreenVisible && uploaded != null) onUnloadStickerAsset(message.key)
         }
     }
+    val currentAsset = stickerAsset?.takeIf { isScreenVisible && it.source == uploaded?.image?.source }
 
     Column(modifier = Modifier.padding(horizontal = MetoSpacing.xs)) {
         Box(modifier = Modifier.size(StickerSize), contentAlignment = Alignment.Center) {
             when (sticker) {
-                is StickerUi.Uploaded -> AsyncImage(
-                    model = sticker.image.source,
+                is StickerUi.Uploaded -> StickerImage(
+                    source = sticker.image.source,
+                    asset = currentAsset,
                     contentDescription = stringResource(Res.string.chat_sticker_uploaded),
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize(),
                 )
                 is StickerUi.Bundled -> BundledStickerImage(sticker.id)
-                is StickerUi.Giphy -> GiphyStickerImage(
-                    sticker = sticker,
-                    asset = giphyAsset?.takeIf { it.id == sticker.id },
-                    onDecodeFailed = { onFallbackGiphyStickerAsset(message.key, sticker.id) },
-                    onRetry = { onLoadGiphyStickerAsset(message.key, sticker.id) },
-                )
             }
             overlay?.invoke()
-        }
-        if (sticker is StickerUi.Giphy) {
-            Text(
-                text = stringResource(Res.string.chat_sticker_giphy_attribution),
-                style = MaterialTheme.typography.labelSmall,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = MetoSpacing.xs, top = MetoSpacing.xxs),
-            )
-            giphyAsset?.attributionName?.takeIf { it.isNotBlank() }?.let { attribution ->
-                Text(
-                    text = attribution,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(start = MetoSpacing.xs),
-                )
-            }
         }
         MessageMeta(
             time = message.time,
@@ -106,41 +77,40 @@ internal fun StickerBody(
 }
 
 @Composable
-private fun GiphyStickerImage(
-    sticker: StickerUi.Giphy,
-    asset: GiphyStickerAssetUi?,
-    onDecodeFailed: () -> Unit,
-    onRetry: () -> Unit,
+private fun StickerImage(
+    source: MediaSource,
+    asset: StickerAssetUi?,
+    contentDescription: String,
 ) {
+    val mediaBytes = asset?.mediaBytes
     when {
-        asset?.mediaBytes != null -> AnimatedGiphyStickerImage(
-            mediaBytes = asset.mediaBytes,
-            contentDescription = asset.title.ifBlank { sticker.id },
+        mediaBytes != null -> AnimatedStickerImage(
+            mediaBytes = mediaBytes,
+            contentDescription = contentDescription,
             modifier = Modifier.fillMaxSize(),
-            onDecodeFailed = onDecodeFailed,
+            onDecodeFailed = {},
             fallback = { isLoading ->
                 if (isLoading) {
                     MetoShimmer(modifier = Modifier.fillMaxSize(), shape = MaterialTheme.shapes.medium)
                 } else {
-                    UnavailableGiphySticker()
+                    AsyncImage(
+                        model = source,
+                        contentDescription = contentDescription,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
             },
         )
-        asset?.isLoading == true || asset == null ->
+        asset?.isLoading == true ->
             MetoShimmer(modifier = Modifier.fillMaxSize(), shape = MaterialTheme.shapes.medium)
-        else -> UnavailableGiphySticker(onClick = onRetry)
+        else -> AsyncImage(
+            model = source,
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Fit,
+            modifier = Modifier.fillMaxSize(),
+        )
     }
-}
-
-@Composable
-private fun UnavailableGiphySticker(onClick: (() -> Unit)? = null) {
-    Text(
-        text = stringResource(Res.string.chat_giphy_sticker_unavailable),
-        style = MaterialTheme.typography.bodySmall,
-        fontStyle = FontStyle.Italic,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = if (onClick == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onClick),
-    )
 }
 
 @Composable

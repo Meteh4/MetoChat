@@ -1,0 +1,38 @@
+package com.metoly.metochat.core.database.entity
+
+import androidx.room3.ColumnInfo
+import androidx.room3.Entity
+import androidx.room3.ForeignKey
+import androidx.room3.Index
+import androidx.room3.PrimaryKey
+
+/** Metadata for one sticker file in the app-private sticker-library directory. */
+@Entity(
+    tableName = "sticker_pack_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = StickerPackEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["pack_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["pack_id"])],
+)
+public data class StickerPackItemEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "id")
+    val id: String,
+    @ColumnInfo(name = "pack_id")
+    val packId: String,
+    @ColumnInfo(name = "name")
+    val name: String,
+    @ColumnInfo(name = "uri")
+    val uri: String,
+    @ColumnInfo(name = "mime_type")
+    val mimeType: String,
+    @ColumnInfo(name = "size_bytes")
+    val sizeBytes: Long,
+    @ColumnInfo(name = "position")
+    val position: Int,
+)

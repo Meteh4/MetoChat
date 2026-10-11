@@ -16,6 +16,7 @@ composeMediaPlayer = "0.11.4"
 composeMultiplatform = "1.12.1"
 filekit = "0.16.0"
 googleid = "1.2.1"
+mlkit-segmentation-selfie = "16.0.0-beta6"
 haze = "2.0.1"
 junit = "4.13.2"
 kermit = "2.2.0"
@@ -100,6 +101,7 @@ koin-android = { module = "io.insert-koin:koin-android", version.ref = "koin" }
 androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "androidx-credentials" }
 androidx-credentials-playServicesAuth = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "androidx-credentials" }
 googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
+mlkit-segmentation-selfie = { module = "com.google.mlkit:segmentation-selfie", version.ref = "mlkit-segmentation-selfie" }
 
 # Supabase
 supabase-auth = { module = "io.github.jan-tennert.supabase:auth-kt", version.ref = "supabase" }

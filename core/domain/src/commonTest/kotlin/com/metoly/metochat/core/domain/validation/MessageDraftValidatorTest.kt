@@ -3,7 +3,6 @@ package com.metoly.metochat.core.domain.validation
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.RecordedAudio
-import com.metoly.metochat.core.model.message.GiphyStickerIds
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import kotlin.test.Test
@@ -136,19 +135,13 @@ class MessageDraftValidatorTest {
     }
 
     @Test
-    fun giphyStickerIdsAllowMixedCaseAndUseAnExplicitBodyPrefix() {
-        val draft = MessageDraft.GiphySticker("YsTs5ltWtEhnq_9-X")
-
-        assertNull(validated(draft))
-        assertEquals("giphy:YsTs5ltWtEhnq_9-X", GiphyStickerIds.toBody(draft.id))
-        assertEquals(draft.id, GiphyStickerIds.fromBody("giphy:${draft.id}"))
-        assertEquals(null, GiphyStickerIds.fromBody("YsTs5ltWtEhnq"))
-    }
-
-    @Test
-    fun invalidGiphyStickerIdsAreRejected() {
-        assertEquals(MessageError.ActionNotAllowed, validated(MessageDraft.GiphySticker("not a provider id")))
-        assertEquals(MessageError.ActionNotAllowed, validated(MessageDraft.GiphySticker("x".repeat(129))))
+    fun localWebpAndPngStickersAreAcceptedWithoutAProviderId() {
+        assertNull(validated(MessageDraft.UploadedSticker(file("sticker.webp", mimeType = "image/webp"))))
+        assertNull(validated(MessageDraft.UploadedSticker(file("sticker.png", mimeType = "image/png"))))
+        assertEquals(
+            MessageError.UnsupportedFile,
+            validated(MessageDraft.UploadedSticker(file("notes.txt", mimeType = "text/plain"))),
+        )
     }
 
     @Test

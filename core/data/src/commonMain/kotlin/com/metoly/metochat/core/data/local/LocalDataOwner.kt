@@ -97,5 +97,7 @@ internal class SessionLocalDataOwner(
         }.onFailure { log.e(it) { "Erasing the local data failed" } }
         suspendRunCatching { files.delete(files.outboxRoot()) }
             .onFailure { log.w(it) { "Deleting the outbox files failed" } }
+        suspendRunCatching { files.delete(files.stickerLibraryDirectory()) }
+            .onFailure { log.w(it) { "Deleting the local sticker library files failed" } }
     }
 }

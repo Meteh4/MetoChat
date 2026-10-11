@@ -3,8 +3,8 @@ package com.metoly.metochat.core.model.message
 import kotlinx.serialization.Serializable
 
 /**
- * What a sticker shows: an image the user uploaded, or one of the stickers bundled with the app,
- * named by its [id] (lowercase letters, digits, `_` and `-`, the same rule as the database).
+ * What a sticker shows: an image from the device-local library, or one of the stickers bundled
+ * with the app, named by its [id] (lowercase letters, digits, `_` and `-`).
  */
 @Serializable
 public sealed interface StickerArt {

@@ -29,17 +29,13 @@ public sealed interface MessageDraft {
     @Serializable
     public data class AudioFile(val file: LocalFile, val caption: String? = null) : MessageDraft
 
-    /** A sticker picked from the device: one image, sent without a caption. */
+    /** A sticker selected from the device-local sticker library: one image, sent without a caption. */
     @Serializable
     public data class UploadedSticker(val file: LocalFile) : MessageDraft
 
     /** One of the stickers bundled with the app, sent by its id. */
     @Serializable
     public data class BundledSticker(val id: String) : MessageDraft
-
-    /** A GIPHY sticker sent by provider id only; rendition URLs are never persisted. */
-    @Serializable
-    public data class GiphySticker(val id: String) : MessageDraft
 
     /** A poll composed by the user: 2..10 distinct options, one answer or several ([multiple]). */
     @Serializable

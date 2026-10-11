@@ -23,7 +23,6 @@ import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
-import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
@@ -140,18 +139,27 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
-    fun giphyStickerMessageStoresOnlyTheProviderId() = runTest {
+    fun localWebpStickerIsUploadedByteForByteThroughTheExistingMediaPath() = runTest {
         val repository = repository()
         observe(repository)
+        val stickerBytes = byteArrayOf(0x52, 0x49, 0x46, 0x46, 0x57, 0x45, 0x42, 0x50)
+        val stickerFile = LocalFile(
+            uri = "/local/sticker.webp",
+            name = "sticker.webp",
+            sizeBytes = stickerBytes.size.toLong(),
+            mimeType = "image/webp",
+        )
+        files.files[stickerFile.uri] = stickerBytes
 
-        repository.sendMessage(conversationId, MessageDraft.GiphySticker("AbC_123"))
+        repository.sendMessage(conversationId, MessageDraft.UploadedSticker(stickerFile))
         runCurrent()
 
         val request = remote.sentRequests.single()
         assertEquals(MessageKindDto.STICKER, request.kind)
-        assertEquals("giphy:AbC_123", request.body)
-        assertTrue(request.attachments.isEmpty())
-        assertEquals(MessageContent.Sticker(StickerArt.Giphy("AbC_123")), latest.messages.single().content)
+        assertEquals(null, request.body)
+        assertEquals(1, request.attachments.size)
+        assertEquals(stickerBytes.toList(), media.objects.values.single().toList())
+        assertTrue(latest.messages.single().content is MessageContent.Sticker)
     }
 
     @Test

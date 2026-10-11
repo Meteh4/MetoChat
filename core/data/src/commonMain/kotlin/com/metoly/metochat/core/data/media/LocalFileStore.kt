@@ -53,4 +53,7 @@ internal interface LocalFileStore {
 
     /** Directory of voice recordings that are not sent yet (cache). */
     fun recordingsDirectory(): String
+
+    /** Persistent app-private files of the device-local sticker library. */
+    fun stickerLibraryDirectory(): String
 }

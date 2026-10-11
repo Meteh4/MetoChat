@@ -23,4 +23,5 @@ public val databaseModule: org.koin.core.module.Module = module {
     single { get<MetoDatabase>().pagingStateDao() }
     single { get<MetoDatabase>().pendingReadDao() }
     single { get<MetoDatabase>().metadataDao() }
+    single { get<MetoDatabase>().stickerLibraryDao() }
 }

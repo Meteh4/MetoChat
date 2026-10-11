@@ -7,6 +7,7 @@ import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
@@ -16,8 +17,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
-import com.metoly.metochat.feature.chat.impl.ui.model.GiphyStickerAssetUi
-import com.metoly.metochat.feature.chat.impl.ui.model.GiphyStickerPickerUiState
+import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
+import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
@@ -25,7 +26,6 @@ import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.Transient
 import kotlinx.serialization.UseSerializers
 
 /**
@@ -72,9 +72,11 @@ internal data class ChatUiState(
     val recentMedia: RecentMediaUi = RecentMediaUi.Hidden,
     val selectedRecentMedia: ImmutableList<String> = persistentListOf(),
     val importingRecentMedia: ImmutableList<String> = persistentListOf(),
-    val giphyStickerPicker: GiphyStickerPickerUiState = GiphyStickerPickerUiState(),
-    val giphyStickerAssets: ImmutableList<GiphyStickerAssetUi> = persistentListOf(),
+    val stickerPacks: ImmutableList<StickerPackUi> = persistentListOf(),
+    val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
     val isScreenVisible: Boolean = false,
+    val activeStickerPackId: String? = null,
+    val canRemoveStickerBackground: Boolean = false,
 )
 
 @Serializable
@@ -88,53 +90,38 @@ internal sealed interface ChatAction {
     @Serializable
     data class SendSticker(val draft: com.metoly.metochat.core.model.message.MessageDraft) : ChatAction
 
-    /** GIPHY selection: send only the provider id, while using returned analytics URLs transiently. */
+    /** Loads the original bytes of a visible uploaded sticker so animated WebP can be rendered. */
     @Serializable
-    data class SendGiphySticker(
-        val id: String,
-        @Transient val onClickUrl: String? = null,
-        @Transient val onSendUrl: String? = null,
+    data class LoadStickerAsset(val messageKey: String, val source: MediaSource) : ChatAction
+
+    /** Releases sticker bytes after their bubble leaves composition. */
+    @Serializable
+    data class UnloadStickerAsset(val messageKey: String) : ChatAction
+
+    /** Selects the active local pack in the sticker library. */
+    @Serializable
+    data class SelectStickerPack(val packId: String) : ChatAction
+
+    @Serializable
+    data class CreateStickerPack(val name: String) : ChatAction
+
+    @Serializable
+    data class DeleteStickerPack(val packId: String) : ChatAction
+
+    /** Imports files copied from the system picker into the selected device-local pack. */
+    @Serializable
+    data class ImportStickerFiles(
+        val packId: String,
+        val files: List<LocalFile>,
+        val unreadableCount: Int = 0,
     ) : ChatAction
 
-    /** Opens the sticker sheet and loads trending GIPHY stickers. */
     @Serializable
-    data object OpenStickerPicker : ChatAction
+    data class RemoveSticker(val packId: String, val stickerId: String) : ChatAction
 
-    /** Debounced GIPHY search phrase; an empty phrase requests trending stickers. */
+    /** Makes an on-device foreground cutout from a photo and saves the transparent PNG locally. */
     @Serializable
-    data class SearchGiphyStickers(val query: String) : ChatAction
-
-    /** Closes the sheet and releases its in-memory provider URLs. */
-    @Serializable
-    data object DismissStickerPicker : ChatAction
-
-    /** Records an action URL supplied by GIPHY. */
-    @Serializable
-    data class RegisterGiphyAction(@Transient val url: String = "") : ChatAction
-
-    /** Fetches a fixed-size WebP preview directly while this picker result is visible. */
-    @Serializable
-    data class LoadGiphyStickerPreview(val id: String, @Transient val url: String = "") : ChatAction
-
-    /** Uses the alternate fixed-size WebP if ImageKodec cannot decode the first preview. */
-    @Serializable
-    data class FallbackGiphyStickerPreview(val id: String) : ChatAction
-
-    /** Releases a preview when its picker cell leaves composition. */
-    @Serializable
-    data class UnloadGiphyStickerPreview(val id: String, @Transient val url: String = "") : ChatAction
-
-    /** Fetches high-quality media by id only while the message is visible in the timeline. */
-    @Serializable
-    data class LoadGiphyStickerAsset(val messageKey: String, val id: String) : ChatAction
-
-    /** Tries the next lower-size WebP rendition if this platform cannot decode the current one. */
-    @Serializable
-    data class FallbackGiphyStickerAsset(val messageKey: String, val id: String) : ChatAction
-
-    /** Releases the transient data for a message that left the visible timeline. */
-    @Serializable
-    data class UnloadGiphyStickerAsset(val messageKey: String) : ChatAction
+    data class CreateStickerFromPhoto(val packId: String, val file: LocalFile) : ChatAction
 
     /** Creates a poll at once: polls are stored by the server, never staged above the composer. */
     @Serializable
@@ -279,6 +266,9 @@ internal sealed interface ChatEffect {
 
     @Serializable
     data class ShowMediaLibraryError(val error: MediaLibraryError) : ChatEffect
+
+    @Serializable
+    data class ShowStickerLibraryError(val error: StickerLibraryError) : ChatEffect
 
     /** The voice message of message [key] cannot be played. */
     @Serializable
