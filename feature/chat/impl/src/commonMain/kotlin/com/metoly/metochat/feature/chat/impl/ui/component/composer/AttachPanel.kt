@@ -4,12 +4,12 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -24,7 +24,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -254,21 +253,20 @@ internal fun AttachChoices(
         }
     }
 
-    // Keep a 48dp touch target for every choice; narrow windows can scroll the row instead of shrinking icons.
-    Row(
+    FlowRow(
         modifier = modifier
             .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
             .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.xs),
-        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
-        verticalAlignment = Alignment.Top,
+        maxItemsInEachRow = 5,
+        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.CenterHorizontally),
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {
         var index = 0
         val choice = Modifier.width(ChoiceColumnWidth)
         AttachChoice(
             icon = MetoIcons.Image,
             label = Res.string.chat_attach_media,
-            color = MetoAttachmentColors.Gallery,
+            iconTint = MetoAttachmentColors.Gallery,
             appearance = appearance[index++],
             onClick = onPickMedia,
             modifier = choice,
@@ -277,7 +275,7 @@ internal fun AttachChoices(
             AttachChoice(
                 icon = MetoIcons.PhotoCamera,
                 label = Res.string.chat_attach_camera,
-                color = MetoAttachmentColors.Camera,
+                iconTint = MetoAttachmentColors.Camera,
                 appearance = appearance[index++],
                 onClick = onTakePhoto,
                 modifier = choice,
@@ -286,7 +284,7 @@ internal fun AttachChoices(
         AttachChoice(
             icon = MetoIcons.Description,
             label = Res.string.chat_attach_document,
-            color = MetoAttachmentColors.Document,
+            iconTint = MetoAttachmentColors.Document,
             appearance = appearance[index++],
             onClick = onPickDocuments,
             modifier = choice,
@@ -294,7 +292,7 @@ internal fun AttachChoices(
         AttachChoice(
             icon = MetoIcons.Audiotrack,
             label = Res.string.chat_attach_audio,
-            color = MetoAttachmentColors.Audio,
+            iconTint = MetoAttachmentColors.Audio,
             appearance = appearance[index++],
             onClick = onPickAudio,
             modifier = choice,
@@ -302,7 +300,7 @@ internal fun AttachChoices(
         AttachChoice(
             icon = MetoIcons.LocationOn,
             label = Res.string.chat_attach_location,
-            color = MetoAttachmentColors.Location,
+            iconTint = MetoAttachmentColors.Location,
             appearance = appearance[index++],
             onClick = onPickLocation,
             modifier = choice,
@@ -310,7 +308,7 @@ internal fun AttachChoices(
         AttachChoice(
             icon = MetoIcons.Star,
             label = Res.string.chat_attach_sticker,
-            color = MetoAttachmentColors.Sticker,
+            iconTint = MetoAttachmentColors.Sticker,
             appearance = appearance[index++],
             onClick = onPickSticker,
             modifier = choice,
@@ -318,7 +316,7 @@ internal fun AttachChoices(
         AttachChoice(
             icon = MetoIcons.CheckCircle,
             label = Res.string.chat_attach_poll,
-            color = MetoAttachmentColors.Poll,
+            iconTint = MetoAttachmentColors.Poll,
             appearance = appearance[index],
             onClick = onPickPoll,
             modifier = choice,
@@ -331,7 +329,7 @@ internal fun AttachChoices(
 private fun AttachChoice(
     icon: DrawableResource,
     label: StringResource,
-    color: Color,
+    iconTint: Color,
     appearance: Animatable<Float, AnimationVector1D>,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -355,15 +353,13 @@ private fun AttachChoice(
         Box(
             modifier = Modifier
                 .size(ChoiceIconSize)
-                .background(MetoAttachmentColors.IconOutline, CircleShape)
-                .padding(ChoiceOutlineWidth)
-                .background(color, CircleShape),
+                .border(ChoiceOutlineWidth, MetoAttachmentColors.IconOutline, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painter = painterResource(icon),
                 contentDescription = null,
-                tint = MetoAttachmentColors.OnAttachment,
+                tint = iconTint,
             )
         }
         Text(
