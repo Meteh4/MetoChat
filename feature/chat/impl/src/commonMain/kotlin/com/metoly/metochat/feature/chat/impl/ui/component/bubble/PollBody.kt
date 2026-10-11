@@ -70,7 +70,7 @@ internal fun PollBody(
     val enabled = message.messageId != null
 
     Column(
-        modifier = Modifier.width(PollWidth).padding(horizontal = MetoSpacing.xxs),
+        modifier = Modifier.width(PollWidth).padding(horizontal = MetoSpacing.xxs, vertical = MetoSpacing.xxs),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
     ) {
         Column(
