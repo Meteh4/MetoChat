@@ -5,6 +5,7 @@ import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
@@ -19,6 +20,7 @@ internal class SupabaseGroupRemoteDataSource(
             .rpc(
                 "get_my_group_conversations",
                 buildJsonObject {
+                    put("p_conversation_id", JsonNull)
                     put("p_before_activity_at", before?.lastActivityAt?.toString())
                     put("p_before_id", before?.id)
                     put("p_limit", limit)
@@ -28,7 +30,15 @@ internal class SupabaseGroupRemoteDataSource(
 
     override suspend fun fetchGroup(conversationId: String): ConversationPreviewDto? =
         supabase.postgrest
-            .rpc("get_my_group_conversations", buildJsonObject { put("p_conversation_id", conversationId) })
+            .rpc(
+                "get_my_group_conversations",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_before_activity_at", JsonNull)
+                    put("p_before_id", JsonNull)
+                    put("p_limit", 1)
+                },
+            )
             .decodeList<ConversationPreviewDto>()
             .firstOrNull()
 
