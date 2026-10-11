@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
@@ -35,9 +37,19 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_one
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_untitled
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_starred
 import com.metoly.metochat.feature.chat.impl.resources.chat_more_options
 import com.metoly.metochat.feature.chat.impl.resources.chat_navigate_back
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_copy
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_count
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_delete
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_exit
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_more
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_star
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_unstar
 import com.metoly.metochat.feature.chat.impl.resources.chat_status_online
 import com.metoly.metochat.feature.chat.impl.resources.chat_status_typing
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
@@ -90,8 +102,83 @@ internal fun ChatTopBar(
         ) {
             PeerPill(peer = peer, isPeerOnline = isPeerOnline, isPeerTyping = isPeerTyping)
         }
-        if (peer != null) {
+        if (peer != null && !peer.isGroup) {
             ChatOptionsMenu(onOpenStarred = onOpenStarred, onDeleteChat = onDeleteChat)
+        }
+    }
+}
+
+/** The floating glass action bar shown while one or more messages are selected. */
+@Composable
+internal fun MessageSelectionTopBar(
+    selectedCount: Int,
+    canCopy: Boolean,
+    canDelete: Boolean,
+    canStar: Boolean,
+    areAllStarred: Boolean,
+    canOpenActions: Boolean,
+    onExit: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit,
+    onToggleStar: () -> Unit,
+    onOpenActions: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = MetoSpacing.xs, vertical = MetoSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MetoGlassIconButton(onClick = onExit, tint = MetoGlassDefaults.chromeTint) {
+            Icon(
+                painter = painterResource(MetoIcons.Close),
+                contentDescription = stringResource(Res.string.chat_selection_exit),
+            )
+        }
+        Text(
+            text = stringResource(Res.string.chat_selection_count, selectedCount),
+            modifier = Modifier.weight(1f).padding(horizontal = MetoSpacing.xxs),
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (canStar) {
+            MetoGlassIconButton(onClick = onToggleStar, tint = MetoGlassDefaults.chromeTint) {
+                Icon(
+                    painter = painterResource(MetoIcons.Star),
+                    contentDescription = stringResource(
+                        if (areAllStarred) Res.string.chat_selection_unstar else Res.string.chat_selection_star,
+                    ),
+                    tint = if (areAllStarred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+        if (canCopy) {
+            MetoGlassIconButton(onClick = onCopy, tint = MetoGlassDefaults.chromeTint) {
+                Icon(
+                    painter = painterResource(MetoIcons.ContentCopy),
+                    contentDescription = stringResource(Res.string.chat_selection_copy),
+                )
+            }
+        }
+        if (canDelete) {
+            MetoGlassIconButton(onClick = onDelete, tint = MetoGlassDefaults.chromeTint) {
+                Icon(
+                    painter = painterResource(MetoIcons.Delete),
+                    contentDescription = stringResource(Res.string.chat_selection_delete),
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+        if (canOpenActions) {
+            MetoGlassIconButton(onClick = onOpenActions, tint = MetoGlassDefaults.chromeTint) {
+                Icon(
+                    painter = painterResource(MetoIcons.MoreVert),
+                    contentDescription = stringResource(Res.string.chat_selection_more),
+                )
+            }
         }
     }
 }
@@ -107,12 +194,28 @@ private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boo
             horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            MetoAvatar(
-                imageUrl = peer?.avatarUrl,
-                contentDescription = null,
-                size = AvatarSize,
-                isOnline = if (peer == null) null else isPeerOnline,
-            )
+            if (peer?.isGroup == true) {
+                Box(
+                    modifier = Modifier
+                        .size(AvatarSize)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(MetoIcons.Groups),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            } else {
+                MetoAvatar(
+                    imageUrl = peer?.avatarUrl,
+                    contentDescription = null,
+                    size = AvatarSize,
+                    isOnline = if (peer == null) null else isPeerOnline,
+                )
+            }
             if (peer == null) {
                 MetoShimmer(
                     modifier = Modifier.size(width = TitlePlaceholderWidth, height = TitlePlaceholderHeight),
@@ -121,19 +224,41 @@ private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boo
             } else {
                 Column {
                     Text(
-                        text = peer.title,
+                        text = if (peer.isGroup && peer.title.isBlank()) {
+                            stringResource(Res.string.chat_group_untitled)
+                        } else {
+                            peer.title
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    PeerStatusLine(
-                        handle = peer.handle,
-                        status = when {
-                            isPeerTyping -> PeerStatus.Typing
-                            isPeerOnline -> PeerStatus.Online
-                            else -> PeerStatus.Offline
-                        },
-                    )
+                    if (peer.isGroup) {
+                        Text(
+                            text = when {
+                                isPeerTyping -> stringResource(Res.string.chat_status_typing)
+                                peer.memberCount == 1 -> stringResource(Res.string.chat_group_member_count_one)
+                                else -> stringResource(Res.string.chat_group_member_count_many, peer.memberCount)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isPeerTyping) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        PeerStatusLine(
+                            handle = peer.handle,
+                            status = when {
+                                isPeerTyping -> PeerStatus.Typing
+                                isPeerOnline -> PeerStatus.Online
+                                else -> PeerStatus.Offline
+                            },
+                        )
+                    }
                 }
             }
         }

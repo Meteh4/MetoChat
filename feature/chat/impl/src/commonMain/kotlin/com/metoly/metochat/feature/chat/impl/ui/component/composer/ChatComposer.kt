@@ -63,6 +63,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_input_caption_placeh
 import com.metoly.metochat.feature.chat.impl.resources.chat_input_placeholder
 import com.metoly.metochat.feature.chat.impl.resources.chat_recording_send
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_you
+import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ReplyQuote
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
@@ -82,6 +83,7 @@ private val MessageInputTransformation: InputTransformation = InputTransformatio
  * - The text stays in [state] (R-PERF-10): typing recomposes only this composable, and
  *   [ComposerActions.onHasTextChanged] reports edits (for the typing indicator) without putting
  *   the text into the ViewModel state.
+ * - Attachment choices appear in the glass header while the recent-media panel is open below it.
  * - Picked files show above the text; the text becomes their caption.
  * - While replying or editing ([mode]), the quoted / edited message shows above the text with a
  *   button that cancels it. Editing sends with a check mark and never records.
@@ -100,6 +102,7 @@ internal fun ChatComposer(
     mode: ComposerModeUi,
     peerName: String,
     isAttachPanelOpen: Boolean,
+    pickers: AttachmentPickers,
     focusRequester: FocusRequester,
     actions: ComposerActions,
     modifier: Modifier = Modifier,
@@ -133,6 +136,22 @@ internal fun ChatComposer(
         inputTransformation = MessageInputTransformation,
         header = {
             Column {
+                AnimatedVisibility(
+                    visible = isAttachPanelOpen && !isRecording,
+                    enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                    exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
+                ) {
+                    AttachChoices(
+                        pickers = pickers,
+                        onPickMedia = actions.onPickMedia,
+                        onTakePhoto = actions.onTakePhoto,
+                        onPickDocuments = actions.onPickDocuments,
+                        onPickAudio = actions.onPickAudio,
+                        onPickLocation = actions.onPickLocation,
+                        onPickSticker = actions.onPickSticker,
+                        onPickPoll = actions.onPickPoll,
+                    )
+                }
                 ComposerModeBar(
                     mode = if (isRecording) ComposerModeUi.Compose else mode,
                     peerName = peerName,
@@ -248,6 +267,14 @@ internal class ComposerActions(
     /** The user wants to record; the screen asks for the microphone permission first. */
     val onRecordRequested: () -> Unit,
     val onStopRecording: (send: Boolean) -> Unit,
+    /** Attachment choices close the recent-media panel before opening their picker or sheet. */
+    val onPickMedia: () -> Unit,
+    val onTakePhoto: () -> Unit,
+    val onPickDocuments: () -> Unit,
+    val onPickAudio: () -> Unit,
+    val onPickLocation: () -> Unit,
+    val onPickSticker: () -> Unit,
+    val onPickPoll: () -> Unit,
     /** Opens the attachment panel, or (when open) brings the keyboard back instead. */
     val onToggleAttachPanel: () -> Unit,
     /** The field took focus (the keyboard is coming). */

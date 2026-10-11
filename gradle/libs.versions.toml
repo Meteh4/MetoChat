@@ -5,7 +5,7 @@ android-minSdk = "24"
 android-targetSdk = "37"
 androidx-activity = "1.13.0"
 androidx-appcompat = "1.8.0"
-androidx-core = "1.19.0"
+androidx-core = "1.19.1"
 androidx-credentials = "1.6.0"
 androidx-espresso = "3.7.0"
 androidx-lifecycle = "2.11.0"
@@ -16,11 +16,12 @@ composeMediaPlayer = "0.11.4"
 composeMultiplatform = "1.12.1"
 filekit = "0.16.0"
 googleid = "1.2.1"
+mlkit-segmentation-selfie = "16.0.0-beta6"
 haze = "2.0.1"
 junit = "4.13.2"
 kermit = "2.2.0"
 koin = "4.2.2"
-kotlin = "2.4.20"
+kotlin = "2.4.21"
 kotlinx-collections-immutable = "0.5.2"
 kotlinx-coroutines = "1.11.0"
 kotlinx-datetime = "0.8.0"
@@ -28,10 +29,11 @@ kotlinx-serialization = "1.11.0"
 # KSP2 versions are decoupled from Kotlin; 2.3.x supports Kotlin 2.4.
 ksp = "2.3.12"
 ktor = "3.6.0"
+imagekodec = "0.3.0"
 # Latest Material 3 release aligned with Compose Multiplatform 1.12.x.
 # 1.13.0-alpha01 requires the Compose 1.13 runtime; bump together with composeMultiplatform.
 material3 = "1.12.0-alpha03"
-material3-adaptive = "1.2.0"
+material3-adaptive = "1.3.0"
 navigation3 = "1.1.2"
 # Back handling inside a screen (NavigationBackHandler); navigation3-ui only has it at runtime.
 navigationevent = "1.1.0"
@@ -99,6 +101,7 @@ koin-android = { module = "io.insert-koin:koin-android", version.ref = "koin" }
 androidx-credentials = { module = "androidx.credentials:credentials", version.ref = "androidx-credentials" }
 androidx-credentials-playServicesAuth = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "androidx-credentials" }
 googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
+mlkit-segmentation-selfie = { module = "com.google.mlkit:segmentation-selfie", version.ref = "mlkit-segmentation-selfie" }
 
 # Supabase
 supabase-auth = { module = "io.github.jan-tennert.supabase:auth-kt", version.ref = "supabase" }
@@ -123,8 +126,12 @@ composeMediaPlayer = { module = "io.github.kdroidfilter:composemediaplayer", ver
 composeMediaPlayer-audio = { module = "io.github.kdroidfilter:composemediaplayer-audio", version.ref = "composeMediaPlayer" }
 
 # Ktor engines (one per platform, required by supabase-kt)
+ktor-client-core = { module = "io.ktor:ktor-client-core", version.ref = "ktor" }
 ktor-client-okhttp = { module = "io.ktor:ktor-client-okhttp", version.ref = "ktor" }
 ktor-client-darwin = { module = "io.ktor:ktor-client-darwin", version.ref = "ktor" }
+
+# Transparent animated WebP decoder (core only; Compose conversion/player are maintained in this feature).
+imagekodec-core = { module = "io.github.yuroyami:imagekodec", version.ref = "imagekodec" }
 
 # Logging
 kermit = { module = "co.touchlab:kermit", version.ref = "kermit" }

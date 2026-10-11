@@ -12,7 +12,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.ui.map.OsmStaticMap
@@ -22,7 +21,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.location.MapPin
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import org.jetbrains.compose.resources.stringResource
 
-private val MapHeight = 150.dp
+private val MapHeight = MetoSpacing.messageMapPreviewHeight
 
 /** A small map of a shared location with its name; tapping opens the full map. */
 @Composable

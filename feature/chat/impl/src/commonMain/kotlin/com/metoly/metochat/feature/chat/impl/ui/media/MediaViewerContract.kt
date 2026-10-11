@@ -22,7 +22,7 @@ import kotlinx.serialization.UseSerializers
  * @property pages newest first. The pager lays them out from right to left, so swiping to the
  * right walks back to older media, and older pages are appended without moving the current one.
  * @property startPage index of the opened item in [pages] (once loaded).
- * @property peerName how the other participant's media are titled.
+ * @property peerName fallback label for another participant's media when no group-member name is available.
  * @property deletion the delete confirmation on screen, if any.
  * @property busyKeys pages with a save or share in progress (the menu disables both meanwhile).
  */
@@ -42,6 +42,7 @@ internal data class MediaViewerUiState(
  *
  * @property key stable identity across updates: the message's client id plus the file position.
  * @property isMine sent by the signed-in user (titled "You").
+ * @property senderName the group member who sent this media, when available.
  * @property sentDay with [sentTime], the subtitle: "Today, 16:57", "3 October, 16:57".
  * @property canReply the message is stored and active, so the reply field is shown.
  * @property canDelete the message is stored, so "Delete" is offered.
@@ -51,6 +52,7 @@ internal data class MediaViewerUiState(
 internal data class MediaPageUi(
     val key: String,
     val isMine: Boolean,
+    val senderName: String? = null,
     val sentDay: DateLabel,
     val sentTime: String,
     val content: MediaContentUi,

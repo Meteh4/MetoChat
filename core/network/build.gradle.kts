@@ -14,6 +14,7 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(projects.core.domain)
+            implementation(libs.ktor.client.core)
             api(libs.supabase.auth)
             api(libs.supabase.postgrest)
             api(libs.supabase.realtime)

@@ -22,6 +22,7 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
         androidMain.dependencies {
+            implementation(libs.mlkit.segmentation.selfie)
             implementation(libs.koin.android)
             // LocationManagerCompat (one-shot location on every API level).
             implementation(libs.androidx.core.ktx)

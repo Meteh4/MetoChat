@@ -189,22 +189,36 @@ internal class MessagePreparer(
         return PreparedImage(upload, attachment, size)
     }
 
-    /** A sticker is one image, compressed like a photo (a PNG keeps its transparency); it has no caption. */
+    /** Copies a library sticker byte-for-byte so WebP transparency and animation are preserved. */
     private suspend fun prepareSticker(
         draft: MessageDraft.UploadedSticker,
         remoteFolder: String,
         workDirectory: String,
     ): DeliveryPlan {
-        val prepared = prepareImage(0, draft.file, remoteFolder, workDirectory)
+        val file = draft.file
+        val bytes = readOrThrow(file)
+        val contentType = MimeTypes.of(file.mimeType, file.name)
+            ?.takeIf { it in STICKER_TYPES }
+            ?: throw MessagePreparationException(MessageError.UnsupportedFile)
+        val extension = MimeTypes.safeExtension(file.name, fallback = contentType.substringAfter('/'))
+        val name = "0.$extension"
+        val localPath = files.write(workDirectory, name, bytes)
+        val size = ImageDimensions.read(bytes)
+        val upload = PendingUpload(localPath, "$remoteFolder/$name", contentType, bytes.size.toLong())
+        val image = ImageAttachment(
+            source = MediaSource.Local(localPath),
+            width = size?.width,
+            height = size?.height,
+            sizeBytes = bytes.size.toLong(),
+            mimeType = contentType,
+        )
         val request = SendMessageRequestDto(
             kind = MessageKindDto.STICKER,
-            attachments = listOf(
-                NewAttachmentDto(path = prepared.upload.remotePath, width = prepared.size?.width, height = prepared.size?.height),
-            ),
+            attachments = listOf(NewAttachmentDto(path = upload.remotePath, width = size?.width, height = size?.height)),
         )
         return DeliveryPlan(
-            content = MessageContent.Sticker(StickerArt.Uploaded(prepared.attachment)),
-            uploads = listOf(prepared.upload),
+            content = MessageContent.Sticker(StickerArt.Uploaded(image)),
+            uploads = listOf(upload),
             request = request,
             scratchFiles = listOf(workDirectory),
         )
@@ -396,6 +410,7 @@ internal class MessagePreparer(
 
         /** Types accepted by the `chat-media` bucket; documents of other types go as binary files. */
         val STORABLE_TYPES = listOf("image/", "video/", "audio/", "application/", "text/")
+        val STICKER_TYPES = setOf(MimeTypes.PNG, "image/webp", MimeTypes.GIF, "image/jpeg")
     }
 }
 

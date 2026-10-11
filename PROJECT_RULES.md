@@ -633,7 +633,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 ### 8.3 Database schema & migrations
 
 - The schema is versioned via the **Supabase CLI** as SQL migration files under `supabase/migrations/`. Manual schema changes through the dashboard are **forbidden**.
-- Core tables: `profiles`, `friendships`, `conversations`, `conversation_participants`, `messages` (with a `kind` enum and location columns), `message_attachments` (one row per file, [ADR 0003](docs/adr/0003-media-messages.md)). Reactions live in `message_reactions`, per-user deletions in `message_hidden` and `conversation_participants.cleared_at` / `hidden_at`; "delete for everyone" leaves a tombstone row ([ADR 0005](docs/adr/0005-message-actions.md)). Read receipts are a per-participant cursor (`conversation_participants.last_read_at`) instead of a `message_reads` table ([ADR 0002](docs/adr/0002-messaging-architecture.md)).
+- Core tables: `profiles`, `friendships`, `conversations`, `conversation_participants`, `messages` (with a `kind` enum and location columns), `message_attachments` (one row per file, [ADR 0003](docs/adr/0003-media-messages.md)), and private per-user `sticker_packs` / `sticker_pack_items` for the recoverable sticker-library backup ([ADR 0012](docs/adr/0012-sticker-library-backup.md)). Reactions live in `message_reactions`, per-user deletions in `message_hidden` and `conversation_participants.cleared_at` / `hidden_at`; "delete for everyone" leaves a tombstone row ([ADR 0005](docs/adr/0005-message-actions.md)). Read receipts are a per-participant cursor (`conversation_participants.last_read_at`) instead of a `message_reads` table ([ADR 0002](docs/adr/0002-messaging-architecture.md)).
 - Message kinds: `text`, `image`, `multi_image`, `video`, `audio` (a **voice message** recorded in the app, with a waveform), `audio_file` (a **picked audio file**: keeps its file name, may have a caption, its length is optional), `document`, `location`. A new kind needs a migration, a `MessageKind`/`MessageKindDto` value, and every exhaustive `when` updated; unknown kinds render as "unsupported" ([ADR 0009](docs/adr/0009-audio-file-messages.md)).
 - **Row Level Security (RLS) MUST be enabled on every table.** Users can only read and write conversations and messages they participate in.
 - Frequently queried columns MUST be indexed: `messages(conversation_id, created_at desc, id)`, `conversation_participants(user_id)`.
@@ -645,12 +645,12 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 - `select("*")` is **forbidden**; select only the required columns (`Columns.list(...)`).
 - All network calls are wrapped in a `Result` type inside `core:data`; exceptions MUST NOT leak into the UI.
 
-**Every list that can grow without bound is paginated** — today: messages, conversations, friends, incoming friend requests. Loading a whole table "because it is small for now" is **forbidden**.
+**Every list that can grow without bound is paginated** — today: messages, conversations, friends, incoming friend requests, and private sticker-backup metadata. Loading a whole table "because it is small for now" is **forbidden**.
 
 | ID | Rule |
 |---|---|
 | **R-PAGE-1** | Pagination is **keyset (cursor)** based; `offset` is never used. The order is **total**: the sort column plus `id` as tie-breaker (`(created_at, id)`, `(coalesce(last_message_at, created_at), id)`, `(profile_sort_key, id)`), and every list has a matching composite index. |
-| **R-PAGE-2** | Pages are read through `security definer` RPCs (`get_messages`, `get_my_conversations`, `get_friends`, `get_incoming_friend_requests`) taking the cursor of the last item and `p_limit`. No cursor means the first page; the server clamps `p_limit` to 1–100. Page size in the app: **50** (30–50). |
+| **R-PAGE-2** | Chat/social pages are read through `security definer` RPCs (`get_messages`, `get_my_conversations`, `get_friends`, `get_incoming_friend_requests`) taking the cursor of the last item and `p_limit`. No cursor means the first page; the server clamps `p_limit` to 1–100. The private sticker-backup synchronizer is the exception: it keyset-selects its metadata directly through PostgREST under RLS, in pages of 100. Page size in user-facing lists: **50** (30–50). |
 | **R-PAGE-3** | Name-ordered lists compare `profile_sort_key(...)` with `collate "C"` (byte order), so the device database (SQLite `BINARY`) orders exactly like the server and cursors stay valid. |
 | **R-PAGE-4** | Paginated lists reach the domain as `Flow<AppResult<PagedList<T>, E>>` plus a `loadMore…(): EmptyResult<E>` use case. `PagedList.hasMore` decides whether the UI asks for more; `isLoaded = false` means "nothing known yet" (show a placeholder, not an empty state). |
 | **R-PAGE-5** | In the UI, the next page is requested by `LoadMoreNearEnd` (a few rows before the end) and its state is shown by `LoadMoreFooter` (`core:ui`). ViewModels drive it with `LoadMoreController`, exposing a `LoadMoreStatus` (`Idle` / `Loading` / `Failed`). |
@@ -672,14 +672,15 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 
 ### 8.6 Storage
 
-- Buckets: `avatars` (public), `chat-media` (private, 50 MB per file, RLS-protected) — [ADR 0003](docs/adr/0003-media-messages.md).
+- Buckets: `avatars` (public), `chat-media` (private, 50 MB per file, RLS-protected; [ADR 0003](docs/adr/0003-media-messages.md)), and `sticker-library` (private, 5 MiB per PNG/WebP file, owner-folder RLS; [ADR 0012](docs/adr/0012-sticker-library-backup.md)).
 - Object path layout: `chat-media/{conversation_id}/{sender_id}/{client_id}/{index}.{ext}`. Object names never contain user input (the original file name is stored in `message_attachments.file_name`); extensions are reduced to `[a-z0-9]{1,8}`.
-- Objects are **immutable**: upload with `upsert = false`, never update. A path therefore always means the same bytes and may be cached forever.
+- Objects in `chat-media` are **immutable**: upload with `upsert = false`, never update. A path therefore always means the same bytes and may be cached forever.
 - Storage RLS: participants read every file of their conversations; users upload only into their own `{sender_id}` folder of a conversation they belong to; senders delete only their own files that no message references.
 - Files are uploaded **first**; the message is then committed through the `send_message` RPC, which verifies that every referenced object exists in that message's folder and takes size and MIME type from Storage metadata, never from the client.
 - Private images are loaded through the **authenticated Storage URL + `Authorization` header** (stable Coil cache keys). Time-limited **signed URLs** (`createSignedUrl`, 6 h, cached) are used only where headers cannot be sent (video/audio players).
 - Photos are compressed on the client before upload: oriented, max **2048 px** on the long edge, JPEG (PNG keeps transparency, GIF is sent untouched), metadata (EXIF/GPS) stripped.
 - Uploads run on the application scope with bounded parallelism, report progress, survive leaving the screen, and are idempotent on retry (same paths, already uploaded files are skipped).
+- Sticker backups are separate from chat media: the offline-first library syncs private PNG/WebP objects at `sticker-library/{user_id}/{pack_id}/{sticker_id}.{ext}`. Storage writes and reads are restricted to the first-level owner folder; message sending uploads its own copy through `chat-media` ([ADR 0012](docs/adr/0012-sticker-library-backup.md)).
 
 ### 8.7 Maps & geocoding (OpenStreetMap, free only)
 
@@ -697,16 +698,17 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 
 | ID | Rule |
 |---|---|
-| **R-OFF-1** | The **device database is the single source of truth** for lists: repositories read every list from Room (`core:database`) and only *write* what the network returns. The UI never waits for the network to show stored data. |
+| **R-OFF-1** | The **device database is the single source of truth** for server-backed chat/social lists: repositories read them from Room (`core:database`) and only *write* what the network returns. The UI never waits for the network to show stored data. The user-authored sticker library is the explicit exception and follows R-OFF-11. |
 | **R-OFF-2** | Paginated lists go through `KeysetPager` (`core:data`): it observes the stored rows, refreshes the first page on start / change signal / reconnect, loads more from the database first and from the server beyond it, and reconciles every fetched page (removed items are deleted, gaps drop the stale tail). Page writes run in **one transaction** (`LocalTransactions`). |
 | **R-OFF-3** | Connectivity comes from `NetworkMonitor` (Android `ConnectivityManager` and Apple `NWPathMonitor` callbacks; Desktop checks its network interfaces every 3 s, without traffic) and reaches the UI through `ObserveConnectivityUseCase`. Offline, background work **pauses** (no retries, no error messages) and resumes when the connection returns. The chat list and the chat screen show `OfflineBanner`. |
 | **R-OFF-4** | Online failures of background refreshes are reported **once** per streak and retried with exponential backoff (2 s → 30 s); fatal errors (session expired, not found) stop the retries. |
 | **R-OFF-5** | Writes made offline are queued, not rejected: sent messages go to the **outbox** table (with their prepared files under the app's files directory) and are delivered in order when online, also after an app restart; read receipts go to `pending_reads`. Network failures while sending are retried, never shown as "failed". |
-| **R-OFF-6** | The database belongs to **one account**: it is erased (with the outbox files) on sign-out and on an account switch, never on the "session loading" state at start. Repositories only read and write for `LocalDataOwner.userId`. |
-| **R-OFF-7** | The database is a cache: a schema change without a migration recreates it (`fallbackToDestructiveMigration`). The outbox is the only data that cannot be downloaded again, so schema changes touching it MUST ship a migration. Schemas are exported to `core/database/schemas/` and committed. |
-| **R-OFF-8** | Stored lists are bounded: when nobody watches a list it is trimmed (conversations 500, friends 1 000, requests 500, messages 1 000 per conversation); the rest is fetched again when scrolled to. |
+| **R-OFF-6** | The database belongs to **one account**: it is erased (with outbox and sticker-library files) on sign-out and on an account switch, never on the "session loading" state at start. Repositories only read and write for `LocalDataOwner.userId`. |
+| **R-OFF-7** | Server-backed tables are a cache: a schema change without a migration recreates them (`fallbackToDestructiveMigration`). The outbox and user-authored sticker library contain data that may not exist on the server yet; schema changes touching them MUST ship a migration. Schemas are exported to `core/database/schemas/` and committed. |
+| **R-OFF-8** | Server-backed stored lists are bounded: when nobody watches a list it is trimmed (conversations 500, friends 1 000, requests 500, messages 1 000 per conversation); the rest is fetched again when scrolled to. User-authored sticker packs and their assets are retained locally and are not cache-trimmed. |
 | **R-OFF-9** | Times are stored as epoch **microseconds** (`*_micros`, Postgres precision) so keyset cursors round-trip exactly; polymorphic content is stored as JSON of the domain model (`LocalJson`), and unreadable rows degrade (e.g. `MessageContent.Unsupported`) instead of crashing. |
 | **R-OFF-10** | Actions that depend on the server's current state or on time windows (edit, delete, react, delete chat) are **online-only**: offline they fail at once with a network error instead of being queued; on success the server's answer is written to the stored copy. Changes of stored messages reach the device through `get_message_changes` after each refresh ([ADR 0005](docs/adr/0005-message-actions.md)). |
+| **R-OFF-11** | The sticker library is user-authored data, not a server-backed cache: Room and app-private files are its offline working copy, backed up asynchronously to the signed-in user's private Supabase rows and Storage bucket when online. Sync runs after local mutations, app/session startup and reconnection; reads are keyset-paginated, retries pause offline, and deletion tombstones prevent resurrection. It is not realtime across devices. Sign-out still clears the device copy; offline changes not yet synchronized cannot be recovered ([ADR 0012](docs/adr/0012-sticker-library-backup.md)). |
 
 ---
 

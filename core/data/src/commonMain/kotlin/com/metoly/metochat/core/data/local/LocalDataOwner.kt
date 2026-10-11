@@ -23,7 +23,7 @@ import kotlinx.coroutines.launch
  *
  * - **Signed in** as the stored owner: the data stays (offline start shows it at once).
  * - **Signed in** as somebody else (account switch): everything of the previous account is erased
- *   — database and outbox files — before the new owner is published.
+ *   — database, outbox files, and sticker-library files — before the new owner is published.
  * - **Signed out**: everything is erased.
  * - **Loading** (session restore at start) and password recovery: nothing is published and
  *   nothing is erased; the stored data waits for the session's answer.
@@ -97,5 +97,7 @@ internal class SessionLocalDataOwner(
         }.onFailure { log.e(it) { "Erasing the local data failed" } }
         suspendRunCatching { files.delete(files.outboxRoot()) }
             .onFailure { log.w(it) { "Deleting the outbox files failed" } }
+        suspendRunCatching { files.delete(files.stickerLibraryDirectory()) }
+            .onFailure { log.w(it) { "Deleting the local sticker library files failed" } }
     }
 }

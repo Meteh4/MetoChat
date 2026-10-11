@@ -18,14 +18,15 @@ internal fun ConversationPreview.toItemUi(
     today: LocalDate,
 ): ConversationItemUi {
     val message = lastMessage
+    val peerProfile = peer
     return ConversationItemUi(
         id = id.value,
-        nickname = "@${peer.username}",
-        fullName = peer.displayName,
-        avatarUrl = peer.avatarUrl,
-        isOnline = peer.id in onlineUserIds,
+        nickname = peerProfile?.let { "@${it.username}" } ?: title.orEmpty(),
+        fullName = peerProfile?.displayName,
+        avatarUrl = peerProfile?.avatarUrl,
+        isOnline = peerProfile?.id?.let { it in onlineUserIds } ?: false,
         lastMessage = message?.toLastMessageUi(),
-        isLastMessageMine = message != null && message.senderId != peer.id,
+        isLastMessageMine = message != null && peerProfile != null && message.senderId != peerProfile.id,
         timestamp = MetoDateTimeFormatter.listTimestamp(message?.sentAt ?: lastActivityAt, timeZone, today),
         unreadBadge = when {
             unreadCount <= 0 -> null
@@ -37,15 +38,19 @@ internal fun ConversationPreview.toItemUi(
 
 internal fun LastMessagePreview.toLastMessageUi(): LastMessageUi = LastMessageUi(
     kind = kind,
-    // Single line in the list: line breaks of the message would only be cut off. A sticker's body is
-    // its bundled id, never text to show: its label is used instead.
-    text = if (kind == MessageKind.Sticker || kind == MessageKind.Poll) "" else text.replace(LINE_BREAKS, " ").trim(),
+    // Single line in the list: line breaks would be cut off. Sticker ids and system-event JSON are
+    // not user-facing text, so those kinds use their labels instead.
+    text = if (kind == MessageKind.Sticker || kind == MessageKind.Poll || kind == MessageKind.System) {
+        ""
+    } else {
+        text.replace(LINE_BREAKS, " ").trim()
+    },
     attachmentCount = attachmentCount,
     detail = when (kind) {
         MessageKind.Document, MessageKind.AudioFile -> fileName
         MessageKind.Audio, MessageKind.Video -> durationMillis?.let(MediaFormatter::duration)
         MessageKind.Text, MessageKind.Image, MessageKind.MultiImage, MessageKind.Location, MessageKind.Unsupported,
-        MessageKind.Deleted, MessageKind.Sticker, MessageKind.Poll,
+        MessageKind.Deleted, MessageKind.Sticker, MessageKind.Poll, MessageKind.System,
         -> null
     },
 )

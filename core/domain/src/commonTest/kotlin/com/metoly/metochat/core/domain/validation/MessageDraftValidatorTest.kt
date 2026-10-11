@@ -135,6 +135,16 @@ class MessageDraftValidatorTest {
     }
 
     @Test
+    fun localWebpAndPngStickersAreAcceptedWithoutAProviderId() {
+        assertNull(validated(MessageDraft.UploadedSticker(file("sticker.webp", mimeType = "image/webp"))))
+        assertNull(validated(MessageDraft.UploadedSticker(file("sticker.png", mimeType = "image/png"))))
+        assertEquals(
+            MessageError.UnsupportedFile,
+            validated(MessageDraft.UploadedSticker(file("notes.txt", mimeType = "text/plain"))),
+        )
+    }
+
+    @Test
     fun pollsNeedAQuestionAndTwoToTenDistinctOptions() {
         assertNull(validated(MessageDraft.Poll(" Lunch? ", listOf(" Soup ", "Salad"), multiple = false)))
         assertEquals(MessageError.InvalidPoll, validated(MessageDraft.Poll("  ", listOf("A", "B"), multiple = true)))

@@ -16,8 +16,8 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.user.UserListItem
 import com.metoly.metochat.feature.contacts.impl.resources.Res
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_action_send_request
@@ -27,20 +27,22 @@ import com.metoly.metochat.feature.contacts.impl.ui.addfriend.OutgoingRequestSta
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-private val ActionSize = 48.dp
-private val ProgressSize = 24.dp
+private val ActionSize = MetoSpacing.xxxl
+private val ProgressSize = MetoSpacing.xl
 
 /** The search result, with a send button that turns into a progress indicator and then a check mark. */
 @Composable
 internal fun FoundUserItem(
     foundUser: FoundUserUi,
+    sendEnabled: Boolean,
     onSendRequestClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val motion = MaterialTheme.motionScheme
     Surface(
         modifier = modifier,
-        shape = MaterialTheme.shapes.medium,
-        color = MaterialTheme.colorScheme.surfaceBright,
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         UserListItem(
             nickname = foundUser.user.nickname,
@@ -49,13 +51,19 @@ internal fun FoundUserItem(
         ) {
             AnimatedContent(
                 targetState = foundUser.requestStatus,
-                transitionSpec = { (fadeIn() + scaleIn()) togetherWith (fadeOut() + scaleOut()) },
+                transitionSpec = {
+                    (fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec())) togetherWith
+                        (fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec()))
+                },
                 contentAlignment = Alignment.Center,
-                label = "OutgoingRequestStatus",
+                label = "outgoingFriendRequestStatus",
             ) { status ->
                 Box(modifier = Modifier.size(ActionSize), contentAlignment = Alignment.Center) {
                     when (status) {
-                        OutgoingRequestStatus.NotSent -> IconButton(onClick = onSendRequestClick) {
+                        OutgoingRequestStatus.NotSent -> IconButton(
+                            onClick = onSendRequestClick,
+                            enabled = sendEnabled,
+                        ) {
                             Icon(
                                 painter = painterResource(MetoIcons.Send),
                                 contentDescription = stringResource(Res.string.add_friend_action_send_request),
@@ -64,7 +72,7 @@ internal fun FoundUserItem(
                         }
                         OutgoingRequestStatus.Sending -> CircularProgressIndicator(
                             modifier = Modifier.size(ProgressSize),
-                            strokeWidth = 2.dp,
+                            strokeWidth = MetoSpacing.xxs,
                         )
                         OutgoingRequestStatus.Sent -> Icon(
                             painter = painterResource(MetoIcons.CheckCircle),

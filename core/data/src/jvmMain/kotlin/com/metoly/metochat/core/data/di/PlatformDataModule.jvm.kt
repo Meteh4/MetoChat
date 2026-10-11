@@ -13,6 +13,8 @@ import com.metoly.metochat.core.data.media.NoVideoInspector
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.library.UnsupportedDeviceMediaLibrary
 import com.metoly.metochat.core.data.media.recording.JvmVoiceRecorder
+import com.metoly.metochat.core.data.sticker.JvmStickerBackgroundRemover
+import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import kotlinx.coroutines.CoroutineDispatcher
@@ -36,4 +38,5 @@ internal actual val platformDataModule: Module = module {
     single<DeviceLocationProvider> { UnsupportedDeviceLocationProvider }
     // No shared photo library on desktop: the attachment panel shows no recent photos.
     single<DeviceMediaLibrary> { UnsupportedDeviceMediaLibrary }
+    single<StickerBackgroundRemover> { JvmStickerBackgroundRemover }
 }

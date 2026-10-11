@@ -2,7 +2,6 @@ package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -49,7 +48,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.times
-import com.metoly.metochat.core.designsystem.decoration.GlassKind
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.decoration.glassLens
@@ -89,8 +87,6 @@ private const val LENS_PRESSED_SCALE = 1.3f
  */
 private const val BAR_PRESSED_SCALE = 1.04f
 private const val FALLBACK_LENS_ALPHA = 0.15f
-private const val BORDER_ALPHA = 0.2f
-private val BORDER_WIDTH: Dp = 2.dp
 private const val UNSELECTED_ALPHA = 0.6f
 
 /**
@@ -165,7 +161,7 @@ public fun MetoGlassNavigationBar(
         withRim = true,
         sourceSelection = BACKDROP_ONLY,
     )
-    val border = barBorder(glass.kind, colors.onSurface)
+    val border = Modifier.metoGlassOutline(glass.kind, colors.onSurface, CircleShape)
 
     // The idle disc is inset from the bar's edges; the lens itself keeps its full size when active.
     val lensIdle = Modifier
@@ -257,14 +253,6 @@ private fun rememberBarPressScale(touch: MutableInteractionSource): State<Float>
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
     )
 }
-
-/** Frosted and opaque bars get a subtle outline; liquid glass gets its lit rim instead. */
-private fun barBorder(kind: GlassKind, color: Color): Modifier =
-    if (kind == GlassKind.Liquid) {
-        Modifier
-    } else {
-        Modifier.border(width = BORDER_WIDTH, color = color.copy(alpha = BORDER_ALPHA), shape = CircleShape)
-    }
 
 /**
  * The layers of the bar, drawn in order:

@@ -19,6 +19,8 @@ import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
+import com.metoly.metochat.core.model.sticker.StickerLibraryError
+import com.metoly.metochat.core.model.sticker.StickerPack
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
@@ -41,12 +43,17 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
+import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
+import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
+import com.metoly.metochat.feature.chat.impl.ui.model.toUi
 import com.metoly.metochat.feature.chat.impl.ui.model.attachmentKindOf
 import com.metoly.metochat.feature.chat.impl.ui.model.buildChatItems
 import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
-import com.metoly.metochat.feature.chat.impl.ui.model.toChatPeerUi
+import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
+import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
 import com.metoly.metochat.feature.chat.impl.ui.model.toRecentMediaItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toReplyUi
+import com.metoly.metochat.feature.chat.impl.ui.sticker.BoundedLruCache
 import com.metoly.metochat.feature.chat.impl.ui.typing.toTypingSignals
 import kotlin.time.Clock
 import kotlinx.collections.immutable.ImmutableList
@@ -68,6 +75,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
@@ -119,6 +127,9 @@ private data class LocalState(
     val isDeletingChat: Boolean = false,
     val recentMedia: RecentMediaUi = RecentMediaUi.Hidden,
     val importingRecentMedia: ImmutableList<String> = persistentListOf(),
+    val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
+    val activeStickerPackId: String? = null,
+    val stickerEditor: StickerEditorUi? = null,
 )
 
 /** [LocalState] with the paging status and connectivity. */
@@ -127,6 +138,8 @@ private data class ScreenState(
     val local: LocalState,
     val loadOlderStatus: LoadMoreStatus,
     val isOffline: Boolean,
+    val stickerPacks: ImmutableList<StickerPackUi>,
+    val isScreenVisible: Boolean,
 )
 
 /** The message list part of [ChatUiState]. */
@@ -169,6 +182,14 @@ internal class ChatViewModel(
 
     private val isVisible = MutableStateFlow(false)
     private val localState = MutableStateFlow(LocalState())
+    private val stickerAssetJobs = mutableMapOf<String, Job>()
+    // Lazy list rows are disposed while scrolling; keep a small byte cache so revisiting a sticker
+    // does not reread its full file on every pass. It is cleared as soon as the chat is hidden.
+    private val cachedStickerBytes = BoundedLruCache<MediaSource, ByteArray>(
+        maxEntries = MAX_CACHED_STICKER_COUNT,
+        maxWeight = MAX_CACHED_STICKER_BYTES,
+        weightOf = { it.size.toLong() },
+    )
     private val _recording = MutableStateFlow<RecordingUi?>(null)
     private var recordingJob: Job? = null
 
@@ -185,12 +206,29 @@ internal class ChatViewModel(
         onFailure = { error -> _effects.send(ChatEffect.ShowMessageError(error)) },
     )
 
-    /** Screen-local state with the paging status and connectivity, which change rarely. */
+    private val stickerPacks: Flow<ImmutableList<StickerPackUi>> = useCases.stickers.observePacks()
+        .map { packs -> packs.map(StickerPack::toUi).toImmutableList() }
+        .catch { error ->
+            log.w(error) { "Observing the local sticker library failed" }
+            emit(persistentListOf())
+        }
+
+    /** Screen-local state with paging, connectivity, and the on-device sticker library. */
     private val screen: Flow<ScreenState> = combine(
         localState,
         olderMessages.status,
         useCases.observeConnectivity().onStart { emit(true) },
-    ) { local, loadOlderStatus, isOnline -> ScreenState(local, loadOlderStatus, isOffline = !isOnline) }
+        stickerPacks,
+        isVisible,
+    ) { local, loadOlderStatus, isOnline, packs, isScreenVisible ->
+        ScreenState(
+            local = local,
+            loadOlderStatus = loadOlderStatus,
+            isOffline = !isOnline,
+            stickerPacks = packs,
+            isScreenVisible = isScreenVisible,
+        )
+    }
 
     /**
      * Keeps the last good value when a refresh fails, and reports the failure once. A state flow,
@@ -214,7 +252,13 @@ internal class ChatViewModel(
         }
     }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
 
-    private val peerLastReadAt = conversation.map { (it as? ConversationState.Loaded)?.preview?.peerLastReadAt }.distinctUntilChanged()
+    private val peerLastReadAt = conversation
+        .map { (it as? ConversationState.Loaded)?.preview?.peerLastReadAt }
+        .distinctUntilChanged()
+    private val groupSenderNames: StateFlow<Map<String, String>> = conversation
+        .map { state -> (state as? ConversationState.Loaded)?.preview?.toGroupMemberNames().orEmpty() }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
     /**
      * A state flow rather than `onStart { emit(MessagesState()) }`: when the streams restart after
@@ -222,7 +266,11 @@ internal class ChatViewModel(
      * messages instead of flashing the loading placeholder, which would also recreate the list
      * and lose the reading position.
      */
-    private val messages: StateFlow<MessagesState> = combine(timeline, peerLastReadAt) { timeline, readAt ->
+    private val messages: StateFlow<MessagesState> = combine(
+        timeline,
+        peerLastReadAt,
+        groupSenderNames,
+    ) { timeline, readAt, senderNames ->
         val zone = timeZone()
         MessagesState(
             isLoaded = timeline.isLoaded,
@@ -231,6 +279,7 @@ internal class ChatViewModel(
                 peerLastReadAt = readAt,
                 timeZone = zone,
                 today = MetoDateTimeFormatter.localDate(clock.now(), zone),
+                senderNames = senderNames,
             ),
             canLoadOlder = timeline.hasOlderMessages,
         )
@@ -238,7 +287,9 @@ internal class ChatViewModel(
         .flowOn(mappingDispatcher)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), MessagesState())
 
-    private val peerId: Flow<UserId?> = conversation.map { (it as? ConversationState.Loaded)?.preview?.peer?.id }.distinctUntilChanged()
+    private val peerId: Flow<UserId?> = conversation
+        .map { (it as? ConversationState.Loaded)?.preview?.peer?.id }
+        .distinctUntilChanged()
 
     private val isPeerOnline: Flow<Boolean> = peerId.flatMapLatest { id ->
         if (id == null) {
@@ -264,7 +315,7 @@ internal class ChatViewModel(
         val loaded = conversation as? ConversationState.Loaded
         val empty = messages.items.isEmpty()
         ChatUiState(
-            peer = loaded?.preview?.peer?.toChatPeerUi(),
+            peer = loaded?.preview?.toChatHeaderUi(),
             isPeerOnline = online,
             isPeerTyping = typing,
             isUnavailable = conversation is ConversationState.Unavailable && empty,
@@ -284,6 +335,11 @@ internal class ChatViewModel(
             recentMedia = local.recentMedia,
             selectedRecentMedia = local.attachments.mapNotNull { it.libraryId }.toImmutableList(),
             importingRecentMedia = local.importingRecentMedia,
+            stickerPacks = screen.stickerPacks,
+            stickerAssets = local.stickerAssets,
+            isScreenVisible = screen.isScreenVisible,
+            activeStickerPackId = local.activeStickerPackId,
+            stickerEditor = local.stickerEditor,
         )
     }.stateIn(
         viewModelScope,
@@ -300,6 +356,16 @@ internal class ChatViewModel(
         when (action) {
             is ChatAction.SendMessage -> send(action.text)
             is ChatAction.SendSticker -> sendOne(action.draft)
+            is ChatAction.LoadStickerAsset -> loadStickerAsset(action.messageKey, action.source)
+            is ChatAction.UnloadStickerAsset -> unloadStickerAsset(action.messageKey)
+            is ChatAction.SelectStickerPack -> localState.update { it.copy(activeStickerPackId = action.packId) }
+            is ChatAction.CreateStickerPack -> createStickerPack(action.name)
+            is ChatAction.DeleteStickerPack -> deleteStickerPack(action.packId)
+            is ChatAction.ImportStickerFiles -> importStickerFiles(action)
+            is ChatAction.RemoveSticker -> removeSticker(action.packId, action.stickerId)
+            is ChatAction.CreateStickerFromPhoto -> createStickerFromPhoto(action.packId, action.file)
+            is ChatAction.SaveStickerEdits -> saveStickerEdits(action)
+            ChatAction.CancelStickerEditor -> localState.update { it.copy(stickerEditor = null) }
             is ChatAction.SendPoll -> sendOne(action.draft)
             is ChatAction.VoteOnPoll -> votePoll(action.messageId, action.optionIds)
             is ChatAction.InputChanged -> composerEdits.tryEmit(action.hasText)
@@ -316,6 +382,8 @@ internal class ChatViewModel(
             is ChatAction.RetryMessage -> useCases.retryMessage(conversationId, ClientMessageId(action.clientId))
             is ChatAction.DeleteMessage -> useCases.discardMessage(conversationId, ClientMessageId(action.clientId))
             is ChatAction.OpenMessageActions -> openMessageActions(action.key)
+            is ChatAction.DeleteSelectedMessages -> deleteSelectedMessages(action.keys)
+            is ChatAction.ToggleSelectedStars -> toggleSelectedStars(action.keys, action.starred)
             ChatAction.DismissMessageActions -> localState.update { it.copy(messageActions = null) }
             is ChatAction.ToggleReaction -> toggleReaction(action.messageId, action.emoji)
             is ChatAction.ToggleStar -> toggleStar(action.messageId, action.starred)
@@ -338,6 +406,7 @@ internal class ChatViewModel(
                 // Back from the system settings or another app: the access or the photos may have changed.
                 if (action.isVisible && localState.value.recentMedia != RecentMediaUi.Hidden) loadRecentMedia()
                 if (!action.isVisible) {
+                    unloadAllStickerAssets()
                     composerEdits.tryEmit(false)
                     // Leaving the screen (or the app) never records or sends behind the user's back.
                     stopRecording(send = false)
@@ -356,6 +425,160 @@ internal class ChatViewModel(
         useCases.sendMessage(conversationId, normalized, replyTo = localState.value.replyTo)
             .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         localState.update { it.copy(replyTo = null) }
+    }
+
+    /** Fetches source bytes while the message is visible and the list is idle, primarily for animated stickers. */
+    private fun loadStickerAsset(messageKey: String, source: MediaSource) {
+        if (!isVisible.value) return
+        val current = localState.value.stickerAssets.firstOrNull { it.messageKey == messageKey }
+        if (current?.source == source && (current.isLoading || current.mediaBytes != null)) return
+
+        stickerAssetJobs.remove(messageKey)?.cancel()
+        cachedStickerBytes.get(source)?.let { bytes ->
+            val cached = StickerAssetUi(messageKey = messageKey, source = source, mediaBytes = bytes)
+            localState.update { local ->
+                local.copy(stickerAssets = (local.stickerAssets.filterNot { it.messageKey == messageKey } + cached).toImmutableList())
+            }
+            return
+        }
+        val loading = StickerAssetUi(messageKey = messageKey, source = source, isLoading = true)
+        localState.update { local ->
+            local.copy(
+                stickerAssets = (local.stickerAssets.filterNot { it.messageKey == messageKey } + loading).toImmutableList(),
+            )
+        }
+        val job = viewModelScope.launch {
+            try {
+                when (val result = useCases.stickers.loadImageBytes(source)) {
+                    is AppResult.Success -> {
+                        val asset = localState.value.stickerAssets.firstOrNull { it.messageKey == messageKey }
+                        if (asset?.source == source) {
+                            cachedStickerBytes.put(source, result.data)
+                            localState.update { local ->
+                                if (local.stickerAssets.none { it.messageKey == messageKey && it.source == source }) {
+                                    local
+                                } else {
+                                    local.copy(
+                                        stickerAssets = local.stickerAssets.map {
+                                            if (it.messageKey == messageKey) it.copy(isLoading = false, mediaBytes = result.data) else it
+                                        }.toImmutableList(),
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    is AppResult.Failure -> clearStickerAsset(messageKey, source)
+                }
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                log.w(error) { "Loading bytes for a visible sticker failed" }
+                clearStickerAsset(messageKey, source)
+            }
+        }
+        stickerAssetJobs[messageKey] = job
+        job.invokeOnCompletion {
+            if (stickerAssetJobs[messageKey] === job) stickerAssetJobs.remove(messageKey)
+        }
+    }
+
+    private fun unloadStickerAsset(messageKey: String) {
+        stickerAssetJobs.remove(messageKey)?.cancel()
+        clearStickerAsset(messageKey)
+    }
+
+    private fun unloadAllStickerAssets() {
+        stickerAssetJobs.values.forEach { it.cancel() }
+        stickerAssetJobs.clear()
+        cachedStickerBytes.clear()
+        localState.update { it.copy(stickerAssets = persistentListOf()) }
+    }
+
+    private fun clearStickerAsset(messageKey: String, source: MediaSource? = null) {
+        localState.update { local ->
+            val remaining = local.stickerAssets.filterNot {
+                it.messageKey == messageKey && (source == null || it.source == source)
+            }
+            if (remaining.size == local.stickerAssets.size) local
+            else local.copy(stickerAssets = remaining.toImmutableList())
+        }
+    }
+
+    private fun createStickerPack(name: String) {
+        viewModelScope.launch {
+            when (val result = useCases.stickers.createPack(name)) {
+                is AppResult.Success -> localState.update { it.copy(activeStickerPackId = result.data.id) }
+                is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(result.error))
+            }
+        }
+    }
+
+    private fun deleteStickerPack(packId: String) {
+        viewModelScope.launch {
+            when (val result = useCases.stickers.deletePack(packId)) {
+                is AppResult.Success -> localState.update { local ->
+                    if (local.activeStickerPackId == packId) local.copy(activeStickerPackId = null) else local
+                }
+                is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(result.error))
+            }
+        }
+    }
+
+    private fun importStickerFiles(action: ChatAction.ImportStickerFiles) {
+        if (action.files.isEmpty()) {
+            if (action.unreadableCount > 0) emit(ChatEffect.ShowStickerLibraryError(StickerLibraryError.FileUnreadable))
+            return
+        }
+        viewModelScope.launch {
+            when (val result = useCases.stickers.importStickers(action.packId, action.files)) {
+                is AppResult.Success -> if (action.unreadableCount > 0) {
+                    emit(ChatEffect.ShowStickerLibraryError(StickerLibraryError.FileUnreadable))
+                }
+                is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(result.error))
+            }
+        }
+    }
+
+    private fun removeSticker(packId: String, stickerId: String) {
+        viewModelScope.launch {
+            when (val result = useCases.stickers.removeSticker(packId, stickerId)) {
+                is AppResult.Success -> Unit
+                is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(result.error))
+            }
+        }
+    }
+
+    private fun createStickerFromPhoto(packId: String, file: LocalFile) {
+        viewModelScope.launch {
+            when (val photo = useCases.stickers.loadPhoto(file)) {
+                is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(photo.error))
+                is AppResult.Success -> {
+                    val name = file.name.substringAfterLast('/').substringBeforeLast('.').takeIf(String::isNotBlank) ?: "Sticker"
+                    localState.update {
+                        it.copy(stickerEditor = StickerEditorUi(packId = packId, name = name, sourceBytes = photo.data))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun saveStickerEdits(action: ChatAction.SaveStickerEdits) {
+        val editor = localState.value.stickerEditor ?: return
+        if (editor.packId != action.packId || editor.isSaving) return
+        localState.update { it.copy(stickerEditor = editor.copy(isSaving = true)) }
+        viewModelScope.launch {
+            when (val saved = useCases.stickers.saveSticker(action.packId, action.name, "image/png", action.pngBytes)) {
+                is AppResult.Success -> localState.update {
+                    it.copy(stickerEditor = null, activeStickerPackId = action.packId)
+                }
+                is AppResult.Failure -> {
+                    localState.update { current ->
+                        current.copy(stickerEditor = current.stickerEditor?.copy(isSaving = false))
+                    }
+                    emit(ChatEffect.ShowStickerLibraryError(saved.error))
+                }
+            }
+        }
     }
 
     /**
@@ -468,6 +691,24 @@ internal class ChatViewModel(
         }
     }
 
+    private fun toggleSelectedStars(keys: List<String>, starred: Boolean) {
+        if (keys.isEmpty()) return
+        val selectedKeys = keys.toSet()
+        val messages = timeline.replayCache.lastOrNull()?.messages
+            ?.filter { it.itemKey() in selectedKeys }
+            .orEmpty()
+        if (messages.isEmpty()) return
+
+        viewModelScope.launch {
+            var firstError: MessageError? = null
+            for (message in messages) {
+                val result = useCases.setMessageStar(conversationId, message.id, starred)
+                if (result is AppResult.Failure && firstError == null) firstError = result.error
+            }
+            firstError?.let { emit(ChatEffect.ShowMessageError(it)) }
+        }
+    }
+
     private fun startReply(key: String) {
         localState.update { it.copy(messageActions = null) }
         val current = timeline.replayCache.lastOrNull() ?: return
@@ -475,7 +716,12 @@ internal class ChatViewModel(
         if (!MessageActionPolicy.canReply(message)) return
         val preview = message.toReplyPreview()
         val wasEditing = localState.value.composerMode is ComposerModeUi.Editing
-        localState.update { it.copy(composerMode = ComposerModeUi.Replying(preview.toReplyUi(current.viewerId)), replyTo = preview) }
+        localState.update {
+            it.copy(
+                composerMode = ComposerModeUi.Replying(preview.toReplyUi(current.viewerId, groupSenderNames.value)),
+                replyTo = preview,
+            )
+        }
         // The field held the edited text, which is not a reply.
         if (wasEditing) emit(ChatEffect.FillComposer(""))
     }
@@ -543,6 +789,45 @@ internal class ChatViewModel(
                 useCases.deleteMessagesForMe(conversationId, listOf(messageId))
             }
             result.onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+        }
+    }
+
+    private fun deleteSelectedMessages(keys: List<String>) {
+        if (keys.isEmpty()) return
+        val current = timeline.replayCache.lastOrNull() ?: return
+        val selectedKeys = keys.toSet()
+        val stored = current.messages.filter { it.itemKey() in selectedKeys }
+        val failedOutgoing = current.outgoing.filter { outgoing ->
+            outgoing.status is OutgoingMessageStatus.Failed &&
+                "${current.viewerId.value}:${outgoing.clientId.value}" in selectedKeys
+        }
+        if (stored.isEmpty() && failedOutgoing.isEmpty()) return
+
+        val deletedIds = stored.map { it.id.value }.toSet()
+        val mode = localState.value.composerMode
+        val affected = when (mode) {
+            is ComposerModeUi.Replying -> mode.reply.messageId in deletedIds
+            is ComposerModeUi.Editing -> mode.messageId in deletedIds
+            ComposerModeUi.Compose -> false
+        }
+        localState.update { local ->
+            local.copy(
+                messageActions = null,
+                messageDeletion = null,
+                composerMode = if (affected) ComposerModeUi.Compose else local.composerMode,
+                replyTo = if (affected) null else local.replyTo,
+            )
+        }
+        if (affected && mode is ComposerModeUi.Editing) emit(ChatEffect.FillComposer(""))
+
+        viewModelScope.launch {
+            if (stored.isNotEmpty()) {
+                useCases.deleteMessagesForMe(conversationId, stored.map { it.id }.distinct())
+                    .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+            }
+            failedOutgoing.forEach { outgoing ->
+                useCases.discardMessage(conversationId, outgoing.clientId)
+            }
         }
     }
 
@@ -764,6 +1049,10 @@ internal class ChatViewModel(
 
         /** Level bars of the live recording meter. */
         const val RECORDING_LEVELS = 32
+
+        /** Raw sticker image bytes retained across virtualized row recycling (bounded to 8 MiB). */
+        private const val MAX_CACHED_STICKER_BYTES = 8L * 1024 * 1024
+        private const val MAX_CACHED_STICKER_COUNT = 8
     }
 }
 

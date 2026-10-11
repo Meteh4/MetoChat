@@ -6,6 +6,8 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(projects.feature.groups.api)
+            implementation(projects.feature.chat.api)
+            implementation(libs.filekit.dialogs.compose)
         }
     }
 }

@@ -6,22 +6,31 @@ import kotlin.time.Instant
 import kotlinx.serialization.Serializable
 
 /**
- * A direct conversation of the signed-in user.
+ * A cached chat-list row and the header data for one conversation.
  *
- * @property peer the other participant.
- * @property lastActivityAt time of the last message, or the creation time for a new chat.
- * @property lastMessage the newest message, `null` while the chat is empty.
- * @property unreadCount messages from the peer the signed-in user has not seen (capped at 100).
- * @property peerLastReadAt every message sent at or before this instant has been seen by the peer.
+ * Direct conversations have [peer] and no group metadata. Group conversations have [title],
+ * [participants] and [currentUserRole]; [peer] is `null` for them. A group's [peerLastReadAt] is the
+ * earliest read cursor of its other members, and is `null` until every other member has a cursor.
+ *
+ * @property lastActivityAt time of the last message, or the creation time for a new conversation.
+ * @property lastMessage the newest message, `null` while the conversation is empty.
+ * @property unreadCount messages the signed-in user has not seen (capped at 100).
+ * @property peerLastReadAt read cursor used to show Seen status; for groups, all other members must have read.
  */
 @Serializable
 public data class ConversationPreview(
     val id: ConversationId,
-    val peer: UserProfile,
+    val peer: UserProfile?,
     @Serializable(with = InstantIso8601Serializer::class)
     val lastActivityAt: Instant,
     val lastMessage: LastMessagePreview? = null,
     val unreadCount: Int = 0,
     @Serializable(with = InstantIso8601Serializer::class)
     val peerLastReadAt: Instant? = null,
+    val kind: ConversationKind = ConversationKind.Direct,
+    val title: String? = null,
+    val participants: List<ConversationParticipant> = emptyList(),
+    val currentUserRole: ConversationRole? = null,
+    /** Private Storage path of a group's photo; `null` for direct conversations or groups without one. */
+    val groupPhotoPath: String? = null,
 )

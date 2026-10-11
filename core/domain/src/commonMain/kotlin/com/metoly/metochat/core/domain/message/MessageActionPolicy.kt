@@ -47,8 +47,8 @@ public object MessageActionPolicy {
         is MessageContent.AudioFile -> content.caption
         is MessageContent.Document -> content.caption
         is MessageContent.Location -> content.label
-        is MessageContent.Audio, is MessageContent.Sticker, is MessageContent.Poll, MessageContent.Unsupported,
-        MessageContent.Deleted,
+        is MessageContent.Audio, is MessageContent.Sticker, is MessageContent.Poll, is MessageContent.System,
+        MessageContent.Unsupported, MessageContent.Deleted,
         -> null
     }
 
@@ -56,7 +56,7 @@ public object MessageActionPolicy {
     public fun editableText(message: Message): String = copyableText(message).orEmpty()
 
     private val Message.isActive: Boolean
-        get() = content != MessageContent.Deleted && content != MessageContent.Unsupported
+        get() = content != MessageContent.Deleted && content != MessageContent.Unsupported && content !is MessageContent.System
 
     private val MessageContent.isEditable: Boolean
         get() = when (this) {
@@ -64,7 +64,7 @@ public object MessageActionPolicy {
             is MessageContent.Video, is MessageContent.AudioFile, is MessageContent.Document,
             -> true
             is MessageContent.Audio, is MessageContent.Location, is MessageContent.Sticker, is MessageContent.Poll,
-            MessageContent.Unsupported, MessageContent.Deleted,
+            is MessageContent.System, MessageContent.Unsupported, MessageContent.Deleted,
             -> false
         }
 }

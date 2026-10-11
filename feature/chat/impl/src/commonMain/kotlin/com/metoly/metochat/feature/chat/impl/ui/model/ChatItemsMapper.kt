@@ -3,11 +3,11 @@ package com.metoly.metochat.feature.chat.impl.ui.model
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessagePoll
-import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.isDeleted
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.format.MediaFormatter
@@ -47,13 +47,15 @@ private class Entry(
  * unconfirmed messages, then stored ones, with a [DaySeparatorUi] after the oldest message of
  * every day (above it on screen) and bubble grouping. Runs off the main thread in the ViewModel.
  *
- * @param peerLastReadAt the peer has seen every message sent at or before this instant.
+ * @param peerLastReadAt the direct peer—or, in a group, every other member—has read messages sent
+ *   at or before this instant.
  */
 internal fun buildChatItems(
     timeline: MessageTimeline,
     peerLastReadAt: Instant?,
     timeZone: TimeZone,
     today: LocalDate,
+    senderNames: Map<String, String> = emptyMap(),
 ): ImmutableList<ChatItemUi> {
     val viewer = timeline.viewerId.value
     val entries = ArrayList<Entry>(timeline.outgoing.size + timeline.messages.size)
@@ -72,7 +74,7 @@ internal fun buildChatItems(
                 is OutgoingMessageStatus.Failed -> MessageStatusUi.Failed
             },
             uploadProgress = (message.status as? OutgoingMessageStatus.Uploading)?.progress,
-            reply = message.replyTo?.toReplyUi(timeline.viewerId),
+            reply = message.replyTo?.toReplyUi(timeline.viewerId, senderNames),
             isEdited = false,
             isStarred = false,
             reactions = persistentListOf(),
@@ -96,7 +98,7 @@ internal fun buildChatItems(
             },
             uploadProgress = null,
             // A deleted message keeps neither its quote nor its reactions.
-            reply = if (message.isDeleted) null else message.replyTo?.toReplyUi(timeline.viewerId),
+            reply = if (message.isDeleted) null else message.replyTo?.toReplyUi(timeline.viewerId, senderNames),
             isEdited = message.editedAt != null && !message.isDeleted,
             isStarred = message.isStarred,
             reactions = if (message.isDeleted) persistentListOf() else message.reactions.toReactionUi(timeline.viewerId),
@@ -111,22 +113,33 @@ internal fun buildChatItems(
         val newer = entries.getOrNull(index - 1)
         val older = entries.getOrNull(index + 1)
         if (usedKeys.add(entry.key)) {
-            items += MessageItemUi(
-                key = entry.key,
-                clientId = entry.clientId,
-                messageId = entry.messageId,
-                body = entry.body,
-                time = entry.time,
-                isMine = entry.isMine,
-                status = entry.status,
-                uploadProgress = entry.uploadProgress,
-                reply = entry.reply,
-                isEdited = entry.isEdited,
-                isStarred = entry.isStarred,
-                reactions = entry.reactions,
-                isFirstInGroup = older == null || !isSameGroup(older = older, newer = entry),
-                isLastInGroup = newer == null || !isSameGroup(older = entry, newer = newer),
-            )
+            val systemEvent = entry.body as? MessageBodyUi.System
+            if (systemEvent != null) {
+                items += GroupEventItemUi(
+                    key = entry.key,
+                    event = systemEvent.event,
+                    time = entry.time,
+                    isMine = entry.isMine,
+                )
+            } else {
+                items += MessageItemUi(
+                    key = entry.key,
+                    clientId = entry.clientId,
+                    messageId = entry.messageId,
+                    body = entry.body,
+                    time = entry.time,
+                    isMine = entry.isMine,
+                    senderName = if (entry.isMine) null else senderNames[entry.senderKey],
+                    status = entry.status,
+                    uploadProgress = entry.uploadProgress,
+                    reply = entry.reply,
+                    isEdited = entry.isEdited,
+                    isStarred = entry.isStarred,
+                    reactions = entry.reactions,
+                    isFirstInGroup = older == null || !isSameGroup(older = older, newer = entry),
+                    isLastInGroup = newer == null || !isSameGroup(older = entry, newer = newer),
+                )
+            }
         }
         // The oldest loaded message only starts a day if nothing older exists.
         val startsDay = if (older == null) !timeline.hasOlderMessages else older.date != entry.date
@@ -172,7 +185,8 @@ private fun entry(
 )
 
 private fun isSameGroup(older: Entry, newer: Entry): Boolean =
-    older.senderKey == newer.senderKey &&
+    older.body !is MessageBodyUi.System && newer.body !is MessageBodyUi.System &&
+        older.senderKey == newer.senderKey &&
         older.date == newer.date &&
         (newer.sentAt - older.sentAt).absoluteValue <= MessageGroupWindow
 
@@ -208,14 +222,19 @@ internal fun MessageContent.toBodyUi(): MessageBodyUi = when (this) {
     is MessageContent.Location -> MessageBodyUi.Location(point.latitude, point.longitude, label)
     is MessageContent.Sticker -> MessageBodyUi.Sticker(art.toStickerUi())
     is MessageContent.Poll -> MessageBodyUi.Poll(poll.toPollUi())
+    is MessageContent.System -> MessageBodyUi.System(event)
     MessageContent.Unsupported -> MessageBodyUi.Unsupported
     MessageContent.Deleted -> MessageBodyUi.Deleted
 }
 
 /** The quote shown above a reply (and in the composer while replying). */
-internal fun ReplyPreview.toReplyUi(viewerId: UserId): ReplyUi = ReplyUi(
+internal fun ReplyPreview.toReplyUi(
+    viewerId: UserId,
+    senderNames: Map<String, String> = emptyMap(),
+): ReplyUi = ReplyUi(
     messageId = messageId.value,
     isFromMe = senderId == viewerId,
+    senderName = if (senderId == viewerId) null else senderNames[senderId.value],
     kind = kind,
     text = text,
     detail = fileName ?: durationMillis?.let(MediaFormatter::duration),

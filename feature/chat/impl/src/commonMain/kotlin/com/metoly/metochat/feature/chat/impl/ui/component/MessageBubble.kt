@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,11 +41,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -52,16 +57,19 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_delete
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_deleted_mine
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_deleted_peer
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_deselect_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_failed
-import com.metoly.metochat.feature.chat.impl.resources.chat_message_long_press_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_retry
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_select_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_unsupported
+import com.metoly.metochat.feature.chat.impl.resources.chat_reply_swipe_hint
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.AudioFileMessage
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.DocumentRow
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ImageAlbum
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LocationPreview
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.MediaBubbleWidth
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.mediaContentOutline
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.PollBody
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.StickerBody
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.MessageMeta
@@ -86,54 +94,42 @@ private const val HIGHLIGHT_ALPHA = 0.18f
 private const val PRESSED_SCALE = 0.96f
 private const val REACTIONS_ENTER_SCALE = 0.5f
 private const val QUOTE_ALPHA = 0.12f
-private val ReactionOverlap = 6.dp
-private val DeletedIconSize = 16.dp
-private val Round = 18.dp
-private val Joined = 4.dp
+private val ReactionOverlap = MetoSpacing.xs + MetoSpacing.xxs
+private val DeletedIconSize = MetoSpacing.lg
+private val BubbleShape = RoundedCornerShape(MetoSpacing.xl)
 
-/** Space between the bubble edge and photos, videos and maps. */
-private val MediaInset = 3.dp
-private val MediaCorner = Round - MediaInset
-
-// On the sender's side the bottom corner is tight (the "tail", or the joint to the next bubble),
-// and so is the top corner unless the bubble starts a group.
-private val MineFirst = RoundedCornerShape(topStart = Round, topEnd = Round, bottomEnd = Joined, bottomStart = Round)
-private val MineFollowing = RoundedCornerShape(topStart = Round, topEnd = Joined, bottomEnd = Joined, bottomStart = Round)
-private val PeerFirst = RoundedCornerShape(topStart = Round, topEnd = Round, bottomEnd = Round, bottomStart = Joined)
-private val PeerFollowing = RoundedCornerShape(topStart = Joined, topEnd = Round, bottomEnd = Round, bottomStart = Joined)
-private val MediaShape = RoundedCornerShape(MediaCorner)
-
-private fun bubbleShape(isMine: Boolean, isFirstInGroup: Boolean): RoundedCornerShape = when {
-    isMine && isFirstInGroup -> MineFirst
-    isMine -> MineFollowing
-    isFirstInGroup -> PeerFirst
-    else -> PeerFollowing
-}
+/** Space between the bubble edge and media and attachment cards. */
+private val MediaInset = MetoSpacing.xxs
 
 /**
- * A chat bubble: own messages on the end side in the primary color, the peer's on the start side.
+ * A chat bubble: own messages on the end side in the primary container, the peer's on the start side.
  * The body depends on the message kind; time and delivery state sit at the bottom, a quoted
  * message on top and reactions underneath.
  *
- * - Long press (anywhere, also on photos) opens the message actions; swiping towards the end
- *   replies (stored messages only).
- * - A failed own message opens Retry / Delete when tapped, and a sending one with files can be
- *   cancelled.
+ * - Long press (anywhere, also on photos) starts or extends multi-selection; swiping towards the
+ *   end replies (stored messages only) when selection mode is inactive.
+ * - Outside selection mode, a failed own message opens Retry / Delete when tapped, and a sending
+ *   one with files can be cancelled.
  *
  * Motion: the bubble resizes smoothly when it is edited or deleted, reactions and the failure
  * note expand in, and a long press briefly presses the bubble in. Nothing animates when a row
  * merely scrolls into view.
  *
- * @param peerName shown on quotes of the peer's messages.
+ * @param peerName fallback label shown when a quoted sender name is unavailable.
  * @param isHighlighted tinted while its actions are open, and briefly after jumping to it from a quote.
+ * @param isSelected whether this message is in the current multi-selection.
+ * @param isSelectionMode whether taps select messages instead of activating their content.
  */
 @Composable
 internal fun MessageBubble(
     message: MessageItemUi,
     peerName: String,
     isHighlighted: Boolean,
+    isSelected: Boolean,
+    isSelectionMode: Boolean,
     callbacks: MessageCallbacks,
     playback: AudioPlayback,
+    listState: LazyListState,
     isOpeningDocument: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -141,15 +137,17 @@ internal fun MessageBubble(
     val motion = MaterialTheme.motionScheme
     val isFailed = message.status == MessageStatusUi.Failed
     val isSending = message.status == MessageStatusUi.Sending
-    val isActive = message.body != MessageBodyUi.Deleted && message.body != MessageBodyUi.Unsupported
+    val isActive = message.body != MessageBodyUi.Deleted &&
+        message.body != MessageBodyUi.Unsupported &&
+        message.body !is MessageBodyUi.System
     // A sticker has no bubble: it is drawn on the chat background, so its text uses the surface colors.
     val isSticker = message.body is MessageBodyUi.Sticker
     val container = when {
         isSticker -> Color.Transparent
-        message.isMine -> colors.primary
+        message.isMine -> colors.primaryContainer
         else -> colors.surfaceContainerHigh
     }
-    val content = if (message.isMine && !isSticker) colors.onPrimary else colors.onSurface
+    val content = if (message.isMine && !isSticker) colors.onPrimaryContainer else colors.onSurface
     var isMenuOpen by remember { mutableStateOf(false) }
     val haptics = rememberMetoHaptics()
     val scope = rememberCoroutineScope()
@@ -158,7 +156,7 @@ internal fun MessageBubble(
     val onLongPress = remember(message.key, callbacks, haptics, scope) {
         {
             haptics.longPress()
-            callbacks.onOpenActions(message.key)
+            callbacks.onToggleSelection(message.key)
             scope.launch {
                 pressScale.animateTo(PRESSED_SCALE, pressSpec)
                 pressScale.animateTo(1f, pressSpec)
@@ -169,117 +167,159 @@ internal fun MessageBubble(
     // A message deleted while on screen fades to its placeholder; one already deleted is just shown.
     val wasDeleted = remember { message.body is MessageBodyUi.Deleted }
     val onReply = remember(message.key, callbacks) { { callbacks.onReply(message.key) } }
-    val longPressLabel = stringResource(Res.string.chat_message_long_press_label)
+    val longPressLabel = stringResource(
+        if (isSelected) Res.string.chat_message_deselect_label else Res.string.chat_message_select_label,
+    )
+    val replyActionLabel = stringResource(Res.string.chat_reply_swipe_hint)
     val highlight by animateColorAsState(
         targetValue = if (isHighlighted) colors.primary.copy(alpha = HIGHLIGHT_ALPHA) else Color.Transparent,
         animationSpec = motion.defaultEffectsSpec(),
         label = "highlight",
     )
 
-    SwipeToReply(
-        enabled = message.messageId != null && isActive,
-        onReply = onReply,
+    Row(
         // The tint is read while drawing: the highlight animation does not recompose the row.
         modifier = modifier
             .fillMaxWidth()
             .drawBehind { drawRect(highlight) }
             .padding(top = if (message.isFirstInGroup) MetoSpacing.sm else MetoSpacing.xxs),
+        horizontalArrangement = if (message.isMine) Arrangement.End else Arrangement.Start,
     ) {
-        Row(
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = if (message.isMine) Arrangement.End else Arrangement.Start,
+            horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start,
         ) {
-            Box(
-                modifier = Modifier.fillMaxWidth(MAX_WIDTH_FRACTION),
-                contentAlignment = if (message.isMine) Alignment.CenterEnd else Alignment.CenterStart,
+            if (!message.isMine && message.isFirstInGroup && message.senderName != null) {
+                Text(
+                    text = message.senderName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(MAX_WIDTH_FRACTION).padding(start = MediaInset, bottom = MetoSpacing.xxs),
+                )
+            }
+            SwipeToReply(
+                enabled = message.messageId != null && isActive && !isSelectionMode,
+                onReply = onReply,
+                modifier = Modifier.fillMaxWidth(),
+                bubbleAlignment = if (message.isMine) Alignment.CenterEnd else Alignment.CenterStart,
+                maxBubbleWidthFraction = MAX_WIDTH_FRACTION,
             ) {
-                Column(horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start) {
-                    Surface(
-                        onClick = { isMenuOpen = true },
-                        enabled = isFailed,
-                        shape = bubbleShape(message.isMine, message.isFirstInGroup),
-                        color = if (isSending && message.body is MessageBodyUi.Text) container.copy(alpha = SENDING_ALPHA) else container,
-                        contentColor = content,
-                        modifier = Modifier
-                            .graphicsLayer {
-                                scaleX = pressScale.value
-                                scaleY = pressScale.value
+                Surface(
+                    onClick = {
+                        if (isActive) {
+                            if (isSelectionMode) {
+                                haptics.toggled(isOn = !isSelected)
+                                callbacks.onToggleSelection(message.key)
+                            } else {
+                                isMenuOpen = true
                             }
-                            .animateContentSize(motion.defaultSpatialSpec())
-                            .longPressAnywhere(enabled = true, onLongPress = onLongPress)
-                            .semantics {
+                        }
+                    },
+                    enabled = isActive && (isSelectionMode || isFailed),
+                    shape = BubbleShape,
+                    border = if (isSelected) BorderStroke(MetoSpacing.xxs, colors.primary) else null,
+                    color = if (isSending && message.body is MessageBodyUi.Text) container.copy(alpha = SENDING_ALPHA) else container,
+                    contentColor = content,
+                    modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = pressScale.value
+                            scaleY = pressScale.value
+                        }
+                        .animateContentSize(motion.defaultSpatialSpec())
+                        .longPressAnywhere(enabled = isActive, onLongPress = onLongPress)
+                        .semantics {
+                            if (isActive) {
+                                selected = isSelected
                                 onLongClick(label = longPressLabel) {
                                     onLongPress()
                                     true
                                 }
-                            },
-                    ) {
-                        val reply = message.reply
-                        QuotedBubbleLayout(
-                            quote = if (reply == null) {
-                                null
+                            }
+                            customActions = if (message.messageId != null && isActive && !isSelectionMode) {
+                                listOf(
+                                    CustomAccessibilityAction(replyActionLabel) {
+                                        onReply()
+                                        true
+                                    },
+                                )
                             } else {
-                                {
-                                    ReplyQuote(
-                                        reply = reply,
-                                        peerName = peerName,
-                                        accent = if (message.isMine) content else colors.primary,
-                                        container = if (message.isMine) content.copy(alpha = QUOTE_ALPHA) else colors.primary.copy(alpha = QUOTE_ALPHA),
-                                        modifier = Modifier.padding(start = MediaInset, end = MediaInset, top = MediaInset),
-                                        onClick = { callbacks.onOpenQuote(reply.messageId) },
-                                    )
-                                }
-                            },
-                            bodyHasFixedWidth = message.body.hasFixedWidth(),
-                        ) {
-                            BubbleBody(
-                                message = message,
-                                callbacks = callbacks,
-                                playback = playback,
-                                isOpeningDocument = isOpeningDocument,
-                                // A failed message only opens its menu.
-                                interactive = !isFailed,
-                                contentColor = content,
-                                fadesInDeletion = !wasDeleted,
-                            )
-                        }
-                    }
-                    AnimatedVisibility(
-                        visible = message.reactions.isNotEmpty(),
-                        enter = expandVertically(motion.fastSpatialSpec(), expandFrom = Alignment.Top) +
-                            scaleIn(
-                                motion.fastSpatialSpec(),
-                                initialScale = REACTIONS_ENTER_SCALE,
-                                transformOrigin = TransformOrigin(if (message.isMine) 1f else 0f, 0f),
-                            ) +
-                            fadeIn(motion.fastEffectsSpec()),
-                        exit = shrinkVertically(motion.fastSpatialSpec(), shrinkTowards = Alignment.Top) + fadeOut(motion.fastEffectsSpec()),
-                        // Overlaps the bubble edge a little, like a sticker.
-                        modifier = Modifier.offset(y = -ReactionOverlap),
+                                emptyList()
+                            }
+                        },
+                ) {
+                    val reply = message.reply
+                    QuotedBubbleLayout(
+                        quote = if (reply == null) {
+                            null
+                        } else {
+                            {
+                                ReplyQuote(
+                                    reply = reply,
+                                    peerName = peerName,
+                                    accent = if (message.isMine) content else colors.primary,
+                                    container = if (message.isMine) content.copy(alpha = QUOTE_ALPHA) else colors.primary.copy(alpha = QUOTE_ALPHA),
+                                    modifier = Modifier.padding(start = MediaInset, end = MediaInset, top = MediaInset),
+                                    onClick = if (isSelectionMode) null else ({ callbacks.onOpenQuote(reply.messageId) }),
+                                )
+                            }
+                        },
+                        bodyHasFixedWidth = message.body.hasFixedWidth(),
                     ) {
-                        ReactionChips(
-                            reactions = message.reactions,
-                            enabled = message.messageId != null,
-                            onToggle = { emoji -> message.messageId?.let { callbacks.onToggleReaction(it, emoji) } },
-                            modifier = Modifier.padding(horizontal = MetoSpacing.sm),
+                        BubbleBody(
+                            message = message,
+                            callbacks = callbacks,
+                            playback = playback,
+                            listState = listState,
+                            isOpeningDocument = isOpeningDocument,
+                            // A failed message only opens its menu.
+                            interactive = !isFailed && !isSelectionMode,
+                            contentColor = content,
+                            fadesInDeletion = !wasDeleted,
                         )
                     }
-                    AnimatedVisibility(
-                        visible = isFailed,
-                        enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
-                        exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
-                    ) {
-                        Text(
-                            text = stringResource(Res.string.chat_message_failed),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.error,
-                            modifier = Modifier.padding(top = MetoSpacing.xxs, end = MetoSpacing.xs),
-                        )
-                    }
-                    MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
-                        item(Res.string.chat_message_retry) { callbacks.onRetry(message.clientId) }
-                        item(Res.string.chat_message_delete, isDestructive = true) { callbacks.onDelete(message.clientId) }
-                    }
+                }
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth(MAX_WIDTH_FRACTION),
+                horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start,
+            ) {
+                AnimatedVisibility(
+                    visible = message.reactions.isNotEmpty(),
+                    enter = expandVertically(motion.fastSpatialSpec(), expandFrom = Alignment.Top) +
+                        scaleIn(
+                            motion.fastSpatialSpec(),
+                            initialScale = REACTIONS_ENTER_SCALE,
+                            transformOrigin = TransformOrigin(if (message.isMine) 1f else 0f, 0f),
+                        ) +
+                        fadeIn(motion.fastEffectsSpec()),
+                    exit = shrinkVertically(motion.fastSpatialSpec(), shrinkTowards = Alignment.Top) + fadeOut(motion.fastEffectsSpec()),
+                    // Overlaps the bubble edge a little, like a sticker.
+                    modifier = Modifier.offset(y = -ReactionOverlap),
+                ) {
+                    ReactionChips(
+                        reactions = message.reactions,
+                        enabled = message.messageId != null && !isSelectionMode,
+                        onToggle = { emoji -> message.messageId?.let { callbacks.onToggleReaction(it, emoji) } },
+                        modifier = Modifier.padding(horizontal = MetoSpacing.sm),
+                    )
+                }
+                AnimatedVisibility(
+                    visible = isFailed,
+                    enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                    exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                ) {
+                    Text(
+                        text = stringResource(Res.string.chat_message_failed),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.error,
+                        modifier = Modifier.padding(top = MetoSpacing.xxs, end = MetoSpacing.xs),
+                    )
+                }
+                MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
+                    item(Res.string.chat_message_retry) { callbacks.onRetry(message.clientId) }
+                    item(Res.string.chat_message_delete, isDestructive = true) { callbacks.onDelete(message.clientId) }
                 }
             }
         }
@@ -291,7 +331,8 @@ private fun MessageBodyUi.hasFixedWidth(): Boolean = when (this) {
     is MessageBodyUi.Images, is MessageBodyUi.Video, is MessageBodyUi.AudioFile, is MessageBodyUi.Document,
     is MessageBodyUi.Location, is MessageBodyUi.Sticker, is MessageBodyUi.Poll,
     -> true
-    is MessageBodyUi.Text, is MessageBodyUi.Audio, MessageBodyUi.Unsupported, MessageBodyUi.Deleted -> false
+    is MessageBodyUi.Text, is MessageBodyUi.Audio, is MessageBodyUi.System,
+    MessageBodyUi.Unsupported, MessageBodyUi.Deleted -> false
 }
 
 /**
@@ -340,15 +381,17 @@ private fun BubbleBody(
     message: MessageItemUi,
     callbacks: MessageCallbacks,
     playback: AudioPlayback,
+    listState: LazyListState,
     isOpeningDocument: Boolean,
     interactive: Boolean,
     contentColor: Color,
     fadesInDeletion: Boolean,
 ) {
     val isSending = message.status == MessageStatusUi.Sending
+    val mediaShape = BubbleShape
     val onCancel = { callbacks.onDelete(message.clientId) }
     val uploadOverlay: (@Composable () -> Unit)? = if (isSending) {
-        { UploadOverlay(progress = message.uploadProgress, onCancel = onCancel) }
+        { UploadOverlay(progress = message.uploadProgress, onCancel = onCancel, canCancel = interactive) }
     } else {
         null
     }
@@ -365,7 +408,7 @@ private fun BubbleBody(
                     images = body.images,
                     enabled = interactive,
                     onOpen = { index -> callbacks.onOpenMedia(message.clientId, index) },
-                    modifier = Modifier.clip(MediaShape),
+                    modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
                 )
                 uploadOverlay?.invoke()
             }
@@ -376,7 +419,7 @@ private fun BubbleBody(
                 video = body,
                 enabled = interactive && !isSending,
                 onOpen = { callbacks.onOpenMedia(message.clientId, 0) },
-                modifier = Modifier.clip(MediaShape),
+                modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
                 overlay = uploadOverlay,
             )
         }
@@ -387,7 +430,9 @@ private fun BubbleBody(
                 audio = body,
                 playback = playback,
                 isSending = isSending,
+                enabled = interactive,
                 onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
+                shape = BubbleShape,
             )
             MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End), isStarred = message.isStarred)
         }
@@ -399,7 +444,9 @@ private fun BubbleBody(
                 playback = playback,
                 isSending = isSending,
                 uploadProgress = message.uploadProgress,
+                enabled = interactive,
                 onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
+                shape = mediaShape,
             )
             Caption(body.caption)
             MessageMeta(
@@ -419,6 +466,7 @@ private fun BubbleBody(
                 uploadProgress = message.uploadProgress,
                 enabled = interactive,
                 onOpen = { callbacks.onOpenDocument(message.key, body.source, body.fileName) },
+                shape = mediaShape,
             )
             Caption(body.caption)
             MessageMeta(
@@ -436,20 +484,27 @@ private fun BubbleBody(
             sticker = body.sticker,
             contentColor = contentColor,
             overlay = uploadOverlay,
+            stickerAsset = callbacks.stickerAssetForMessage(message.key),
+            isScreenVisible = callbacks.isScreenVisible(),
+            listState = listState,
+            onLoadStickerAsset = callbacks.onLoadStickerAsset,
+            onUnloadStickerAsset = callbacks.onUnloadStickerAsset,
         )
         is MessageBodyUi.Poll -> PollBody(
             message = message,
             poll = body.poll,
             contentColor = contentColor,
+            interactive = interactive,
             onVote = { optionIds -> message.messageId?.let { callbacks.onVotePoll(it, optionIds) } },
         )
+        is MessageBodyUi.System -> Unit
 
         is MessageBodyUi.Location -> MediaColumn(message, caption = null, contentColor) {
             LocationPreview(
                 location = body,
                 enabled = interactive,
                 onOpen = { callbacks.onOpenLocation(body.latitude, body.longitude, body.label) },
-                modifier = Modifier.clip(MediaShape),
+                modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
             )
         }
 

@@ -6,6 +6,8 @@ import com.metoly.metochat.core.network.conversation.SupabaseConversationRemoteD
 import com.metoly.metochat.core.network.createMetoSupabaseClient
 import com.metoly.metochat.core.network.friend.FriendRemoteDataSource
 import com.metoly.metochat.core.network.friend.SupabaseFriendRemoteDataSource
+import com.metoly.metochat.core.network.group.GroupRemoteDataSource
+import com.metoly.metochat.core.network.group.SupabaseGroupRemoteDataSource
 import com.metoly.metochat.core.network.location.GeocodingRemoteDataSource
 import com.metoly.metochat.core.network.location.NominatimGeocodingRemoteDataSource
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
@@ -17,6 +19,8 @@ import com.metoly.metochat.core.network.message.TypingRemoteDataSource
 import com.metoly.metochat.core.network.oAuthClientIdsFromBuildConfig
 import com.metoly.metochat.core.network.presence.PresenceRemoteDataSource
 import com.metoly.metochat.core.network.presence.SupabasePresenceRemoteDataSource
+import com.metoly.metochat.core.network.sticker.StickerLibraryBackupRemoteDataSource
+import com.metoly.metochat.core.network.sticker.SupabaseStickerLibraryBackupRemoteDataSource
 import com.metoly.metochat.core.network.realtime.RealtimeChannelSupervisor
 import com.metoly.metochat.core.network.realtime.RealtimeConnection
 import com.metoly.metochat.core.network.realtime.SharedRealtimeChannels
@@ -42,9 +46,11 @@ public val networkModule: Module = module {
     singleOf(::SupabaseUserRemoteDataSource) { bind<UserRemoteDataSource>() }
     singleOf(::SupabaseFriendRemoteDataSource) { bind<FriendRemoteDataSource>() }
     singleOf(::SupabaseConversationRemoteDataSource) { bind<ConversationRemoteDataSource>() }
+    singleOf(::SupabaseGroupRemoteDataSource) { bind<GroupRemoteDataSource>() }
     singleOf(::SupabasePresenceRemoteDataSource) { bind<PresenceRemoteDataSource>() }
     singleOf(::SupabaseMessageRemoteDataSource) { bind<MessageRemoteDataSource>() }
     singleOf(::SupabaseTypingRemoteDataSource) { bind<TypingRemoteDataSource>() }
     singleOf(::SupabaseMediaRemoteDataSource) { bind<MediaRemoteDataSource>() }
+    singleOf(::SupabaseStickerLibraryBackupRemoteDataSource) { bind<StickerLibraryBackupRemoteDataSource>() }
     single<GeocodingRemoteDataSource> { NominatimGeocodingRemoteDataSource() }
 }

@@ -41,7 +41,7 @@ public object MessageDraftValidator {
             else -> validateFile(draft.recording.file, AUDIO)
         }
         is MessageDraft.Location -> if (draft.point.isValid) null else MessageError.InvalidLocation
-        // A sticker is one picked image, or a bundled id: only an id the database accepts can be sent.
+        // Library stickers are uploaded images; bundled sticker ids are checked server-side too.
         is MessageDraft.UploadedSticker -> validateFile(draft.file, IMAGE)
         is MessageDraft.BundledSticker -> if (StickerIds.isValid(draft.id)) null else MessageError.ActionNotAllowed
         is MessageDraft.Poll -> validatePoll(draft)

@@ -6,9 +6,11 @@ import com.metoly.metochat.core.data.auth.SupabaseAuthCallbackHandler
 import com.metoly.metochat.core.data.auth.SupabaseAuthRepository
 import com.metoly.metochat.core.data.common.deviceLanguageTag
 import com.metoly.metochat.core.data.connectivity.NetworkConnectivityRepository
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.connectivity.RealtimeLiveUpdatesRepository
 import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
 import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
+import com.metoly.metochat.core.data.group.OfflineFirstGroupRepository
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.SessionLocalDataOwner
 import com.metoly.metochat.core.data.location.OsmLocationRepository
@@ -23,6 +25,8 @@ import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
 import com.metoly.metochat.core.data.message.OutboxWriter
 import com.metoly.metochat.core.data.message.SupabaseTypingRepository
 import com.metoly.metochat.core.data.presence.SupabasePresenceRepository
+import com.metoly.metochat.core.data.sticker.OfflineFirstStickerLibraryRepository
+import com.metoly.metochat.core.data.sticker.StickerLibraryBackupSynchronizer
 import com.metoly.metochat.core.data.user.OfflineFirstUserRepository
 import com.metoly.metochat.core.database.di.databaseModule
 import com.metoly.metochat.core.domain.auth.AuthCallbackHandler
@@ -34,14 +38,17 @@ import com.metoly.metochat.core.domain.connectivity.repository.ConnectivityRepos
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
 import com.metoly.metochat.core.domain.friend.repository.FriendRepository
+import com.metoly.metochat.core.domain.group.repository.GroupRepository
 import com.metoly.metochat.core.domain.location.repository.LocationRepository
 import com.metoly.metochat.core.domain.media.library.DeviceMediaSaver
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
+import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository
 import com.metoly.metochat.core.domain.user.repository.UserRepository
 import com.metoly.metochat.core.network.di.networkModule
+import com.metoly.metochat.core.network.sticker.StickerLibraryBackupRemoteDataSource
 import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -109,8 +116,28 @@ public val dataModule: Module = module {
     single<ConversationRepository>(createdAtStart = true) {
         OfflineFirstConversationRepository(
             remote = get(),
+            groupRemote = get(),
             conversations = get(),
             messages = get(),
+            outbox = get(),
+            pendingReads = get(),
+            pagingStates = get(),
+            transactions = get(),
+            owner = get(),
+            network = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    single<GroupRepository> {
+        OfflineFirstGroupRepository(
+            remote = get(),
+            media = get(),
+            files = get(),
+            imageCompressor = get(),
+            conversationsRemote = get(),
+            conversations = get(),
+            messages = get(),
+            outbox = get(),
             pendingReads = get(),
             pagingStates = get(),
             transactions = get(),
@@ -130,6 +157,25 @@ public val dataModule: Module = module {
     single<LocalFileStore> { FileKitLocalFileStore() }
     single<ImageCompressor> { FileKitImageCompressor() }
     single<DeviceMediaSaver> { FileKitDeviceMediaSaver() }
+    single {
+        StickerLibraryBackupSynchronizer(
+            dao = get(),
+            files = get(),
+            remote = get<StickerLibraryBackupRemoteDataSource>(),
+            owner = get(),
+            network = get<NetworkMonitor>(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    single<StickerLibraryRepository> {
+        OfflineFirstStickerLibraryRepository(
+            dao = get(),
+            files = get(),
+            clock = get(),
+            backgroundRemover = get(),
+            backup = get(),
+        )
+    }
     single {
         MessagePreparer(
             files = get(),

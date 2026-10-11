@@ -142,6 +142,8 @@ internal fun AudioPage(
                     bars = audio.waveform,
                     progress = progress,
                     playedColor = Color.White,
+                    enabled = isActive,
+                    waveformHeightFraction = 1f,
                     onSeek = seek,
                     modifier = Modifier.fillMaxWidth().height(WaveformHeight),
                 )

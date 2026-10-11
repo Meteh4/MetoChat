@@ -95,6 +95,9 @@ public object MessageKindDto {
     public const val STICKER: String = "sticker"
     /** A poll: its body is the question, its options are in `poll`. */
     public const val POLL: String = "poll"
+
+    /** Server-authored messages such as group membership events. */
+    public const val SYSTEM: String = "system"
 }
 
 /** `message_details.poll`: the options (in order) with their votes, and the choice mode. */

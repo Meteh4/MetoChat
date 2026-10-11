@@ -5,6 +5,7 @@ package com.metoly.metochat.feature.chat.impl.ui.model
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.DateLabel
 import kotlinx.collections.immutable.ImmutableList
@@ -45,6 +46,8 @@ internal data class MessageItemUi(
     val body: MessageBodyUi,
     val time: String,
     val isMine: Boolean,
+    /** Sender label for incoming group messages; `null` in direct chats and on own messages. */
+    val senderName: String? = null,
     val status: MessageStatusUi?,
     val uploadProgress: Float? = null,
     val reply: ReplyUi? = null,
@@ -53,6 +56,16 @@ internal data class MessageItemUi(
     val reactions: ImmutableList<ReactionUi> = persistentListOf(),
     val isFirstInGroup: Boolean,
     val isLastInGroup: Boolean,
+) : ChatItemUi
+
+/** A persisted group-membership event; deliberately separate from interactive message bubbles. */
+@Immutable
+@Serializable
+internal data class GroupEventItemUi(
+    override val key: String,
+    val event: GroupMembershipEvent,
+    val time: String,
+    val isMine: Boolean,
 ) : ChatItemUi
 
 /** Heading above the first message of a day. */
@@ -75,6 +88,7 @@ internal sealed interface StickerUi {
 
     @Serializable
     data class Bundled(val id: String) : StickerUi
+
 }
 
 /** A poll as shown: its question and options in order. */
@@ -96,7 +110,7 @@ internal data class PollOptionUi(
     val selected: Boolean,
 )
 
-/** What a bubble shows, one subtype per message kind. */
+/** Display data for one stored message; system events render as non-interactive timeline rows. */
 @Immutable
 @Serializable
 internal sealed interface MessageBodyUi {
@@ -164,6 +178,10 @@ internal sealed interface MessageBodyUi {
     @Serializable
     data class Poll(val poll: PollUi) : MessageBodyUi
 
+    /** Server-authored group activity; rendered as a centered, non-interactive timeline row. */
+    @Serializable
+    data class System(val event: GroupMembershipEvent) : MessageBodyUi
+
     /** A message kind this app version cannot show. */
     @Serializable
     data object Unsupported : MessageBodyUi
@@ -177,6 +195,7 @@ internal sealed interface MessageBodyUi {
  * The quote of another message, above a reply or in the composer.
  *
  * @property isFromMe the quoted message is the user's own (shown as "You").
+ * @property senderName the group member who wrote the quoted message, when available.
  * @property text its text, caption or place name; empty when it has none.
  * @property detail what describes it when [text] is empty: a file name or a duration ("0:42").
  */
@@ -185,6 +204,7 @@ internal sealed interface MessageBodyUi {
 internal data class ReplyUi(
     val messageId: String,
     val isFromMe: Boolean,
+    val senderName: String? = null,
     val kind: MessageKind,
     val text: String,
     val detail: String? = null,

@@ -3,7 +3,7 @@ package com.metoly.metochat.core.designsystem.theme
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
-/** Spacing scale (4dp grid). Use these tokens instead of hard-coded values. */
+/** Spacing and shared component dimensions. Use these tokens instead of hard-coded values. */
 public object MetoSpacing {
     public val xxs: Dp = 2.dp
     public val xs: Dp = 4.dp
@@ -13,6 +13,25 @@ public object MetoSpacing {
     public val xl: Dp = 24.dp
     public val xxl: Dp = 32.dp
     public val xxxl: Dp = 48.dp
+
+    /** Minimum interactive target required for accessible touch input. */
+    public val touchTarget: Dp = xxxl
+
+    /** Diameter of a prominent floating action button. */
+    public val floatingActionButtonSize: Dp = 56.dp
+
+    /** Shared width for media, audio-file and poll message content; parent constraints may reduce it. */
+    public val messageMediaWidth: Dp = 280.dp
+
+    /** Default height of a location card inside a message. */
+    public val messageMapPreviewHeight: Dp = 150.dp
+
+    /** Heights of the large and compact photo tiles in a message album. */
+    public val messageAlbumTallTileHeight: Dp = 160.dp
+    public val messageAlbumShortTileHeight: Dp = 120.dp
+
+    /** Size of a sticker sent as a message. */
+    public val messageStickerSize: Dp = 140.dp
 
     /** Max content width for forms on tablets / desktop. */
     public val formMaxWidth: Dp = 480.dp

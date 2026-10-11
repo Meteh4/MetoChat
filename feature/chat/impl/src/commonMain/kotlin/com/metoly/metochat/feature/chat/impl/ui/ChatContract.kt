@@ -7,6 +7,7 @@ import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
@@ -16,6 +17,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
+import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
@@ -23,10 +26,21 @@ import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.UseSerializers
 
+/** Temporary editor state for creating a sticker in one of the user's packs. */
+@Immutable
+@Serializable
+internal data class StickerEditorUi(
+    val packId: String,
+    val name: String,
+    @Transient val sourceBytes: ByteArray? = null,
+    val isSaving: Boolean = false,
+)
+
 /**
- * @property peer `null` until the conversation is loaded.
+ * @property peer `null` until the conversation is loaded; group chats carry a group title and member count.
  * @property isUnavailable the conversation does not exist or the user left it.
  * @property isLoading no messages to show yet (first load).
  * @property items newest first.
@@ -36,7 +50,7 @@ import kotlinx.serialization.UseSerializers
  * @property isOffline the device has no connection: stored messages are shown, new ones wait in
  *   the outbox and go out when it returns.
  * @property composerMode replying to or editing a message.
- * @property messageActions the actions sheet of a long-pressed message, `null` when closed.
+ * @property messageActions the actions sheet of one selected message, `null` when closed.
  * @property messageDeletion the delete confirmation of a message, `null` when closed.
  * @property isDeleteChatDialogVisible the user is asked to confirm deleting the whole chat.
  * @property isDeletingChat the chat is being deleted (the confirmation is disabled meanwhile).
@@ -69,6 +83,11 @@ internal data class ChatUiState(
     val recentMedia: RecentMediaUi = RecentMediaUi.Hidden,
     val selectedRecentMedia: ImmutableList<String> = persistentListOf(),
     val importingRecentMedia: ImmutableList<String> = persistentListOf(),
+    val stickerPacks: ImmutableList<StickerPackUi> = persistentListOf(),
+    val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
+    val isScreenVisible: Boolean = false,
+    val activeStickerPackId: String? = null,
+    val stickerEditor: StickerEditorUi? = null,
 )
 
 @Serializable
@@ -79,9 +98,51 @@ internal sealed interface ChatAction {
     data class SendMessage(val text: String) : ChatAction
 
     /** Sends a sticker at once: stickers are never staged above the composer. */
+    @Serializable
     data class SendSticker(val draft: com.metoly.metochat.core.model.message.MessageDraft) : ChatAction
 
+    /** Loads the original bytes of a visible uploaded sticker so animated WebP can be rendered. */
+    @Serializable
+    data class LoadStickerAsset(val messageKey: String, val source: MediaSource) : ChatAction
+
+    /** Releases sticker bytes after their bubble leaves composition. */
+    @Serializable
+    data class UnloadStickerAsset(val messageKey: String) : ChatAction
+
+    /** Selects the active local pack in the sticker library. */
+    @Serializable
+    data class SelectStickerPack(val packId: String) : ChatAction
+
+    @Serializable
+    data class CreateStickerPack(val name: String) : ChatAction
+
+    @Serializable
+    data class DeleteStickerPack(val packId: String) : ChatAction
+
+    /** Imports files copied from the system picker into the selected device-local pack. */
+    @Serializable
+    data class ImportStickerFiles(
+        val packId: String,
+        val files: List<LocalFile>,
+        val unreadableCount: Int = 0,
+    ) : ChatAction
+
+    @Serializable
+    data class RemoveSticker(val packId: String, val stickerId: String) : ChatAction
+
+    /** Loads a photo into the sticker editor; it is not changed or saved until the user confirms. */
+    @Serializable
+    data class CreateStickerFromPhoto(val packId: String, val file: LocalFile) : ChatAction
+
+    /** Saves the image produced by the sticker editor into its selected local pack. */
+    @Serializable
+    data class SaveStickerEdits(val packId: String, val name: String, val pngBytes: ByteArray) : ChatAction
+
+    @Serializable
+    data object CancelStickerEditor : ChatAction
+
     /** Creates a poll at once: polls are stored by the server, never staged above the composer. */
+    @Serializable
     data class SendPoll(val draft: com.metoly.metochat.core.model.message.MessageDraft.Poll) : ChatAction
 
     /** Votes on a poll: [optionIds] replace the earlier choices; an empty list withdraws the vote. */
@@ -142,9 +203,17 @@ internal sealed interface ChatAction {
     @Serializable
     data class DeleteMessage(val clientId: String) : ChatAction
 
-    /** Long press on message [key]: opens its actions sheet. */
+    /** The "more actions" button for a single selected message [key]. */
     @Serializable
     data class OpenMessageActions(val key: String) : ChatAction
+
+    /** Removes the selected stored messages for this user and discards selected failed outbox items. */
+    @Serializable
+    data class DeleteSelectedMessages(val keys: List<String>) : ChatAction
+
+    /** Stars or unstars all selected stored messages. */
+    @Serializable
+    data class ToggleSelectedStars(val keys: List<String>, val starred: Boolean) : ChatAction
 
     @Serializable
     data object DismissMessageActions : ChatAction
@@ -223,6 +292,9 @@ internal sealed interface ChatEffect {
 
     @Serializable
     data class ShowMediaLibraryError(val error: MediaLibraryError) : ChatEffect
+
+    @Serializable
+    data class ShowStickerLibraryError(val error: StickerLibraryError) : ChatEffect
 
     /** The voice message of message [key] cannot be played. */
     @Serializable

@@ -26,8 +26,11 @@ internal enum class AttachSource {
     /** The audio picker. */
     Audio,
 
-    /** The sticker panel's upload: the picked image is sent as a sticker, never staged. */
+    /** Files copied into a device-local sticker pack. */
     Sticker,
+
+    /** A photo sent to the native on-device cutout flow and saved as a PNG sticker. */
+    StickerPhoto,
 }
 
 /**
@@ -56,7 +59,7 @@ internal fun attachmentKindOf(file: LocalFile, source: AttachSource): Attachment
     AttachSource.Media -> mediaKindOf(file)
     AttachSource.Documents -> AttachmentKind.Document
     AttachSource.Audio -> audioKindOf(file)
-    AttachSource.Sticker -> mediaKindOf(file)
+    AttachSource.Sticker, AttachSource.StickerPhoto -> mediaKindOf(file)
 }
 
 /**

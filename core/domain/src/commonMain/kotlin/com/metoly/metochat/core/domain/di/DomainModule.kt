@@ -25,6 +25,15 @@ import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
+import com.metoly.metochat.core.domain.group.usecase.AddGroupMembersUseCase
+import com.metoly.metochat.core.domain.group.usecase.CreateGroupUseCase
+import com.metoly.metochat.core.domain.group.usecase.LeaveGroupUseCase
+import com.metoly.metochat.core.domain.group.usecase.LoadMoreGroupsUseCase
+import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
+import com.metoly.metochat.core.domain.group.usecase.RemoveGroupMemberUseCase
+import com.metoly.metochat.core.domain.group.usecase.RenameGroupUseCase
+import com.metoly.metochat.core.domain.group.usecase.UpdateGroupMemberRoleUseCase
+import com.metoly.metochat.core.domain.group.usecase.UpdateGroupPhotoUseCase
 import com.metoly.metochat.core.domain.location.usecase.DescribeLocationUseCase
 import com.metoly.metochat.core.domain.location.usecase.GetCurrentLocationUseCase
 import com.metoly.metochat.core.domain.location.usecase.SearchPlacesUseCase
@@ -33,6 +42,7 @@ import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
 import com.metoly.metochat.core.domain.media.usecase.ImportDeviceMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.LoadRecentDeviceMediaUseCase
+import com.metoly.metochat.core.domain.media.usecase.LoadImageBytesUseCase
 import com.metoly.metochat.core.domain.media.usecase.SaveMediaToDeviceUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
@@ -52,6 +62,14 @@ import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
 import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
+import com.metoly.metochat.core.domain.sticker.CreateStickerPackUseCase
+import com.metoly.metochat.core.domain.sticker.DeleteStickerPackUseCase
+import com.metoly.metochat.core.domain.sticker.ImportStickerFilesUseCase
+import com.metoly.metochat.core.domain.sticker.LoadStickerPhotoUseCase
+import com.metoly.metochat.core.domain.sticker.ObserveStickerPacksUseCase
+import com.metoly.metochat.core.domain.sticker.RemoveStickerBackgroundUseCase
+import com.metoly.metochat.core.domain.sticker.RemoveStickerUseCase
+import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.SearchUserByUsernameUseCase
 import org.koin.core.module.Module
@@ -79,6 +97,15 @@ public val domainModule: Module = module {
     factoryOf(::LoadMoreFriendsUseCase)
     factoryOf(::SendFriendRequestUseCase)
     factoryOf(::RespondToFriendRequestUseCase)
+    factoryOf(::ObserveGroupsUseCase)
+    factoryOf(::LoadMoreGroupsUseCase)
+    factoryOf(::CreateGroupUseCase)
+    factoryOf(::RenameGroupUseCase)
+    factoryOf(::AddGroupMembersUseCase)
+    factoryOf(::RemoveGroupMemberUseCase)
+    factoryOf(::UpdateGroupMemberRoleUseCase)
+    factoryOf(::UpdateGroupPhotoUseCase)
+    factoryOf(::LeaveGroupUseCase)
     factoryOf(::ObserveConversationsUseCase)
     factoryOf(::LoadMoreConversationsUseCase)
     factoryOf(::CreateDirectConversationUseCase)
@@ -106,6 +133,7 @@ public val domainModule: Module = module {
     factoryOf(::SetTypingUseCase)
 
     factoryOf(::GetPlayableUrlUseCase)
+    factoryOf(::LoadImageBytesUseCase)
     factoryOf(::LoadRecentDeviceMediaUseCase)
     factoryOf(::ImportDeviceMediaUseCase)
     factoryOf(::GetOpenableFileUseCase)
@@ -116,4 +144,14 @@ public val domainModule: Module = module {
     factoryOf(::GetCurrentLocationUseCase)
     factoryOf(::DescribeLocationUseCase)
     factoryOf(::SearchPlacesUseCase)
+
+    factoryOf(::ObserveStickerPacksUseCase)
+    factoryOf(::CreateStickerPackUseCase)
+    factoryOf(::DeleteStickerPackUseCase)
+    factoryOf(::ImportStickerFilesUseCase)
+    factoryOf(::LoadStickerPhotoUseCase)
+    factoryOf(::SaveStickerUseCase)
+    factoryOf(::RemoveStickerUseCase)
+    factoryOf(::RemoveStickerBackgroundUseCase)
+
 }

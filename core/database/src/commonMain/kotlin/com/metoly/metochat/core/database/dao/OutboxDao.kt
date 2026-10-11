@@ -25,4 +25,8 @@ public interface OutboxDao {
 
     @Query("DELETE FROM outbox WHERE client_id = :clientId")
     public suspend fun delete(clientId: String)
+
+    /** Discards unsent messages after the signed-in user leaves a group. */
+    @Query("DELETE FROM outbox WHERE conversation_id = :conversationId")
+    public suspend fun deleteConversation(conversationId: String)
 }

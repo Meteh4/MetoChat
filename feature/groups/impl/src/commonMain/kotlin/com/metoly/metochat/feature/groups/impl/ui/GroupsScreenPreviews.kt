@@ -1,0 +1,156 @@
+package com.metoly.metochat.feature.groups.impl.ui
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
+import com.metoly.metochat.core.designsystem.component.MetoToastState
+import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
+import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import kotlinx.collections.immutable.persistentListOf
+
+private val PreviewGroups = persistentListOf(
+    GroupRowUi(
+        id = "design-circle",
+        title = "Design Circle",
+        memberCount = 8,
+        unreadCount = 3,
+    ),
+    GroupRowUi(
+        id = "weekend-hikers",
+        title = "Weekend Hikers",
+        memberCount = 5,
+        unreadCount = 0,
+    ),
+    GroupRowUi(
+        id = "project-lantern",
+        title = "Project Lantern",
+        memberCount = 12,
+        unreadCount = 1,
+    ),
+)
+
+private val PreviewFriends = persistentListOf(
+    GroupFriendUi(
+        id = "riley",
+        title = "Riley Chen",
+        handle = "@rileychen",
+        avatarUrl = null,
+    ),
+    GroupFriendUi(
+        id = "sana",
+        title = "Sana Patel",
+        handle = "@sanapatel",
+        avatarUrl = null,
+    ),
+    GroupFriendUi(
+        id = "leo",
+        title = "Leo Martin",
+        handle = "@leomartin",
+        avatarUrl = null,
+    ),
+)
+
+private val PreviewMembers = persistentListOf(
+    GroupMemberUi(
+        id = "current-user",
+        title = "Alex Morgan",
+        handle = "@alexmorgan",
+        avatarUrl = null,
+        role = ConversationRole.Admin,
+    ),
+    GroupMemberUi(
+        id = "riley",
+        title = "Riley Chen",
+        handle = "@rileychen",
+        avatarUrl = null,
+        role = ConversationRole.Admin,
+    ),
+    GroupMemberUi(
+        id = "sana",
+        title = "Sana Patel",
+        handle = "@sanapatel",
+        avatarUrl = null,
+        role = ConversationRole.Member,
+    ),
+)
+
+private val PreviewCreateDialog = GroupDialogUi.Create(
+    title = "Weekend planners",
+    selectedFriendIds = setOf("sana"),
+    friends = PreviewFriends,
+    isFriendsLoading = false,
+    canLoadMoreFriends = false,
+    friendLoadMoreStatus = LoadMoreStatus.Idle,
+    isCreating = false,
+)
+
+private val PreviewManageDialog = GroupDialogUi.Manage(
+    groupId = "design-circle",
+    title = "Design Circle",
+    currentTitle = "Design Circle",
+    members = PreviewMembers,
+    canManage = true,
+    currentUserId = "current-user",
+    friends = PreviewFriends,
+    isFriendsLoading = false,
+    selectedFriendIds = emptySet(),
+    canLoadMoreFriends = false,
+    friendLoadMoreStatus = LoadMoreStatus.Idle,
+    isAddingMembers = false,
+    isSavingTitle = false,
+    isSavingMembers = false,
+)
+
+@Preview
+@Composable
+private fun GroupsLightPreview() {
+    GroupsPreview(darkTheme = false)
+}
+
+@Preview
+@Composable
+private fun GroupsDarkPreview() {
+    GroupsPreview(darkTheme = true)
+}
+
+@Preview
+@Composable
+private fun CreateGroupLightPreview() {
+    GroupsPreview(darkTheme = false, dialog = PreviewCreateDialog)
+}
+
+@Preview
+@Composable
+private fun CreateGroupDarkPreview() {
+    GroupsPreview(darkTheme = true, dialog = PreviewCreateDialog)
+}
+
+@Preview
+@Composable
+private fun ManageGroupLightPreview() {
+    GroupsPreview(darkTheme = false, dialog = PreviewManageDialog)
+}
+
+@Preview
+@Composable
+private fun ManageGroupDarkPreview() {
+    GroupsPreview(darkTheme = true, dialog = PreviewManageDialog)
+}
+
+@Composable
+private fun GroupsPreview(darkTheme: Boolean, dialog: GroupDialogUi? = null) {
+    MetoChatTheme(darkTheme = darkTheme) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            GroupsScreen(
+                state = GroupsUiState(isLoading = false, groups = PreviewGroups, dialog = dialog),
+                toastState = MetoToastState(),
+                onOpenChat = {},
+                onAction = {},
+            )
+        }
+    }
+}

@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -24,7 +23,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -46,10 +44,9 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-private val AccentWidth = 3.dp
-private val ThumbnailSize = 44.dp
-private val KindIconSize = 16.dp
-private val QuoteShape = RoundedCornerShape(10.dp)
+private val AccentWidth = MetoSpacing.xxs
+private val ThumbnailSize = MetoSpacing.touchTarget
+private val KindIconSize = MetoSpacing.lg
 
 /**
  * The quoted message: who wrote it, its text (or what it is: "Photo", "Voice message 0:12"…) and
@@ -70,7 +67,7 @@ internal fun ReplyQuote(
 ) {
     Row(
         modifier = modifier
-            .clip(QuoteShape)
+            .clip(MaterialTheme.shapes.medium)
             .background(container)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
             .height(IntrinsicSize.Min),
@@ -83,7 +80,10 @@ internal fun ReplyQuote(
                 .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
         ) {
             Text(
-                text = title ?: if (reply.isFromMe) stringResource(Res.string.chat_reply_you) else peerName,
+                text = title ?: when {
+                    reply.isFromMe -> stringResource(Res.string.chat_reply_you)
+                    else -> reply.senderName ?: peerName
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = accent,
                 maxLines = 1,
@@ -144,6 +144,7 @@ private fun MessageKind.label(): String = stringResource(
         MessageKind.Location -> Res.string.chat_reply_location
         MessageKind.Sticker -> Res.string.chat_reply_sticker
         MessageKind.Poll -> Res.string.chat_reply_poll
+        MessageKind.System -> Res.string.chat_reply_unsupported
         MessageKind.Deleted -> Res.string.chat_reply_deleted
         MessageKind.Unsupported -> Res.string.chat_reply_unsupported
     },
@@ -158,6 +159,7 @@ private fun MessageKind.icon(): DrawableResource? = when (this) {
     MessageKind.Location -> MetoIcons.LocationOn
     MessageKind.Sticker -> MetoIcons.Image
     MessageKind.Poll -> MetoIcons.CheckCircle
+    MessageKind.System -> null
     MessageKind.Deleted -> MetoIcons.Block
     MessageKind.Text, MessageKind.Unsupported -> null
 }

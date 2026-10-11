@@ -4,6 +4,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
@@ -14,6 +15,7 @@ import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
@@ -46,6 +48,7 @@ class ChatItemsMapperTest {
         outgoing: List<OutgoingMessage> = emptyList(),
         hasOlder: Boolean = false,
         peerLastReadAt: Instant? = null,
+        senderNames: Map<String, String> = emptyMap(),
     ): List<ChatItemUi> = buildChatItems(
         timeline = MessageTimeline(
             viewerId = UserId("me"),
@@ -55,9 +58,42 @@ class ChatItemsMapperTest {
             isLoaded = true,
         ),
         peerLastReadAt = peerLastReadAt,
+        senderNames = senderNames,
         timeZone = TimeZone.UTC,
         today = today,
     )
+
+    @Test
+    fun groupReplyQuoteUsesTheSenderName() {
+        val preview = ReplyPreview(
+            messageId = MessageId("quoted-message"),
+            senderId = UserId("member"),
+            kind = MessageKind.Text,
+            text = "Hello",
+        )
+
+        val reply = preview.toReplyUi(UserId("me"), mapOf("member" to "Alex"))
+
+        assertEquals("Alex", reply.senderName)
+        assertNull(preview.toReplyUi(UserId("member"), mapOf("member" to "Alex")).senderName)
+    }
+
+    @Test
+    fun groupMessageReplyShowsQuotedMember() {
+        val quote = ReplyPreview(
+            messageId = MessageId("quoted-message"),
+            senderId = UserId("member"),
+            kind = MessageKind.Text,
+            text = "Hello",
+        )
+        val reply = message(1, "me", "2026-10-08T10:00:00Z").copy(replyTo = quote)
+
+        val item = build(listOf(reply), senderNames = mapOf("member" to "Alex"))
+            .filterIsInstance<MessageItemUi>()
+            .single()
+
+        assertEquals("Alex", item.reply?.senderName)
+    }
 
     @Test
     fun daySeparatorsFollowTheOldestMessageOfEachDay() {
@@ -75,6 +111,27 @@ class ChatItemsMapperTest {
         )
         assertEquals(DateLabel.Today, (items[1] as DaySeparatorUi).label)
         assertEquals(DateLabel.Yesterday, (items[4] as DaySeparatorUi).label)
+    }
+
+    @Test
+    fun persistedMembershipEventsBecomeNonInteractiveRows() {
+        val event = message(1, "me", "2026-10-08T10:00:00Z").copy(
+            content = MessageContent.System(
+                GroupMembershipEvent(
+                    kind = GroupMembershipEvent.Kind.MemberAdded,
+                    actorName = "Alex",
+                    memberName = "Sana",
+                ),
+            ),
+        )
+
+        val items = build(listOf(event))
+        val eventItem = items.filterIsInstance<GroupEventItemUi>().single()
+
+        assertEquals("me:client-1", eventItem.key)
+        assertEquals("Sana", eventItem.event.memberName)
+        assertTrue(eventItem.isMine)
+        assertFalse(items.any { it is MessageItemUi })
     }
 
     @Test

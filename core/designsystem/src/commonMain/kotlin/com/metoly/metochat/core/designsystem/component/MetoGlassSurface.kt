@@ -11,6 +11,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.decoration.LocalMetoOverlayBackdropState
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 
 /**
@@ -23,6 +24,8 @@ import com.metoly.metochat.core.designsystem.decoration.glassFill
  * @param tint A color laid over the glass, e.g. a light brand tint.
  * @param fullyBlurred Blurs the whole backdrop, more strongly, instead of keeping part of it
  *   sharp on small surfaces; for text over busy content.
+ * @param useOverlayBackdrop Prefer [LocalMetoOverlayBackdropState] over [LocalMetoBackdropState],
+ *   for surfaces presented in their own window such as modal bottom sheets.
  */
 @Composable
 public fun MetoGlassSurface(
@@ -30,11 +33,17 @@ public fun MetoGlassSurface(
     shape: Shape = MaterialTheme.shapes.large,
     tint: Color? = null,
     fullyBlurred: Boolean = false,
+    useOverlayBackdrop: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
+    val backdrop = if (useOverlayBackdrop) {
+        LocalMetoOverlayBackdropState.current ?: LocalMetoBackdropState.current
+    } else {
+        LocalMetoBackdropState.current
+    }
     val fill = glassFill(
-        backdrop = LocalMetoBackdropState.current,
+        backdrop = backdrop,
         shape = shape as? RoundedCornerShape,
         opaqueColor = colors.surfaceContainerLow,
         tint = tint,

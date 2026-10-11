@@ -47,6 +47,7 @@ internal class ChatUseCases(
     val voteOnPoll: VoteOnPollUseCase,
     val deleteConversation: DeleteConversationUseCase,
     val media: ChatMediaUseCases,
+    val stickers: ChatStickerUseCases,
 )
 
 /** Voice messages, received files and the device photo library. */

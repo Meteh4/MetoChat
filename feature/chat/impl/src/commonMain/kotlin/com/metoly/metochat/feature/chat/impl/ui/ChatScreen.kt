@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -66,6 +67,8 @@ import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.sticker.StickerLibraryError
+import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
@@ -87,6 +90,15 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_too_
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsupported
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_cutout_unavailable
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_file_too_large
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_file_unreadable
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_invalid_pack_name
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_pack_not_found
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_processing_failed
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_storage_failure
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_sticker_not_found
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_unsupported_file
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
 import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
@@ -98,20 +110,25 @@ import com.metoly.metochat.feature.chat.impl.ui.audio.rememberAudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageCallbacks
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageList
+import com.metoly.metochat.feature.chat.impl.ui.component.MessageSelectionTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListPlaceholder
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.SelectedMessagesDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.AttachPanel
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.AttachPanelState
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerActions
 import com.metoly.metochat.feature.chat.impl.ui.component.rememberMessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.poll.CreatePollSheet
+import com.metoly.metochat.feature.chat.impl.ui.sticker.StickerEditorSheet
 import com.metoly.metochat.feature.chat.impl.ui.sticker.StickerPickerSheet
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
@@ -154,13 +171,16 @@ internal fun ChatDestination(
     val scope = rememberCoroutineScope()
     val playback = rememberAudioPlayback()
     val onAction: (ChatAction) -> Unit = remember(viewModel) { viewModel::onAction }
+    var stickerImportTarget by rememberSaveable { mutableStateOf<String?>(null) }
     val pickers = rememberAttachmentPickers { picked, source ->
-        if (source == AttachSource.Sticker) {
-            picked.files.firstOrNull()?.let { file ->
-                onAction(ChatAction.SendSticker(MessageDraft.UploadedSticker(file)))
+        when (source) {
+            AttachSource.Sticker -> stickerImportTarget?.let { packId ->
+                onAction(ChatAction.ImportStickerFiles(packId, picked.files, picked.unreadableCount))
             }
-        } else {
-            onAction(ChatAction.AttachFiles(picked.files, source, picked.unreadableCount))
+            AttachSource.StickerPhoto -> stickerImportTarget?.let { packId ->
+                picked.files.firstOrNull()?.let { file -> onAction(ChatAction.CreateStickerFromPhoto(packId, file)) }
+            }
+            else -> onAction(ChatAction.AttachFiles(picked.files, source, picked.unreadableCount))
         }
     }
     val requestMicrophone = rememberPermissionRequest(AppPermission.Microphone) { granted ->
@@ -204,6 +224,14 @@ internal fun ChatDestination(
         toastState = toastState,
         playback = playback,
         pickers = pickers,
+        onImportStickers = { packId ->
+            stickerImportTarget = packId
+            pickers.pickStickers()
+        },
+        onCreateStickerFromPhoto = { packId ->
+            stickerImportTarget = packId
+            pickers.pickStickerPhoto()
+        },
         requestMicrophone = requestMicrophone,
         photoAccess = photoAccess,
         onAction = onAction,
@@ -227,6 +255,8 @@ internal fun ChatScreen(
     toastState: MetoToastState,
     playback: AudioPlayback,
     pickers: AttachmentPickers,
+    onImportStickers: (packId: String) -> Unit,
+    onCreateStickerFromPhoto: (packId: String) -> Unit,
     requestMicrophone: () -> Unit,
     photoAccess: PhotoLibraryAccess,
     onAction: (ChatAction) -> Unit,
@@ -249,7 +279,31 @@ internal fun ChatScreen(
     var isPollSheetOpen by rememberSaveable { mutableStateOf(false) }
     var highlightedKey by remember { mutableStateOf<String?>(null) }
     val currentItems by rememberUpdatedState(state.items)
+    val currentStickerAssets by rememberUpdatedState(state.stickerAssets)
+    val currentScreenVisible by rememberUpdatedState(state.isScreenVisible)
     val peerName = state.peer?.title.orEmpty()
+    val selectedMessageKeysState = remember { mutableStateOf<Set<String>>(emptySet()) }
+    val onToggleMessageSelection = remember {
+        { key: String ->
+            val selected = selectedMessageKeysState.value
+            selectedMessageKeysState.value = if (key in selected) selected - key else selected + key
+        }
+    }
+    val availableMessageKeys = remember(state.items) {
+        state.items.filterIsInstance<MessageItemUi>().mapTo(mutableSetOf()) { it.key }.toSet()
+    }
+    LaunchedEffect(availableMessageKeys) {
+        selectedMessageKeysState.value = selectedMessageKeysState.value.intersect(availableMessageKeys)
+    }
+    val selectedMessageKeys = remember(selectedMessageKeysState.value, availableMessageKeys) {
+        selectedMessageKeysState.value.intersect(availableMessageKeys)
+    }
+    val selectedMessages = remember(state.items, selectedMessageKeys) {
+        state.items.filterIsInstance<MessageItemUi>().filter { it.key in selectedMessageKeys }
+    }
+    val isSelectionMode = selectedMessageKeys.isNotEmpty()
+    var isSelectedDeletionDialogVisible by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboard.current
 
     // Stable callbacks: created once per onAction (R-PERF-9), so list rows can skip.
     val onLoadOlder = remember(onAction) { { onAction(ChatAction.LoadOlderMessages) } }
@@ -260,7 +314,7 @@ internal fun ChatScreen(
     LaunchedEffect(isAttachPanelOpen) {
         if (isAttachPanelOpen) onAction(ChatAction.LoadRecentMedia)
     }
-    val callbacks = remember(onAction, navigation, scope, listState, toastState, composerFocus) {
+    val callbacks = remember(onAction, navigation, scope, listState, toastState, composerFocus, onToggleMessageSelection) {
         MessageCallbacks(
             onRetry = { clientId -> onAction(ChatAction.RetryMessage(clientId)) },
             onDelete = { clientId -> onAction(ChatAction.DeleteMessage(clientId)) },
@@ -270,7 +324,7 @@ internal fun ChatScreen(
                 navigation.onOpenLocation(LocationViewerRoute(latitude, longitude, label))
             },
             onPrepareAudio = { key, source -> onAction(ChatAction.PrepareAudio(key, source)) },
-            onOpenActions = { key -> onAction(ChatAction.OpenMessageActions(key)) },
+            onToggleSelection = onToggleMessageSelection,
             onReply = { key ->
                 onAction(ChatAction.StartReply(key))
                 composerFocus.requestFocusSafely()
@@ -290,9 +344,70 @@ internal fun ChatScreen(
             },
             onToggleReaction = { messageId, emoji -> onAction(ChatAction.ToggleReaction(messageId, emoji)) },
             onVotePoll = { messageId, optionIds -> onAction(ChatAction.VoteOnPoll(messageId, optionIds)) },
+            stickerAssetForMessage = { key -> currentStickerAssets.firstOrNull { it.messageKey == key } },
+            isScreenVisible = { currentScreenVisible },
+            onLoadStickerAsset = { key, source -> onAction(ChatAction.LoadStickerAsset(key, source)) },
+            onUnloadStickerAsset = { key -> onAction(ChatAction.UnloadStickerAsset(key)) },
         )
     }
-    val composerActions = remember(onAction, requestMicrophone, playback, keyboard, focusManager, haptics) {
+    val selectedDeletableKeys = remember(selectedMessages) {
+        selectedMessages.filter { it.messageId != null || it.status == MessageStatusUi.Failed }.map { it.key }
+    }
+    val canDeleteSelected = selectedMessages.isNotEmpty() && selectedDeletableKeys.size == selectedMessages.size
+    val starCandidates = remember(selectedMessages) { selectedMessages.filter { it.messageId != null } }
+    val canStarSelected = selectedMessages.isNotEmpty() && starCandidates.size == selectedMessages.size
+    val areAllSelectedStarred = canStarSelected && starCandidates.all { it.isStarred }
+    val selectedCopyText = remember(selectedMessages) {
+        selectedMessages
+            .asReversed()
+            .mapNotNull { it.copyableText()?.takeIf { text -> text.isNotBlank() } }
+            .joinToString(separator = "\n")
+    }
+    val onCopySelected = {
+        if (selectedCopyText.isNotEmpty()) {
+            scope.launch {
+                clipboard.setClipEntry(plainTextClipEntry(selectedCopyText))
+                selectedMessageKeysState.value = emptySet()
+                if (showsSystemCopyConfirmation) {
+                    haptics.success()
+                } else {
+                    toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success)
+                }
+            }
+        }
+    }
+    val onToggleSelectedStars = {
+        if (canStarSelected) {
+            onAction(
+                ChatAction.ToggleSelectedStars(
+                    keys = starCandidates.map { it.key },
+                    starred = !areAllSelectedStarred,
+                ),
+            )
+            selectedMessageKeysState.value = emptySet()
+        }
+    }
+    val onOpenSelectedActions: () -> Unit = {
+        selectedMessages.singleOrNull()?.let { selected ->
+            selectedMessageKeysState.value = emptySet()
+            onAction(ChatAction.OpenMessageActions(selected.key))
+        }
+    }
+    val onDeleteSelected = { if (canDeleteSelected) isSelectedDeletionDialogVisible = true }
+    LaunchedEffect(canDeleteSelected) {
+        if (!canDeleteSelected) isSelectedDeletionDialogVisible = false
+    }
+
+    val composerActions = remember(
+        onAction,
+        requestMicrophone,
+        playback,
+        keyboard,
+        focusManager,
+        haptics,
+        pickers,
+        navigation,
+    ) {
         ComposerActions(
             onSend = { text -> onAction(ChatAction.SendMessage(text)) },
             onHasTextChanged = { hasText -> onAction(ChatAction.InputChanged(hasText)) },
@@ -306,6 +421,34 @@ internal fun ChatScreen(
             onStopRecording = { send ->
                 if (!send) haptics.discarded()
                 onAction(ChatAction.StopRecording(send))
+            },
+            onPickMedia = {
+                attachPanel = AttachPanelState.Closed
+                pickers.pickMedia()
+            },
+            onTakePhoto = {
+                attachPanel = AttachPanelState.Closed
+                pickers.takePhoto?.invoke()
+            },
+            onPickDocuments = {
+                attachPanel = AttachPanelState.Closed
+                pickers.pickDocuments()
+            },
+            onPickAudio = {
+                attachPanel = AttachPanelState.Closed
+                pickers.pickAudio()
+            },
+            onPickLocation = {
+                attachPanel = AttachPanelState.Closed
+                navigation.onPickLocation()
+            },
+            onPickSticker = {
+                attachPanel = AttachPanelState.Closed
+                isStickerSheetOpen = true
+            },
+            onPickPoll = {
+                attachPanel = AttachPanelState.Closed
+                isPollSheetOpen = true
             },
             onToggleAttachPanel = {
                 if (attachPanel == AttachPanelState.Open) {
@@ -339,6 +482,12 @@ internal fun ChatScreen(
         isBackEnabled = isRecording,
         onBackCompleted = { composerActions.onStopRecording(false) },
     )
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = isSelectionMode && !isRecording && attachPanel != AttachPanelState.Open &&
+            !isSelectedDeletionDialogVisible && !isStickerSheetOpen && !isPollSheetOpen,
+        onBackCompleted = { selectedMessageKeysState.value = emptySet() },
+    )
 
     Scaffold(modifier = modifier) { innerPadding ->
         Column(
@@ -349,7 +498,7 @@ internal fun ChatScreen(
                 .imePadding(),
         ) {
             OfflineBanner(isOffline = state.isOffline)
-            // The list runs on under the floating glass top bar and composer, which blur it; its
+            // The list runs underneath the floating glass top bar and composer, which blur it; its
             // padding follows their heights in the layout phase only.
             val chatBackdrop = rememberMetoBackdropState()
             var topBarHeight by remember { mutableIntStateOf(0) }
@@ -376,8 +525,9 @@ internal fun ChatScreen(
                                 playback = playback,
                                 openingDocumentKey = state.openingDocumentKey,
                                 peerName = peerName,
-                                // The long-pressed message stays tinted while its actions are open.
+                                // The message whose overflow sheet is open stays tinted.
                                 highlightedKey = highlightedKey ?: state.messageActions?.key,
+                                selectedMessageKeys = selectedMessageKeys,
                                 topInset = topBarInset,
                                 bottomInset = composerInset,
                             )
@@ -388,17 +538,35 @@ internal fun ChatScreen(
                     }
                 }
                 CompositionLocalProvider(LocalMetoBackdropState provides chatBackdrop) {
-                    ChatTopBar(
-                        peer = state.peer,
-                        isPeerOnline = state.isPeerOnline,
-                        isPeerTyping = state.isPeerTyping,
-                        onBack = navigation.onBack,
-                        onOpenStarred = navigation.onOpenStarred,
-                        onDeleteChat = onDeleteChat,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .onSizeChanged { size -> topBarHeight = size.height },
-                    )
+                    val topBarModifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .onSizeChanged { size -> topBarHeight = size.height }
+                    if (isSelectionMode) {
+                        MessageSelectionTopBar(
+                            selectedCount = selectedMessages.size,
+                            canCopy = selectedCopyText.isNotEmpty(),
+                            canDelete = canDeleteSelected,
+                            canStar = canStarSelected,
+                            areAllStarred = areAllSelectedStarred,
+                            canOpenActions = selectedMessages.size == 1,
+                            onExit = { selectedMessageKeysState.value = emptySet() },
+                            onCopy = onCopySelected,
+                            onDelete = onDeleteSelected,
+                            onToggleStar = onToggleSelectedStars,
+                            onOpenActions = onOpenSelectedActions,
+                            modifier = topBarModifier,
+                        )
+                    } else {
+                        ChatTopBar(
+                            peer = state.peer,
+                            isPeerOnline = state.isPeerOnline,
+                            isPeerTyping = state.isPeerTyping,
+                            onBack = navigation.onBack,
+                            onOpenStarred = navigation.onOpenStarred,
+                            onDeleteChat = onDeleteChat,
+                            modifier = topBarModifier,
+                        )
+                    }
                     Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                         Box(modifier = Modifier.fillMaxWidth()) {
                             MetoToastHost(
@@ -420,6 +588,7 @@ internal fun ChatScreen(
                                 mode = state.composerMode,
                                 peerName = peerName,
                                 isAttachPanelOpen = isAttachPanelOpen,
+                                pickers = pickers,
                                 focusRequester = composerFocus,
                                 actions = composerActions,
                                 modifier = Modifier
@@ -439,9 +608,6 @@ internal fun ChatScreen(
                     importingRecentMedia = state.importingRecentMedia,
                     photoAccess = photoAccess,
                     onToggleRecentMedia = onToggleRecentMedia,
-                    onPickLocation = navigation.onPickLocation,
-                    onPickSticker = { isStickerSheetOpen = true },
-                    onPickPoll = { isPollSheetOpen = true },
                     onChosen = { attachPanel = AttachPanelState.Closed },
                     onYielded = { if (attachPanel == AttachPanelState.YieldingToKeyboard) attachPanel = AttachPanelState.Closed },
                 )
@@ -451,15 +617,36 @@ internal fun ChatScreen(
 
     if (isStickerSheetOpen) {
         StickerPickerSheet(
+            packs = state.stickerPacks,
+            activePackId = state.activeStickerPackId,
+            onSelectPack = { packId -> onAction(ChatAction.SelectStickerPack(packId)) },
+            onCreatePack = { name -> onAction(ChatAction.CreateStickerPack(name)) },
+            onDeletePack = { packId -> onAction(ChatAction.DeleteStickerPack(packId)) },
+            onImportStickers = onImportStickers,
+            onCreateFromPhoto = { packId ->
+                isStickerSheetOpen = false
+                onCreateStickerFromPhoto(packId)
+            },
+            onRemoveSticker = { packId, stickerId -> onAction(ChatAction.RemoveSticker(packId, stickerId)) },
+            onPickSticker = { item ->
+                isStickerSheetOpen = false
+                onAction(ChatAction.SendSticker(MessageDraft.UploadedSticker(item.toLocalFile())))
+            },
             onPickBundled = { id ->
                 isStickerSheetOpen = false
                 onAction(ChatAction.SendSticker(MessageDraft.BundledSticker(id)))
             },
-            onUpload = {
-                isStickerSheetOpen = false
-                pickers.pickSticker()
-            },
             onDismiss = { isStickerSheetOpen = false },
+        )
+    }
+
+    state.stickerEditor?.let { editor ->
+        StickerEditorSheet(
+            editor = editor,
+            onSave = { packId, name, pngBytes ->
+                onAction(ChatAction.SaveStickerEdits(packId, name, pngBytes))
+            },
+            onDismiss = { onAction(ChatAction.CancelStickerEditor) },
         )
     }
 
@@ -470,6 +657,18 @@ internal fun ChatScreen(
                 onAction(ChatAction.SendPoll(MessageDraft.Poll(question, options, multiple)))
             },
             onDismiss = { isPollSheetOpen = false },
+        )
+    }
+
+    if (isSelectedDeletionDialogVisible && canDeleteSelected) {
+        SelectedMessagesDeletionDialog(
+            count = selectedDeletableKeys.size,
+            onDelete = {
+                isSelectedDeletionDialogVisible = false
+                selectedMessageKeysState.value = emptySet()
+                onAction(ChatAction.DeleteSelectedMessages(selectedDeletableKeys))
+            },
+            onDismiss = { isSelectedDeletionDialogVisible = false },
         )
     }
 
@@ -507,6 +706,18 @@ internal fun ChatScreen(
             onDismiss = { onAction(ChatAction.DismissChatDeletion) },
         )
     }
+}
+
+private fun MessageItemUi.copyableText(): String? = when (val messageBody = body) {
+    is MessageBodyUi.Text -> messageBody.text
+    is MessageBodyUi.Images -> messageBody.caption
+    is MessageBodyUi.Video -> messageBody.caption
+    is MessageBodyUi.AudioFile -> messageBody.caption
+    is MessageBodyUi.Document -> messageBody.caption
+    is MessageBodyUi.Location -> messageBody.label
+    is MessageBodyUi.Audio, is MessageBodyUi.Sticker, is MessageBodyUi.Poll, is MessageBodyUi.System,
+    MessageBodyUi.Unsupported, MessageBodyUi.Deleted,
+    -> null
 }
 
 /** Focuses the field; does nothing while it is not shown (e.g. during a voice recording). */
@@ -582,6 +793,17 @@ private suspend fun ChatEffect.message(): String = when (this) {
         MediaLibraryError.AccessDenied -> getString(Res.string.chat_error_library_access)
         MediaLibraryError.Unavailable -> getString(Res.string.chat_error_library_unavailable)
         MediaLibraryError.Unsupported, MediaLibraryError.Unknown -> getString(Res.string.chat_error_unknown)
+    }
+    is ChatEffect.ShowStickerLibraryError -> when (error) {
+        StickerLibraryError.InvalidPackName -> getString(Res.string.chat_sticker_error_invalid_pack_name)
+        StickerLibraryError.PackNotFound -> getString(Res.string.chat_sticker_error_pack_not_found)
+        StickerLibraryError.StickerNotFound -> getString(Res.string.chat_sticker_error_sticker_not_found)
+        StickerLibraryError.UnsupportedFile -> getString(Res.string.chat_sticker_error_unsupported_file)
+        StickerLibraryError.FileTooLarge -> getString(Res.string.chat_sticker_error_file_too_large)
+        StickerLibraryError.FileUnreadable -> getString(Res.string.chat_sticker_error_file_unreadable)
+        StickerLibraryError.BackgroundRemovalUnavailable -> getString(Res.string.chat_sticker_error_cutout_unavailable)
+        StickerLibraryError.ProcessingFailed -> getString(Res.string.chat_sticker_error_processing_failed)
+        StickerLibraryError.StorageFailure -> getString(Res.string.chat_sticker_error_storage_failure)
     }
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer, ChatEffect.ChatDeleted -> ""

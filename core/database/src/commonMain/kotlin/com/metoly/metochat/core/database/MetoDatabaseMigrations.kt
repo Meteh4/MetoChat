@@ -40,7 +40,116 @@ internal object MetoDatabaseMigrations {
         )
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3)
+    /** 3 → 4, the local sticker library. Existing cached messages and outbox entries are untouched. */
+    val MIGRATION_3_4: Migration = Migration(3, 4) { connection ->
+        connection.execAll(
+            """
+            CREATE TABLE IF NOT EXISTS `sticker_packs` (
+                `id` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `created_at_millis` INTEGER NOT NULL,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+            """
+            CREATE TABLE IF NOT EXISTS `sticker_pack_items` (
+                `id` TEXT NOT NULL,
+                `pack_id` TEXT NOT NULL,
+                `name` TEXT NOT NULL,
+                `uri` TEXT NOT NULL,
+                `mime_type` TEXT NOT NULL,
+                `size_bytes` INTEGER NOT NULL,
+                `position` INTEGER NOT NULL,
+                PRIMARY KEY(`id`),
+                FOREIGN KEY(`pack_id`) REFERENCES `sticker_packs`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+            )
+            """.trimIndent(),
+            "CREATE INDEX IF NOT EXISTS `index_sticker_pack_items_pack_id` ON `sticker_pack_items` (`pack_id`)",
+        )
+    }
+
+    /** 4 → 5, sticker-library backup metadata and durable deletion tombstones. */
+    val MIGRATION_4_5: Migration = Migration(4, 5) { connection ->
+        connection.execAll(
+            "ALTER TABLE `sticker_packs` ADD COLUMN `updated_at_millis` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `sticker_packs` ADD COLUMN `is_deleted` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `sticker_pack_items` ADD COLUMN `updated_at_millis` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `sticker_pack_items` ADD COLUMN `is_deleted` INTEGER NOT NULL DEFAULT 0",
+            "UPDATE `sticker_packs` SET `updated_at_millis` = `created_at_millis`",
+            """
+            UPDATE `sticker_pack_items`
+            SET `updated_at_millis` = COALESCE(
+                (SELECT `created_at_millis` FROM `sticker_packs` WHERE `sticker_packs`.`id` = `sticker_pack_items`.`pack_id`),
+                0
+            )
+            """.trimIndent(),
+        )
+    }
+
+    /** 5 → 6, cache direct and group conversations in one table; the outbox is untouched. */
+    val MIGRATION_5_6: Migration = Migration(5, 6) { connection ->
+        connection.execAll(
+            "DROP INDEX IF EXISTS `index_conversations_last_activity_micros_id`",
+            "ALTER TABLE `conversations` RENAME TO `conversations_v5`",
+            """
+            CREATE TABLE `conversations` (
+                `id` TEXT NOT NULL,
+                `last_activity_micros` INTEGER NOT NULL,
+                `peer_id` TEXT,
+                `peer_username` TEXT,
+                `peer_display_name` TEXT,
+                `peer_avatar_url` TEXT,
+                `peer_last_read_micros` INTEGER,
+                `unread_count` INTEGER NOT NULL,
+                `last_message_id` TEXT,
+                `last_message_sender_id` TEXT,
+                `last_message_kind` TEXT,
+                `last_message_text` TEXT,
+                `last_message_sent_micros` INTEGER,
+                `last_message_attachment_count` INTEGER NOT NULL,
+                `last_message_file_name` TEXT,
+                `last_message_duration_ms` INTEGER,
+                `kind` TEXT NOT NULL DEFAULT 'direct',
+                `title` TEXT,
+                `current_user_role` TEXT,
+                `participants_json` TEXT,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+            """
+            INSERT INTO `conversations` (
+                `id`, `last_activity_micros`, `peer_id`, `peer_username`, `peer_display_name`,
+                `peer_avatar_url`, `peer_last_read_micros`, `unread_count`, `last_message_id`,
+                `last_message_sender_id`, `last_message_kind`, `last_message_text`,
+                `last_message_sent_micros`, `last_message_attachment_count`, `last_message_file_name`,
+                `last_message_duration_ms`
+            )
+            SELECT
+                `id`, `last_activity_micros`, `peer_id`, `peer_username`, `peer_display_name`,
+                `peer_avatar_url`, `peer_last_read_micros`, `unread_count`, `last_message_id`,
+                `last_message_sender_id`, `last_message_kind`, `last_message_text`,
+                `last_message_sent_micros`, `last_message_attachment_count`, `last_message_file_name`,
+                `last_message_duration_ms`
+            FROM `conversations_v5`
+            """.trimIndent(),
+            "CREATE INDEX `index_conversations_last_activity_micros_id` ON `conversations` (`last_activity_micros`, `id`)",
+            "DROP TABLE `conversations_v5`",
+        )
+    }
+
+    /** 6 → 7, store the private Storage path of each group's photo. */
+    val MIGRATION_6_7: Migration = Migration(6, 7) { connection ->
+        connection.execSQL("ALTER TABLE `conversations` ADD COLUMN `group_photo_path` TEXT")
+    }
+
+    val ALL: Array<Migration> = arrayOf(
+        MIGRATION_1_2,
+        MIGRATION_2_3,
+        MIGRATION_3_4,
+        MIGRATION_4_5,
+        MIGRATION_5_6,
+        MIGRATION_6_7,
+    )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {
         for (statement in statements) execSQL(statement)

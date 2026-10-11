@@ -22,6 +22,8 @@ public enum class MessageKind {
 
     /** A poll: a question with options, each participant votes (one or several options). */
     Poll,
+    /** A server-authored system event, such as a group membership change. */
+    System,
     /** A kind this app version does not know yet. */
     Unsupported,
 

@@ -6,6 +6,7 @@ import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.model.media.AuthorizedUrl
 import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -34,6 +35,7 @@ internal class SupabaseMediaRepository(
 ) : MediaRepository {
 
     private class SignedUrl(val url: String, val expiresAt: Instant)
+    private class StickerImageSizeException : Exception()
 
     private val log = Logger.withTag("MediaRepository")
     private val signedUrls = MutableStateFlow<Map<String, SignedUrl>>(emptyMap())
@@ -58,6 +60,30 @@ internal class SupabaseMediaRepository(
                 AppResult.Failure(error.toMediaError())
             },
         )
+    }
+
+    override suspend fun loadImageBytes(source: MediaSource): AppResult<ByteArray, MediaError> {
+        val localPath = when (source) {
+            is MediaSource.Local -> source.uri
+            is MediaSource.Remote -> when (val downloaded = downloadToCache(source.path, source.path.substringAfterLast('/'))) {
+                is AppResult.Success -> downloaded.data
+                is AppResult.Failure -> return AppResult.Failure(downloaded.error)
+            }
+        }
+        return withContext(ioDispatcher) {
+            suspendRunCatching {
+                val size = files.size(localPath)
+                if (size <= 0 || size > MAX_STICKER_RENDER_BYTES) throw StickerImageSizeException()
+                files.readBytes(localPath).takeIf { it.size <= MAX_STICKER_RENDER_BYTES }
+                    ?: throw StickerImageSizeException()
+            }.fold(
+                onSuccess = { AppResult.Success(it) },
+                onFailure = { error ->
+                    log.w(error) { "Reading sticker image bytes failed" }
+                    AppResult.Failure(MediaError.Unknown)
+                },
+            )
+        }
     }
 
     override suspend fun downloadToCache(path: String, fileName: String): AppResult<String, MediaError> =
@@ -97,6 +123,7 @@ internal class SupabaseMediaRepository(
         val MIN_REMAINING_VALIDITY: Duration = 30.minutes
 
         private const val PARTIAL_SUFFIX = ".part"
+        private const val MAX_STICKER_RENDER_BYTES = 5 * 1024 * 1024
         private const val MAX_FILE_NAME_LENGTH = 120
         private const val FALLBACK_FILE_NAME = "file"
         private val UNSAFE_FILE_NAME_CHARACTERS = setOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')

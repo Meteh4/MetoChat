@@ -12,6 +12,7 @@ import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.database.dao.OutboxDao
 import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.dao.PendingReadDao
+import com.metoly.metochat.core.database.dao.StickerLibraryDao
 import com.metoly.metochat.core.database.dao.ProfileDao
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.FriendEntity
@@ -22,6 +23,8 @@ import com.metoly.metochat.core.database.entity.OutboxEntity
 import com.metoly.metochat.core.database.entity.PagingStateEntity
 import com.metoly.metochat.core.database.entity.PendingReadEntity
 import com.metoly.metochat.core.database.entity.ProfileEntity
+import com.metoly.metochat.core.database.entity.StickerPackEntity
+import com.metoly.metochat.core.database.entity.StickerPackItemEntity
 
 /**
  * The app's single local database: an offline cache of what the server returned for the
@@ -42,6 +45,8 @@ import com.metoly.metochat.core.database.entity.ProfileEntity
         PagingStateEntity::class,
         PendingReadEntity::class,
         MetadataEntity::class,
+        StickerPackEntity::class,
+        StickerPackItemEntity::class,
     ],
     version = MetoDatabase.VERSION,
     exportSchema = true,
@@ -67,8 +72,10 @@ public abstract class MetoDatabase : RoomDatabase() {
 
     public abstract fun metadataDao(): MetadataDao
 
+    public abstract fun stickerLibraryDao(): StickerLibraryDao
+
     internal companion object {
-        const val VERSION: Int = 3
+        const val VERSION: Int = 7
         const val FILE_NAME: String = "metochat.db"
     }
 }

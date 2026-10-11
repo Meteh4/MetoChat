@@ -29,6 +29,9 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_body_
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_for_everyone
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_for_me
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_delete_selected_body_many
+import com.metoly.metochat.feature.chat.impl.resources.chat_delete_selected_body_one
+import com.metoly.metochat.feature.chat.impl.resources.chat_delete_selected_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_dialog_cancel
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import org.jetbrains.compose.resources.painterResource
@@ -87,6 +90,44 @@ internal fun MessageDeletionDialog(
                 TextButton(onClick = onDismiss) {
                     Text(stringResource(Res.string.chat_dialog_cancel))
                 }
+            }
+        },
+    )
+}
+
+/** Confirms removing selected messages from this device. */
+@Composable
+internal fun SelectedMessagesDeletionDialog(
+    count: Int,
+    onDelete: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val destructive = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(painter = painterResource(MetoIcons.Delete), contentDescription = null) },
+        title = {
+            Text(
+                stringResource(
+                    if (count == 1) Res.string.chat_delete_message_title else Res.string.chat_delete_selected_title,
+                ),
+            )
+        },
+        text = {
+            if (count == 1) {
+                Text(stringResource(Res.string.chat_delete_selected_body_one))
+            } else {
+                Text(stringResource(Res.string.chat_delete_selected_body_many, count))
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDelete, colors = destructive) {
+                Text(stringResource(Res.string.chat_delete_message_for_me))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(Res.string.chat_dialog_cancel))
             }
         },
     )

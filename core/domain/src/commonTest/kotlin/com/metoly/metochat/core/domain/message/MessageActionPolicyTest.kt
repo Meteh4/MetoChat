@@ -3,6 +3,7 @@ package com.metoly.metochat.core.domain.message
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageId
@@ -57,6 +58,25 @@ class MessageActionPolicyTest {
         assertFalse(MessageActionPolicy.canReact(deleted))
         assertFalse(MessageActionPolicy.canDeleteForEveryone(deleted, me, sentAt))
         assertNull(MessageActionPolicy.copyableText(deleted))
+    }
+
+    @Test
+    fun groupMembershipEventsCannotBeActedOnAsMessages() {
+        val event = message(
+            MessageContent.System(
+                GroupMembershipEvent(
+                    kind = GroupMembershipEvent.Kind.MemberAdded,
+                    actorName = "Alex",
+                    memberName = "Sana",
+                ),
+            ),
+        )
+
+        assertFalse(MessageActionPolicy.canReply(event))
+        assertFalse(MessageActionPolicy.canReact(event))
+        assertFalse(MessageActionPolicy.canEdit(event, me, sentAt))
+        assertFalse(MessageActionPolicy.canDeleteForEveryone(event, me, sentAt))
+        assertNull(MessageActionPolicy.copyableText(event))
     }
 
     @Test

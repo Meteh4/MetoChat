@@ -19,25 +19,30 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.metoly.metochat.core.designsystem.decoration.GlassKind
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.decoration.glassPressScale
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 /**
- * A small floating action button made of colored glass, like iOS prominent glass buttons: it
- * keeps [containerColor] (a strong glass tint), swells and lights up under the finger, while the content under it shows through, blurred. It blurs the nearest
- * [LocalMetoBackdropState]; without one it is an ordinary opaque button.
+ * A floating action button made of interactive glass. [containerColor] tints the glass, or can be
+ * transparent for an untinted lens. It swells and lights up under the finger while the content under
+ * it shows through, blurred. It blurs the nearest [LocalMetoBackdropState]; without one it uses the
+ * container color as a flat fill.
  *
+ * @param size The button diameter; defaults to a compact touch target.
  * @param shape A rounded square by default; liquid glass follows it when it is a
  *   [RoundedCornerShape] (`CircleShape` is one).
+ * @param containerColor The glass tint, or [Color.Transparent] for a colorless glass treatment.
  */
 @Composable
 public fun MetoGlassFab(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     shape: Shape = MaterialTheme.shapes.medium,
+    size: Dp = FabSize,
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     contentColor: Color = contentColorFor(containerColor),
     content: @Composable () -> Unit,
@@ -48,21 +53,24 @@ public fun MetoGlassFab(
         shape = shape as? RoundedCornerShape,
         opaqueColor = containerColor,
         containerColor = containerColor,
-        tint = containerColor.copy(alpha = GLASS_TINT_ALPHA),
+        tint = if (containerColor == Color.Transparent) null else containerColor.copy(alpha = GLASS_TINT_ALPHA),
         interactionSource = interactionSource,
+        withRim = true,
     )
+    val outline = Modifier.metoGlassOutline(fill.kind, MaterialTheme.colorScheme.onSurface, shape)
     val pressScale = glassPressScale(interactionSource, pressedScale = FAB_PRESSED_SCALE)
 
     CompositionLocalProvider(LocalContentColor provides contentColor) {
         Box(
             modifier = modifier
-                .size(FabSize)
+                .size(size)
                 .graphicsLayer {
                     scaleX = pressScale.value
                     scaleY = pressScale.value
                 }
                 .clip(shape)
                 .then(fill.modifier)
+                .then(outline)
                 .clickable(
                     interactionSource = interactionSource,
                     // Liquid glass answers a press itself: light under the finger, and it swells.
@@ -81,4 +89,4 @@ private const val GLASS_TINT_ALPHA = 0.6f
 
 /** Small controls swell more, as on iOS. */
 private const val FAB_PRESSED_SCALE = 1.12f
-private val FabSize = 48.dp
+private val FabSize = MetoSpacing.touchTarget

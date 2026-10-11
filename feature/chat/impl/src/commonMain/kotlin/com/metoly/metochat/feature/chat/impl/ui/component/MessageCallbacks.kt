@@ -2,6 +2,7 @@ package com.metoly.metochat.feature.chat.impl.ui.component
 
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 
 /**
  * What a tap inside a message does. One instance per screen (created with `remember`), so
@@ -16,8 +17,8 @@ internal class MessageCallbacks(
     val onOpenDocument: (key: String, source: MediaSource, fileName: String) -> Unit,
     val onOpenLocation: (latitude: Double, longitude: Double, label: String?) -> Unit,
     val onPrepareAudio: (key: String, source: MediaSource) -> Unit,
-    /** Long press: the actions sheet of message [key]. */
-    val onOpenActions: (key: String) -> Unit,
+    /** Long press, or tap while selecting: toggles message [key] in the selection. */
+    val onToggleSelection: (key: String) -> Unit,
     /** Swipe to reply. */
     val onReply: (key: String) -> Unit,
     /** Tap on a quote: show the quoted message. */
@@ -25,4 +26,12 @@ internal class MessageCallbacks(
     val onToggleReaction: (messageId: String, emoji: String) -> Unit,
     /** Votes on a poll: the chosen option ids replace the earlier choices (empty withdraws the vote). */
     val onVotePoll: (messageId: String, optionIds: List<String>) -> Unit,
+    /** The loaded original bytes for [messageKey], if its sticker is visible. */
+    val stickerAssetForMessage: (messageKey: String) -> StickerAssetUi?,
+    /** Whether the chat destination is currently resumed. */
+    val isScreenVisible: () -> Boolean,
+    /** Loads original sticker bytes while the bubble is visible and the list is idle. */
+    val onLoadStickerAsset: (messageKey: String, source: MediaSource) -> Unit,
+    /** Releases the visible UI reference; the bounded byte cache may retain a copy for reuse. */
+    val onUnloadStickerAsset: (messageKey: String) -> Unit,
 )

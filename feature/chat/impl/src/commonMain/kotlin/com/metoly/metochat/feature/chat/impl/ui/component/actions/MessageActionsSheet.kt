@@ -20,7 +20,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -39,6 +38,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -72,7 +72,7 @@ private const val EMOJI_SELECTED_SCALE = 1.12f
 private const val EMOJI_PRESSED_SCALE = 0.85f
 
 /**
- * What can be done with a long-pressed message: one-tap reactions on top, then Reply, Copy, Edit,
+ * What can be done with one selected message: one-tap reactions on top, then Reply, Copy, Edit,
  * Open in full screen and Delete, each only when [MessageActionsUi] offers it. The sheet slides away before the
  * chosen action runs, so the composer or a dialog appears after it, not under it.
  *
@@ -100,7 +100,7 @@ internal fun MessageActionsSheet(
         Unit
     }
 
-    ModalBottomSheet(
+    MetoGlassModalBottomSheet(
         onDismissRequest = { onAction(ChatAction.DismissMessageActions) },
         sheetState = sheetState,
     ) {

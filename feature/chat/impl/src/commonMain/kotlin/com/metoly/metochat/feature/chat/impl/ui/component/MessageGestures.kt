@@ -1,11 +1,9 @@
 package com.metoly.metochat.feature.chat.impl.ui.component
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
-import androidx.compose.foundation.gestures.draggable
-import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.offset
@@ -16,7 +14,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -28,103 +27,233 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
-import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.feature.chat.impl.resources.Res
-import com.metoly.metochat.feature.chat.impl.resources.chat_reply_swipe_hint
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
-import org.jetbrains.compose.resources.stringResource
 
 /** How far a bubble must be dragged to reply, and how far it can go. */
-private val ReplyThreshold = 64.dp
-private val MaxReplyDrag = 88.dp
-private val ReplyIconSize = 32.dp
+private val ReplyThreshold = MetoSpacing.touchTarget
+private val MaxReplyDrag = MetoSpacing.touchTarget + MetoSpacing.lg
+private val ReplyIconSize = MetoSpacing.xxl
 
 /** Drag beyond the threshold moves the bubble at this fraction (rubber band). */
 private const val OVERDRAG_RESISTANCE = 0.3f
 
 /**
- * Swipe a message towards the end (to the right in left-to-right layouts) to reply to it, as in
- * other messengers. A reply icon fades in behind the bubble; passing [ReplyThreshold] ticks once
- * (haptics), and letting go there calls [onReply]. The bubble always springs back.
+ * Swipe a message towards the layout end to reply: horizontal touch slop leaves vertical movement
+ * to the chat list, while the bubble gets a bounded rubber-band offset. Crossing [ReplyThreshold]
+ * gives one haptic tick; releasing past it invokes [onReply], while cancellation only springs home.
  *
- * The offset is read in the layout phase only (`offset {}`, `graphicsLayer {}`), so dragging
- * never recomposes the row (R-PERF-6). Vertical scrolling is unaffected: the drag is horizontal.
+ * The pointer callback updates snapshot state read only by the placement/draw lambdas, so the drag
+ * does not recompose the message row. Its hit area spans the available message-row width but only
+ * the bubble height; the caller keeps reactions outside that area so their scrolling and taps work.
  */
 @Composable
 internal fun SwipeToReply(
     enabled: Boolean,
     onReply: () -> Unit,
     modifier: Modifier = Modifier,
+    bubbleAlignment: Alignment = Alignment.CenterStart,
+    maxBubbleWidthFraction: Float = 1f,
     content: @Composable BoxScope.() -> Unit,
 ) {
     if (!enabled) {
-        Box(modifier = modifier, content = content)
+        BubbleSwipeLayout(
+            modifier = modifier,
+            bubbleAlignment = bubbleAlignment,
+            maxBubbleWidthFraction = maxBubbleWidthFraction,
+            content = content,
+        )
         return
     }
+
     val density = LocalDensity.current
     val threshold = with(density) { ReplyThreshold.toPx() }
     val maxDrag = with(density) { MaxReplyDrag.toPx() }
+    val maxTravel = threshold + (maxDrag - threshold) / OVERDRAG_RESISTANCE
     val haptics = rememberMetoHaptics()
     val isRtl = LocalLayoutDirection.current == LayoutDirection.Rtl
     val scope = rememberCoroutineScope()
-    val offset = remember { Animatable(0f) }
+    val returnOffset = remember { Animatable(0f) }
+    val settleJob = remember { ReplySettleJob() }
+    val dragProgress = remember { SwipeReplyProgress() }
+    val dragTravel = remember { mutableFloatStateOf(0f) }
+    val dragOrigin = remember { mutableFloatStateOf(0f) }
+    val isDragging = remember { mutableStateOf(false) }
     val settleSpec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
-    val currentOnReply by rememberUpdatedState(onReply)
-    // Raw finger travel; the shown offset resists beyond the threshold.
-    val travel = remember { floatArrayOf(0f) }
+    val currentSettleSpec = rememberUpdatedState(settleSpec)
+    val currentHaptics = rememberUpdatedState(haptics)
+    val currentOnReply = rememberUpdatedState(onReply)
 
-    val dragState = rememberDraggableState { delta ->
-        val before = travel[0]
-        travel[0] = (before + delta).coerceAtLeast(0f)
-        if (before < threshold && travel[0] >= threshold) {
-            haptics.thresholdReached()
+    fun currentVisualOffset(): Float = if (isDragging.value) {
+        val distance = dragTravel.floatValue
+        val visualDistance = if (distance < 0f) {
+            distance
+        } else {
+            resistedReplyOffset(distance, threshold, maxDrag)
         }
-        val shown = if (travel[0] <= threshold) travel[0] else threshold + (travel[0] - threshold) * OVERDRAG_RESISTANCE
-        scope.launch { offset.snapTo(shown.coerceAtMost(maxDrag)) }
+        (dragOrigin.floatValue + visualDistance).coerceIn(0f, maxDrag)
+    } else {
+        returnOffset.value.coerceIn(0f, maxDrag)
     }
 
-    Box(
-        modifier = modifier.draggable(
-            state = dragState,
-            orientation = Orientation.Horizontal,
-            // `offset {}` mirrors in right-to-left layouts, so the drag must too.
-            reverseDirection = isRtl,
-            onDragStopped = {
-                if (travel[0] >= threshold) currentOnReply()
-                travel[0] = 0f
-                offset.animateTo(0f, settleSpec)
-            },
-        ),
-    ) {
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceContainerHighest,
-            modifier = Modifier
-                .align(Alignment.CenterStart)
-                .padding(start = 4.dp)
-                .size(ReplyIconSize)
-                .graphicsLayer {
-                    val progress = (offset.value / threshold).coerceIn(0f, 1f)
-                    alpha = progress
-                    scaleX = progress
-                    scaleY = progress
-                },
-        ) {
-            Icon(
-                painter = painterResource(MetoIcons.Reply),
-                contentDescription = stringResource(Res.string.chat_reply_swipe_hint),
-                modifier = Modifier.padding(6.dp),
-            )
+    fun beginDrag() {
+        settleJob.job?.cancel()
+        val currentOffset = currentVisualOffset()
+        dragOrigin.floatValue = currentOffset
+        dragProgress.begin(minimumDistancePx = -currentOffset)
+        dragTravel.floatValue = 0f
+        isDragging.value = true
+    }
+
+    fun settleToRest() {
+        val settleFrom = currentVisualOffset()
+        settleJob.job?.cancel()
+        settleJob.job = scope.launch {
+            returnOffset.snapTo(settleFrom)
+            isDragging.value = false
+            dragOrigin.floatValue = 0f
+            dragTravel.floatValue = 0f
+            returnOffset.animateTo(0f, currentSettleSpec.value)
         }
-        Box(modifier = Modifier.offset { IntOffset(offset.value.roundToInt(), 0) }, content = content)
+    }
+
+    BubbleSwipeLayout(
+        modifier = modifier.pointerInput(isRtl, threshold, maxTravel) {
+            detectHorizontalDragGestures(
+                onDragStart = { _ -> beginDrag() },
+                onDragEnd = {
+                    if (dragProgress.shouldReply(threshold)) currentOnReply.value()
+                    settleToRest()
+                },
+                onDragCancel = { settleToRest() },
+            ) { change, dragAmount ->
+                change.consume()
+                val towardEndDelta = towardLayoutEndDelta(dragAmount, isRtl)
+                val crossedThreshold = dragProgress.dragBy(towardEndDelta, threshold, maxTravel)
+                dragTravel.floatValue = dragProgress.distancePx
+                if (crossedThreshold) currentHaptics.value.thresholdReached()
+            }
+        },
+        bubbleAlignment = bubbleAlignment,
+        maxBubbleWidthFraction = maxBubbleWidthFraction,
+        indicator = {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = MetoSpacing.xs)
+                    .size(ReplyIconSize)
+                    .graphicsLayer {
+                        val progress = (currentVisualOffset() / threshold).coerceIn(0f, 1f)
+                        alpha = progress
+                        scaleX = progress
+                        scaleY = progress
+                    },
+            ) {
+                Icon(
+                    painter = painterResource(MetoIcons.Reply),
+                    contentDescription = null,
+                    modifier = Modifier.padding(MetoSpacing.xs + MetoSpacing.xxs),
+                )
+            }
+        },
+        content = {
+            Box(modifier = Modifier.offset { IntOffset(currentVisualOffset().roundToInt(), 0) }, content = content)
+        },
+    )
+}
+
+@Composable
+private fun BubbleSwipeLayout(
+    modifier: Modifier,
+    bubbleAlignment: Alignment,
+    maxBubbleWidthFraction: Float,
+    indicator: (@Composable BoxScope.() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Layout(
+        modifier = modifier,
+        content = {
+            Box {
+                indicator?.invoke(this)
+                content()
+            }
+        },
+    ) { measurables, constraints ->
+        val maxBubbleWidth = if (constraints.hasBoundedWidth) {
+            (constraints.maxWidth * maxBubbleWidthFraction).roundToInt().coerceIn(0, constraints.maxWidth)
+        } else {
+            constraints.maxWidth
+        }
+        val anchor = measurables.single().measure(
+            constraints.copy(minWidth = 0, maxWidth = maxBubbleWidth, minHeight = 0),
+        )
+        val layoutWidth = anchor.width.coerceIn(constraints.minWidth, constraints.maxWidth)
+        val layoutHeight = anchor.height.coerceIn(constraints.minHeight, constraints.maxHeight)
+        val position = bubbleAlignment.align(
+            size = IntSize(anchor.width, anchor.height),
+            space = IntSize(layoutWidth, layoutHeight),
+            layoutDirection = layoutDirection,
+        )
+        layout(layoutWidth, layoutHeight) {
+            anchor.place(position.x, position.y)
+        }
+    }
+}
+
+/** Tracks one gesture so the threshold haptic is emitted only once before the pointer lifts. */
+internal class SwipeReplyProgress {
+    var distancePx: Float = 0f
+        private set
+    private var minimumDistancePx = 0f
+    private var thresholdWasReached = false
+
+    fun begin(minimumDistancePx: Float = 0f) {
+        distancePx = 0f
+        this.minimumDistancePx = minimumDistancePx.coerceAtMost(0f)
+        thresholdWasReached = false
+    }
+
+    /** Returns true only on the first crossing of [thresholdPx] in this gesture. */
+    fun dragBy(deltaPx: Float, thresholdPx: Float, maxTravelPx: Float): Boolean {
+        val previous = distancePx
+        distancePx = (distancePx + deltaPx).coerceIn(minimumDistancePx, maxTravelPx)
+        if (!thresholdWasReached && previous < thresholdPx && distancePx >= thresholdPx) {
+            thresholdWasReached = true
+            return true
+        }
+        return false
+    }
+
+    fun shouldReply(thresholdPx: Float): Boolean = distancePx >= thresholdPx
+}
+
+/** Holds the cancellable return animation while a user may immediately begin another drag. */
+private class ReplySettleJob {
+    var job: Job? = null
+}
+
+internal fun towardLayoutEndDelta(deltaPx: Float, isRtl: Boolean): Float = if (isRtl) -deltaPx else deltaPx
+
+internal fun resistedReplyOffset(distancePx: Float, thresholdPx: Float, maxOffsetPx: Float): Float {
+    val distance = distancePx.coerceAtLeast(0f)
+    return if (distance <= thresholdPx) {
+        distance
+    } else {
+        (thresholdPx + (distance - thresholdPx) * OVERDRAG_RESISTANCE).coerceAtMost(maxOffsetPx)
     }
 }
 
