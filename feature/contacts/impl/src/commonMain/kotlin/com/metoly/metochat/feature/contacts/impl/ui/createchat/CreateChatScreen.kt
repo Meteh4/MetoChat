@@ -179,50 +179,16 @@ internal fun CreateChatScreen(
             Spacer(Modifier.height(MetoSpacing.sm))
         }
 
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            AnimatedVisibility(
-                visible = contentMode == CreateChatContentMode.Loading || contentMode == CreateChatContentMode.Friends,
-                modifier = Modifier.fillMaxSize(),
-                enter = fadeIn(motion.fastEffectsSpec()),
-                exit = fadeOut(motion.fastEffectsSpec()),
-            ) {
-                FriendList(
-                    state = state,
-                    friends = visibleFriends,
-                    listState = listState,
-                    onAction = onAction,
-                )
-            }
-            AnimatedVisibility(
-                visible = contentMode == CreateChatContentMode.NoFriends ||
-                    contentMode == CreateChatContentMode.NoResults,
-                modifier = Modifier.fillMaxSize(),
-                enter = fadeIn(motion.fastEffectsSpec()),
-                exit = fadeOut(motion.fastEffectsSpec()),
-            ) {
-                AnimatedContent(
-                    targetState = contentMode,
-                    modifier = Modifier.fillMaxSize(),
-                    transitionSpec = {
-                        fadeIn(motion.fastEffectsSpec()).togetherWith(fadeOut(motion.fastEffectsSpec()))
-                    },
-                    label = "createChatEmptyContent",
-                ) { mode ->
-                    when (mode) {
-                        CreateChatContentMode.NoFriends -> NoFriendsState()
-                        CreateChatContentMode.NoResults -> NoMatchingFriends(
-                            query = searchQuery,
-                            canLoadMore = state.canLoadMore,
-                            loadMoreStatus = state.loadMoreStatus,
-                            onLoadMore = { onAction(CreateChatAction.LoadMore) },
-                            onRetryLoadMore = { onAction(CreateChatAction.RetryLoadMore) },
-                            onClearSearch = { searchState.clearText() },
-                        )
-                        else -> Box(Modifier.fillMaxSize())
-                    }
-                }
-            }
-        }
+        CreateChatContentArea(
+            state = state,
+            contentMode = contentMode,
+            friends = visibleFriends,
+            listState = listState,
+            searchQuery = searchQuery,
+            onAction = onAction,
+            onClearSearch = { searchState.clearText() },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        )
 
         Spacer(Modifier.height(MetoSpacing.md))
         AnimatedContent(
@@ -263,6 +229,64 @@ internal fun CreateChatScreen(
             loading = state.isCreating,
             modifier = Modifier.fillMaxWidth(),
         )
+    }
+}
+
+@Composable
+private fun CreateChatContentArea(
+    state: CreateChatUiState,
+    contentMode: CreateChatContentMode,
+    friends: List<FriendOptionUi>,
+    listState: LazyListState,
+    searchQuery: String,
+    onAction: (CreateChatAction) -> Unit,
+    onClearSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val motion = MaterialTheme.motionScheme
+    Box(modifier = modifier) {
+        AnimatedVisibility(
+            visible = contentMode == CreateChatContentMode.Loading || contentMode == CreateChatContentMode.Friends,
+            modifier = Modifier.fillMaxSize(),
+            enter = fadeIn(motion.fastEffectsSpec()),
+            exit = fadeOut(motion.fastEffectsSpec()),
+        ) {
+            FriendList(
+                state = state,
+                friends = friends,
+                listState = listState,
+                onAction = onAction,
+            )
+        }
+        AnimatedVisibility(
+            visible = contentMode == CreateChatContentMode.NoFriends ||
+                contentMode == CreateChatContentMode.NoResults,
+            modifier = Modifier.fillMaxSize(),
+            enter = fadeIn(motion.fastEffectsSpec()),
+            exit = fadeOut(motion.fastEffectsSpec()),
+        ) {
+            AnimatedContent(
+                targetState = contentMode,
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = {
+                    fadeIn(motion.fastEffectsSpec()).togetherWith(fadeOut(motion.fastEffectsSpec()))
+                },
+                label = "createChatEmptyContent",
+            ) { mode ->
+                when (mode) {
+                    CreateChatContentMode.NoFriends -> NoFriendsState()
+                    CreateChatContentMode.NoResults -> NoMatchingFriends(
+                        query = searchQuery,
+                        canLoadMore = state.canLoadMore,
+                        loadMoreStatus = state.loadMoreStatus,
+                        onLoadMore = { onAction(CreateChatAction.LoadMore) },
+                        onRetryLoadMore = { onAction(CreateChatAction.RetryLoadMore) },
+                        onClearSearch = onClearSearch,
+                    )
+                    else -> Box(Modifier.fillMaxSize())
+                }
+            }
+        }
     }
 }
 
