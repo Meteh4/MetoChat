@@ -48,12 +48,14 @@ internal fun ConversationPreview.toEntity(): ConversationEntity = ConversationEn
 
 internal fun ConversationEntity.toDomain(): ConversationPreview {
     val conversationKind = ConversationKind.fromValue(this.kind)
+    val peerIdValue = this.peerId
+    val peerUsernameValue = this.peerUsername
     return ConversationPreview(
         id = ConversationId(id),
-        peer = if (peerId != null && peerUsername != null) {
+        peer = if (peerIdValue != null && peerUsernameValue != null) {
             UserProfile(
-                id = UserId(peerId),
-                username = peerUsername,
+                id = UserId(peerIdValue),
+                username = peerUsernameValue,
                 displayName = peerDisplayName,
                 avatarUrl = peerAvatarUrl,
             )

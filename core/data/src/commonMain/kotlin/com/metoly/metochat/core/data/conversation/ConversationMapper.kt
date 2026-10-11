@@ -15,10 +15,12 @@ import com.metoly.metochat.core.network.message.dto.MessageKindDto
 
 internal fun ConversationPreviewDto.toDomain(): ConversationPreview {
     val kind = ConversationKind.fromValue(conversationKind)
-    val peer = if (peerId != null && peerUsername != null) {
+    val peerIdValue = this.peerId
+    val peerUsernameValue = this.peerUsername
+    val peer = if (peerIdValue != null && peerUsernameValue != null) {
         UserProfile(
-            id = UserId(peerId),
-            username = peerUsername,
+            id = UserId(peerIdValue),
+            username = peerUsernameValue,
             displayName = peerDisplayName,
             avatarUrl = peerAvatarUrl,
         )

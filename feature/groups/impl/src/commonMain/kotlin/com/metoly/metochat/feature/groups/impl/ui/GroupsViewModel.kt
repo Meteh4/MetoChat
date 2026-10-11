@@ -118,7 +118,7 @@ internal class GroupsViewModel(
     ) { (groupPage, friendPage), (groupLoadStatus, friendLoadStatus), online, currentUser, localState ->
         val visibleGroups = groupPage.items.filter { it.kind == ConversationKind.Group }
         val groupRows = visibleGroups.map { it.toGroupRowUi() }.toImmutableList()
-        val friendOptions = friendPage.items.map(UserProfile::toGroupFriendUi).toImmutableList()
+        val friendOptions = friendPage.items.map { it.toGroupFriendUi() }.toImmutableList()
         val currentUserId = currentUser?.id?.value
         val dialog = when (val active = localState.dialog) {
             null -> null
@@ -141,7 +141,7 @@ internal class GroupsViewModel(
                         groupId = active.groupId,
                         title = active.title,
                         currentTitle = group.title.orEmpty(),
-                        members = group.participants.map(ConversationParticipant::toGroupMemberUi).toImmutableList(),
+                        members = group.participants.map { it.toGroupMemberUi() }.toImmutableList(),
                         canManage = group.currentUserRole == ConversationRole.Admin,
                         currentUserId = currentUserId,
                         friends = friendOptions.filterNot { it.id in memberIds }.toImmutableList(),
