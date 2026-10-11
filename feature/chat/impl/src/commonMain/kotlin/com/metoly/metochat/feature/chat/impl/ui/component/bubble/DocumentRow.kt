@@ -54,6 +54,7 @@ internal fun DocumentRow(
     Row(
         modifier = modifier
             .width(MediaBubbleWidth)
+            .mediaContentOutline(shape)
             .clip(shape)
             .background(colors.surfaceContainerLow)
             .clickable(

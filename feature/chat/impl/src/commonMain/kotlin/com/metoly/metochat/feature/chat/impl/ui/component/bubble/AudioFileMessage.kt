@@ -72,6 +72,7 @@ internal fun AudioFileMessage(
     Row(
         modifier = modifier
             .width(MediaBubbleWidth)
+            .mediaContentOutline(shape)
             .clip(shape)
             .background(colors.surfaceContainerLow)
             .padding(MetoSpacing.sm),

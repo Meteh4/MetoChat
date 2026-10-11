@@ -62,6 +62,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.bubble.DocumentRow
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ImageAlbum
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LocationPreview
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.MediaBubbleWidth
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.mediaContentOutline
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.PollBody
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.StickerBody
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.MessageMeta
@@ -366,7 +367,7 @@ private fun BubbleBody(
                     images = body.images,
                     enabled = interactive,
                     onOpen = { index -> callbacks.onOpenMedia(message.clientId, index) },
-                    modifier = Modifier.clip(mediaShape),
+                    modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
                 )
                 uploadOverlay?.invoke()
             }
@@ -377,7 +378,7 @@ private fun BubbleBody(
                 video = body,
                 enabled = interactive && !isSending,
                 onOpen = { callbacks.onOpenMedia(message.clientId, 0) },
-                modifier = Modifier.clip(mediaShape),
+                modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
                 overlay = uploadOverlay,
             )
         }
@@ -457,7 +458,7 @@ private fun BubbleBody(
                 location = body,
                 enabled = interactive,
                 onOpen = { callbacks.onOpenLocation(body.latitude, body.longitude, body.label) },
-                modifier = Modifier.clip(mediaShape),
+                modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
             )
         }
 

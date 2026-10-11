@@ -74,6 +74,7 @@ internal fun VoiceMessage(
     Row(
         modifier = modifier
             .width(VoiceWidth)
+            .mediaContentOutline(shape)
             .clip(shape)
             .background(colors.surfaceContainerLow)
             .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
