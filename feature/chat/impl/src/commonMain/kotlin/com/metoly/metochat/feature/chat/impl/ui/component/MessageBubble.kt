@@ -43,7 +43,6 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -89,27 +88,10 @@ private const val REACTIONS_ENTER_SCALE = 0.5f
 private const val QUOTE_ALPHA = 0.12f
 private val ReactionOverlap = MetoSpacing.xs + MetoSpacing.xxs
 private val DeletedIconSize = MetoSpacing.lg
-private val Round = MetoSpacing.xl
-private val Joined = MetoSpacing.xs
+private val BubbleShape = RoundedCornerShape(MetoSpacing.lg)
 
 /** Space between the bubble edge and media and attachment cards. */
 private val MediaInset = MetoSpacing.xxs
-
-// The media inset is subtracted from every outer corner, keeping its clip parallel to the bubble edge.
-private fun bubbleShape(
-    isMine: Boolean,
-    isFirstInGroup: Boolean,
-    inset: Dp = Dp.Zero,
-): RoundedCornerShape {
-    val round = (Round - inset).coerceAtLeast(Dp.Zero)
-    val joined = (Joined - inset).coerceAtLeast(Dp.Zero)
-    return when {
-        isMine && isFirstInGroup -> RoundedCornerShape(topStart = round, topEnd = round, bottomEnd = joined, bottomStart = round)
-        isMine -> RoundedCornerShape(topStart = round, topEnd = joined, bottomEnd = joined, bottomStart = round)
-        isFirstInGroup -> RoundedCornerShape(topStart = round, topEnd = round, bottomEnd = round, bottomStart = joined)
-        else -> RoundedCornerShape(topStart = joined, topEnd = round, bottomEnd = round, bottomStart = joined)
-    }
-}
 
 /**
  * A chat bubble: own messages on the end side in the primary container, the peer's on the start side.
@@ -198,7 +180,7 @@ internal fun MessageBubble(
                     Surface(
                         onClick = { isMenuOpen = true },
                         enabled = isFailed,
-                        shape = bubbleShape(message.isMine, message.isFirstInGroup),
+                        shape = BubbleShape,
                         color = if (isSending && message.body is MessageBodyUi.Text) container.copy(alpha = SENDING_ALPHA) else container,
                         contentColor = content,
                         modifier = Modifier
@@ -347,7 +329,7 @@ private fun BubbleBody(
     fadesInDeletion: Boolean,
 ) {
     val isSending = message.status == MessageStatusUi.Sending
-    val mediaShape = bubbleShape(message.isMine, message.isFirstInGroup, MediaInset)
+    val mediaShape = BubbleShape
     val onCancel = { callbacks.onDelete(message.clientId) }
     val uploadOverlay: (@Composable () -> Unit)? = if (isSending) {
         { UploadOverlay(progress = message.uploadProgress, onCancel = onCancel) }
@@ -390,7 +372,7 @@ private fun BubbleBody(
                 playback = playback,
                 isSending = isSending,
                 onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
-                shape = bubbleShape(message.isMine, message.isFirstInGroup, MetoSpacing.sm),
+                shape = BubbleShape,
             )
             MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End), isStarred = message.isStarred)
         }
