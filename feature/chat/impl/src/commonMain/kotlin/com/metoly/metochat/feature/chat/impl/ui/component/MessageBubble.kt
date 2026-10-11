@@ -88,7 +88,7 @@ private const val REACTIONS_ENTER_SCALE = 0.5f
 private const val QUOTE_ALPHA = 0.12f
 private val ReactionOverlap = MetoSpacing.xs + MetoSpacing.xxs
 private val DeletedIconSize = MetoSpacing.lg
-private val BubbleShape = RoundedCornerShape(MetoSpacing.lg)
+private val BubbleShape = RoundedCornerShape(MetoSpacing.xl)
 
 /** Space between the bubble edge and media and attachment cards. */
 private val MediaInset = MetoSpacing.xxs
