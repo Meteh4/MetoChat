@@ -398,7 +398,16 @@ internal fun ChatScreen(
         if (!canDeleteSelected) isSelectedDeletionDialogVisible = false
     }
 
-    val composerActions = remember(onAction, requestMicrophone, playback, keyboard, focusManager, haptics) {
+    val composerActions = remember(
+        onAction,
+        requestMicrophone,
+        playback,
+        keyboard,
+        focusManager,
+        haptics,
+        pickers,
+        navigation,
+    ) {
         ComposerActions(
             onSend = { text -> onAction(ChatAction.SendMessage(text)) },
             onHasTextChanged = { hasText -> onAction(ChatAction.InputChanged(hasText)) },
@@ -412,6 +421,34 @@ internal fun ChatScreen(
             onStopRecording = { send ->
                 if (!send) haptics.discarded()
                 onAction(ChatAction.StopRecording(send))
+            },
+            onPickMedia = {
+                attachPanel = AttachPanelState.Closed
+                pickers.pickMedia()
+            },
+            onTakePhoto = {
+                attachPanel = AttachPanelState.Closed
+                pickers.takePhoto?.invoke()
+            },
+            onPickDocuments = {
+                attachPanel = AttachPanelState.Closed
+                pickers.pickDocuments()
+            },
+            onPickAudio = {
+                attachPanel = AttachPanelState.Closed
+                pickers.pickAudio()
+            },
+            onPickLocation = {
+                attachPanel = AttachPanelState.Closed
+                navigation.onPickLocation()
+            },
+            onPickSticker = {
+                attachPanel = AttachPanelState.Closed
+                isStickerSheetOpen = true
+            },
+            onPickPoll = {
+                attachPanel = AttachPanelState.Closed
+                isPollSheetOpen = true
             },
             onToggleAttachPanel = {
                 if (attachPanel == AttachPanelState.Open) {
@@ -551,6 +588,7 @@ internal fun ChatScreen(
                                 mode = state.composerMode,
                                 peerName = peerName,
                                 isAttachPanelOpen = isAttachPanelOpen,
+                                pickers = pickers,
                                 focusRequester = composerFocus,
                                 actions = composerActions,
                                 modifier = Modifier
@@ -570,9 +608,6 @@ internal fun ChatScreen(
                     importingRecentMedia = state.importingRecentMedia,
                     photoAccess = photoAccess,
                     onToggleRecentMedia = onToggleRecentMedia,
-                    onPickLocation = navigation.onPickLocation,
-                    onPickSticker = { isStickerSheetOpen = true },
-                    onPickPoll = { isPollSheetOpen = true },
                     onChosen = { attachPanel = AttachPanelState.Closed },
                     onYielded = { if (attachPanel == AttachPanelState.YieldingToKeyboard) attachPanel = AttachPanelState.Closed },
                 )

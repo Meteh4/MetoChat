@@ -4,26 +4,28 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -83,21 +85,16 @@ import org.jetbrains.compose.resources.stringResource
 /** Used until the keyboard has been open once (its height is not known before). */
 private val DefaultPanelHeight = 280.dp
 private val MinPanelHeight = 220.dp
-private val ChoiceIconSize = 56.dp
+private val ChoiceIconSize = MetoSpacing.touchTarget
+private val ChoiceColumnWidth = ChoiceIconSize + MetoSpacing.xxs + MetoSpacing.xxs
+private val ChoiceOutlineWidth = MetoSpacing.xxs
 
-/** Space around the section boxes, and between the boxes and what is inside them. */
+/** Space around the recent-media box, and between the box and its contents. */
 private val SectionMargin = MetoSpacing.sm
 private val SectionPadding = MetoSpacing.sm
-private val SectionGap = MetoSpacing.sm
 
-/** A spacer row: with the grid's spacing on both sides it makes padding, gap, padding. */
-private val SectionGapRowHeight = SectionPadding * 2 + SectionGap - RecentMediaCellSpacing * 2
-
-private const val KEY_CHOICES = "choices"
-private const val KEY_SECTION_GAP = "sectionGap"
-
-/** The recent photos section starts after the choices and the gap row. */
-private const val RECENT_SECTION_START = 2
+/** Recent media is now the only section in the lower panel. */
+private const val RECENT_SECTION_START = 0
 /** Close to the system keyboard's slide, which the panel replaces (an explicit spec, R-MOT-1). */
 private const val ANIMATION_MILLIS = 250
 
@@ -120,9 +117,9 @@ internal enum class AttachPanelState {
 }
 
 /**
- * The attachment choices (gallery, camera, document, audio, location) and the recent photos of the
- * device, each in its own rounded box, opened from the composer in place of the keyboard, like other messengers: it takes the
- * keyboard's height, so the message list and the field do not jump when one replaces the other.
+ * Recent photos from the device, opened from the composer in place of the keyboard, like other
+ * messengers: it takes the keyboard's height, so the message list and field do not jump when one
+ * replaces the other. Attachment choices live in the composer's glass header above this panel.
  *
  * - Opening while the keyboard is up: the panel is at full height at once and the keyboard
  *   slides away over it. Otherwise it slides in.
@@ -140,9 +137,6 @@ internal fun AttachPanel(
     importingRecentMedia: ImmutableList<String>,
     photoAccess: PhotoLibraryAccess,
     onToggleRecentMedia: (id: String) -> Unit,
-    onPickLocation: () -> Unit,
-    onPickSticker: () -> Unit,
-    onPickPoll: () -> Unit,
     onChosen: () -> Unit,
     onYielded: () -> Unit,
     modifier: Modifier = Modifier,
@@ -192,18 +186,6 @@ internal fun AttachPanel(
     val isVisible by remember { derivedStateOf { currentState != AttachPanelState.Closed || progress.value > 0f } }
     if (!isVisible) return
 
-    // Created each time the panel appears; outside the grid, so scrolling does not replay it.
-    val choiceAppearance = remember { List(MAX_CHOICES) { Animatable(0f) } }
-    val choiceSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
-    LaunchedEffect(Unit) {
-        choiceAppearance.forEachIndexed { index, appearance ->
-            launch {
-                delay(index * CHOICE_STAGGER_MILLIS)
-                appearance.animateTo(1f, choiceSpec)
-            }
-        }
-    }
-
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -218,10 +200,6 @@ internal fun AttachPanel(
             },
     ) {
         Surface(color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = Modifier.fillMaxSize()) {
-            val choose = { action: () -> Unit ->
-                onChosen()
-                action()
-            }
             val gridState = rememberLazyGridState()
             LazyVerticalGrid(
                 columns = GridCells.Adaptive(RecentMediaCellMinSize),
@@ -237,31 +215,16 @@ internal fun AttachPanel(
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                     ),
             ) {
-                item(key = KEY_CHOICES, span = { GridItemSpan(maxLineSpan) }, contentType = KEY_CHOICES) {
-                    AttachChoices(
-                        pickers = pickers,
-                        appearance = choiceAppearance,
-                        onPickMedia = { choose(pickers.pickMedia) },
-                        onTakePhoto = { pickers.takePhoto?.let(choose) },
-                        onPickDocuments = { choose(pickers.pickDocuments) },
-                        onPickAudio = { choose(pickers.pickAudio) },
-                        onPickLocation = { choose(onPickLocation) },
-                        onPickSticker = { choose(onPickSticker) },
-                        onPickPoll = { choose(onPickPoll) },
-                    )
-                }
-                if (recentMedia != RecentMediaUi.Hidden) {
-                    item(key = KEY_SECTION_GAP, span = { GridItemSpan(maxLineSpan) }, contentType = KEY_SECTION_GAP) {
-                        Spacer(modifier = Modifier.height(SectionGapRowHeight))
-                    }
-                }
                 recentMediaItems(
                     recent = recentMedia,
                     selected = selectedRecentMedia,
                     importing = importingRecentMedia,
                     access = photoAccess,
                     onToggle = onToggleRecentMedia,
-                    onShowAll = { choose(pickers.pickMedia) },
+                    onShowAll = {
+                        onChosen()
+                        pickers.pickMedia()
+                    },
                 )
             }
         }
@@ -269,9 +232,8 @@ internal fun AttachPanel(
 }
 
 @Composable
-private fun AttachChoices(
+internal fun AttachChoices(
     pickers: AttachmentPickers,
-    appearance: List<Animatable<Float, AnimationVector1D>>,
     onPickMedia: () -> Unit,
     onTakePhoto: () -> Unit,
     onPickDocuments: () -> Unit,
@@ -279,23 +241,88 @@ private fun AttachChoices(
     onPickLocation: () -> Unit,
     onPickSticker: () -> Unit,
     onPickPoll: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    // Equal shares of the width, so five choices fit narrow phones too.
+    val appearance = remember { List(MAX_CHOICES) { Animatable(0f) } }
+    val choiceSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
+    LaunchedEffect(Unit) {
+        appearance.forEachIndexed { index, item ->
+            launch {
+                delay(index * CHOICE_STAGGER_MILLIS)
+                item.animateTo(1f, choiceSpec)
+            }
+        }
+    }
+
+    // Keep a 48dp touch target for every choice; narrow windows can scroll the row instead of shrinking icons.
     Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = MetoSpacing.xs),
+        modifier = modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState())
+            .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
         verticalAlignment = Alignment.Top,
     ) {
-        val choice = Modifier.weight(1f)
         var index = 0
-        AttachChoice(MetoIcons.Image, Res.string.chat_attach_media, MetoAttachmentColors.Gallery, appearance[index++], onPickMedia, choice)
+        val choice = Modifier.width(ChoiceColumnWidth)
+        AttachChoice(
+            icon = MetoIcons.Image,
+            label = Res.string.chat_attach_media,
+            color = MetoAttachmentColors.Gallery,
+            appearance = appearance[index++],
+            onClick = onPickMedia,
+            modifier = choice,
+        )
         if (pickers.takePhoto != null) {
-            AttachChoice(MetoIcons.PhotoCamera, Res.string.chat_attach_camera, MetoAttachmentColors.Camera, appearance[index++], onTakePhoto, choice)
+            AttachChoice(
+                icon = MetoIcons.PhotoCamera,
+                label = Res.string.chat_attach_camera,
+                color = MetoAttachmentColors.Camera,
+                appearance = appearance[index++],
+                onClick = onTakePhoto,
+                modifier = choice,
+            )
         }
-        AttachChoice(MetoIcons.Description, Res.string.chat_attach_document, MetoAttachmentColors.Document, appearance[index++], onPickDocuments, choice)
-        AttachChoice(MetoIcons.Audiotrack, Res.string.chat_attach_audio, MetoAttachmentColors.Audio, appearance[index++], onPickAudio, choice)
-        AttachChoice(MetoIcons.Star, Res.string.chat_attach_sticker, MetoAttachmentColors.Sticker, appearance[index++], onPickSticker, choice)
-        AttachChoice(MetoIcons.CheckCircle, Res.string.chat_attach_poll, MetoAttachmentColors.Poll, appearance[index++], onPickPoll, choice)
-        AttachChoice(MetoIcons.LocationOn, Res.string.chat_attach_location, MetoAttachmentColors.Location, appearance[index], onPickLocation, choice)
+        AttachChoice(
+            icon = MetoIcons.Description,
+            label = Res.string.chat_attach_document,
+            color = MetoAttachmentColors.Document,
+            appearance = appearance[index++],
+            onClick = onPickDocuments,
+            modifier = choice,
+        )
+        AttachChoice(
+            icon = MetoIcons.Audiotrack,
+            label = Res.string.chat_attach_audio,
+            color = MetoAttachmentColors.Audio,
+            appearance = appearance[index++],
+            onClick = onPickAudio,
+            modifier = choice,
+        )
+        AttachChoice(
+            icon = MetoIcons.LocationOn,
+            label = Res.string.chat_attach_location,
+            color = MetoAttachmentColors.Location,
+            appearance = appearance[index++],
+            onClick = onPickLocation,
+            modifier = choice,
+        )
+        AttachChoice(
+            icon = MetoIcons.Star,
+            label = Res.string.chat_attach_sticker,
+            color = MetoAttachmentColors.Sticker,
+            appearance = appearance[index++],
+            onClick = onPickSticker,
+            modifier = choice,
+        )
+        AttachChoice(
+            icon = MetoIcons.CheckCircle,
+            label = Res.string.chat_attach_poll,
+            color = MetoAttachmentColors.Poll,
+            appearance = appearance[index],
+            onClick = onPickPoll,
+            modifier = choice,
+        )
     }
 }
 
@@ -325,10 +352,19 @@ private fun AttachChoice(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
     ) {
-        Surface(shape = MaterialTheme.shapes.large, color = color, contentColor = MetoAttachmentColors.OnAttachment) {
-            Box(modifier = Modifier.size(ChoiceIconSize), contentAlignment = Alignment.Center) {
-                Icon(painter = painterResource(icon), contentDescription = null)
-            }
+        Box(
+            modifier = Modifier
+                .size(ChoiceIconSize)
+                .background(MetoAttachmentColors.IconOutline, CircleShape)
+                .padding(ChoiceOutlineWidth)
+                .background(color, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = painterResource(icon),
+                contentDescription = null,
+                tint = MetoAttachmentColors.OnAttachment,
+            )
         }
         Text(
             text = stringResource(label),
@@ -342,9 +378,9 @@ private fun AttachChoice(
 }
 
 /**
- * Draws a rounded box behind each section of the panel's grid: the attachment choices, and the
- * recent photos (all rows after the gap row). A section scrolled partly out of view runs on past
- * the edge. Reads the grid's layout while drawing only, so scrolling never recomposes.
+ * Draws the rounded box behind the recent-media grid. Items scrolled partly out of view extend
+ * the section past the edge. Reads the grid's layout while drawing only, so scrolling never
+ * recomposes.
  */
 private fun Modifier.sectionBoxes(state: LazyGridState, shape: Shape, color: Color): Modifier = drawBehind {
     val info = state.layoutInfo
@@ -363,10 +399,6 @@ private fun Modifier.sectionBoxes(state: LazyGridState, shape: Shape, color: Col
         translate(left = left, top = top) { drawOutline(outline, color) }
     }
 
-    items.firstOrNull { it.key == KEY_CHOICES }?.let { choices ->
-        val top = choices.offset.y + shift
-        drawBox(top - padding, top + choices.size.height + padding)
-    }
     val recent = items.filter { it.index >= RECENT_SECTION_START }
     if (recent.isNotEmpty()) {
         val top = if (recent.any { it.index == RECENT_SECTION_START }) {
