@@ -55,7 +55,9 @@ public fun MetoGlassFab(
         containerColor = containerColor,
         tint = if (containerColor == Color.Transparent) null else containerColor.copy(alpha = GLASS_TINT_ALPHA),
         interactionSource = interactionSource,
+        withRim = true,
     )
+    val outline = Modifier.metoGlassOutline(fill.kind, MaterialTheme.colorScheme.onSurface, shape)
     val pressScale = glassPressScale(interactionSource, pressedScale = FAB_PRESSED_SCALE)
 
     CompositionLocalProvider(LocalContentColor provides contentColor) {
@@ -68,6 +70,7 @@ public fun MetoGlassFab(
                 }
                 .clip(shape)
                 .then(fill.modifier)
+                .then(outline)
                 .clickable(
                     interactionSource = interactionSource,
                     // Liquid glass answers a press itself: light under the finger, and it swells.
