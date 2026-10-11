@@ -6,9 +6,6 @@ import com.metoly.metochat.core.network.conversation.SupabaseConversationRemoteD
 import com.metoly.metochat.core.network.createMetoSupabaseClient
 import com.metoly.metochat.core.network.friend.FriendRemoteDataSource
 import com.metoly.metochat.core.network.friend.SupabaseFriendRemoteDataSource
-import com.metoly.metochat.core.network.giphy.GiphyHttpRemoteDataSource
-import com.metoly.metochat.core.network.giphy.GiphyRemoteDataSource
-import com.metoly.metochat.core.network.giphy.giphyApiKeyFromBuildConfig
 import com.metoly.metochat.core.network.location.GeocodingRemoteDataSource
 import com.metoly.metochat.core.network.location.NominatimGeocodingRemoteDataSource
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
@@ -50,5 +47,4 @@ public val networkModule: Module = module {
     singleOf(::SupabaseTypingRemoteDataSource) { bind<TypingRemoteDataSource>() }
     singleOf(::SupabaseMediaRemoteDataSource) { bind<MediaRemoteDataSource>() }
     single<GeocodingRemoteDataSource> { NominatimGeocodingRemoteDataSource() }
-    single<GiphyRemoteDataSource> { GiphyHttpRemoteDataSource(apiKey = giphyApiKeyFromBuildConfig()) }
 }

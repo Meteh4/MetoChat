@@ -15,9 +15,6 @@ public sealed interface StickerArt {
     @Serializable
     public data class Bundled(val id: String) : StickerArt
 
-    /** A direct GIPHY reference; only [id] is retained in messages and the local outbox. */
-    @Serializable
-    public data class Giphy(val id: String) : StickerArt
 }
 
 /** The bundled sticker id rule, shared with the database check (`send_message`). */

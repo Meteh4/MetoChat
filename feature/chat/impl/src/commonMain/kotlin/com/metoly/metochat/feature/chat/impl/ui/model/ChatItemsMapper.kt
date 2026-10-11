@@ -250,7 +250,6 @@ private const val MAX_EXTENSION_LABEL_LENGTH = 5
 private fun StickerArt.toStickerUi(): StickerUi = when (this) {
     is StickerArt.Uploaded -> StickerUi.Uploaded(image.toImageUi())
     is StickerArt.Bundled -> StickerUi.Bundled(id)
-    is StickerArt.Giphy -> StickerUi.Giphy(id)
 }
 
 private fun MessagePoll.toPollUi(): PollUi = PollUi(

@@ -23,7 +23,6 @@ import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessagePoll
 import com.metoly.metochat.core.model.message.MessagePollOption
-import com.metoly.metochat.core.model.message.GiphyStickerIds
 import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
@@ -84,11 +83,6 @@ internal class MessagePreparer(
             uploads = emptyList(),
             request = SendMessageRequestDto(kind = MessageKindDto.STICKER, body = draft.id),
         )
-        is MessageDraft.GiphySticker -> DeliveryPlan(
-            content = MessageContent.Sticker(StickerArt.Giphy(draft.id)),
-            uploads = emptyList(),
-            request = SendMessageRequestDto(kind = MessageKindDto.STICKER, body = GiphyStickerIds.toBody(draft.id)),
-        )
         is MessageDraft.Poll -> DeliveryPlan(
             content = pollContent(draft),
             uploads = emptyList(),
@@ -119,7 +113,6 @@ internal class MessagePreparer(
             StickerArt.Uploaded(ImageAttachment(MediaSource.Local(draft.file.uri), sizeBytes = draft.file.sizeBytes)),
         )
         is MessageDraft.BundledSticker -> MessageContent.Sticker(StickerArt.Bundled(draft.id))
-        is MessageDraft.GiphySticker -> MessageContent.Sticker(StickerArt.Giphy(draft.id))
         is MessageDraft.Poll -> pollContent(draft)
     }
 
@@ -139,7 +132,7 @@ internal class MessagePreparer(
                 is MessageDraft.AudioFile -> prepareAudioFile(draft, remoteFolder, workDirectory)
                 is MessageDraft.VoiceNote -> prepareVoiceNote(draft, remoteFolder, workDirectory)
                 is MessageDraft.UploadedSticker -> prepareSticker(draft, remoteFolder, workDirectory)
-                is MessageDraft.Text, is MessageDraft.Location, is MessageDraft.BundledSticker, is MessageDraft.GiphySticker, is MessageDraft.Poll ->
+                is MessageDraft.Text, is MessageDraft.Location, is MessageDraft.BundledSticker, is MessageDraft.Poll ->
                     error("Handled by planWithoutFiles")
             }
         }
