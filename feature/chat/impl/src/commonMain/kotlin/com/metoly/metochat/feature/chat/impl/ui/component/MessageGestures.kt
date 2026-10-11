@@ -201,8 +201,8 @@ private fun BubbleSwipeLayout(
         val anchor = measurables.single().measure(
             constraints.copy(minWidth = 0, maxWidth = maxBubbleWidth, minHeight = 0),
         )
-        val layoutWidth = constraints.constrainWidth(anchor.width)
-        val layoutHeight = constraints.constrainHeight(anchor.height)
+        val layoutWidth = anchor.width.coerceIn(constraints.minWidth, constraints.maxWidth)
+        val layoutHeight = anchor.height.coerceIn(constraints.minHeight, constraints.maxHeight)
         val position = bubbleAlignment.align(
             size = IntSize(anchor.width, anchor.height),
             space = IntSize(layoutWidth, layoutHeight),
