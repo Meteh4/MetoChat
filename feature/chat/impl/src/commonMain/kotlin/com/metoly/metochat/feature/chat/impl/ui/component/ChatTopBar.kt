@@ -139,14 +139,6 @@ internal fun MessageSelectionTopBar(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (canOpenActions) {
-            MetoGlassIconButton(onClick = onOpenActions, tint = MetoGlassDefaults.chromeTint) {
-                Icon(
-                    painter = painterResource(MetoIcons.MoreVert),
-                    contentDescription = stringResource(Res.string.chat_selection_more),
-                )
-            }
-        }
         if (canStar) {
             MetoGlassIconButton(onClick = onToggleStar, tint = MetoGlassDefaults.chromeTint) {
                 Icon(
@@ -172,6 +164,14 @@ internal fun MessageSelectionTopBar(
                     painter = painterResource(MetoIcons.Delete),
                     contentDescription = stringResource(Res.string.chat_selection_delete),
                     tint = MaterialTheme.colorScheme.error,
+                )
+            }
+        }
+        if (canOpenActions) {
+            MetoGlassIconButton(onClick = onOpenActions, tint = MetoGlassDefaults.chromeTint) {
+                Icon(
+                    painter = painterResource(MetoIcons.MoreVert),
+                    contentDescription = stringResource(Res.string.chat_selection_more),
                 )
             }
         }
