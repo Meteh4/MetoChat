@@ -157,8 +157,8 @@ internal fun GroupsScreen(
     }
 
     when (val dialog = state.dialog) {
-        is GroupDialogUi.Create -> CreateGroupDialog(dialog, onAction)
-        is GroupDialogUi.Manage -> ManageGroupDialog(dialog, onAction)
+        is GroupDialogUi.Create -> CreateGroupSheet(dialog, onAction)
+        is GroupDialogUi.Manage -> ManageGroupSheet(dialog, onAction)
         is GroupDialogUi.ConfirmLeave -> AlertDialog(
             onDismissRequest = { onAction(GroupsAction.DismissDialog) },
             title = {
