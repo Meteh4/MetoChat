@@ -22,6 +22,7 @@ import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.Dispatchers
@@ -58,7 +59,10 @@ class AddFriendViewModelTest {
         val viewModel = AddFriendViewModel(
             observeIncomingRequests = ObserveIncomingFriendRequestsUseCase(friends),
             loadMoreIncomingRequests = LoadMoreIncomingFriendRequestsUseCase(friends),
-            searchUserByUsername = SearchUserByUsernameUseCase(FakeUserRepository(listOf(jane, bob)), FakeSessionRepository()),
+            searchUserByUsername = SearchUserByUsernameUseCase(
+                FakeUserRepository(listOf(jane, bob)),
+                FakeSessionRepository(),
+            ),
             sendFriendRequest = SendFriendRequestUseCase(friends),
             respondToFriendRequest = RespondToFriendRequestUseCase(friends),
         )
@@ -108,6 +112,22 @@ class AddFriendViewModelTest {
         assertEquals(listOf(UserId("jane-id")), friends.sentTo)
         assertEquals(OutgoingRequestStatus.Sent, viewModel.state.value.search.foundUser?.requestStatus)
         assertEquals(listOf<AddFriendEffect>(AddFriendEffect.RequestSent("@jane")), effects)
+    }
+
+    @Test
+    fun editingUsernameClearsThePreviousSearchResult() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(AddFriendAction.SearchClicked("jane"))
+        advanceUntilIdle()
+        assertEquals("@jane", viewModel.state.value.search.foundUser?.user?.nickname)
+
+        viewModel.onAction(AddFriendAction.NicknameEdited)
+        advanceUntilIdle()
+
+        assertNull(viewModel.state.value.search.foundUser)
+        assertFalse(viewModel.state.value.search.isSearching)
     }
 
     @Test

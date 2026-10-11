@@ -1,0 +1,69 @@
+package com.metoly.metochat.feature.contacts.impl.ui.addfriend
+
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
+import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
+import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
+import com.metoly.metochat.feature.contacts.impl.ui.model.ContactUi
+import kotlinx.collections.immutable.persistentListOf
+
+@Preview
+@Composable
+private fun AddFriendLightPreview() {
+    AddFriendPreview(darkTheme = false)
+}
+
+@Preview
+@Composable
+private fun AddFriendDarkPreview() {
+    AddFriendPreview(darkTheme = true)
+}
+
+@Composable
+private fun AddFriendPreview(darkTheme: Boolean) {
+    MetoChatTheme(darkTheme = darkTheme) {
+        Surface(
+            modifier = Modifier.fillMaxSize(),
+            color = MaterialTheme.colorScheme.surface,
+        ) {
+            AddFriendScreen(
+                state = addFriendPreviewState,
+                nicknameState = rememberTextFieldState(),
+                toastState = rememberMetoToastState(),
+                onAction = {},
+            )
+        }
+    }
+}
+
+private val addFriendPreviewState = AddFriendUiState(
+    search = UserSearchUiState(),
+    incomingRequests = IncomingRequestsUiState(
+        isLoading = false,
+        requests = persistentListOf(
+            IncomingRequestUi(
+                id = "request-alex",
+                requester = ContactUi(
+                    id = "alex",
+                    nickname = "@alexrivera",
+                    fullName = "Alex Rivera",
+                    avatarUrl = null,
+                ),
+            ),
+            IncomingRequestUi(
+                id = "request-sam",
+                requester = ContactUi(
+                    id = "sam",
+                    nickname = "@samlee",
+                    fullName = "Sam Lee",
+                    avatarUrl = null,
+                ),
+            ),
+        ),
+    ),
+)

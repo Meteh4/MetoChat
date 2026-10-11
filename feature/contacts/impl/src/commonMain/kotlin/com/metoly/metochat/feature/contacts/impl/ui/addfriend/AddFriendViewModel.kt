@@ -109,7 +109,11 @@ internal class AddFriendViewModel(
     fun onAction(action: AddFriendAction) {
         when (action) {
             is AddFriendAction.SearchClicked -> search(action.nickname)
-            AddFriendAction.NicknameEdited -> search.update { it.copy(nicknameError = null) }
+            AddFriendAction.NicknameEdited -> {
+                searchJob?.cancel()
+                searchJob = null
+                search.update { it.copy(nicknameError = null, isSearching = false, foundUser = null) }
+            }
             AddFriendAction.SendRequestClicked -> sendRequestToFoundUser()
             is AddFriendAction.RespondClicked -> respond(action.requestId, action.accept)
             AddFriendAction.LoadMoreRequests -> loadMoreRequests.loadMore()
@@ -120,13 +124,15 @@ internal class AddFriendViewModel(
     private fun search(nickname: String) {
         val validationError = UsernameValidator.validate(nickname)
         if (validationError != null) {
-            search.update { it.copy(nicknameError = validationError) }
+            searchJob?.cancel()
+            searchJob = null
+            search.update { it.copy(nicknameError = validationError, isSearching = false, foundUser = null) }
             return
         }
-        // A new search replaces the running one.
+        // A new search replaces the running one and makes its old result unavailable immediately.
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
-            search.update { it.copy(nicknameError = null, isSearching = true) }
+            search.update { it.copy(nicknameError = null, isSearching = true, foundUser = null) }
             when (val result = searchUserByUsername(nickname)) {
                 is AppResult.Success -> search.update {
                     it.copy(isSearching = false, foundUser = FoundUserUi(user = result.data.toContactUi()))
