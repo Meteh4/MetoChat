@@ -40,6 +40,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
@@ -56,6 +58,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_message_failed
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_long_press_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_retry
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_unsupported
+import com.metoly.metochat.feature.chat.impl.resources.chat_reply_swipe_hint
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.AudioFileMessage
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.DocumentRow
@@ -155,30 +158,30 @@ internal fun MessageBubble(
     val wasDeleted = remember { message.body is MessageBodyUi.Deleted }
     val onReply = remember(message.key, callbacks) { { callbacks.onReply(message.key) } }
     val longPressLabel = stringResource(Res.string.chat_message_long_press_label)
+    val replyActionLabel = stringResource(Res.string.chat_reply_swipe_hint)
     val highlight by animateColorAsState(
         targetValue = if (isHighlighted) colors.primary.copy(alpha = HIGHLIGHT_ALPHA) else Color.Transparent,
         animationSpec = motion.defaultEffectsSpec(),
         label = "highlight",
     )
 
-    SwipeToReply(
-        enabled = message.messageId != null && isActive,
-        onReply = onReply,
+    Row(
         // The tint is read while drawing: the highlight animation does not recompose the row.
         modifier = modifier
             .fillMaxWidth()
             .drawBehind { drawRect(highlight) }
             .padding(top = if (message.isFirstInGroup) MetoSpacing.sm else MetoSpacing.xxs),
+        horizontalArrangement = if (message.isMine) Arrangement.End else Arrangement.Start,
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = if (message.isMine) Arrangement.End else Arrangement.Start,
+        Box(
+            modifier = Modifier.fillMaxWidth(MAX_WIDTH_FRACTION),
+            contentAlignment = if (message.isMine) Alignment.CenterEnd else Alignment.CenterStart,
         ) {
-            Box(
-                modifier = Modifier.fillMaxWidth(MAX_WIDTH_FRACTION),
-                contentAlignment = if (message.isMine) Alignment.CenterEnd else Alignment.CenterStart,
-            ) {
-                Column(horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start) {
+            Column(horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start) {
+                SwipeToReply(
+                    enabled = message.messageId != null && isActive,
+                    onReply = onReply,
+                ) {
                     Surface(
                         onClick = { isMenuOpen = true },
                         enabled = isFailed,
@@ -196,6 +199,16 @@ internal fun MessageBubble(
                                 onLongClick(label = longPressLabel) {
                                     onLongPress()
                                     true
+                                }
+                                customActions = if (message.messageId != null && isActive) {
+                                    listOf(
+                                        CustomAccessibilityAction(replyActionLabel) {
+                                            onReply()
+                                            true
+                                        },
+                                    )
+                                } else {
+                                    emptyList()
                                 }
                             },
                     ) {
@@ -230,42 +243,42 @@ internal fun MessageBubble(
                             )
                         }
                     }
-                    AnimatedVisibility(
-                        visible = message.reactions.isNotEmpty(),
-                        enter = expandVertically(motion.fastSpatialSpec(), expandFrom = Alignment.Top) +
-                            scaleIn(
-                                motion.fastSpatialSpec(),
-                                initialScale = REACTIONS_ENTER_SCALE,
-                                transformOrigin = TransformOrigin(if (message.isMine) 1f else 0f, 0f),
-                            ) +
-                            fadeIn(motion.fastEffectsSpec()),
-                        exit = shrinkVertically(motion.fastSpatialSpec(), shrinkTowards = Alignment.Top) + fadeOut(motion.fastEffectsSpec()),
-                        // Overlaps the bubble edge a little, like a sticker.
-                        modifier = Modifier.offset(y = -ReactionOverlap),
-                    ) {
-                        ReactionChips(
-                            reactions = message.reactions,
-                            enabled = message.messageId != null,
-                            onToggle = { emoji -> message.messageId?.let { callbacks.onToggleReaction(it, emoji) } },
-                            modifier = Modifier.padding(horizontal = MetoSpacing.sm),
-                        )
-                    }
-                    AnimatedVisibility(
-                        visible = isFailed,
-                        enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
-                        exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
-                    ) {
-                        Text(
-                            text = stringResource(Res.string.chat_message_failed),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = colors.error,
-                            modifier = Modifier.padding(top = MetoSpacing.xxs, end = MetoSpacing.xs),
-                        )
-                    }
-                    MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
-                        item(Res.string.chat_message_retry) { callbacks.onRetry(message.clientId) }
-                        item(Res.string.chat_message_delete, isDestructive = true) { callbacks.onDelete(message.clientId) }
-                    }
+                }
+                AnimatedVisibility(
+                    visible = message.reactions.isNotEmpty(),
+                    enter = expandVertically(motion.fastSpatialSpec(), expandFrom = Alignment.Top) +
+                        scaleIn(
+                            motion.fastSpatialSpec(),
+                            initialScale = REACTIONS_ENTER_SCALE,
+                            transformOrigin = TransformOrigin(if (message.isMine) 1f else 0f, 0f),
+                        ) +
+                        fadeIn(motion.fastEffectsSpec()),
+                    exit = shrinkVertically(motion.fastSpatialSpec(), shrinkTowards = Alignment.Top) + fadeOut(motion.fastEffectsSpec()),
+                    // Overlaps the bubble edge a little, like a sticker.
+                    modifier = Modifier.offset(y = -ReactionOverlap),
+                ) {
+                    ReactionChips(
+                        reactions = message.reactions,
+                        enabled = message.messageId != null,
+                        onToggle = { emoji -> message.messageId?.let { callbacks.onToggleReaction(it, emoji) } },
+                        modifier = Modifier.padding(horizontal = MetoSpacing.sm),
+                    )
+                }
+                AnimatedVisibility(
+                    visible = isFailed,
+                    enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                    exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                ) {
+                    Text(
+                        text = stringResource(Res.string.chat_message_failed),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.error,
+                        modifier = Modifier.padding(top = MetoSpacing.xxs, end = MetoSpacing.xs),
+                    )
+                }
+                MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
+                    item(Res.string.chat_message_retry) { callbacks.onRetry(message.clientId) }
+                    item(Res.string.chat_message_delete, isDestructive = true) { callbacks.onDelete(message.clientId) }
                 }
             }
         }
