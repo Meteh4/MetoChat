@@ -26,6 +26,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.UseSerializers
 
 /**
@@ -49,6 +50,15 @@ import kotlinx.serialization.UseSerializers
  * @property importingRecentMedia recent photos being prepared for staging (e.g. downloaded from
  *   iCloud).
  */
+@Immutable
+@Serializable
+internal data class StickerEditorUi(
+    val packId: String,
+    val name: String,
+    @Transient val sourceBytes: ByteArray? = null,
+    val isSaving: Boolean = false,
+)
+
 @Immutable
 @Serializable
 internal data class ChatUiState(
@@ -76,7 +86,7 @@ internal data class ChatUiState(
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
     val isScreenVisible: Boolean = false,
     val activeStickerPackId: String? = null,
-    val canRemoveStickerBackground: Boolean = false,
+    val stickerEditor: StickerEditorUi? = null,
 )
 
 @Serializable
@@ -119,9 +129,16 @@ internal sealed interface ChatAction {
     @Serializable
     data class RemoveSticker(val packId: String, val stickerId: String) : ChatAction
 
-    /** Makes an on-device foreground cutout from a photo and saves the transparent PNG locally. */
+    /** Loads a photo into the sticker editor; it is not changed or saved until the user confirms. */
     @Serializable
     data class CreateStickerFromPhoto(val packId: String, val file: LocalFile) : ChatAction
+
+    /** Saves the image produced by the sticker editor into its selected local pack. */
+    @Serializable
+    data class SaveStickerEdits(val packId: String, val name: String, val pngBytes: ByteArray) : ChatAction
+
+    @Serializable
+    data object CancelStickerEditor : ChatAction
 
     /** Creates a poll at once: polls are stored by the server, never staged above the composer. */
     @Serializable

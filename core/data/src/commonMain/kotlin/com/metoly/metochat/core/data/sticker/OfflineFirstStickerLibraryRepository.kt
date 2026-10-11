@@ -179,15 +179,21 @@ internal class OfflineFirstStickerLibraryRepository(
         )
     }
 
-    override suspend fun removeBackground(file: LocalFile): AppResult<ByteArray, StickerLibraryError> {
+    override suspend fun loadPhoto(file: LocalFile): AppResult<ByteArray, StickerLibraryError> {
         val bytes = suspendRunCatching { files.readBytes(file.uri) }.getOrElse { error ->
-            log.w(error) { "Reading a photo for sticker cutout failed" }
+            log.w(error) { "Reading a photo for the sticker editor failed" }
             return AppResult.Failure(StickerLibraryError.FileUnreadable)
         }
         if (bytes.isEmpty()) return AppResult.Failure(StickerLibraryError.FileUnreadable)
         if (bytes.size > MAX_SOURCE_PHOTO_BYTES) return AppResult.Failure(StickerLibraryError.FileTooLarge)
-        return backgroundRemover.removeBackground(bytes)
+        return AppResult.Success(bytes)
     }
+
+    override suspend fun removeBackground(file: LocalFile): AppResult<ByteArray, StickerLibraryError> =
+        when (val photo = loadPhoto(file)) {
+            is AppResult.Failure -> photo
+            is AppResult.Success -> backgroundRemover.removeBackground(photo.data)
+        }
 
     private fun StickerPackEntity.toDomain(items: List<StickerPackItemEntity>): StickerPack = StickerPack(
         id = id,

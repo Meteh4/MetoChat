@@ -82,7 +82,6 @@ private const val STICKER_PACK_NAME_MAX_LENGTH = 40
 internal fun StickerPickerSheet(
     packs: List<StickerPackUi>,
     activePackId: String?,
-    canRemoveBackground: Boolean,
     onSelectPack: (String) -> Unit,
     onCreatePack: (String) -> Unit,
     onDeletePack: (String) -> Unit,
@@ -166,15 +165,13 @@ internal fun StickerPickerSheet(
                         Spacer(modifier = Modifier.size(MetoSpacing.xs))
                         Text(stringResource(Res.string.chat_sticker_pack_import))
                     }
-                    if (canRemoveBackground) {
-                        FilledTonalButton(
-                            onClick = { onCreateFromPhoto(selectedPack.id) },
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            androidx.compose.material3.Icon(painterResource(MetoIcons.Image), contentDescription = null)
-                            Spacer(modifier = Modifier.size(MetoSpacing.xs))
-                            Text(stringResource(Res.string.chat_sticker_pack_create_from_photo))
-                        }
+                    FilledTonalButton(
+                        onClick = { onCreateFromPhoto(selectedPack.id) },
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        androidx.compose.material3.Icon(painterResource(MetoIcons.Image), contentDescription = null)
+                        Spacer(modifier = Modifier.size(MetoSpacing.xs))
+                        Text(stringResource(Res.string.chat_sticker_pack_create_from_photo))
                     }
                 }
                 if (selectedPack.stickers.isEmpty()) {

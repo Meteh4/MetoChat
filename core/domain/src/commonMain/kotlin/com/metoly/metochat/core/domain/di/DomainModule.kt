@@ -56,6 +56,7 @@ import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCas
 import com.metoly.metochat.core.domain.sticker.CreateStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.DeleteStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.ImportStickerFilesUseCase
+import com.metoly.metochat.core.domain.sticker.LoadStickerPhotoUseCase
 import com.metoly.metochat.core.domain.sticker.ObserveStickerPacksUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerBackgroundUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerUseCase
@@ -130,6 +131,7 @@ public val domainModule: Module = module {
     factoryOf(::CreateStickerPackUseCase)
     factoryOf(::DeleteStickerPackUseCase)
     factoryOf(::ImportStickerFilesUseCase)
+    factoryOf(::LoadStickerPhotoUseCase)
     factoryOf(::SaveStickerUseCase)
     factoryOf(::RemoveStickerUseCase)
     factoryOf(::RemoveStickerBackgroundUseCase)

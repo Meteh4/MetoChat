@@ -31,6 +31,7 @@ import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCas
 import com.metoly.metochat.core.domain.sticker.CreateStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.DeleteStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.ImportStickerFilesUseCase
+import com.metoly.metochat.core.domain.sticker.LoadStickerPhotoUseCase
 import com.metoly.metochat.core.domain.sticker.ObserveStickerPacksUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerBackgroundUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerUseCase
@@ -193,6 +194,7 @@ class ChatViewModelTest {
                     saveSticker = SaveStickerUseCase(stickers),
                     removeSticker = RemoveStickerUseCase(stickers),
                     removeBackground = RemoveStickerBackgroundUseCase(stickers),
+                    loadPhoto = LoadStickerPhotoUseCase(stickers),
                     loadImageBytes = LoadImageBytesUseCase(media),
                 ),
             ),
@@ -324,6 +326,25 @@ class ChatViewModelTest {
         runCurrent()
         assertEquals(listOf<MessageDraft>(MessageDraft.UploadedSticker(item.toLocalFile())), messages.sent)
         assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun choosingPhotoOpensTheEditorWithoutSavingUntilConfirmed() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.CreateStickerPack("Photo edits"))
+        advanceUntilIdle()
+        val pack = viewModel.state.value.stickerPacks.single()
+
+        viewModel.onAction(ChatAction.CreateStickerFromPhoto(pack.id, photo(4)))
+        advanceUntilIdle()
+
+        assertEquals(pack.id, viewModel.state.value.stickerEditor?.packId)
+        assertContentEquals(byteArrayOf(1, 2, 3), viewModel.state.value.stickerEditor?.sourceBytes)
+        assertTrue(viewModel.state.value.stickerPacks.single().stickers.isEmpty())
+
+        viewModel.onAction(ChatAction.CancelStickerEditor)
+        assertEquals(null, viewModel.state.value.stickerEditor)
     }
 
     @Test

@@ -59,6 +59,9 @@ internal class FakeStickerLibraryRepository : StickerLibraryRepository {
         return AppResult.Success(Unit)
     }
 
+    override suspend fun loadPhoto(file: LocalFile): AppResult<ByteArray, StickerLibraryError> =
+        AppResult.Success(byteArrayOf(1, 2, 3))
+
     override suspend fun removeBackground(file: LocalFile): AppResult<ByteArray, StickerLibraryError> =
         AppResult.Failure(StickerLibraryError.ProcessingFailed)
 }

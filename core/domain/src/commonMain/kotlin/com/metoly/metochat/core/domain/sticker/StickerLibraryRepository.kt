@@ -36,6 +36,9 @@ public interface StickerLibraryRepository {
     /** Removes one sticker and its app-private file. */
     public suspend fun removeSticker(packId: String, stickerId: String): EmptyResult<StickerLibraryError>
 
+    /** Reads an image selected for editing, enforcing the sticker editor's source-size limit. */
+    public suspend fun loadPhoto(file: LocalFile): AppResult<ByteArray, StickerLibraryError>
+
     /** Removes a photo background on platforms with a native foreground-segmentation engine. */
     public suspend fun removeBackground(file: LocalFile): AppResult<ByteArray, StickerLibraryError>
 }

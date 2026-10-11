@@ -122,6 +122,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.poll.CreatePollSheet
+import com.metoly.metochat.feature.chat.impl.ui.sticker.StickerEditorSheet
 import com.metoly.metochat.feature.chat.impl.ui.sticker.StickerPickerSheet
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
@@ -482,12 +483,14 @@ internal fun ChatScreen(
         StickerPickerSheet(
             packs = state.stickerPacks,
             activePackId = state.activeStickerPackId,
-            canRemoveBackground = state.canRemoveStickerBackground,
             onSelectPack = { packId -> onAction(ChatAction.SelectStickerPack(packId)) },
             onCreatePack = { name -> onAction(ChatAction.CreateStickerPack(name)) },
             onDeletePack = { packId -> onAction(ChatAction.DeleteStickerPack(packId)) },
             onImportStickers = onImportStickers,
-            onCreateFromPhoto = onCreateStickerFromPhoto,
+            onCreateFromPhoto = { packId ->
+                isStickerSheetOpen = false
+                onCreateStickerFromPhoto(packId)
+            },
             onRemoveSticker = { packId, stickerId -> onAction(ChatAction.RemoveSticker(packId, stickerId)) },
             onPickSticker = { item ->
                 isStickerSheetOpen = false
@@ -498,6 +501,16 @@ internal fun ChatScreen(
                 onAction(ChatAction.SendSticker(MessageDraft.BundledSticker(id)))
             },
             onDismiss = { isStickerSheetOpen = false },
+        )
+    }
+
+    state.stickerEditor?.let { editor ->
+        StickerEditorSheet(
+            editor = editor,
+            onSave = { packId, name, pngBytes ->
+                onAction(ChatAction.SaveStickerEdits(packId, name, pngBytes))
+            },
+            onDismiss = { onAction(ChatAction.CancelStickerEditor) },
         )
     }
 

@@ -127,6 +127,7 @@ private data class LocalState(
     val importingRecentMedia: ImmutableList<String> = persistentListOf(),
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
     val activeStickerPackId: String? = null,
+    val stickerEditor: StickerEditorUi? = null,
 )
 
 /** [LocalState] with the paging status and connectivity. */
@@ -137,7 +138,6 @@ private data class ScreenState(
     val isOffline: Boolean,
     val stickerPacks: ImmutableList<StickerPackUi>,
     val isScreenVisible: Boolean,
-    val canRemoveStickerBackground: Boolean,
 )
 
 /** The message list part of [ChatUiState]. */
@@ -218,7 +218,6 @@ internal class ChatViewModel(
             isOffline = !isOnline,
             stickerPacks = packs,
             isScreenVisible = isScreenVisible,
-            canRemoveStickerBackground = useCases.stickers.removeBackground.isSupported,
         )
     }
 
@@ -318,15 +317,12 @@ internal class ChatViewModel(
             stickerAssets = local.stickerAssets,
             isScreenVisible = screen.isScreenVisible,
             activeStickerPackId = local.activeStickerPackId,
-            canRemoveStickerBackground = screen.canRemoveStickerBackground,
+            stickerEditor = local.stickerEditor,
         )
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-        ChatUiState(
-            canRecordVoice = useCases.media.startVoiceRecording.isSupported,
-            canRemoveStickerBackground = useCases.stickers.removeBackground.isSupported,
-        ),
+        ChatUiState(canRecordVoice = useCases.media.startVoiceRecording.isSupported),
     )
 
     init {
@@ -346,6 +342,8 @@ internal class ChatViewModel(
             is ChatAction.ImportStickerFiles -> importStickerFiles(action)
             is ChatAction.RemoveSticker -> removeSticker(action.packId, action.stickerId)
             is ChatAction.CreateStickerFromPhoto -> createStickerFromPhoto(action.packId, action.file)
+            is ChatAction.SaveStickerEdits -> saveStickerEdits(action)
+            ChatAction.CancelStickerEditor -> localState.update { it.copy(stickerEditor = null) }
             is ChatAction.SendPoll -> sendOne(action.draft)
             is ChatAction.VoteOnPoll -> votePoll(action.messageId, action.optionIds)
             is ChatAction.InputChanged -> composerEdits.tryEmit(action.hasText)
@@ -515,14 +513,32 @@ internal class ChatViewModel(
 
     private fun createStickerFromPhoto(packId: String, file: LocalFile) {
         viewModelScope.launch {
-            when (val cutout = useCases.stickers.removeBackground(file)) {
-                is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(cutout.error))
+            when (val photo = useCases.stickers.loadPhoto(file)) {
+                is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(photo.error))
                 is AppResult.Success -> {
                     val name = file.name.substringAfterLast('/').substringBeforeLast('.').takeIf(String::isNotBlank) ?: "Sticker"
-                    when (val saved = useCases.stickers.saveSticker(packId, name, "image/png", cutout.data)) {
-                        is AppResult.Success -> Unit
-                        is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(saved.error))
+                    localState.update {
+                        it.copy(stickerEditor = StickerEditorUi(packId = packId, name = name, sourceBytes = photo.data))
                     }
+                }
+            }
+        }
+    }
+
+    private fun saveStickerEdits(action: ChatAction.SaveStickerEdits) {
+        val editor = localState.value.stickerEditor ?: return
+        if (editor.packId != action.packId || editor.isSaving) return
+        localState.update { it.copy(stickerEditor = editor.copy(isSaving = true)) }
+        viewModelScope.launch {
+            when (val saved = useCases.stickers.saveSticker(action.packId, action.name, "image/png", action.pngBytes)) {
+                is AppResult.Success -> localState.update {
+                    it.copy(stickerEditor = null, activeStickerPackId = action.packId)
+                }
+                is AppResult.Failure -> {
+                    localState.update { current ->
+                        current.copy(stickerEditor = current.stickerEditor?.copy(isSaving = false))
+                    }
+                    emit(ChatEffect.ShowStickerLibraryError(saved.error))
                 }
             }
         }
