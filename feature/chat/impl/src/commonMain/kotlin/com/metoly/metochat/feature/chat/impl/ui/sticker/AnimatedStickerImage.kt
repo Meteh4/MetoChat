@@ -80,7 +80,7 @@ internal fun AnimatedStickerImage(
             fallback(false)
         } else {
             // While moving, show Coil's poster image rather than a shimmer while decode is deferred.
-            fallback(isLoading = !isScrolling)
+            fallback(!isScrolling)
         }
         return
     }
