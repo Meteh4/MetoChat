@@ -7,10 +7,11 @@ import androidx.room3.PrimaryKey
 import kotlinx.serialization.Serializable
 
 /**
- * A cached direct conversation of the signed-in user (one row of `get_my_conversations`).
+ * A cached conversation of the signed-in user (one row returned by a chat-list RPC).
  *
- * Instants are stored as microseconds since the epoch: the precision of Postgres `timestamptz`, so
- * a stored value can be sent back as an exact keyset cursor.
+ * Direct conversations use the `peer_*` columns. Group conversations use `title`, `current_user_role`
+ * and `participants_json`; unused columns are `null`. Instants are stored as microseconds since the
+ * epoch, the precision of Postgres `timestamptz`.
  */
 @Serializable
 @Entity(
@@ -24,9 +25,9 @@ public data class ConversationEntity(
     @ColumnInfo(name = "last_activity_micros")
     val lastActivityMicros: Long,
     @ColumnInfo(name = "peer_id")
-    val peerId: String,
+    val peerId: String?,
     @ColumnInfo(name = "peer_username")
-    val peerUsername: String,
+    val peerUsername: String?,
     @ColumnInfo(name = "peer_display_name")
     val peerDisplayName: String?,
     @ColumnInfo(name = "peer_avatar_url")
@@ -52,4 +53,12 @@ public data class ConversationEntity(
     val lastMessageFileName: String?,
     @ColumnInfo(name = "last_message_duration_ms")
     val lastMessageDurationMillis: Long?,
+    @ColumnInfo(name = "kind", defaultValue = "'direct'")
+    val kind: String = "direct",
+    @ColumnInfo(name = "title")
+    val title: String? = null,
+    @ColumnInfo(name = "current_user_role")
+    val currentUserRole: String? = null,
+    @ColumnInfo(name = "participants_json")
+    val participantsJson: String? = null,
 )

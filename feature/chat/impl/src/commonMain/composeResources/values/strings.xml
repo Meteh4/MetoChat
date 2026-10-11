@@ -3,6 +3,9 @@
     <string name="chat_navigate_back">Navigate back</string>
     <string name="chat_status_typing">typing…</string>
     <string name="chat_status_online">Online</string>
+    <string name="chat_group_member_count_one">1 member</string>
+    <string name="chat_group_member_count_many">%1$d members</string>
+    <string name="chat_group_untitled">Untitled group</string>
     <string name="chat_typing_indicator_description">Typing</string>
     <string name="chat_input_placeholder">Message</string>
     <string name="chat_action_send">Send</string>

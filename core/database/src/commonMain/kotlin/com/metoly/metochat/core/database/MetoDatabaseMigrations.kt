@@ -86,7 +86,58 @@ internal object MetoDatabaseMigrations {
         )
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+    /** 5 → 6, cache direct and group conversations in one table; the outbox is untouched. */
+    val MIGRATION_5_6: Migration = Migration(5, 6) { connection ->
+        connection.execAll(
+            "DROP INDEX IF EXISTS `index_conversations_last_activity_micros_id`",
+            "ALTER TABLE `conversations` RENAME TO `conversations_v5`",
+            """
+            CREATE TABLE `conversations` (
+                `id` TEXT NOT NULL,
+                `last_activity_micros` INTEGER NOT NULL,
+                `peer_id` TEXT,
+                `peer_username` TEXT,
+                `peer_display_name` TEXT,
+                `peer_avatar_url` TEXT,
+                `peer_last_read_micros` INTEGER,
+                `unread_count` INTEGER NOT NULL,
+                `last_message_id` TEXT,
+                `last_message_sender_id` TEXT,
+                `last_message_kind` TEXT,
+                `last_message_text` TEXT,
+                `last_message_sent_micros` INTEGER,
+                `last_message_attachment_count` INTEGER NOT NULL,
+                `last_message_file_name` TEXT,
+                `last_message_duration_ms` INTEGER,
+                `kind` TEXT NOT NULL DEFAULT 'direct',
+                `title` TEXT,
+                `current_user_role` TEXT,
+                `participants_json` TEXT,
+                PRIMARY KEY(`id`)
+            )
+            """.trimIndent(),
+            """
+            INSERT INTO `conversations` (
+                `id`, `last_activity_micros`, `peer_id`, `peer_username`, `peer_display_name`,
+                `peer_avatar_url`, `peer_last_read_micros`, `unread_count`, `last_message_id`,
+                `last_message_sender_id`, `last_message_kind`, `last_message_text`,
+                `last_message_sent_micros`, `last_message_attachment_count`, `last_message_file_name`,
+                `last_message_duration_ms`
+            )
+            SELECT
+                `id`, `last_activity_micros`, `peer_id`, `peer_username`, `peer_display_name`,
+                `peer_avatar_url`, `peer_last_read_micros`, `unread_count`, `last_message_id`,
+                `last_message_sender_id`, `last_message_kind`, `last_message_text`,
+                `last_message_sent_micros`, `last_message_attachment_count`, `last_message_file_name`,
+                `last_message_duration_ms`
+            FROM `conversations_v5`
+            """.trimIndent(),
+            "CREATE INDEX `index_conversations_last_activity_micros_id` ON `conversations` (`last_activity_micros`, `id`)",
+            "DROP TABLE `conversations_v5`",
+        )
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
 
     private fun SQLiteConnection.execAll(vararg statements: String) {
         for (statement in statements) execSQL(statement)

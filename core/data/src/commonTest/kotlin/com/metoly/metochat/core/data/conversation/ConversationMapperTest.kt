@@ -1,0 +1,61 @@
+package com.metoly.metochat.core.data.conversation
+
+import com.metoly.metochat.core.model.conversation.ConversationKind
+import com.metoly.metochat.core.model.conversation.ConversationParticipant
+import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.core.network.conversation.dto.ConversationParticipantDto
+import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.time.Instant
+
+class ConversationMapperTest {
+
+    @Test
+    fun groupPreviewMapsMembersAndReadCursorWithoutInventingPeer() {
+        val readAt = Instant.parse("2026-10-11T12:30:00Z")
+        val dto = ConversationPreviewDto(
+            conversationId = "group-id",
+            createdAt = Instant.parse("2026-10-10T09:00:00Z"),
+            peerLastReadAt = readAt,
+            conversationKind = "group",
+            conversationTitle = "Project crew",
+            currentUserRole = "admin",
+            participants = listOf(
+                ConversationParticipantDto(
+                    userId = "member-id",
+                    username = "member",
+                    displayName = "Member Name",
+                    avatarUrl = "https://example.test/avatar.png",
+                    role = "member",
+                ),
+            ),
+        )
+
+        val preview = dto.toDomain()
+
+        assertNull(preview.peer)
+        assertEquals(ConversationKind.Group, preview.kind)
+        assertEquals("Project crew", preview.title)
+        assertEquals(ConversationRole.Admin, preview.currentUserRole)
+        assertEquals(readAt, preview.peerLastReadAt)
+        assertEquals(
+            listOf(
+                ConversationParticipant(
+                    profile = UserProfile(
+                        id = UserId("member-id"),
+                        username = "member",
+                        displayName = "Member Name",
+                        avatarUrl = "https://example.test/avatar.png",
+                    ),
+                    role = ConversationRole.Member,
+                ),
+            ),
+            preview.participants,
+        )
+        assertEquals(preview, preview.toEntity().toDomain())
+    }
+}

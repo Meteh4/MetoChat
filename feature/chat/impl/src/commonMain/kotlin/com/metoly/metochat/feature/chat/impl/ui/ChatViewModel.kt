@@ -49,7 +49,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.toUi
 import com.metoly.metochat.feature.chat.impl.ui.model.attachmentKindOf
 import com.metoly.metochat.feature.chat.impl.ui.model.buildChatItems
 import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
-import com.metoly.metochat.feature.chat.impl.ui.model.toChatPeerUi
+import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
+import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
 import com.metoly.metochat.feature.chat.impl.ui.model.toRecentMediaItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toReplyUi
 import com.metoly.metochat.feature.chat.impl.ui.sticker.BoundedLruCache
@@ -251,7 +252,13 @@ internal class ChatViewModel(
         }
     }.shareIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), replay = 1)
 
-    private val peerLastReadAt = conversation.map { (it as? ConversationState.Loaded)?.preview?.peerLastReadAt }.distinctUntilChanged()
+    private val peerLastReadAt = conversation
+        .map { (it as? ConversationState.Loaded)?.preview?.peerLastReadAt }
+        .distinctUntilChanged()
+    private val groupSenderNames: StateFlow<Map<String, String>> = conversation
+        .map { state -> (state as? ConversationState.Loaded)?.preview?.toGroupMemberNames().orEmpty() }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
     /**
      * A state flow rather than `onStart { emit(MessagesState()) }`: when the streams restart after
@@ -259,7 +266,11 @@ internal class ChatViewModel(
      * messages instead of flashing the loading placeholder, which would also recreate the list
      * and lose the reading position.
      */
-    private val messages: StateFlow<MessagesState> = combine(timeline, peerLastReadAt) { timeline, readAt ->
+    private val messages: StateFlow<MessagesState> = combine(
+        timeline,
+        peerLastReadAt,
+        groupSenderNames,
+    ) { timeline, readAt, senderNames ->
         val zone = timeZone()
         MessagesState(
             isLoaded = timeline.isLoaded,
@@ -268,6 +279,7 @@ internal class ChatViewModel(
                 peerLastReadAt = readAt,
                 timeZone = zone,
                 today = MetoDateTimeFormatter.localDate(clock.now(), zone),
+                senderNames = senderNames,
             ),
             canLoadOlder = timeline.hasOlderMessages,
         )
@@ -275,7 +287,9 @@ internal class ChatViewModel(
         .flowOn(mappingDispatcher)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), MessagesState())
 
-    private val peerId: Flow<UserId?> = conversation.map { (it as? ConversationState.Loaded)?.preview?.peer?.id }.distinctUntilChanged()
+    private val peerId: Flow<UserId?> = conversation
+        .map { (it as? ConversationState.Loaded)?.preview?.peer?.id }
+        .distinctUntilChanged()
 
     private val isPeerOnline: Flow<Boolean> = peerId.flatMapLatest { id ->
         if (id == null) {
@@ -301,7 +315,7 @@ internal class ChatViewModel(
         val loaded = conversation as? ConversationState.Loaded
         val empty = messages.items.isEmpty()
         ChatUiState(
-            peer = loaded?.preview?.peer?.toChatPeerUi(),
+            peer = loaded?.preview?.toChatHeaderUi(),
             isPeerOnline = online,
             isPeerTyping = typing,
             isUnavailable = conversation is ConversationState.Unavailable && empty,
@@ -702,7 +716,12 @@ internal class ChatViewModel(
         if (!MessageActionPolicy.canReply(message)) return
         val preview = message.toReplyPreview()
         val wasEditing = localState.value.composerMode is ComposerModeUi.Editing
-        localState.update { it.copy(composerMode = ComposerModeUi.Replying(preview.toReplyUi(current.viewerId)), replyTo = preview) }
+        localState.update {
+            it.copy(
+                composerMode = ComposerModeUi.Replying(preview.toReplyUi(current.viewerId, groupSenderNames.value)),
+                replyTo = preview,
+            )
+        }
         // The field held the edited text, which is not a reply.
         if (wasEditing) emit(ChatEffect.FillComposer(""))
     }

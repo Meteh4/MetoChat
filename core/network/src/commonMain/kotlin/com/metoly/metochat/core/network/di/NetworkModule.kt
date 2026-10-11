@@ -6,6 +6,8 @@ import com.metoly.metochat.core.network.conversation.SupabaseConversationRemoteD
 import com.metoly.metochat.core.network.createMetoSupabaseClient
 import com.metoly.metochat.core.network.friend.FriendRemoteDataSource
 import com.metoly.metochat.core.network.friend.SupabaseFriendRemoteDataSource
+import com.metoly.metochat.core.network.group.GroupRemoteDataSource
+import com.metoly.metochat.core.network.group.SupabaseGroupRemoteDataSource
 import com.metoly.metochat.core.network.location.GeocodingRemoteDataSource
 import com.metoly.metochat.core.network.location.NominatimGeocodingRemoteDataSource
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
@@ -44,6 +46,7 @@ public val networkModule: Module = module {
     singleOf(::SupabaseUserRemoteDataSource) { bind<UserRemoteDataSource>() }
     singleOf(::SupabaseFriendRemoteDataSource) { bind<FriendRemoteDataSource>() }
     singleOf(::SupabaseConversationRemoteDataSource) { bind<ConversationRemoteDataSource>() }
+    singleOf(::SupabaseGroupRemoteDataSource) { bind<GroupRemoteDataSource>() }
     singleOf(::SupabasePresenceRemoteDataSource) { bind<PresenceRemoteDataSource>() }
     singleOf(::SupabaseMessageRemoteDataSource) { bind<MessageRemoteDataSource>() }
     singleOf(::SupabaseTypingRemoteDataSource) { bind<TypingRemoteDataSource>() }

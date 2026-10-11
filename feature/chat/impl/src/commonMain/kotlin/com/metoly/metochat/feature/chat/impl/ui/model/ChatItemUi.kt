@@ -45,6 +45,8 @@ internal data class MessageItemUi(
     val body: MessageBodyUi,
     val time: String,
     val isMine: Boolean,
+    /** Sender label for incoming group messages; `null` in direct chats and on own messages. */
+    val senderName: String? = null,
     val status: MessageStatusUi?,
     val uploadProgress: Float? = null,
     val reply: ReplyUi? = null,
@@ -178,6 +180,7 @@ internal sealed interface MessageBodyUi {
  * The quote of another message, above a reply or in the composer.
  *
  * @property isFromMe the quoted message is the user's own (shown as "You").
+ * @property senderName the group member who wrote the quoted message, when available.
  * @property text its text, caption or place name; empty when it has none.
  * @property detail what describes it when [text] is empty: a file name or a duration ("0:42").
  */
@@ -186,6 +189,7 @@ internal sealed interface MessageBodyUi {
 internal data class ReplyUi(
     val messageId: String,
     val isFromMe: Boolean,
+    val senderName: String? = null,
     val kind: MessageKind,
     val text: String,
     val detail: String? = null,

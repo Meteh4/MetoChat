@@ -40,7 +40,7 @@ internal data class StickerEditorUi(
 )
 
 /**
- * @property peer `null` until the conversation is loaded.
+ * @property peer `null` until the conversation is loaded; group chats carry a group title and member count.
  * @property isUnavailable the conversation does not exist or the user left it.
  * @property isLoading no messages to show yet (first load).
  * @property items newest first.

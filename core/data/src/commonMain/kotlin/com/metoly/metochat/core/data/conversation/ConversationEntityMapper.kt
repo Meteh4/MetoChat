@@ -5,21 +5,29 @@ import com.metoly.metochat.core.data.local.toEpochMicros
 import com.metoly.metochat.core.data.paging.TimeKey
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationKind
+import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.conversation.LastMessagePreview
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
+import kotlinx.serialization.decodeFromString
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+
+private val ParticipantJson = Json { ignoreUnknownKeys = true }
 
 internal fun ConversationPreview.toEntity(): ConversationEntity = ConversationEntity(
     id = id.value,
     lastActivityMicros = lastActivityAt.toEpochMicros(),
-    peerId = peer.id.value,
-    peerUsername = peer.username,
-    peerDisplayName = peer.displayName,
-    peerAvatarUrl = peer.avatarUrl,
+    peerId = peer?.id?.value,
+    peerUsername = peer?.username,
+    peerDisplayName = peer?.displayName,
+    peerAvatarUrl = peer?.avatarUrl,
     peerLastReadMicros = peerLastReadAt?.toEpochMicros(),
     unreadCount = unreadCount,
     lastMessageId = lastMessage?.id?.value,
@@ -30,21 +38,41 @@ internal fun ConversationPreview.toEntity(): ConversationEntity = ConversationEn
     lastMessageAttachmentCount = lastMessage?.attachmentCount ?: 0,
     lastMessageFileName = lastMessage?.fileName,
     lastMessageDurationMillis = lastMessage?.durationMillis,
+    kind = kind.value,
+    title = title,
+    currentUserRole = currentUserRole?.value,
+    participantsJson = participants.takeIf { kind == ConversationKind.Group }?.let {
+        ParticipantJson.encodeToString(it)
+    },
 )
 
-internal fun ConversationEntity.toDomain(): ConversationPreview = ConversationPreview(
-    id = ConversationId(id),
-    peer = UserProfile(
-        id = UserId(peerId),
-        username = peerUsername,
-        displayName = peerDisplayName,
-        avatarUrl = peerAvatarUrl,
-    ),
-    lastActivityAt = instantOfEpochMicros(lastActivityMicros),
-    lastMessage = lastMessagePreview(),
-    unreadCount = unreadCount,
-    peerLastReadAt = peerLastReadMicros?.let(::instantOfEpochMicros),
-)
+internal fun ConversationEntity.toDomain(): ConversationPreview {
+    val conversationKind = ConversationKind.fromValue(this.kind)
+    return ConversationPreview(
+        id = ConversationId(id),
+        peer = if (peerId != null && peerUsername != null) {
+            UserProfile(
+                id = UserId(peerId),
+                username = peerUsername,
+                displayName = peerDisplayName,
+                avatarUrl = peerAvatarUrl,
+            )
+        } else {
+            null
+        },
+        lastActivityAt = instantOfEpochMicros(lastActivityMicros),
+        lastMessage = lastMessagePreview(),
+        unreadCount = unreadCount,
+        peerLastReadAt = peerLastReadMicros?.let(::instantOfEpochMicros),
+        kind = conversationKind,
+        title = title,
+        participants = participantsJson?.let { json ->
+            runCatching { ParticipantJson.decodeFromString<List<ConversationParticipant>>(json) }
+                .getOrDefault(emptyList())
+        }.orEmpty(),
+        currentUserRole = currentUserRole?.let { ConversationRole.fromValue(it) },
+    )
+}
 
 private fun ConversationEntity.lastMessagePreview(): LastMessagePreview? {
     val id = lastMessageId ?: return null

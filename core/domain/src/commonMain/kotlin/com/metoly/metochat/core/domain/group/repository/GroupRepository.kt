@@ -1,0 +1,49 @@
+package com.metoly.metochat.core.domain.group.repository
+
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.model.group.GroupError
+import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.model.user.UserId
+import kotlinx.coroutines.flow.Flow
+
+/**
+ * Group conversations and their membership controls.
+ *
+ * The list is offline first: groups already loaded are read from the local database and refreshed
+ * from Supabase while online. Group mutations require a connection because the server authorizes
+ * each change against current membership and roles.
+ */
+public interface GroupRepository {
+
+    /** Group conversations, most recent first, page by page; live-updated while collected. */
+    public fun observeGroups(): Flow<AppResult<PagedList<ConversationPreview>, GroupError>>
+
+    /** Adds the next page to [observeGroups]. */
+    public suspend fun loadMoreGroups(): EmptyResult<GroupError>
+
+    /** Creates a group with the signed-in user as an administrator and the selected friends as members. */
+    public suspend fun createGroup(title: String, memberIds: List<UserId>): AppResult<ConversationId, GroupError>
+
+    /** Renames a group. Only an administrator may do this. */
+    public suspend fun renameGroup(conversationId: ConversationId, title: String): EmptyResult<GroupError>
+
+    /** Adds accepted friends to a group. Only an administrator may do this. */
+    public suspend fun addMembers(conversationId: ConversationId, memberIds: List<UserId>): EmptyResult<GroupError>
+
+    /** Removes a regular member. Administrators cannot remove another administrator. */
+    public suspend fun removeMember(conversationId: ConversationId, memberId: UserId): EmptyResult<GroupError>
+
+    /** Changes a participant between administrator and member. */
+    public suspend fun updateMemberRole(
+        conversationId: ConversationId,
+        memberId: UserId,
+        role: ConversationRole,
+    ): EmptyResult<GroupError>
+
+    /** Leaves the group. If its final administrator leaves, the earliest remaining member is promoted. */
+    public suspend fun leaveGroup(conversationId: ConversationId): EmptyResult<GroupError>
+}

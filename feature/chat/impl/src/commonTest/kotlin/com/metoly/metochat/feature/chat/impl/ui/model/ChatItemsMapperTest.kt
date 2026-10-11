@@ -14,6 +14,7 @@ import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
+import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
@@ -46,6 +47,7 @@ class ChatItemsMapperTest {
         outgoing: List<OutgoingMessage> = emptyList(),
         hasOlder: Boolean = false,
         peerLastReadAt: Instant? = null,
+        senderNames: Map<String, String> = emptyMap(),
     ): List<ChatItemUi> = buildChatItems(
         timeline = MessageTimeline(
             viewerId = UserId("me"),
@@ -55,9 +57,42 @@ class ChatItemsMapperTest {
             isLoaded = true,
         ),
         peerLastReadAt = peerLastReadAt,
+        senderNames = senderNames,
         timeZone = TimeZone.UTC,
         today = today,
     )
+
+    @Test
+    fun groupReplyQuoteUsesTheSenderName() {
+        val preview = ReplyPreview(
+            messageId = MessageId("quoted-message"),
+            senderId = UserId("member"),
+            kind = MessageKind.Text,
+            text = "Hello",
+        )
+
+        val reply = preview.toReplyUi(UserId("me"), mapOf("member" to "Alex"))
+
+        assertEquals("Alex", reply.senderName)
+        assertNull(preview.toReplyUi(UserId("member"), mapOf("member" to "Alex")).senderName)
+    }
+
+    @Test
+    fun groupMessageReplyShowsQuotedMember() {
+        val quote = ReplyPreview(
+            messageId = MessageId("quoted-message"),
+            senderId = UserId("member"),
+            kind = MessageKind.Text,
+            text = "Hello",
+        )
+        val reply = message(1, "me", "2026-10-08T10:00:00Z").copy(replyTo = quote)
+
+        val item = build(listOf(reply), senderNames = mapOf("member" to "Alex"))
+            .filterIsInstance<MessageItemUi>()
+            .single()
+
+        assertEquals("Alex", item.reply?.senderName)
+    }
 
     @Test
     fun daySeparatorsFollowTheOldestMessageOfEachDay() {

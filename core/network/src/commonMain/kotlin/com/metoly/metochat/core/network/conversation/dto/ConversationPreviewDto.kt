@@ -5,7 +5,7 @@ import kotlin.time.Instant
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** Row returned by the `get_my_conversations(p_conversation_id)` RPC. */
+/** Row returned by the direct- or group-conversation list RPC. */
 @Serializable
 public data class ConversationPreviewDto(
     @SerialName("conversation_id") val conversationId: String,
@@ -13,8 +13,8 @@ public data class ConversationPreviewDto(
     @SerialName("created_at") val createdAt: Instant,
     @Serializable(with = InstantIso8601Serializer::class)
     @SerialName("last_message_at") val lastMessageAt: Instant? = null,
-    @SerialName("peer_id") val peerId: String,
-    @SerialName("peer_username") val peerUsername: String,
+    @SerialName("peer_id") val peerId: String? = null,
+    @SerialName("peer_username") val peerUsername: String? = null,
     @SerialName("peer_display_name") val peerDisplayName: String? = null,
     @SerialName("peer_avatar_url") val peerAvatarUrl: String? = null,
     @Serializable(with = InstantIso8601Serializer::class)
@@ -30,4 +30,8 @@ public data class ConversationPreviewDto(
     @SerialName("last_message_created_at") val lastMessageCreatedAt: Instant? = null,
     @SerialName("unread_count") val unreadCount: Int = 0,
     @SerialName("last_message_deleted") val lastMessageDeleted: Boolean = false,
+    @SerialName("conversation_kind") val conversationKind: String = "direct",
+    @SerialName("conversation_title") val conversationTitle: String? = null,
+    @SerialName("current_user_role") val currentUserRole: String? = null,
+    @SerialName("participants") val participants: List<ConversationParticipantDto> = emptyList(),
 )

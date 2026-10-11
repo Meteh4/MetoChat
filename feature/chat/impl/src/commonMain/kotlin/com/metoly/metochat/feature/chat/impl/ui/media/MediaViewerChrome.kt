@@ -111,7 +111,11 @@ internal fun MediaViewerTopBar(
         ) {
             if (current != null) {
                 SenderPill(
-                    sender = if (current.isMine) stringResource(Res.string.media_viewer_you) else peerName,
+                    sender = if (current.isMine) {
+                        stringResource(Res.string.media_viewer_you)
+                    } else {
+                        current.senderName ?: peerName
+                    },
                     sentAt = stringResource(Res.string.media_viewer_sent_at, current.sentDay.asString(), current.sentTime),
                 )
             }

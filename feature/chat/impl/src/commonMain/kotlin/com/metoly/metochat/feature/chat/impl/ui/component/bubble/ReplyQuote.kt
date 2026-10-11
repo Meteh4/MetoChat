@@ -80,7 +80,10 @@ internal fun ReplyQuote(
                 .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
         ) {
             Text(
-                text = title ?: if (reply.isFromMe) stringResource(Res.string.chat_reply_you) else peerName,
+                text = title ?: when {
+                    reply.isFromMe -> stringResource(Res.string.chat_reply_you)
+                    else -> reply.senderName ?: peerName
+                },
                 style = MaterialTheme.typography.labelLarge,
                 color = accent,
                 maxLines = 1,

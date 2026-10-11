@@ -18,14 +18,15 @@ internal fun ConversationPreview.toItemUi(
     today: LocalDate,
 ): ConversationItemUi {
     val message = lastMessage
+    val peerProfile = peer
     return ConversationItemUi(
         id = id.value,
-        nickname = "@${peer.username}",
-        fullName = peer.displayName,
-        avatarUrl = peer.avatarUrl,
-        isOnline = peer.id in onlineUserIds,
+        nickname = peerProfile?.let { "@${it.username}" } ?: title.orEmpty(),
+        fullName = peerProfile?.displayName,
+        avatarUrl = peerProfile?.avatarUrl,
+        isOnline = peerProfile?.id?.let { it in onlineUserIds } ?: false,
         lastMessage = message?.toLastMessageUi(),
-        isLastMessageMine = message != null && message.senderId != peer.id,
+        isLastMessageMine = message != null && peerProfile != null && message.senderId != peerProfile.id,
         timestamp = MetoDateTimeFormatter.listTimestamp(message?.sentAt ?: lastActivityAt, timeZone, today),
         unreadBadge = when {
             unreadCount <= 0 -> null

@@ -10,6 +10,7 @@ import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.connectivity.RealtimeLiveUpdatesRepository
 import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
 import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
+import com.metoly.metochat.core.data.group.OfflineFirstGroupRepository
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.SessionLocalDataOwner
 import com.metoly.metochat.core.data.location.OsmLocationRepository
@@ -37,6 +38,7 @@ import com.metoly.metochat.core.domain.connectivity.repository.ConnectivityRepos
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
 import com.metoly.metochat.core.domain.friend.repository.FriendRepository
+import com.metoly.metochat.core.domain.group.repository.GroupRepository
 import com.metoly.metochat.core.domain.location.repository.LocationRepository
 import com.metoly.metochat.core.domain.media.library.DeviceMediaSaver
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
@@ -114,8 +116,25 @@ public val dataModule: Module = module {
     single<ConversationRepository>(createdAtStart = true) {
         OfflineFirstConversationRepository(
             remote = get(),
+            groupRemote = get(),
             conversations = get(),
             messages = get(),
+            outbox = get(),
+            pendingReads = get(),
+            pagingStates = get(),
+            transactions = get(),
+            owner = get(),
+            network = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    single<GroupRepository> {
+        OfflineFirstGroupRepository(
+            remote = get(),
+            conversationsRemote = get(),
+            conversations = get(),
+            messages = get(),
+            outbox = get(),
             pendingReads = get(),
             pagingStates = get(),
             transactions = get(),

@@ -1,14 +1,17 @@
 package com.metoly.metochat.feature.chat.impl.ui.model
 
 import androidx.compose.runtime.Immutable
+import com.metoly.metochat.core.model.conversation.ConversationKind
+import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.user.UserProfile
 import kotlinx.serialization.Serializable
 
 /**
- * The other participant, as shown in the top bar.
+ * A direct-chat peer or group header, as shown in the top bar.
  *
- * @property title display name, or the handle when there is none.
- * @property handle e.g. "@jane".
+ * @property title display name, group title, or the handle when there is none.
+ * @property handle e.g. "@jane" for a direct chat.
+ * @property memberCount number of group participants, including the signed-in user.
  */
 @Immutable
 @Serializable
@@ -16,6 +19,8 @@ internal data class ChatPeerUi(
     val title: String,
     val handle: String,
     val avatarUrl: String?,
+    val isGroup: Boolean = false,
+    val memberCount: Int = 0,
 )
 
 internal fun UserProfile.toChatPeerUi(): ChatPeerUi = ChatPeerUi(
@@ -23,3 +28,21 @@ internal fun UserProfile.toChatPeerUi(): ChatPeerUi = ChatPeerUi(
     handle = "@$username",
     avatarUrl = avatarUrl,
 )
+
+internal fun ConversationPreview.toGroupMemberNames(): Map<String, String> =
+    participants.associate { participant ->
+        participant.profile.id.value to (
+            participant.profile.displayName?.takeIf(String::isNotBlank) ?: "@${participant.profile.username}"
+            )
+    }
+
+internal fun ConversationPreview.toChatHeaderUi(): ChatPeerUi? = when (kind) {
+    ConversationKind.Direct -> peer?.toChatPeerUi()
+    ConversationKind.Group -> ChatPeerUi(
+        title = title.orEmpty(),
+        handle = "",
+        avatarUrl = null,
+        isGroup = true,
+        memberCount = participants.size,
+    )
+}

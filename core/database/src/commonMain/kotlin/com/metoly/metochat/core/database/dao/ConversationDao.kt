@@ -10,15 +10,15 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 public interface ConversationDao {
 
-    /** The first [limit] conversations, most recent activity first (the server's order). */
-    @Query("SELECT * FROM conversations ORDER BY last_activity_micros DESC, id DESC LIMIT :limit")
-    public fun observeFirst(limit: Int): Flow<List<ConversationEntity>>
+    /** The first [limit] rows of [kind], most recent activity first (the server's order). */
+    @Query("SELECT * FROM conversations WHERE kind = :kind ORDER BY last_activity_micros DESC, id DESC LIMIT :limit")
+    public fun observeFirst(kind: String, limit: Int): Flow<List<ConversationEntity>>
 
     @Query("SELECT * FROM conversations WHERE id = :id")
     public fun observe(id: String): Flow<ConversationEntity?>
 
-    @Query("SELECT id, last_activity_micros AS micros FROM conversations")
-    public suspend fun sortKeys(): List<TimeKeyRow>
+    @Query("SELECT id, last_activity_micros AS micros FROM conversations WHERE kind = :kind")
+    public suspend fun sortKeys(kind: String): List<TimeKeyRow>
 
     @Upsert
     public suspend fun upsert(conversations: List<ConversationEntity>)

@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -35,6 +36,9 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_one
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_untitled
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_starred
 import com.metoly.metochat.feature.chat.impl.resources.chat_more_options
 import com.metoly.metochat.feature.chat.impl.resources.chat_navigate_back
@@ -97,7 +101,7 @@ internal fun ChatTopBar(
         ) {
             PeerPill(peer = peer, isPeerOnline = isPeerOnline, isPeerTyping = isPeerTyping)
         }
-        if (peer != null) {
+        if (peer != null && !peer.isGroup) {
             ChatOptionsMenu(onOpenStarred = onOpenStarred, onDeleteChat = onDeleteChat)
         }
     }
@@ -189,12 +193,28 @@ private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boo
             horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            MetoAvatar(
-                imageUrl = peer?.avatarUrl,
-                contentDescription = null,
-                size = AvatarSize,
-                isOnline = if (peer == null) null else isPeerOnline,
-            )
+            if (peer?.isGroup == true) {
+                Box(
+                    modifier = Modifier
+                        .size(AvatarSize)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.secondaryContainer),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = painterResource(MetoIcons.Groups),
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    )
+                }
+            } else {
+                MetoAvatar(
+                    imageUrl = peer?.avatarUrl,
+                    contentDescription = null,
+                    size = AvatarSize,
+                    isOnline = if (peer == null) null else isPeerOnline,
+                )
+            }
             if (peer == null) {
                 MetoShimmer(
                     modifier = Modifier.size(width = TitlePlaceholderWidth, height = TitlePlaceholderHeight),
@@ -203,19 +223,41 @@ private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boo
             } else {
                 Column {
                     Text(
-                        text = peer.title,
+                        text = if (peer.isGroup && peer.title.isBlank()) {
+                            stringResource(Res.string.chat_group_untitled)
+                        } else {
+                            peer.title
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    PeerStatusLine(
-                        handle = peer.handle,
-                        status = when {
-                            isPeerTyping -> PeerStatus.Typing
-                            isPeerOnline -> PeerStatus.Online
-                            else -> PeerStatus.Offline
-                        },
-                    )
+                    if (peer.isGroup) {
+                        Text(
+                            text = when {
+                                isPeerTyping -> stringResource(Res.string.chat_status_typing)
+                                peer.memberCount == 1 -> stringResource(Res.string.chat_group_member_count_one)
+                                else -> stringResource(Res.string.chat_group_member_count_many, peer.memberCount)
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = if (isPeerTyping) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    } else {
+                        PeerStatusLine(
+                            handle = peer.handle,
+                            status = when {
+                                isPeerTyping -> PeerStatus.Typing
+                                isPeerOnline -> PeerStatus.Online
+                                else -> PeerStatus.Offline
+                            },
+                        )
+                    }
                 }
             }
         }

@@ -18,4 +18,7 @@ public interface PendingReadDao {
     /** Removes the receipt only if it was not replaced by a newer one meanwhile. */
     @Query("DELETE FROM pending_reads WHERE conversation_id = :conversationId AND last_message_id = :lastMessageId")
     public suspend fun delete(conversationId: String, lastMessageId: String)
+
+    @Query("DELETE FROM pending_reads WHERE conversation_id = :conversationId")
+    public suspend fun deleteConversation(conversationId: String)
 }

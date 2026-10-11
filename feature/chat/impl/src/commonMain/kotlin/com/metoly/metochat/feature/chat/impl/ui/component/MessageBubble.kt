@@ -47,6 +47,7 @@ import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
@@ -114,7 +115,7 @@ private val MediaInset = MetoSpacing.xxs
  * note expand in, and a long press briefly presses the bubble in. Nothing animates when a row
  * merely scrolls into view.
  *
- * @param peerName shown on quotes of the peer's messages.
+ * @param peerName fallback label shown when a quoted sender name is unavailable.
  * @param isHighlighted tinted while its actions are open, and briefly after jumping to it from a quote.
  * @param isSelected whether this message is in the current multi-selection.
  * @param isSelectionMode whether taps select messages instead of activating their content.
@@ -186,6 +187,16 @@ internal fun MessageBubble(
             modifier = Modifier.fillMaxWidth(),
             horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start,
         ) {
+            if (!message.isMine && message.isFirstInGroup && message.senderName != null) {
+                Text(
+                    text = message.senderName,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(MAX_WIDTH_FRACTION).padding(start = MediaInset, bottom = MetoSpacing.xxs),
+                )
+            }
             SwipeToReply(
                 enabled = message.messageId != null && isActive && !isSelectionMode,
                 onReply = onReply,

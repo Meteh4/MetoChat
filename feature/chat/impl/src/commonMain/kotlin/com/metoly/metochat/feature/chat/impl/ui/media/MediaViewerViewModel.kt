@@ -27,6 +27,7 @@ import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.feature.chat.impl.ui.model.documentDetails
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatPeerUi
+import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.collections.immutable.PersistentMap
@@ -91,7 +92,7 @@ internal class MediaViewerViewModel(
 
     /** The latest media of the conversation; `null` until the first emission. */
     private val media = MutableStateFlow<ConversationMedia?>(null)
-    private val peerName = MutableStateFlow("")
+    private val conversationNames = MutableStateFlow(ConversationNames())
     private val playbacks = MutableStateFlow<PersistentMap<String, ResolvedPlayback>>(persistentMapOf())
     private val local = MutableStateFlow(LocalState())
 
@@ -104,15 +105,21 @@ internal class MediaViewerViewModel(
     private var olderFailed = false
     private var fruitlessLoads = 0
 
-    val state: StateFlow<MediaViewerUiState> = combine(media, peerName, playbacks, local, startPage) { current, peer, resolved, screen, start ->
+    val state: StateFlow<MediaViewerUiState> = combine(
+        media,
+        conversationNames,
+        playbacks,
+        local,
+        startPage,
+    ) { current, names, resolved, screen, start ->
         if (current == null || start == null) {
-            MediaViewerUiState(peerName = peer)
+            MediaViewerUiState(peerName = names.conversationName)
         } else {
             MediaViewerUiState(
                 isLoading = false,
-                pages = current.toPages(resolved),
+                pages = current.toPages(resolved, names.senderNames),
                 startPage = start,
-                peerName = peer,
+                peerName = names.conversationName,
                 deletion = screen.deletion,
                 busyKeys = screen.busyKeys.toImmutableList(),
             )
@@ -130,8 +137,11 @@ internal class MediaViewerViewModel(
         }
         viewModelScope.launch {
             useCases.observeConversation(conversationId).collect { result ->
-                val peer = (result as? AppResult.Success)?.data?.peer ?: return@collect
-                peerName.value = peer.toChatPeerUi().title
+                val preview = (result as? AppResult.Success)?.data ?: return@collect
+                conversationNames.value = ConversationNames(
+                    conversationName = preview.peer?.toChatPeerUi()?.title ?: preview.title.orEmpty(),
+                    senderNames = preview.toGroupMemberNames(),
+                )
             }
         }
     }
@@ -373,7 +383,10 @@ internal class MediaViewerViewModel(
         viewModelScope.launch { _effects.send(effect) }
     }
 
-    private fun ConversationMedia.toPages(playbacks: Map<String, ResolvedPlayback>) = run {
+    private fun ConversationMedia.toPages(
+        playbacks: Map<String, ResolvedPlayback>,
+        senderNames: Map<String, String>,
+    ) = run {
         val zone = timeZone()
         val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
         items.map { item ->
@@ -381,6 +394,7 @@ internal class MediaViewerViewModel(
             MediaPageUi(
                 key = item.key,
                 isMine = item.senderId == viewerId,
+                senderName = senderNames[item.senderId.value],
                 sentDay = MetoDateTimeFormatter.messageDay(MetoDateTimeFormatter.localDate(item.sentAt, zone), today),
                 sentTime = MetoDateTimeFormatter.time(item.sentAt, zone),
                 content = item.toContent(playbacks[item.key]),
@@ -429,6 +443,11 @@ internal class MediaViewerViewModel(
     /** The streaming URL of a video or sound page; [uri] `null`: it could not be fetched. */
     @Serializable
     private data class ResolvedPlayback(val uri: String?)
+
+    private data class ConversationNames(
+        val conversationName: String = "",
+        val senderNames: Map<String, String> = emptyMap(),
+    )
 
     /** Screen-local state that changes independently of the media. */
     @Serializable

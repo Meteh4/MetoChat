@@ -1,7 +1,10 @@
 package com.metoly.metochat.core.data.conversation
 
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationKind
+import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.conversation.LastMessagePreview
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
@@ -10,19 +13,41 @@ import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 
-internal fun ConversationPreviewDto.toDomain(): ConversationPreview = ConversationPreview(
-    id = ConversationId(conversationId),
-    peer = UserProfile(
-        id = UserId(peerId),
-        username = peerUsername,
-        displayName = peerDisplayName,
-        avatarUrl = peerAvatarUrl,
-    ),
-    lastActivityAt = lastMessageAt ?: createdAt,
-    lastMessage = lastMessagePreview(),
-    unreadCount = unreadCount.coerceAtLeast(0),
-    peerLastReadAt = peerLastReadAt,
-)
+internal fun ConversationPreviewDto.toDomain(): ConversationPreview {
+    val kind = ConversationKind.fromValue(conversationKind)
+    val peer = if (peerId != null && peerUsername != null) {
+        UserProfile(
+            id = UserId(peerId),
+            username = peerUsername,
+            displayName = peerDisplayName,
+            avatarUrl = peerAvatarUrl,
+        )
+    } else {
+        null
+    }
+    return ConversationPreview(
+        id = ConversationId(conversationId),
+        peer = peer,
+        lastActivityAt = lastMessageAt ?: createdAt,
+        lastMessage = lastMessagePreview(),
+        unreadCount = unreadCount.coerceAtLeast(0),
+        peerLastReadAt = peerLastReadAt,
+        kind = kind,
+        title = conversationTitle,
+        participants = participants.map { participant ->
+            ConversationParticipant(
+                profile = UserProfile(
+                    id = UserId(participant.userId),
+                    username = participant.username,
+                    displayName = participant.displayName,
+                    avatarUrl = participant.avatarUrl,
+                ),
+                role = ConversationRole.fromValue(participant.role),
+            )
+        },
+        currentUserRole = currentUserRole?.let { ConversationRole.fromValue(it) },
+    )
+}
 
 private fun ConversationPreviewDto.lastMessagePreview(): LastMessagePreview? {
     val id = lastMessageId ?: return null

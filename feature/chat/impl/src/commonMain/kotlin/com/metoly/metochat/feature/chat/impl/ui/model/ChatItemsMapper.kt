@@ -47,13 +47,15 @@ private class Entry(
  * unconfirmed messages, then stored ones, with a [DaySeparatorUi] after the oldest message of
  * every day (above it on screen) and bubble grouping. Runs off the main thread in the ViewModel.
  *
- * @param peerLastReadAt the peer has seen every message sent at or before this instant.
+ * @param peerLastReadAt the direct peer—or, in a group, every other member—has read messages sent
+ *   at or before this instant.
  */
 internal fun buildChatItems(
     timeline: MessageTimeline,
     peerLastReadAt: Instant?,
     timeZone: TimeZone,
     today: LocalDate,
+    senderNames: Map<String, String> = emptyMap(),
 ): ImmutableList<ChatItemUi> {
     val viewer = timeline.viewerId.value
     val entries = ArrayList<Entry>(timeline.outgoing.size + timeline.messages.size)
@@ -72,7 +74,7 @@ internal fun buildChatItems(
                 is OutgoingMessageStatus.Failed -> MessageStatusUi.Failed
             },
             uploadProgress = (message.status as? OutgoingMessageStatus.Uploading)?.progress,
-            reply = message.replyTo?.toReplyUi(timeline.viewerId),
+            reply = message.replyTo?.toReplyUi(timeline.viewerId, senderNames),
             isEdited = false,
             isStarred = false,
             reactions = persistentListOf(),
@@ -96,7 +98,7 @@ internal fun buildChatItems(
             },
             uploadProgress = null,
             // A deleted message keeps neither its quote nor its reactions.
-            reply = if (message.isDeleted) null else message.replyTo?.toReplyUi(timeline.viewerId),
+            reply = if (message.isDeleted) null else message.replyTo?.toReplyUi(timeline.viewerId, senderNames),
             isEdited = message.editedAt != null && !message.isDeleted,
             isStarred = message.isStarred,
             reactions = if (message.isDeleted) persistentListOf() else message.reactions.toReactionUi(timeline.viewerId),
@@ -118,6 +120,7 @@ internal fun buildChatItems(
                 body = entry.body,
                 time = entry.time,
                 isMine = entry.isMine,
+                senderName = if (entry.isMine) null else senderNames[entry.senderKey],
                 status = entry.status,
                 uploadProgress = entry.uploadProgress,
                 reply = entry.reply,
@@ -213,9 +216,13 @@ internal fun MessageContent.toBodyUi(): MessageBodyUi = when (this) {
 }
 
 /** The quote shown above a reply (and in the composer while replying). */
-internal fun ReplyPreview.toReplyUi(viewerId: UserId): ReplyUi = ReplyUi(
+internal fun ReplyPreview.toReplyUi(
+    viewerId: UserId,
+    senderNames: Map<String, String> = emptyMap(),
+): ReplyUi = ReplyUi(
     messageId = messageId.value,
     isFromMe = senderId == viewerId,
+    senderName = if (senderId == viewerId) null else senderNames[senderId.value],
     kind = kind,
     text = text,
     detail = fileName ?: durationMillis?.let(MediaFormatter::duration),

@@ -25,6 +25,14 @@ import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
+import com.metoly.metochat.core.domain.group.usecase.AddGroupMembersUseCase
+import com.metoly.metochat.core.domain.group.usecase.CreateGroupUseCase
+import com.metoly.metochat.core.domain.group.usecase.LeaveGroupUseCase
+import com.metoly.metochat.core.domain.group.usecase.LoadMoreGroupsUseCase
+import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
+import com.metoly.metochat.core.domain.group.usecase.RemoveGroupMemberUseCase
+import com.metoly.metochat.core.domain.group.usecase.RenameGroupUseCase
+import com.metoly.metochat.core.domain.group.usecase.UpdateGroupMemberRoleUseCase
 import com.metoly.metochat.core.domain.location.usecase.DescribeLocationUseCase
 import com.metoly.metochat.core.domain.location.usecase.GetCurrentLocationUseCase
 import com.metoly.metochat.core.domain.location.usecase.SearchPlacesUseCase
@@ -88,6 +96,14 @@ public val domainModule: Module = module {
     factoryOf(::LoadMoreFriendsUseCase)
     factoryOf(::SendFriendRequestUseCase)
     factoryOf(::RespondToFriendRequestUseCase)
+    factoryOf(::ObserveGroupsUseCase)
+    factoryOf(::LoadMoreGroupsUseCase)
+    factoryOf(::CreateGroupUseCase)
+    factoryOf(::RenameGroupUseCase)
+    factoryOf(::AddGroupMembersUseCase)
+    factoryOf(::RemoveGroupMemberUseCase)
+    factoryOf(::UpdateGroupMemberRoleUseCase)
+    factoryOf(::LeaveGroupUseCase)
     factoryOf(::ObserveConversationsUseCase)
     factoryOf(::LoadMoreConversationsUseCase)
     factoryOf(::CreateDirectConversationUseCase)

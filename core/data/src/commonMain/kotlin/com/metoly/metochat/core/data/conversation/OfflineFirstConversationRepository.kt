@@ -21,6 +21,7 @@ import com.metoly.metochat.core.data.paging.toStoredKey
 import com.metoly.metochat.core.database.LocalTransactions
 import com.metoly.metochat.core.database.dao.ConversationDao
 import com.metoly.metochat.core.database.dao.MessageDao
+import com.metoly.metochat.core.database.dao.OutboxDao
 import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.dao.PendingReadDao
 import com.metoly.metochat.core.database.entity.ConversationEntity
@@ -28,11 +29,13 @@ import com.metoly.metochat.core.database.entity.PendingReadEntity
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
+import com.metoly.metochat.core.network.group.GroupRemoteDataSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -57,8 +60,10 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class OfflineFirstConversationRepository(
     private val remote: ConversationRemoteDataSource,
+    private val groupRemote: GroupRemoteDataSource,
     private val conversations: ConversationDao,
     private val messages: MessageDao,
+    private val outbox: OutboxDao,
     private val pendingReads: PendingReadDao,
     private val pagingStates: PagingStateDao,
     private val transactions: LocalTransactions,
@@ -70,9 +75,11 @@ internal class OfflineFirstConversationRepository(
     private val log = Logger.withTag("ConversationRepository")
 
     private val localList = object : PagedLocalSource<ConversationEntity, TimeKey> {
-        override fun observeFirst(limit: Int): Flow<List<ConversationEntity>> = conversations.observeFirst(limit)
+        override fun observeFirst(limit: Int): Flow<List<ConversationEntity>> =
+            conversations.observeFirst(ConversationKind.Direct.value, limit)
 
-        override suspend fun storedKeys(): List<StoredKey<TimeKey>> = conversations.sortKeys().map { it.toStoredKey() }
+        override suspend fun storedKeys(): List<StoredKey<TimeKey>> =
+            conversations.sortKeys(ConversationKind.Direct.value).map { it.toStoredKey() }
 
         override suspend fun upsert(items: List<ConversationEntity>) = conversations.upsert(items)
 
@@ -155,8 +162,9 @@ internal class OfflineFirstConversationRepository(
                         var attempt = 0
                         while (true) {
                             val error = suspendRunCatching {
-                                val fresh = remote.fetchConversation(id.value)
-                                if (fresh == null) conversations.delete(listOf(id.value)) else conversations.upsert(listOf(fresh.toDomain().toEntity()))
+                                val fresh = remote.fetchConversation(id.value) ?: groupRemote.fetchGroup(id.value)
+                                if (fresh == null) clearCachedConversation(id.value)
+                                else conversations.upsert(listOf(fresh.toDomain().toEntity()))
                                 missing.value = fresh == null
                             }.exceptionOrNull() ?: break
                             log.w(error) { "Refreshing a conversation failed" }
@@ -209,11 +217,7 @@ internal class OfflineFirstConversationRepository(
         if (!network.isOnline.value) return AppResult.Failure(ConversationError.Network)
         return suspendRunCatching {
             remote.deleteConversation(conversationId.value)
-            transactions.write {
-                conversations.delete(listOf(conversationId.value))
-                messages.deleteConversation(conversationId.value)
-                pagingStates.delete(OfflineFirstMessageRepository.LIST_KEY_PREFIX + conversationId.value)
-            }
+            clearCachedConversation(conversationId.value)
         }.fold(
             onSuccess = { AppResult.Success(Unit) },
             onFailure = { error ->
@@ -221,6 +225,17 @@ internal class OfflineFirstConversationRepository(
                 AppResult.Failure(error.toConversationError())
             },
         )
+    }
+
+    /** Clears local history and pending sends when a conversation is hidden or membership is revoked. */
+    private suspend fun clearCachedConversation(conversationId: String) {
+        transactions.write {
+            conversations.delete(listOf(conversationId))
+            messages.deleteConversation(conversationId)
+            outbox.deleteConversation(conversationId)
+            pendingReads.deleteConversation(conversationId)
+            pagingStates.delete(OfflineFirstMessageRepository.LIST_KEY_PREFIX + conversationId)
+        }
     }
 
     /**
