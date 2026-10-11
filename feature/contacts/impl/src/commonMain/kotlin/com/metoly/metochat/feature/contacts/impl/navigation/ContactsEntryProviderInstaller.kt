@@ -20,7 +20,10 @@ internal class ContactsEntryProviderInstaller : EntryProviderInstaller {
         }
         entry<CreateChatRoute>(metadata = SceneMetadata.bottomSheet()) {
             // The chat takes the sheet's place, so back from it returns to the list.
-            CreateChatDestination(onChatCreated = { conversationId -> navigator.replaceCurrent(ChatRoute(conversationId)) })
+            CreateChatDestination(
+                onChatCreated = { conversationId -> navigator.replaceCurrent(ChatRoute(conversationId)) },
+                onAddFriend = { navigator.navigate(AddFriendRoute) },
+            )
         }
     }
 }

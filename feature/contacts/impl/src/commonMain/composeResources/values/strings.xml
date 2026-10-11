@@ -18,9 +18,23 @@
     <string name="add_friend_message_request_rejected">Request rejected</string>
 
     <!-- Create chat -->
-    <string name="create_chat_title">Create chat</string>
-    <string name="create_chat_action_create">Create chat</string>
-    <string name="create_chat_empty">You need friends to start a chat</string>
+    <string name="create_chat_title">New chat</string>
+    <string name="create_chat_subtitle">Choose one friend to start a private conversation.</string>
+    <string name="create_chat_search">Search friends</string>
+    <string name="create_chat_search_clear">Clear search</string>
+    <string name="create_chat_section_friends">Your friends</string>
+    <string name="create_chat_section_results">Matches</string>
+    <string name="create_chat_action_create">Start chat</string>
+    <string name="create_chat_action_select_friend">Select a friend</string>
+    <string name="create_chat_action_add_friend">Add a friend</string>
+    <string name="create_chat_action_search_more">Search more friends</string>
+    <string name="create_chat_action_clear_search">Clear search</string>
+    <string name="create_chat_clear_selection">Clear selected friend</string>
+    <string name="create_chat_selected">Selected</string>
+    <string name="create_chat_no_friends_title">No friends yet</string>
+    <string name="create_chat_empty">Add a friend to start your first conversation.</string>
+    <string name="create_chat_no_results_message">No friends match “%1$s”.</string>
+    <string name="create_chat_no_results_hint">Try a different name or username.</string>
     <string name="create_chat_error_not_friends">You can only start chats with your friends</string>
 
     <!-- Errors -->
