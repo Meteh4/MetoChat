@@ -173,77 +173,83 @@ internal fun MessageBubble(
             .padding(top = if (message.isFirstInGroup) MetoSpacing.sm else MetoSpacing.xxs),
         horizontalArrangement = if (message.isMine) Arrangement.End else Arrangement.Start,
     ) {
-        Box(
-            modifier = Modifier.fillMaxWidth(MAX_WIDTH_FRACTION),
-            contentAlignment = if (message.isMine) Alignment.CenterEnd else Alignment.CenterStart,
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start,
         ) {
-            Column(horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start) {
-                SwipeToReply(
-                    enabled = message.messageId != null && isActive,
-                    onReply = onReply,
-                ) {
-                    Surface(
-                        onClick = { isMenuOpen = true },
-                        enabled = isFailed,
-                        shape = BubbleShape,
-                        color = if (isSending && message.body is MessageBodyUi.Text) container.copy(alpha = SENDING_ALPHA) else container,
-                        contentColor = content,
-                        modifier = Modifier
-                            .graphicsLayer {
-                                scaleX = pressScale.value
-                                scaleY = pressScale.value
-                            }
-                            .animateContentSize(motion.defaultSpatialSpec())
-                            .longPressAnywhere(enabled = true, onLongPress = onLongPress)
-                            .semantics {
-                                onLongClick(label = longPressLabel) {
-                                    onLongPress()
-                                    true
-                                }
-                                customActions = if (message.messageId != null && isActive) {
-                                    listOf(
-                                        CustomAccessibilityAction(replyActionLabel) {
-                                            onReply()
-                                            true
-                                        },
-                                    )
-                                } else {
-                                    emptyList()
-                                }
-                            },
-                    ) {
-                        val reply = message.reply
-                        QuotedBubbleLayout(
-                            quote = if (reply == null) {
-                                null
-                            } else {
-                                {
-                                    ReplyQuote(
-                                        reply = reply,
-                                        peerName = peerName,
-                                        accent = if (message.isMine) content else colors.primary,
-                                        container = if (message.isMine) content.copy(alpha = QUOTE_ALPHA) else colors.primary.copy(alpha = QUOTE_ALPHA),
-                                        modifier = Modifier.padding(start = MediaInset, end = MediaInset, top = MediaInset),
-                                        onClick = { callbacks.onOpenQuote(reply.messageId) },
-                                    )
-                                }
-                            },
-                            bodyHasFixedWidth = message.body.hasFixedWidth(),
-                        ) {
-                            BubbleBody(
-                                message = message,
-                                callbacks = callbacks,
-                                playback = playback,
-                                listState = listState,
-                                isOpeningDocument = isOpeningDocument,
-                                // A failed message only opens its menu.
-                                interactive = !isFailed,
-                                contentColor = content,
-                                fadesInDeletion = !wasDeleted,
-                            )
+            SwipeToReply(
+                enabled = message.messageId != null && isActive,
+                onReply = onReply,
+                modifier = Modifier.fillMaxWidth(),
+                bubbleAlignment = if (message.isMine) Alignment.CenterEnd else Alignment.CenterStart,
+                maxBubbleWidthFraction = MAX_WIDTH_FRACTION,
+            ) {
+                Surface(
+                    onClick = { isMenuOpen = true },
+                    enabled = isFailed,
+                    shape = BubbleShape,
+                    color = if (isSending && message.body is MessageBodyUi.Text) container.copy(alpha = SENDING_ALPHA) else container,
+                    contentColor = content,
+                    modifier = Modifier
+                        .graphicsLayer {
+                            scaleX = pressScale.value
+                            scaleY = pressScale.value
                         }
+                        .animateContentSize(motion.defaultSpatialSpec())
+                        .longPressAnywhere(enabled = true, onLongPress = onLongPress)
+                        .semantics {
+                            onLongClick(label = longPressLabel) {
+                                onLongPress()
+                                true
+                            }
+                            customActions = if (message.messageId != null && isActive) {
+                                listOf(
+                                    CustomAccessibilityAction(replyActionLabel) {
+                                        onReply()
+                                        true
+                                    },
+                                )
+                            } else {
+                                emptyList()
+                            }
+                        },
+                ) {
+                    val reply = message.reply
+                    QuotedBubbleLayout(
+                        quote = if (reply == null) {
+                            null
+                        } else {
+                            {
+                                ReplyQuote(
+                                    reply = reply,
+                                    peerName = peerName,
+                                    accent = if (message.isMine) content else colors.primary,
+                                    container = if (message.isMine) content.copy(alpha = QUOTE_ALPHA) else colors.primary.copy(alpha = QUOTE_ALPHA),
+                                    modifier = Modifier.padding(start = MediaInset, end = MediaInset, top = MediaInset),
+                                    onClick = { callbacks.onOpenQuote(reply.messageId) },
+                                )
+                            }
+                        },
+                        bodyHasFixedWidth = message.body.hasFixedWidth(),
+                    ) {
+                        BubbleBody(
+                            message = message,
+                            callbacks = callbacks,
+                            playback = playback,
+                            listState = listState,
+                            isOpeningDocument = isOpeningDocument,
+                            // A failed message only opens its menu.
+                            interactive = !isFailed,
+                            contentColor = content,
+                            fadesInDeletion = !wasDeleted,
+                        )
                     }
                 }
+            }
+            Column(
+                modifier = Modifier.fillMaxWidth(MAX_WIDTH_FRACTION),
+                horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start,
+            ) {
                 AnimatedVisibility(
                     visible = message.reactions.isNotEmpty(),
                     enter = expandVertically(motion.fastSpatialSpec(), expandFrom = Alignment.Top) +

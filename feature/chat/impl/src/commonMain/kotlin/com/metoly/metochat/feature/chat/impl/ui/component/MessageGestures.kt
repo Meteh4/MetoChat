@@ -27,9 +27,12 @@ import androidx.compose.ui.input.pointer.AwaitPointerEventScope
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -53,18 +56,25 @@ private const val OVERDRAG_RESISTANCE = 0.3f
  * gives one haptic tick; releasing past it invokes [onReply], while cancellation only springs home.
  *
  * The pointer callback updates snapshot state read only by the placement/draw lambdas, so the drag
- * does not recompose the message row. The caller keeps this modifier on the bubble itself, not its
- * full-width row or horizontally scrollable reactions.
+ * does not recompose the message row. Its hit area spans the available message-row width but only
+ * the bubble height; the caller keeps reactions outside that area so their scrolling and taps work.
  */
 @Composable
 internal fun SwipeToReply(
     enabled: Boolean,
     onReply: () -> Unit,
     modifier: Modifier = Modifier,
+    bubbleAlignment: Alignment = Alignment.CenterStart,
+    maxBubbleWidthFraction: Float = 1f,
     content: @Composable BoxScope.() -> Unit,
 ) {
     if (!enabled) {
-        Box(modifier = modifier, content = content)
+        BubbleSwipeLayout(
+            modifier = modifier,
+            bubbleAlignment = bubbleAlignment,
+            maxBubbleWidthFraction = maxBubbleWidthFraction,
+            content = content,
+        )
         return
     }
 
@@ -119,7 +129,7 @@ internal fun SwipeToReply(
         }
     }
 
-    Box(
+    BubbleSwipeLayout(
         modifier = modifier.pointerInput(isRtl, threshold, maxTravel) {
             detectHorizontalDragGestures(
                 onDragStart = { _ -> beginDrag() },
@@ -136,8 +146,9 @@ internal fun SwipeToReply(
                 if (crossedThreshold) currentHaptics.value.thresholdReached()
             }
         },
-    ) {
-        Box(modifier = Modifier.matchParentSize()) {
+        bubbleAlignment = bubbleAlignment,
+        maxBubbleWidthFraction = maxBubbleWidthFraction,
+        indicator = {
             Surface(
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceContainerHighest,
@@ -158,8 +169,48 @@ internal fun SwipeToReply(
                     modifier = Modifier.padding(MetoSpacing.xs + MetoSpacing.xxs),
                 )
             }
+        },
+        content = {
+            Box(modifier = Modifier.offset { IntOffset(currentVisualOffset().roundToInt(), 0) }, content = content)
+        },
+    )
+}
+
+@Composable
+private fun BubbleSwipeLayout(
+    modifier: Modifier,
+    bubbleAlignment: Alignment,
+    maxBubbleWidthFraction: Float,
+    indicator: (@Composable BoxScope.() -> Unit)? = null,
+    content: @Composable BoxScope.() -> Unit,
+) {
+    Layout(
+        modifier = modifier,
+        content = {
+            Box {
+                indicator?.invoke(this)
+                content()
+            }
+        },
+    ) { measurables, constraints ->
+        val maxBubbleWidth = if (constraints.hasBoundedWidth) {
+            (constraints.maxWidth * maxBubbleWidthFraction).roundToInt().coerceIn(0, constraints.maxWidth)
+        } else {
+            constraints.maxWidth
         }
-        Box(modifier = Modifier.offset { IntOffset(currentVisualOffset().roundToInt(), 0) }, content = content)
+        val anchor = measurables.single().measure(
+            constraints.copy(minWidth = 0, maxWidth = maxBubbleWidth, minHeight = 0),
+        )
+        val layoutWidth = constraints.constrainWidth(anchor.width)
+        val layoutHeight = constraints.constrainHeight(anchor.height)
+        val position = bubbleAlignment.align(
+            size = IntSize(anchor.width, anchor.height),
+            space = IntSize(layoutWidth, layoutHeight),
+            layoutDirection = layoutDirection,
+        )
+        layout(layoutWidth, layoutHeight) {
+            anchor.place(position.x, position.y)
+        }
     }
 }
 
