@@ -44,7 +44,7 @@ import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 private val PollWidth = MetoSpacing.messageMediaWidth
-private val PollCardShape = RoundedCornerShape(MetoSpacing.lg)
+private val PollCardShape = RoundedCornerShape(MetoSpacing.xl)
 private val PollOptionShape = RoundedCornerShape(MetoSpacing.lg)
 private val PollCheckboxShape = RoundedCornerShape(MetoSpacing.xxs)
 private val PollCardPadding = MetoSpacing.md + MetoSpacing.xxs

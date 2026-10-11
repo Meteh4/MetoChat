@@ -29,6 +29,7 @@ import com.metoly.metochat.feature.conversations.impl.resources.conversations_la
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_audio
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_deleted
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_document
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_group_activity
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_location
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_photo
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_photos
