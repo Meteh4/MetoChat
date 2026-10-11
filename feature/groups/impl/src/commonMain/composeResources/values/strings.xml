@@ -21,12 +21,13 @@
     <string name="groups_search_no_results">No friends match your search.</string>
     <string name="groups_friends_empty">No friends to add yet. Add friends before creating a group.</string>
     <string name="groups_manage_subtitle">Update the group name, manage members, or invite friends.</string>
+    <string name="groups_member_subtitle">View group details and everyone in the group.</string>
     <string name="groups_banner_manage_hint">Tap to manage this group</string>
     <string name="groups_action_cancel">Cancel</string>
-    <string name="groups_action_done">Done</string>
+    <string name="groups_action_save">Save</string>
+    <string name="groups_action_hide_friends">Hide friends</string>
     <string name="groups_action_load_more_friends">Load more friends</string>
     <string name="groups_settings_title">Group settings</string>
-    <string name="groups_action_save_name">Save name</string>
     <string name="groups_members_title">Members</string>
     <string name="groups_role_admin">Administrator</string>
     <string name="groups_role_member">Member</string>

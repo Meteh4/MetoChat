@@ -18,24 +18,30 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -44,22 +50,25 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.ui.effect.OnTextEdited
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_add_members
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_add_selected
-import com.metoly.metochat.feature.groups.impl.resources.groups_action_cancel
-import com.metoly.metochat.feature.groups.impl.resources.groups_action_done
+import com.metoly.metochat.feature.groups.impl.resources.groups_action_hide_friends
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_leave
-import com.metoly.metochat.feature.groups.impl.resources.groups_action_save_name
+import com.metoly.metochat.feature.groups.impl.resources.groups_action_save
 import com.metoly.metochat.feature.groups.impl.resources.groups_add_friends_empty
 import com.metoly.metochat.feature.groups.impl.resources.groups_choose_friends
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_group
@@ -73,6 +82,7 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_group_untitled
 import com.metoly.metochat.feature.groups.impl.resources.groups_manage_subtitle
 import com.metoly.metochat.feature.groups.impl.resources.groups_member_count_many
 import com.metoly.metochat.feature.groups.impl.resources.groups_member_count_one
+import com.metoly.metochat.feature.groups.impl.resources.groups_member_subtitle
 import com.metoly.metochat.feature.groups.impl.resources.groups_members_title
 import com.metoly.metochat.feature.groups.impl.resources.groups_search_clear
 import com.metoly.metochat.feature.groups.impl.resources.groups_search_no_results
@@ -127,14 +137,10 @@ internal fun CreateGroupSheet(dialog: GroupDialogUi.Create, onAction: (GroupsAct
                 title = stringResource(Res.string.groups_create_title),
                 subtitle = stringResource(Res.string.groups_create_subtitle),
             )
-            OutlinedTextField(
+            GroupNameField(
                 value = dialog.title,
-                onValueChange = { onAction(GroupsAction.CreateTitleChanged(it)) },
-                label = { Text(stringResource(Res.string.groups_group_name)) },
-                placeholder = { Text(stringResource(Res.string.groups_group_name_hint)) },
-                singleLine = true,
                 enabled = !dialog.isCreating,
-                modifier = Modifier.fillMaxWidth(),
+                onValueChange = { onAction(GroupsAction.CreateTitleChanged(it)) },
             )
             FriendPickerHeader(
                 title = stringResource(Res.string.groups_choose_friends),
@@ -151,25 +157,13 @@ internal fun CreateGroupSheet(dialog: GroupDialogUi.Create, onAction: (GroupsAct
                     onAction = onAction,
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = MetoSpacing.lg),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.End),
-            ) {
-                TextButton(
-                    onClick = { onAction(GroupsAction.DismissDialog) },
-                    enabled = !dialog.isCreating,
-                ) {
-                    Text(stringResource(Res.string.groups_action_cancel))
-                }
-                MetoPrimaryButton(
-                    text = stringResource(Res.string.groups_create_group),
-                    onClick = { onAction(GroupsAction.ConfirmCreate) },
-                    enabled = canCreate,
-                    loading = dialog.isCreating,
-                    modifier = Modifier.weight(1f),
-                )
-            }
+            MetoPrimaryButton(
+                text = stringResource(Res.string.groups_create_group),
+                onClick = { onAction(GroupsAction.ConfirmCreate) },
+                enabled = canCreate,
+                loading = dialog.isCreating,
+                modifier = Modifier.padding(bottom = MetoSpacing.lg),
+            )
         }
     }
 }
@@ -182,6 +176,12 @@ internal fun ManageGroupSheet(dialog: GroupDialogUi.Manage, onAction: (GroupsAct
         skipPartiallyExpanded = true,
         confirmValueChange = { target -> !isBusyState.value || target != SheetValue.Hidden },
     )
+    val canSaveName = dialog.canManage &&
+        dialog.title.isNotBlank() &&
+        dialog.title.trim() != dialog.currentTitle &&
+        !dialog.isSavingTitle &&
+        !dialog.isSavingMembers
+
     MetoGlassModalBottomSheet(
         onDismissRequest = { if (!isBusyState.value) onAction(GroupsAction.DismissDialog) },
         sheetState = sheetState,
@@ -196,20 +196,78 @@ internal fun ManageGroupSheet(dialog: GroupDialogUi.Manage, onAction: (GroupsAct
         ) {
             GroupSheetHeader(
                 title = stringResource(Res.string.groups_settings_title),
-                subtitle = stringResource(Res.string.groups_manage_subtitle),
+                subtitle = stringResource(
+                    if (dialog.canManage) Res.string.groups_manage_subtitle
+                    else Res.string.groups_member_subtitle,
+                ),
             )
+            Spacer(Modifier.height(MetoSpacing.md))
+            GroupSettingsIdentityCard(dialog = dialog)
             Spacer(Modifier.height(MetoSpacing.md))
             ManageGroupContent(
                 dialog = dialog,
                 onAction = onAction,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
-            TextButton(
-                onClick = { onAction(GroupsAction.DismissDialog) },
-                enabled = !isBusyState.value,
-                modifier = Modifier.align(Alignment.End).padding(bottom = MetoSpacing.lg),
+            if (dialog.canManage) {
+                MetoPrimaryButton(
+                    text = stringResource(Res.string.groups_action_save),
+                    onClick = { onAction(GroupsAction.SaveTitle) },
+                    enabled = canSaveName,
+                    loading = dialog.isSavingTitle,
+                    modifier = Modifier.padding(bottom = MetoSpacing.lg),
+                )
+            } else {
+                Spacer(Modifier.height(MetoSpacing.lg))
+            }
+        }
+    }
+}
+
+@Composable
+private fun GroupSettingsIdentityCard(dialog: GroupDialogUi.Manage) {
+    val colors = MaterialTheme.colorScheme
+    val title = dialog.currentTitle.ifBlank { stringResource(Res.string.groups_group_untitled) }
+    val memberCount = if (dialog.members.size == 1) {
+        stringResource(Res.string.groups_member_count_one)
+    } else {
+        stringResource(Res.string.groups_member_count_many, dialog.members.size)
+    }
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = colors.primaryContainer,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(MetoSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = colors.onPrimaryContainer.copy(alpha = GROUP_ICON_BACKGROUND_ALPHA),
             ) {
-                Text(stringResource(Res.string.groups_action_done))
+                Box(modifier = Modifier.size(MetoSpacing.xxxl), contentAlignment = Alignment.Center) {
+                    Icon(
+                        painter = painterResource(MetoIcons.Groups),
+                        contentDescription = null,
+                        tint = colors.onPrimaryContainer,
+                        modifier = Modifier.size(MetoSpacing.xl),
+                    )
+                }
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs)) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = colors.onPrimaryContainer,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = memberCount,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onPrimaryContainer.copy(alpha = GROUP_SUMMARY_TEXT_ALPHA),
+                )
             }
         }
     }
@@ -223,9 +281,9 @@ private fun ManageGroupContent(
 ) {
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.md),
     ) {
-        ManageGroupNameSection(dialog = dialog, onAction = onAction)
+        if (dialog.canManage) ManageGroupNameSection(dialog = dialog, onAction = onAction)
         ManageGroupMembersSection(dialog = dialog, onAction = onAction)
         if (dialog.canManage) ManageGroupAddMembersSection(dialog = dialog, onAction = onAction)
         LeaveGroupAction(dialog = dialog, onAction = onAction)
@@ -234,34 +292,16 @@ private fun ManageGroupContent(
 
 @Composable
 private fun ManageGroupNameSection(dialog: GroupDialogUi.Manage, onAction: (GroupsAction) -> Unit) {
-    if (!dialog.canManage) {
-        Text(
-            text = dialog.currentTitle.ifBlank { stringResource(Res.string.groups_group_untitled) },
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        return
-    }
-
-    OutlinedTextField(
-        value = dialog.title,
-        onValueChange = { onAction(GroupsAction.ManageTitleChanged(it)) },
-        label = { Text(stringResource(Res.string.groups_group_name)) },
-        placeholder = { Text(stringResource(Res.string.groups_group_name_hint)) },
-        singleLine = true,
-        enabled = !dialog.isSavingTitle && !dialog.isSavingMembers,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    TextButton(
-        onClick = { onAction(GroupsAction.SaveTitle) },
-        enabled = dialog.title.isNotBlank() &&
-            dialog.title.trim() != dialog.currentTitle &&
-            !dialog.isSavingTitle && !dialog.isSavingMembers,
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
-        if (dialog.isSavingTitle) {
-            CircularProgressIndicator(Modifier.size(MetoSpacing.xl), strokeWidth = MetoSpacing.xxs)
-        } else {
-            Text(stringResource(Res.string.groups_action_save_name))
+        Column(modifier = Modifier.fillMaxWidth().padding(MetoSpacing.md)) {
+            GroupNameField(
+                value = dialog.title,
+                enabled = !dialog.isSavingTitle && !dialog.isSavingMembers,
+                onValueChange = { onAction(GroupsAction.ManageTitleChanged(it)) },
+            )
         }
     }
 }
@@ -273,63 +313,90 @@ private fun ManageGroupMembersSection(dialog: GroupDialogUi.Manage, onAction: (G
     } else {
         stringResource(Res.string.groups_member_count_many, dialog.members.size)
     }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(stringResource(Res.string.groups_members_title), style = MaterialTheme.typography.titleSmall)
+    Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(stringResource(Res.string.groups_members_title), style = MaterialTheme.typography.titleSmall)
+            Surface(
+                shape = MaterialTheme.shapes.large,
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            ) {
+                Text(
+                    text = memberCount,
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+                )
+            }
+        }
         Surface(
             shape = MaterialTheme.shapes.large,
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+            color = MaterialTheme.colorScheme.surfaceContainerLow,
         ) {
-            Text(
-                text = memberCount,
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
-            )
-        }
-    }
-    LazyColumn(
-        modifier = Modifier.fillMaxWidth().heightIn(max = MemberListMaxHeight),
-        verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
-    ) {
-        items(
-            items = dialog.members,
-            key = GroupMemberUi::id,
-            contentType = { CONTENT_TYPE_MEMBER },
-        ) { member ->
-            GroupMemberRow(
-                member = member,
-                canManage = dialog.canManage && member.id != dialog.currentUserId,
-                enabled = !dialog.isSavingMembers,
-                onRoleChange = { role -> onAction(GroupsAction.ChangeRole(member.id, role)) },
-                onRemove = { onAction(GroupsAction.RemoveMember(member.id)) },
-            )
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = MemberListMaxHeight)
+                    .padding(horizontal = MetoSpacing.xs, vertical = MetoSpacing.xxs),
+                verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
+            ) {
+                items(
+                    items = dialog.members,
+                    key = GroupMemberUi::id,
+                    contentType = { CONTENT_TYPE_MEMBER },
+                ) { member ->
+                    GroupMemberRow(
+                        member = member,
+                        canManage = dialog.canManage && member.id != dialog.currentUserId,
+                        enabled = !dialog.isSavingMembers,
+                        onRoleChange = { role -> onAction(GroupsAction.ChangeRole(member.id, role)) },
+                        onRemove = { onAction(GroupsAction.RemoveMember(member.id)) },
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
 private fun ManageGroupAddMembersSection(dialog: GroupDialogUi.Manage, onAction: (GroupsAction) -> Unit) {
-    TextButton(
+    FilledTonalButton(
         onClick = { onAction(GroupsAction.ToggleAddMembers) },
         enabled = !dialog.isSavingMembers,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        Icon(painter = painterResource(MetoIcons.Add), contentDescription = null)
+        Icon(
+            painter = painterResource(if (dialog.isAddingMembers) MetoIcons.Close else MetoIcons.Add),
+            contentDescription = null,
+        )
         Spacer(Modifier.width(MetoSpacing.xs))
-        Text(stringResource(Res.string.groups_action_add_members))
+        Text(
+            stringResource(
+                if (dialog.isAddingMembers) Res.string.groups_action_hide_friends
+                else Res.string.groups_action_add_members,
+            ),
+        )
     }
     if (!dialog.isAddingMembers) return
 
-    ManageAddFriendPicker(dialog = dialog, onAction = onAction)
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(MetoSpacing.xs)) {
+            ManageAddFriendPicker(dialog = dialog, onAction = onAction)
+        }
+    }
     FriendLoadMore(dialog.canLoadMoreFriends, dialog.friendLoadMoreStatus, onAction)
-    MetoPrimaryButton(
+    MetoSecondaryButton(
         text = stringResource(Res.string.groups_action_add_selected),
         onClick = { onAction(GroupsAction.ConfirmAddMembers) },
         enabled = dialog.selectedFriendIds.isNotEmpty() && !dialog.isSavingMembers,
         loading = dialog.isSavingMembers,
+        icon = { Icon(painter = painterResource(MetoIcons.Add), contentDescription = null) },
     )
 }
 
@@ -350,6 +417,7 @@ private fun ManageAddFriendPicker(dialog: GroupDialogUi.Manage, onAction: (Group
             text = stringResource(Res.string.groups_add_friends_empty),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(MetoSpacing.md),
         )
 
         else -> LazyColumn(
@@ -374,13 +442,42 @@ private fun ManageAddFriendPicker(dialog: GroupDialogUi.Manage, onAction: (Group
 
 @Composable
 private fun LeaveGroupAction(dialog: GroupDialogUi.Manage, onAction: (GroupsAction) -> Unit) {
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     TextButton(
         onClick = { onAction(GroupsAction.RequestLeave) },
         enabled = !dialog.isSavingTitle && !dialog.isSavingMembers,
         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        modifier = Modifier.fillMaxWidth(),
     ) {
+        Icon(painter = painterResource(MetoIcons.Logout), contentDescription = null)
+        Spacer(Modifier.width(MetoSpacing.xs))
         Text(stringResource(Res.string.groups_action_leave))
     }
+}
+
+private val GroupNameInputTransformation: InputTransformation = InputTransformation.maxLength(MAX_GROUP_NAME_LENGTH)
+
+@Composable
+private fun GroupNameField(value: String, enabled: Boolean, onValueChange: (String) -> Unit) {
+    val state = rememberTextFieldState(initialText = value)
+    LaunchedEffect(value) {
+        if (state.text.toString() != value) state.setTextAndPlaceCursorAtEnd(value)
+    }
+    OnTextEdited(state) { onValueChange(state.text.toString()) }
+    val keyboard = LocalSoftwareKeyboardController.current
+    MetoTextField(
+        state = state,
+        label = stringResource(Res.string.groups_group_name),
+        supportingText = stringResource(Res.string.groups_group_name_hint),
+        enabled = enabled,
+        leadingIcon = MetoIcons.Groups,
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.Words,
+            imeAction = ImeAction.Done,
+        ),
+        onKeyboardAction = { keyboard?.hide() },
+        inputTransformation = GroupNameInputTransformation,
+    )
 }
 
 @Composable
@@ -532,3 +629,6 @@ private fun GroupSheetHeader(title: String, subtitle: String) {
 }
 
 private const val SHEET_CONTENT_HEIGHT = 0.88f
+private const val MAX_GROUP_NAME_LENGTH = 64
+private const val GROUP_ICON_BACKGROUND_ALPHA = 0.12f
+private const val GROUP_SUMMARY_TEXT_ALPHA = 0.78f
