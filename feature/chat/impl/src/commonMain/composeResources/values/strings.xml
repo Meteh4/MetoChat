@@ -172,8 +172,9 @@
     <string name="chat_sticker_pack_name">Pack name</string>
     <string name="chat_sticker_pack_save">Create</string>
     <string name="chat_sticker_pack_delete">Delete pack</string>
-    <string name="chat_sticker_pack_delete_confirm">Delete “%1$s” and all stickers in it from this device?</string>
-    <string name="chat_sticker_pack_empty">Create a pack to keep stickers on this device.</string>
+    <string name="chat_sticker_pack_delete_confirm">Delete “%1$s” and all stickers in it from this device and its cloud backup?</string>
+    <string name="chat_sticker_pack_empty">Create a pack to keep your stickers. Packs are backed up privately when you are online.</string>
+    <string name="chat_sticker_backup_note">Sticker packs stay available offline and are backed up privately to your account when you are online.</string>
     <string name="chat_sticker_pack_no_stickers">No stickers yet. Import transparent PNG or WebP files.</string>
     <string name="chat_sticker_pack_import">Import stickers</string>
     <string name="chat_sticker_pack_create_from_photo">Create from photo</string>

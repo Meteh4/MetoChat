@@ -29,6 +29,16 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.UseSerializers
 
+/** Temporary editor state for creating a sticker in one of the user's packs. */
+@Immutable
+@Serializable
+internal data class StickerEditorUi(
+    val packId: String,
+    val name: String,
+    @Transient val sourceBytes: ByteArray? = null,
+    val isSaving: Boolean = false,
+)
+
 /**
  * @property peer `null` until the conversation is loaded.
  * @property isUnavailable the conversation does not exist or the user left it.
@@ -50,15 +60,6 @@ import kotlinx.serialization.UseSerializers
  * @property importingRecentMedia recent photos being prepared for staging (e.g. downloaded from
  *   iCloud).
  */
-@Immutable
-@Serializable
-internal data class StickerEditorUi(
-    val packId: String,
-    val name: String,
-    @Transient val sourceBytes: ByteArray? = null,
-    val isSaving: Boolean = false,
-)
-
 @Immutable
 @Serializable
 internal data class ChatUiState(

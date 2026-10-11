@@ -7,7 +7,7 @@ import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.sticker.StickerPack
 import kotlinx.coroutines.flow.Flow
 
-/** Device-local sticker packs. Imported assets are never sent anywhere until the user sends a sticker. */
+/** Offline-first sticker packs; private Supabase backup is separate from message uploads. */
 public interface StickerLibraryRepository {
 
     /** Whether this platform can make an on-device photo cutout. */

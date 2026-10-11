@@ -4,7 +4,7 @@ import androidx.room3.ColumnInfo
 import androidx.room3.Entity
 import androidx.room3.PrimaryKey
 
-/** A user-created sticker pack stored only on this device. */
+/** A user's sticker pack, kept locally for offline use and cloud-backup conflict resolution. */
 @Entity(tableName = "sticker_packs")
 public data class StickerPackEntity(
     @PrimaryKey
@@ -14,4 +14,8 @@ public data class StickerPackEntity(
     val name: String,
     @ColumnInfo(name = "created_at_millis")
     val createdAtMillis: Long,
+    @ColumnInfo(name = "updated_at_millis", defaultValue = "0")
+    val updatedAtMillis: Long = 0,
+    @ColumnInfo(name = "is_deleted", defaultValue = "0")
+    val isDeleted: Boolean = false,
 )

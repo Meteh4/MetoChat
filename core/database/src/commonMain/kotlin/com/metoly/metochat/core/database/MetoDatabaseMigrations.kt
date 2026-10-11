@@ -68,7 +68,25 @@ internal object MetoDatabaseMigrations {
         )
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+    /** 4 → 5, sticker-library backup metadata and durable deletion tombstones. */
+    val MIGRATION_4_5: Migration = Migration(4, 5) { connection ->
+        connection.execAll(
+            "ALTER TABLE `sticker_packs` ADD COLUMN `updated_at_millis` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `sticker_packs` ADD COLUMN `is_deleted` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `sticker_pack_items` ADD COLUMN `updated_at_millis` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `sticker_pack_items` ADD COLUMN `is_deleted` INTEGER NOT NULL DEFAULT 0",
+            "UPDATE `sticker_packs` SET `updated_at_millis` = `created_at_millis`",
+            """
+            UPDATE `sticker_pack_items`
+            SET `updated_at_millis` = COALESCE(
+                (SELECT `created_at_millis` FROM `sticker_packs` WHERE `sticker_packs`.`id` = `sticker_pack_items`.`pack_id`),
+                0
+            )
+            """.trimIndent(),
+        )
+    }
+
+    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
 
     private fun SQLiteConnection.execAll(vararg statements: String) {
         for (statement in statements) execSQL(statement)

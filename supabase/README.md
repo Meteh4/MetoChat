@@ -171,8 +171,10 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 | `conversation_participants` | Members of each conversation, with each member's read cursor `last_read_at` (every message up to it has been seen). | Select: members of your conversations. No direct writes. |
 | `messages` | One row per message: `sender_id`, `client_id`, `kind` (`text`, `image`, `multi_image`, `video`, `audio`, `document`, `location`), `body` (text, or the optional caption of photos / videos / documents, up to 4000 characters), `latitude` / `longitude` / `location_label` for locations, `created_at`. `(sender_id, client_id)` is unique, so a retried send is stored once. | Select: participants only. No direct writes. |
 | `message_attachments` | One row per file of a message, ordered by `position`: Storage path, MIME type and size (taken from Storage, not from the app), original file name, width / height, duration, video thumbnail path, voice waveform. | Select: participants only. No direct writes. |
+| `sticker_packs` | Account-owned pack names and timestamps, with deletion tombstones for offline conflict resolution. | Select/insert/update: own `user_id` only. |
+| `sticker_pack_items` | Account-owned sticker metadata and private Storage path; deleted stickers remain as tombstones. | Select/insert/update: own `user_id`; composite foreign key keeps every item in the same user's pack. |
 
-All writes go through `security definer` RPCs that enforce the rules atomically (no self-friendship, chats only between friends, one direct chat per pair):
+Social-graph and chat writes go through `security definer` RPCs that enforce the rules atomically (no self-friendship, chats only between friends, one direct chat per pair). Sticker backups use authenticated table upserts protected by the RLS policies below:
 
 | RPC | Used by |
 |---|---|
@@ -197,6 +199,14 @@ Domain errors use custom SQLSTATE codes (`MC001` user not found … `MC401` not 
 | `<conversation_id>/<sender_id>/<client_id>/<index>.<ext>` | Participants of the conversation | The user `<sender_id>`, if they are a participant | The sender, while no message references the file |
 
 Objects are never overwritten. The app shows photos through authenticated URLs and plays videos and voice messages through signed URLs (6 h). See [ADR 0003](../docs/adr/0003-media-messages.md).
+
+The **private** `sticker-library` bucket (5 MB per PNG/WebP file) and its tables are created by
+`20261015120300_sticker_library_backup.sql`. Paths are `<user_id>/<pack_id>/<sticker_id>.<ext>`;
+users can read, replace, and delete objects only inside their own first-level folder.
+Sticker-library metadata is read in keyset pages. The app syncs it in the background while online,
+keeps the Room copy usable offline, and uses deletion tombstones so an offline removal does not
+restore on reconnect. Sticker-pack backups are separate from message attachments and are never
+public.
 
 **Maps.** Location messages use OpenStreetMap tiles and the public Nominatim geocoder directly from the app. They are free and need no key and no Supabase configuration.
 
@@ -230,6 +240,7 @@ Broadcast payloads are only refresh signals; the app re-reads through the RPCs a
 | Opening a chat shows *Something went wrong* / Logcat shows `PGRST202 … public.send_message` or `get_messages` | The `20261008200000_messaging.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
 | Messages only appear after reopening the chat; typing is never shown | Realtime Authorization for the `conversation:` / `inbox:` topics is missing, or private channels are not allowed | Apply the messaging migration (it creates the policies). Realtime > Settings: private channels must be allowed. Database broadcasts are private, so a public channel would receive nothing. |
 | Sending a photo, video, voice message, document or location fails; Logcat shows `PGRST202 … public.send_message` with `p_kind`, or `Bucket not found` | The `20261009120000_media_messages.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
+| Sticker packs do not appear on another signed-in device, or sticker backup fails with `Bucket not found` / RLS errors | The `20261015120300_sticker_library_backup.sql` migration has not been applied | Run `supabase db push`. Confirm the private `sticker-library` bucket and its `storage.objects` policies exist. |
 | Uploads fail with `new row violates row-level security policy` | The Storage policies of `chat-media` are missing, or the user is not a participant of the chat | Apply the media migration. Storage > Policies must list the three `chat-media` policies on `storage.objects`. |
 | Uploading a large video fails with `Payload too large` / 413 | The file is larger than 50 MB (bucket and free-plan limit) | Expected. The app rejects files over 50 MB before uploading; send a shorter video. |
 | Maps stay grey / place names never load | No internet access, or OpenStreetMap blocked the request (policy violation or rate limit) | Check the connection. The app sends an identifying User-Agent and at most one geocoding request per second; do not change `AppHttpIdentity` to a generic value. |

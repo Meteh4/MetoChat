@@ -1,8 +1,11 @@
 package com.metoly.metochat.core.network.media
 
-/** Storage buckets of the app (supabase/migrations/20261009120000_media_messages.sql). */
+/** Storage bucket names; each bucket is provisioned by its feature's Supabase migration. */
 public object StorageBuckets {
 
-    /** Private; `<conversation_id>/<sender_id>/<client_id>/<file>`; immutable objects. */
+    /** Private; `<conversation_id>/<sender_id>/<client_id>/<file>`; immutable message objects. */
     public const val CHAT_MEDIA: String = "chat-media"
+
+    /** Private account-owned sticker originals, stored at `<user_id>/<pack_id>/<sticker_id>.<ext>`. */
+    public const val STICKER_LIBRARY: String = "sticker-library"
 }

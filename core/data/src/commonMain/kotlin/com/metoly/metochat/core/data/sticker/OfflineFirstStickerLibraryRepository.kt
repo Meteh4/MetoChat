@@ -20,12 +20,13 @@ import kotlin.uuid.Uuid
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 
-/** Local Room metadata plus app-private sticker files. No imported image is uploaded until sent. */
+/** Local-first sticker packs and files; the synchronizer backs them up to the owner's private Supabase space. */
 internal class OfflineFirstStickerLibraryRepository(
     private val dao: StickerLibraryDao,
     private val files: LocalFileStore,
     private val clock: Clock,
     private val backgroundRemover: StickerBackgroundRemover,
+    private val backup: StickerLibraryBackupSynchronizer,
 ) : StickerLibraryRepository {
 
     private val log = Logger.withTag("StickerLibraryRepository")
@@ -45,14 +46,19 @@ internal class OfflineFirstStickerLibraryRepository(
         if (cleanedName.isEmpty() || cleanedName.length > MAX_PACK_NAME_LENGTH) {
             return AppResult.Failure(StickerLibraryError.InvalidPackName)
         }
+        val createdAtMillis = clock.now().toEpochMilliseconds()
         val entity = StickerPackEntity(
             id = Uuid.random().toString(),
             name = cleanedName,
-            createdAtMillis = clock.now().toEpochMilliseconds(),
+            createdAtMillis = createdAtMillis,
+            updatedAtMillis = createdAtMillis,
         )
         return suspendRunCatching { dao.upsertPack(entity) }
             .fold(
-                onSuccess = { AppResult.Success(entity.toDomain(emptyList())) },
+                onSuccess = {
+                    backup.requestSync()
+                    AppResult.Success(entity.toDomain(emptyList()))
+                },
                 onFailure = { error ->
                     log.w(error) { "Creating a sticker pack failed" }
                     AppResult.Failure(StickerLibraryError.StorageFailure)
@@ -64,7 +70,10 @@ internal class OfflineFirstStickerLibraryRepository(
         val pack = dao.getPack(packId) ?: return AppResult.Failure(StickerLibraryError.PackNotFound)
         val items = dao.getItems(packId)
         return suspendRunCatching {
-            dao.deletePack(pack.id)
+            val deletedAtMillis = clock.now().toEpochMilliseconds()
+            dao.markPackDeleted(pack.id, deletedAtMillis)
+            dao.markPackItemsDeleted(pack.id, deletedAtMillis)
+            backup.requestSync()
             items.forEach { files.delete(it.uri) }
         }.fold(
             onSuccess = { AppResult.Success(Unit) },
@@ -75,7 +84,10 @@ internal class OfflineFirstStickerLibraryRepository(
         )
     }
 
-    override suspend fun importStickers(packId: String, filesToImport: List<LocalFile>): EmptyResult<StickerLibraryError> {
+    override suspend fun importStickers(
+        packId: String,
+        filesToImport: List<LocalFile>,
+    ): EmptyResult<StickerLibraryError> {
         val pack = dao.getPack(packId) ?: return AppResult.Failure(StickerLibraryError.PackNotFound)
         if (filesToImport.isEmpty()) return AppResult.Success(Unit)
         val existingItems = dao.getItems(packId)
@@ -89,10 +101,15 @@ internal class OfflineFirstStickerLibraryRepository(
                 }
                 val bytes = files.readBytes(file.uri)
                 if (bytes.isEmpty()) throw StickerLibraryOperationException(StickerLibraryError.FileUnreadable)
-                if (bytes.size > MAX_STICKER_BYTES) throw StickerLibraryOperationException(StickerLibraryError.FileTooLarge)
+                if (bytes.size > MAX_STICKER_BYTES) {
+                    throw StickerLibraryOperationException(StickerLibraryError.FileTooLarge)
+                }
                 val id = Uuid.random().toString()
                 val extension = mimeType.substringAfter('/')
-                val safeName = file.name.substringAfterLast('/').take(MAX_STICKER_NAME_LENGTH).ifBlank { "Sticker.$extension" }
+                val safeName = file.name
+                    .substringAfterLast('/')
+                    .take(MAX_STICKER_NAME_LENGTH)
+                    .ifBlank { "Sticker.$extension" }
                 val directory = files.child(files.stickerLibraryDirectory(), pack.id)
                 val uri = files.write(directory, "$id.$extension", bytes)
                 writtenPaths += uri
@@ -104,11 +121,15 @@ internal class OfflineFirstStickerLibraryRepository(
                     mimeType = mimeType,
                     sizeBytes = bytes.size.toLong(),
                     position = existingItems.size + index,
+                    updatedAtMillis = clock.now().toEpochMilliseconds(),
                 )
             }
             dao.upsertItems(newItems)
         }.fold(
-            onSuccess = { AppResult.Success(Unit) },
+            onSuccess = {
+                backup.requestSync()
+                AppResult.Success(Unit)
+            },
             onFailure = { error ->
                 writtenPaths.forEach { path -> suspendRunCatching { files.delete(path) } }
                 when (error) {
@@ -150,6 +171,7 @@ internal class OfflineFirstStickerLibraryRepository(
                         mimeType = normalizedType,
                         sizeBytes = bytes.size.toLong(),
                         position = existingItems.size,
+                        updatedAtMillis = clock.now().toEpochMilliseconds(),
                     ),
                 )
             } catch (error: Throwable) {
@@ -157,7 +179,10 @@ internal class OfflineFirstStickerLibraryRepository(
                 throw error
             }
         }.fold(
-            onSuccess = { AppResult.Success(Unit) },
+            onSuccess = {
+                backup.requestSync()
+                AppResult.Success(Unit)
+            },
             onFailure = { error ->
                 log.w(error) { "Saving a created sticker failed" }
                 AppResult.Failure(StickerLibraryError.StorageFailure)
@@ -168,7 +193,9 @@ internal class OfflineFirstStickerLibraryRepository(
     override suspend fun removeSticker(packId: String, stickerId: String): EmptyResult<StickerLibraryError> {
         val item = dao.getItem(packId, stickerId) ?: return AppResult.Failure(StickerLibraryError.StickerNotFound)
         return suspendRunCatching {
-            dao.deleteItem(packId, stickerId)
+            val deletedAtMillis = clock.now().toEpochMilliseconds()
+            dao.markItemDeleted(packId, stickerId, deletedAtMillis)
+            backup.requestSync()
             files.delete(item.uri)
         }.fold(
             onSuccess = { AppResult.Success(Unit) },

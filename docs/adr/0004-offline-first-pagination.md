@@ -52,7 +52,9 @@ app versions keep working.
   - Times are stored as epoch microseconds, so cursors round-trip exactly.
   - Message content is stored as JSON of the domain model.
 - **Schema changes:** the database is a cache, so a schema change without a migration recreates
-  it. The outbox is the exception: changes that touch it need a migration.
+  it. The outbox is the exception: changes that touch it need a migration. The user-authored sticker
+  library is a second non-cache dataset; its offline-first backup and migration are specified in
+  [ADR 0012](0012-sticker-library-backup.md).
 - **Module rules:** `core:database` exposes DAOs, entities and `LocalTransactions`. Only `core:data`
   depends on it (R-MOD-5).
 
@@ -102,7 +104,7 @@ The domain sees `Flow<AppResult<PagedList<T>, E>>` plus `loadMore…()` use case
 
 ### 5. One account per database
 `LocalDataOwner` follows the session:
-- **Sign-out, or sign-in as a different account:** the database and the outbox files are erased.
+- **Sign-out, or sign-in as a different account:** the database, outbox files, and local sticker-library files are erased (sticker backup is described in [ADR 0012](0012-sticker-library-backup.md)).
 - **Session still loading at start:** nothing is erased, so an offline start shows the cache.
 
 Repositories read and write only for the published owner.

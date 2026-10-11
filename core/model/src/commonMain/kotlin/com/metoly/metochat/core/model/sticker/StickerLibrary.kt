@@ -2,7 +2,7 @@ package com.metoly.metochat.core.model.sticker
 
 import kotlinx.serialization.Serializable
 
-/** A device-local collection of stickers created or imported by the signed-in user. */
+/** An offline-first sticker pack whose metadata is backed up privately for the signed-in user. */
 @Serializable
 public data class StickerPack(
     public val id: String,
@@ -11,7 +11,7 @@ public data class StickerPack(
     public val stickers: List<StickerPackItem> = emptyList(),
 )
 
-/** A sticker asset stored in the app's private files directory; messages upload a copy when sent. */
+/** A locally cached sticker asset; a private cloud backup is synced separately and messages upload a copy when sent. */
 @Serializable
 public data class StickerPackItem(
     public val id: String,

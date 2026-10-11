@@ -50,6 +50,7 @@ import com.metoly.metochat.core.designsystem.component.MetoShimmer
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_backup_note
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_bundled_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_cancel
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_create
@@ -76,7 +77,7 @@ import org.jetbrains.compose.resources.stringResource
 private val StickerCellSize = 96.dp
 private const val STICKER_PACK_NAME_MAX_LENGTH = 40
 
-/** A device-local picker and manager for the user's own sticker packs. */
+/** An offline-first picker and manager for the signed-in user's private sticker packs. */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 internal fun StickerPickerSheet(
@@ -111,6 +112,11 @@ internal fun StickerPickerSheet(
             Text(
                 text = stringResource(Res.string.chat_sticker_picker_title),
                 style = MaterialTheme.typography.titleMedium,
+            )
+            Text(
+                text = stringResource(Res.string.chat_sticker_backup_note),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(modifier = Modifier.height(MetoSpacing.md))
             FlowRow(

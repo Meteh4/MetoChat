@@ -35,4 +35,8 @@ public data class StickerPackItemEntity(
     val sizeBytes: Long,
     @ColumnInfo(name = "position")
     val position: Int,
+    @ColumnInfo(name = "updated_at_millis", defaultValue = "0")
+    val updatedAtMillis: Long = 0,
+    @ColumnInfo(name = "is_deleted", defaultValue = "0")
+    val isDeleted: Boolean = false,
 )
