@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -35,7 +36,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -49,6 +49,7 @@ import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_backup_note
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_bundled_title
@@ -99,6 +100,7 @@ internal fun StickerPickerSheet(
     }
     var isCreateDialogVisible by rememberSaveable { mutableStateOf(false) }
     var isDeleteDialogVisible by rememberSaveable { mutableStateOf(false) }
+    val stickerGridState = rememberLazyGridState()
 
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -189,6 +191,7 @@ internal fun StickerPickerSheet(
                     )
                 } else {
                     LazyVerticalGrid(
+                        state = stickerGridState,
                         columns = GridCells.Adaptive(minSize = StickerCellSize),
                         modifier = Modifier.fillMaxWidth().heightIn(max = 300.dp),
                         contentPadding = PaddingValues(vertical = MetoSpacing.sm),
@@ -198,6 +201,7 @@ internal fun StickerPickerSheet(
                         items(selectedPack.stickers, key = { it.id }) { sticker ->
                             StickerLibraryCell(
                                 sticker = sticker,
+                                isScrolling = stickerGridState.isScrollInProgress,
                                 onPick = { onPickSticker(sticker) },
                                 onRemove = { onRemoveSticker(selectedPack.id, sticker.id) },
                             )
@@ -269,11 +273,14 @@ Text(stringResource(Res.string.chat_sticker_cancel))
 @Composable
 private fun StickerLibraryCell(
     sticker: StickerPackItemUi,
+    isScrolling: Boolean,
     onPick: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    val bytes by produceState<ByteArray?>(initialValue = null, key1 = sticker.uri) {
-        value = withContext(Dispatchers.IO) {
+    var bytes by remember(sticker.uri) { mutableStateOf<ByteArray?>(null) }
+    LaunchedEffect(sticker.uri, isScrolling) {
+        if (isScrolling || bytes != null) return@LaunchedEffect
+        bytes = withContext(Dispatchers.IO) {
             try {
                 PlatformFile(sticker.uri).readBytes()
             } catch (cancellation: CancellationException) {
@@ -293,10 +300,21 @@ private fun StickerLibraryCell(
             contentAlignment = Alignment.Center,
         ) {
             if (stickerBytes == null) {
-                MetoShimmer(modifier = Modifier.fillMaxSize(), shape = MaterialTheme.shapes.small)
+                if (isScrolling) {
+                    AsyncImage(
+                        model = sticker.uri,
+                        contentDescription = sticker.name,
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    MetoShimmer(modifier = Modifier.fillMaxSize(), shape = MaterialTheme.shapes.small)
+                }
             } else {
                 AnimatedStickerImage(
+                    source = MediaSource.Local(sticker.uri),
                     mediaBytes = stickerBytes,
+                    isScrolling = isScrolling,
                     contentDescription = sticker.name,
                     modifier = Modifier.fillMaxSize(),
                     onDecodeFailed = {},

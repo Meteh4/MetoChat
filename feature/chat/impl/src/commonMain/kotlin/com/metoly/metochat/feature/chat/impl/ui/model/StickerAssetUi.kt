@@ -5,7 +5,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 
-/** Small decoded-at-the-edge image cache for currently visible uploaded stickers. */
+/** Original bytes of a currently visible uploaded sticker, ready for the decoder when needed. */
 @Immutable
 @Serializable
 internal data class StickerAssetUi(

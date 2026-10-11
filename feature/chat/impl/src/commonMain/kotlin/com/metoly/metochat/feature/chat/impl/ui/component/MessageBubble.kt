@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -117,6 +118,7 @@ internal fun MessageBubble(
     isHighlighted: Boolean,
     callbacks: MessageCallbacks,
     playback: AudioPlayback,
+    listState: LazyListState,
     isOpeningDocument: Boolean,
     modifier: Modifier = Modifier,
 ) {
@@ -219,6 +221,7 @@ internal fun MessageBubble(
                                 message = message,
                                 callbacks = callbacks,
                                 playback = playback,
+                                listState = listState,
                                 isOpeningDocument = isOpeningDocument,
                                 // A failed message only opens its menu.
                                 interactive = !isFailed,
@@ -323,6 +326,7 @@ private fun BubbleBody(
     message: MessageItemUi,
     callbacks: MessageCallbacks,
     playback: AudioPlayback,
+    listState: LazyListState,
     isOpeningDocument: Boolean,
     interactive: Boolean,
     contentColor: Color,
@@ -425,6 +429,7 @@ private fun BubbleBody(
             overlay = uploadOverlay,
             stickerAsset = callbacks.stickerAssetForMessage(message.key),
             isScreenVisible = callbacks.isScreenVisible(),
+            listState = listState,
             onLoadStickerAsset = callbacks.onLoadStickerAsset,
             onUnloadStickerAsset = callbacks.onUnloadStickerAsset,
         )

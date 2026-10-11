@@ -30,8 +30,8 @@ internal class MessageCallbacks(
     val stickerAssetForMessage: (messageKey: String) -> StickerAssetUi?,
     /** Whether the chat destination is currently resumed. */
     val isScreenVisible: () -> Boolean,
-    /** Loads original sticker bytes while the bubble is visible. */
+    /** Loads original sticker bytes while the bubble is visible and the list is idle. */
     val onLoadStickerAsset: (messageKey: String, source: MediaSource) -> Unit,
-    /** Releases original bytes when the bubble leaves composition. */
+    /** Releases the visible UI reference; the bounded byte cache may retain a copy for reuse. */
     val onUnloadStickerAsset: (messageKey: String) -> Unit,
 )

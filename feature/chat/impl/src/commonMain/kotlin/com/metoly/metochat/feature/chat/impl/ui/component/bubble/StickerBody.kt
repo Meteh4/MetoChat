@@ -6,10 +6,13 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -27,6 +30,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerUi
 import com.metoly.metochat.feature.chat.impl.ui.sticker.AnimatedStickerImage
 import com.metoly.metochat.feature.chat.impl.ui.sticker.BundledStickers
+import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -41,12 +45,22 @@ internal fun StickerBody(
     overlay: (@Composable () -> Unit)?,
     stickerAsset: StickerAssetUi?,
     isScreenVisible: Boolean,
+    listState: LazyListState,
     onLoadStickerAsset: (messageKey: String, source: MediaSource) -> Unit,
     onUnloadStickerAsset: (messageKey: String) -> Unit,
 ) {
     val uploaded = sticker as? StickerUi.Uploaded
+    // Scroll state changes only at gesture start/end; the sticker scope can pause work without
+    // invalidating the message row or the list on every scroll pixel.
+    val isScrolling = listState.isScrollInProgress
+    LaunchedEffect(message.key, uploaded?.image?.source, isScreenVisible) {
+        if (!isScreenVisible || uploaded == null) return@LaunchedEffect
+        // Do not start sticker file reads while the list is moving; this effect is cancelled if
+        // virtualization removes the row before scrolling settles.
+        snapshotFlow { listState.isScrollInProgress }.first { scrolling -> !scrolling }
+        onLoadStickerAsset(message.key, uploaded.image.source)
+    }
     DisposableEffect(message.key, uploaded?.image?.source, isScreenVisible) {
-        if (isScreenVisible && uploaded != null) onLoadStickerAsset(message.key, uploaded.image.source)
         onDispose {
             if (isScreenVisible && uploaded != null) onUnloadStickerAsset(message.key)
         }
@@ -59,6 +73,7 @@ internal fun StickerBody(
                 is StickerUi.Uploaded -> StickerImage(
                     source = sticker.image.source,
                     asset = currentAsset,
+                    isScrolling = isScrolling,
                     contentDescription = stringResource(Res.string.chat_sticker_uploaded),
                 )
                 is StickerUi.Bundled -> BundledStickerImage(sticker.id)
@@ -80,12 +95,15 @@ internal fun StickerBody(
 private fun StickerImage(
     source: MediaSource,
     asset: StickerAssetUi?,
+    isScrolling: Boolean,
     contentDescription: String,
 ) {
     val mediaBytes = asset?.mediaBytes
     when {
         mediaBytes != null -> AnimatedStickerImage(
+            source = source,
             mediaBytes = mediaBytes,
+            isScrolling = isScrolling,
             contentDescription = contentDescription,
             modifier = Modifier.fillMaxSize(),
             onDecodeFailed = {},

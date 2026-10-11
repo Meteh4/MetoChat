@@ -52,6 +52,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toRecentMediaItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toReplyUi
+import com.metoly.metochat.feature.chat.impl.ui.sticker.BoundedLruCache
 import com.metoly.metochat.feature.chat.impl.ui.typing.toTypingSignals
 import kotlin.time.Clock
 import kotlinx.collections.immutable.ImmutableList
@@ -181,6 +182,13 @@ internal class ChatViewModel(
     private val isVisible = MutableStateFlow(false)
     private val localState = MutableStateFlow(LocalState())
     private val stickerAssetJobs = mutableMapOf<String, Job>()
+    // Lazy list rows are disposed while scrolling; keep a small byte cache so revisiting a sticker
+    // does not reread its full file on every pass. It is cleared as soon as the chat is hidden.
+    private val cachedStickerBytes = BoundedLruCache<MediaSource, ByteArray>(
+        maxEntries = MAX_CACHED_STICKER_COUNT,
+        maxWeight = MAX_CACHED_STICKER_BYTES,
+        weightOf = { it.size.toLong() },
+    )
     private val _recording = MutableStateFlow<RecordingUi?>(null)
     private var recordingJob: Job? = null
 
@@ -403,13 +411,20 @@ internal class ChatViewModel(
         localState.update { it.copy(replyTo = null) }
     }
 
-    /** Fetches source bytes while the message is visible, primarily for animated WebP decoding. */
+    /** Fetches source bytes while the message is visible and the list is idle, primarily for animated stickers. */
     private fun loadStickerAsset(messageKey: String, source: MediaSource) {
         if (!isVisible.value) return
         val current = localState.value.stickerAssets.firstOrNull { it.messageKey == messageKey }
         if (current?.source == source && (current.isLoading || current.mediaBytes != null)) return
 
         stickerAssetJobs.remove(messageKey)?.cancel()
+        cachedStickerBytes.get(source)?.let { bytes ->
+            val cached = StickerAssetUi(messageKey = messageKey, source = source, mediaBytes = bytes)
+            localState.update { local ->
+                local.copy(stickerAssets = (local.stickerAssets.filterNot { it.messageKey == messageKey } + cached).toImmutableList())
+            }
+            return
+        }
         val loading = StickerAssetUi(messageKey = messageKey, source = source, isLoading = true)
         localState.update { local ->
             local.copy(
@@ -419,16 +434,21 @@ internal class ChatViewModel(
         val job = viewModelScope.launch {
             try {
                 when (val result = useCases.stickers.loadImageBytes(source)) {
-                    is AppResult.Success -> localState.update { local ->
-                        val asset = local.stickerAssets.firstOrNull { it.messageKey == messageKey }
-                        if (asset?.source != source) {
-                            local
-                        } else {
-                            local.copy(
-                                stickerAssets = local.stickerAssets.map {
-                                    if (it.messageKey == messageKey) it.copy(isLoading = false, mediaBytes = result.data) else it
-                                }.toImmutableList(),
-                            )
+                    is AppResult.Success -> {
+                        val asset = localState.value.stickerAssets.firstOrNull { it.messageKey == messageKey }
+                        if (asset?.source == source) {
+                            cachedStickerBytes.put(source, result.data)
+                            localState.update { local ->
+                                if (local.stickerAssets.none { it.messageKey == messageKey && it.source == source }) {
+                                    local
+                                } else {
+                                    local.copy(
+                                        stickerAssets = local.stickerAssets.map {
+                                            if (it.messageKey == messageKey) it.copy(isLoading = false, mediaBytes = result.data) else it
+                                        }.toImmutableList(),
+                                    )
+                                }
+                            }
                         }
                     }
                     is AppResult.Failure -> clearStickerAsset(messageKey, source)
@@ -454,6 +474,7 @@ internal class ChatViewModel(
     private fun unloadAllStickerAssets() {
         stickerAssetJobs.values.forEach { it.cancel() }
         stickerAssetJobs.clear()
+        cachedStickerBytes.clear()
         localState.update { it.copy(stickerAssets = persistentListOf()) }
     }
 
@@ -950,6 +971,10 @@ internal class ChatViewModel(
 
         /** Level bars of the live recording meter. */
         const val RECORDING_LEVELS = 32
+
+        /** Raw sticker image bytes retained across virtualized row recycling (bounded to 8 MiB). */
+        private const val MAX_CACHED_STICKER_BYTES = 8L * 1024 * 1024
+        private const val MAX_CACHED_STICKER_COUNT = 8
     }
 }
 

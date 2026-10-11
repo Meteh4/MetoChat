@@ -279,7 +279,7 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun visibleStickerBytesAreLoadedAndReleasedWithTheBubble() = runTest(dispatcher) {
+    fun visibleStickerBytesAreCachedAcrossRowRecyclingAndReleasedWhenChatHides() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
         val source = MediaSource.Local("/stickers/animated.webp")
         val expectedBytes = byteArrayOf(1, 2, 3)
@@ -299,10 +299,20 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.LoadStickerAsset(messageKey = "sticker-message", source = source))
         advanceUntilIdle()
+        assertEquals(listOf(source), media.loadedImages)
+
         viewModel.onAction(ChatAction.VisibilityChanged(isVisible = false))
         advanceUntilIdle()
         assertTrue(viewModel.state.value.stickerAssets.isEmpty())
         assertFalse(viewModel.state.value.isScreenVisible)
+
+        // Hiding the chat releases the bounded cache, so returning reloads the source once.
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
+        viewModel.onAction(ChatAction.LoadStickerAsset(messageKey = "sticker-message", source = source))
+        advanceUntilIdle()
+        assertEquals(listOf(source, source), media.loadedImages)
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = false))
+        advanceUntilIdle()
     }
 
     @Test

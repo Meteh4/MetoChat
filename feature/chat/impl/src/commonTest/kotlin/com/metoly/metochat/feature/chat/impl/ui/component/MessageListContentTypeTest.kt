@@ -1,0 +1,76 @@
+package com.metoly.metochat.feature.chat.impl.ui.component
+
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
+import com.metoly.metochat.feature.chat.impl.ui.model.PollUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ReplyUi
+import com.metoly.metochat.feature.chat.impl.ui.model.StickerUi
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlinx.collections.immutable.persistentListOf
+
+class MessageListContentTypeTest {
+
+    @Test
+    fun contentTypesAreUniqueForEachMessageLayoutVariant() {
+        val bodies = listOf(
+            MessageBodyUi.Text("text"),
+            MessageBodyUi.Images(persistentListOf(), caption = null),
+            MessageBodyUi.Video(
+                source = MediaSource.Local("/video.mp4"),
+                thumbnail = null,
+                aspectRatio = null,
+                durationLabel = null,
+                caption = null,
+            ),
+            MessageBodyUi.Audio(MediaSource.Local("/voice.ogg"), durationMillis = 0L, waveform = persistentListOf()),
+            MessageBodyUi.AudioFile(
+                source = MediaSource.Local("/audio.mp3"),
+                fileName = "audio.mp3",
+                durationMillis = null,
+                details = "",
+                caption = null,
+            ),
+            MessageBodyUi.Document(MediaSource.Local("/file.pdf"), fileName = "file.pdf", details = "PDF", caption = null),
+            MessageBodyUi.Location(latitude = 0.0, longitude = 0.0, label = null),
+            MessageBodyUi.Sticker(StickerUi.Bundled("heart")),
+            MessageBodyUi.Poll(PollUi(question = "Question", multiple = false, options = persistentListOf())),
+            MessageBodyUi.Unsupported,
+            MessageBodyUi.Deleted,
+        )
+        val reply = ReplyUi(
+            messageId = "reply",
+            isFromMe = false,
+            kind = MessageKind.Text,
+            text = "quoted text",
+        )
+        val contentTypes = buildSet {
+            bodies.forEachIndexed { index, body ->
+                listOf(false, true).forEach { isMine ->
+                    listOf(null, reply).forEachIndexed { replyIndex, quoted ->
+                        add(
+                            MessageItemUi(
+                                key = "$index-$isMine-$replyIndex",
+                                clientId = "client-$index",
+                                body = body,
+                                time = "12:00",
+                                isMine = isMine,
+                                status = MessageStatusUi.Sent.takeIf { isMine },
+                                reply = quoted,
+                                isFirstInGroup = true,
+                                isLastInGroup = true,
+                            ).contentType(),
+                        )
+                    }
+                }
+            }
+        }
+
+        assertEquals(44, contentTypes.size)
+        assertFalse(0 in contentTypes || 1 in contentTypes || 2 in contentTypes)
+    }
+}

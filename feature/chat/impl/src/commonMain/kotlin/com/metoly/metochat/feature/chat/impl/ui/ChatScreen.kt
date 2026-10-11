@@ -266,6 +266,7 @@ internal fun ChatScreen(
     val focusManager = LocalFocusManager.current
     val haptics = rememberMetoHaptics()
     val isRecording by remember(recording) { derivedStateOf { recording() != null } }
+    val isListScrolling by remember(listState) { derivedStateOf { listState.isScrollInProgress } }
     // Recording starts after the permission prompt, so it is felt when it really begins.
     HapticOnNewValue(isRecording.takeIf { it }) { started() }
     var attachPanel by rememberSaveable { mutableStateOf(AttachPanelState.Closed) }
@@ -379,8 +380,8 @@ internal fun ChatScreen(
                 .imePadding(),
         ) {
             OfflineBanner(isOffline = state.isOffline)
-            // The list runs on under the floating glass top bar and composer, which blur it; its
-            // padding follows their heights in the layout phase only.
+            // The list runs under the floating top bar and composer. Their live blur samples the
+            // moving list, so use the theme's opaque fallback while scrolling and restore glass at rest.
             val chatBackdrop = rememberMetoBackdropState()
             var topBarHeight by remember { mutableIntStateOf(0) }
             var composerHeight by remember { mutableIntStateOf(0) }
@@ -388,7 +389,8 @@ internal fun ChatScreen(
             val topBarInset = remember(density) { { with(density) { topBarHeight.toDp() } } }
             val composerInset = remember(density) { { with(density) { composerHeight.toDp() } } }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                Box(modifier = Modifier.fillMaxSize().metoBackdropSource(chatBackdrop)) {
+                val backdropSource = if (isListScrolling) Modifier else Modifier.metoBackdropSource(chatBackdrop)
+                Box(modifier = Modifier.fillMaxSize().then(backdropSource)) {
                     when {
                         state.isUnavailable -> CenteredMessage(stringResource(Res.string.chat_unavailable))
                         state.isLoading -> MessageListPlaceholder()
@@ -417,7 +419,7 @@ internal fun ChatScreen(
                         }
                     }
                 }
-                CompositionLocalProvider(LocalMetoBackdropState provides chatBackdrop) {
+                CompositionLocalProvider(LocalMetoBackdropState provides chatBackdrop.takeUnless { isListScrolling }) {
                     ChatTopBar(
                         peer = state.peer,
                         isPeerOnline = state.isPeerOnline,
