@@ -50,7 +50,7 @@ internal data class StickerEditorUi(
  * @property isOffline the device has no connection: stored messages are shown, new ones wait in
  *   the outbox and go out when it returns.
  * @property composerMode replying to or editing a message.
- * @property messageActions the actions sheet of a long-pressed message, `null` when closed.
+ * @property messageActions the actions sheet of one selected message, `null` when closed.
  * @property messageDeletion the delete confirmation of a message, `null` when closed.
  * @property isDeleteChatDialogVisible the user is asked to confirm deleting the whole chat.
  * @property isDeletingChat the chat is being deleted (the confirmation is disabled meanwhile).
@@ -203,9 +203,17 @@ internal sealed interface ChatAction {
     @Serializable
     data class DeleteMessage(val clientId: String) : ChatAction
 
-    /** Long press on message [key]: opens its actions sheet. */
+    /** The "more actions" button for a single selected message [key]. */
     @Serializable
     data class OpenMessageActions(val key: String) : ChatAction
+
+    /** Removes the selected stored messages for this user and discards selected failed outbox items. */
+    @Serializable
+    data class DeleteSelectedMessages(val keys: List<String>) : ChatAction
+
+    /** Stars or unstars all selected stored messages. */
+    @Serializable
+    data class ToggleSelectedStars(val keys: List<String>, val starred: Boolean) : ChatAction
 
     @Serializable
     data object DismissMessageActions : ChatAction

@@ -47,7 +47,7 @@ private const val TRACK_ALPHA = 0.18f
 /**
  * A compact audio card: a prominent play control, filename, seek track and file details. It plays
  * in the chat's shared [playback], so starting it stops any other message. While an own file uploads,
- * the leading control shows upload progress.
+ * the leading control shows upload progress. Playback and seeking are disabled when [enabled] is false.
  */
 @Composable
 internal fun AudioFileMessage(
@@ -56,6 +56,7 @@ internal fun AudioFileMessage(
     playback: AudioPlayback,
     isSending: Boolean,
     uploadProgress: Float?,
+    enabled: Boolean = true,
     onPrepare: () -> Unit,
     shape: RoundedCornerShape,
     modifier: Modifier = Modifier,
@@ -98,6 +99,7 @@ internal fun AudioFileMessage(
 
                 else -> FilledIconButton(
                     onClick = { playback.toggle(messageKey, audio.durationMillis ?: 0L, onPrepare) },
+                    enabled = enabled,
                     modifier = Modifier.size(ButtonBoxSize),
                     shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(containerColor = accent, contentColor = onAccent),
@@ -131,7 +133,7 @@ internal fun AudioFileMessage(
             )
             AudioSeekBar(
                 progress = { if (playback.activeKey == messageKey) playback.progress else 0f },
-                enabled = isActive,
+                enabled = enabled && isActive,
                 color = accent,
                 onSeek = { fraction -> playback.seek(messageKey, fraction) },
                 modifier = Modifier.fillMaxWidth(),

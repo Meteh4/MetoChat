@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onLongClick
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.Constraints
@@ -54,9 +56,10 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_delete
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_deleted_mine
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_deleted_peer
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_deselect_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_failed
-import com.metoly.metochat.feature.chat.impl.resources.chat_message_long_press_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_retry
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_select_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_unsupported
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_swipe_hint
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
@@ -102,10 +105,10 @@ private val MediaInset = MetoSpacing.xxs
  * The body depends on the message kind; time and delivery state sit at the bottom, a quoted
  * message on top and reactions underneath.
  *
- * - Long press (anywhere, also on photos) opens the message actions; swiping towards the end
- *   replies (stored messages only).
- * - A failed own message opens Retry / Delete when tapped, and a sending one with files can be
- *   cancelled.
+ * - Long press (anywhere, also on photos) starts or extends multi-selection; swiping towards the
+ *   end replies (stored messages only) when selection mode is inactive.
+ * - Outside selection mode, a failed own message opens Retry / Delete when tapped, and a sending
+ *   one with files can be cancelled.
  *
  * Motion: the bubble resizes smoothly when it is edited or deleted, reactions and the failure
  * note expand in, and a long press briefly presses the bubble in. Nothing animates when a row
@@ -113,12 +116,16 @@ private val MediaInset = MetoSpacing.xxs
  *
  * @param peerName shown on quotes of the peer's messages.
  * @param isHighlighted tinted while its actions are open, and briefly after jumping to it from a quote.
+ * @param isSelected whether this message is in the current multi-selection.
+ * @param isSelectionMode whether taps select messages instead of activating their content.
  */
 @Composable
 internal fun MessageBubble(
     message: MessageItemUi,
     peerName: String,
     isHighlighted: Boolean,
+    isSelected: Boolean,
+    isSelectionMode: Boolean,
     callbacks: MessageCallbacks,
     playback: AudioPlayback,
     listState: LazyListState,
@@ -146,7 +153,7 @@ internal fun MessageBubble(
     val onLongPress = remember(message.key, callbacks, haptics, scope) {
         {
             haptics.longPress()
-            callbacks.onOpenActions(message.key)
+            callbacks.onToggleSelection(message.key)
             scope.launch {
                 pressScale.animateTo(PRESSED_SCALE, pressSpec)
                 pressScale.animateTo(1f, pressSpec)
@@ -157,7 +164,9 @@ internal fun MessageBubble(
     // A message deleted while on screen fades to its placeholder; one already deleted is just shown.
     val wasDeleted = remember { message.body is MessageBodyUi.Deleted }
     val onReply = remember(message.key, callbacks) { { callbacks.onReply(message.key) } }
-    val longPressLabel = stringResource(Res.string.chat_message_long_press_label)
+    val longPressLabel = stringResource(
+        if (isSelected) Res.string.chat_message_deselect_label else Res.string.chat_message_select_label,
+    )
     val replyActionLabel = stringResource(Res.string.chat_reply_swipe_hint)
     val highlight by animateColorAsState(
         targetValue = if (isHighlighted) colors.primary.copy(alpha = HIGHLIGHT_ALPHA) else Color.Transparent,
@@ -178,16 +187,24 @@ internal fun MessageBubble(
             horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start,
         ) {
             SwipeToReply(
-                enabled = message.messageId != null && isActive,
+                enabled = message.messageId != null && isActive && !isSelectionMode,
                 onReply = onReply,
                 modifier = Modifier.fillMaxWidth(),
                 bubbleAlignment = if (message.isMine) Alignment.CenterEnd else Alignment.CenterStart,
                 maxBubbleWidthFraction = MAX_WIDTH_FRACTION,
             ) {
                 Surface(
-                    onClick = { isMenuOpen = true },
-                    enabled = isFailed,
+                    onClick = {
+                        if (isSelectionMode) {
+                            haptics.toggled(isOn = !isSelected)
+                            callbacks.onToggleSelection(message.key)
+                        } else {
+                            isMenuOpen = true
+                        }
+                    },
+                    enabled = isSelectionMode || isFailed,
                     shape = BubbleShape,
+                    border = if (isSelected) BorderStroke(MetoSpacing.xxs, colors.primary) else null,
                     color = if (isSending && message.body is MessageBodyUi.Text) container.copy(alpha = SENDING_ALPHA) else container,
                     contentColor = content,
                     modifier = Modifier
@@ -198,11 +215,12 @@ internal fun MessageBubble(
                         .animateContentSize(motion.defaultSpatialSpec())
                         .longPressAnywhere(enabled = true, onLongPress = onLongPress)
                         .semantics {
+                            selected = isSelected
                             onLongClick(label = longPressLabel) {
                                 onLongPress()
                                 true
                             }
-                            customActions = if (message.messageId != null && isActive) {
+                            customActions = if (message.messageId != null && isActive && !isSelectionMode) {
                                 listOf(
                                     CustomAccessibilityAction(replyActionLabel) {
                                         onReply()
@@ -226,7 +244,7 @@ internal fun MessageBubble(
                                     accent = if (message.isMine) content else colors.primary,
                                     container = if (message.isMine) content.copy(alpha = QUOTE_ALPHA) else colors.primary.copy(alpha = QUOTE_ALPHA),
                                     modifier = Modifier.padding(start = MediaInset, end = MediaInset, top = MediaInset),
-                                    onClick = { callbacks.onOpenQuote(reply.messageId) },
+                                    onClick = if (isSelectionMode) null else { callbacks.onOpenQuote(reply.messageId) },
                                 )
                             }
                         },
@@ -239,7 +257,7 @@ internal fun MessageBubble(
                             listState = listState,
                             isOpeningDocument = isOpeningDocument,
                             // A failed message only opens its menu.
-                            interactive = !isFailed,
+                            interactive = !isFailed && !isSelectionMode,
                             contentColor = content,
                             fadesInDeletion = !wasDeleted,
                         )
@@ -265,7 +283,7 @@ internal fun MessageBubble(
                 ) {
                     ReactionChips(
                         reactions = message.reactions,
-                        enabled = message.messageId != null,
+                        enabled = message.messageId != null && !isSelectionMode,
                         onToggle = { emoji -> message.messageId?.let { callbacks.onToggleReaction(it, emoji) } },
                         modifier = Modifier.padding(horizontal = MetoSpacing.sm),
                     )
@@ -355,7 +373,7 @@ private fun BubbleBody(
     val mediaShape = BubbleShape
     val onCancel = { callbacks.onDelete(message.clientId) }
     val uploadOverlay: (@Composable () -> Unit)? = if (isSending) {
-        { UploadOverlay(progress = message.uploadProgress, onCancel = onCancel) }
+        { UploadOverlay(progress = message.uploadProgress, onCancel = onCancel, canCancel = interactive) }
     } else {
         null
     }
@@ -394,6 +412,7 @@ private fun BubbleBody(
                 audio = body,
                 playback = playback,
                 isSending = isSending,
+                enabled = interactive,
                 onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
                 shape = BubbleShape,
             )
@@ -407,6 +426,7 @@ private fun BubbleBody(
                 playback = playback,
                 isSending = isSending,
                 uploadProgress = message.uploadProgress,
+                enabled = interactive,
                 onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
                 shape = mediaShape,
             )
@@ -456,6 +476,7 @@ private fun BubbleBody(
             message = message,
             poll = body.poll,
             contentColor = contentColor,
+            interactive = interactive,
             onVote = { optionIds -> message.messageId?.let { callbacks.onVotePoll(it, optionIds) } },
         )
 

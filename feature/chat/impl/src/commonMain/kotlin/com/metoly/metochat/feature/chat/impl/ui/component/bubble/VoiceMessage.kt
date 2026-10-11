@@ -52,7 +52,7 @@ private const val TRACK_ALPHA = 0.18f
 
 /**
  * A voice message with a prominent play control, live waveform and elapsed / total time. Only the
- * bubble that plays redraws during playback.
+ * bubble that plays redraws during playback. Playback and seeking are disabled when [enabled] is false.
  */
 @Composable
 internal fun VoiceMessage(
@@ -60,6 +60,7 @@ internal fun VoiceMessage(
     audio: MessageBodyUi.Audio,
     playback: AudioPlayback,
     isSending: Boolean,
+    enabled: Boolean = true,
     onPrepare: () -> Unit,
     shape: RoundedCornerShape,
     modifier: Modifier = Modifier,
@@ -92,6 +93,7 @@ internal fun VoiceMessage(
             } else {
                 FilledIconButton(
                     onClick = { playback.toggle(messageKey, audio.durationMillis, onPrepare) },
+                    enabled = enabled,
                     modifier = Modifier.size(ButtonSize),
                     shape = CircleShape,
                     colors = IconButtonDefaults.filledIconButtonColors(
@@ -123,7 +125,7 @@ internal fun VoiceMessage(
                 bars = audio.waveform,
                 progress = { if (playback.activeKey == messageKey) playback.progress else 0f },
                 playedColor = colors.primary,
-                enabled = isActive,
+                enabled = enabled && isActive,
                 onSeek = { fraction -> playback.seek(messageKey, fraction) },
                 modifier = Modifier.fillMaxWidth().height(WaveformHeight),
             )

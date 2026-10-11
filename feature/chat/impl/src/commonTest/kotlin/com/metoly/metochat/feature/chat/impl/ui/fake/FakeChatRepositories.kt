@@ -86,6 +86,7 @@ class FakeMessageRepository : MessageRepository {
     val deletedForEveryone = mutableListOf<MessageId>()
     val deletedForMe = mutableListOf<List<MessageId>>()
     val reactions = mutableListOf<Pair<MessageId, String?>>()
+    val starChanges = mutableListOf<Pair<MessageId, Boolean>>()
     var actionResult: EmptyResult<MessageError> = AppResult.Success(Unit)
 
     override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) {
@@ -108,8 +109,10 @@ class FakeMessageRepository : MessageRepository {
         return actionResult
     }
 
-    override suspend fun setStarred(conversationId: ConversationId, messageId: MessageId, starred: Boolean): EmptyResult<MessageError> =
-        actionResult
+    override suspend fun setStarred(conversationId: ConversationId, messageId: MessageId, starred: Boolean): EmptyResult<MessageError> {
+        starChanges += messageId to starred
+        return actionResult
+    }
 
     override suspend fun voteOnPoll(
         conversationId: ConversationId,

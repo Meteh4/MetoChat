@@ -32,7 +32,7 @@ internal sealed interface ComposerModeUi {
 }
 
 /**
- * The actions sheet of the long-pressed message [key]. Everything not offered is hidden.
+ * The actions sheet of the single selected message [key]. Everything not offered is hidden.
  *
  * @property reactions one-tap emoji; empty when the message cannot be reacted to.
  * @property selectedReaction the user's current reaction (tapping it again removes it).

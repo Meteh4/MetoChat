@@ -57,17 +57,19 @@ private const val POLL_TRACK_ALPHA = 0.2f
 /**
  * A compact poll card with clear selection, vote counts and results. A tap toggles an answer, or
  * replaces it for a single-choice poll; polls that have not been sent cannot be voted on yet.
+ * [interactive] is false while the surrounding message list is selecting messages.
  */
 @Composable
 internal fun PollBody(
     message: MessageItemUi,
     poll: PollUi,
     contentColor: Color,
+    interactive: Boolean = true,
     onVote: (List<String>) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
     val totalVotes = poll.options.sumOf(PollOptionUi::votes)
-    val enabled = message.messageId != null
+    val enabled = message.messageId != null && interactive
 
     Column(
         modifier = Modifier.width(PollWidth).padding(horizontal = MetoSpacing.xxs, vertical = MetoSpacing.xxs),

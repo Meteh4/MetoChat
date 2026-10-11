@@ -368,6 +368,8 @@ internal class ChatViewModel(
             is ChatAction.RetryMessage -> useCases.retryMessage(conversationId, ClientMessageId(action.clientId))
             is ChatAction.DeleteMessage -> useCases.discardMessage(conversationId, ClientMessageId(action.clientId))
             is ChatAction.OpenMessageActions -> openMessageActions(action.key)
+            is ChatAction.DeleteSelectedMessages -> deleteSelectedMessages(action.keys)
+            is ChatAction.ToggleSelectedStars -> toggleSelectedStars(action.keys, action.starred)
             ChatAction.DismissMessageActions -> localState.update { it.copy(messageActions = null) }
             is ChatAction.ToggleReaction -> toggleReaction(action.messageId, action.emoji)
             is ChatAction.ToggleStar -> toggleStar(action.messageId, action.starred)
@@ -675,6 +677,24 @@ internal class ChatViewModel(
         }
     }
 
+    private fun toggleSelectedStars(keys: List<String>, starred: Boolean) {
+        if (keys.isEmpty()) return
+        val selectedKeys = keys.toSet()
+        val messages = timeline.replayCache.lastOrNull()?.messages
+            ?.filter { it.itemKey() in selectedKeys }
+            .orEmpty()
+        if (messages.isEmpty()) return
+
+        viewModelScope.launch {
+            var firstError: MessageError? = null
+            for (message in messages) {
+                val result = useCases.setMessageStar(conversationId, message.id, starred)
+                if (result is AppResult.Failure && firstError == null) firstError = result.error
+            }
+            firstError?.let { emit(ChatEffect.ShowMessageError(it)) }
+        }
+    }
+
     private fun startReply(key: String) {
         localState.update { it.copy(messageActions = null) }
         val current = timeline.replayCache.lastOrNull() ?: return
@@ -750,6 +770,45 @@ internal class ChatViewModel(
                 useCases.deleteMessagesForMe(conversationId, listOf(messageId))
             }
             result.onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+        }
+    }
+
+    private fun deleteSelectedMessages(keys: List<String>) {
+        if (keys.isEmpty()) return
+        val current = timeline.replayCache.lastOrNull() ?: return
+        val selectedKeys = keys.toSet()
+        val stored = current.messages.filter { it.itemKey() in selectedKeys }
+        val failedOutgoing = current.outgoing.filter { outgoing ->
+            outgoing.status is OutgoingMessageStatus.Failed &&
+                "${current.viewerId.value}:${outgoing.clientId.value}" in selectedKeys
+        }
+        if (stored.isEmpty() && failedOutgoing.isEmpty()) return
+
+        val deletedIds = stored.map { it.id.value }.toSet()
+        val mode = localState.value.composerMode
+        val affected = when (mode) {
+            is ComposerModeUi.Replying -> mode.reply.messageId in deletedIds
+            is ComposerModeUi.Editing -> mode.messageId in deletedIds
+            ComposerModeUi.Compose -> false
+        }
+        localState.update { local ->
+            local.copy(
+                messageActions = null,
+                messageDeletion = null,
+                composerMode = if (affected) ComposerModeUi.Compose else local.composerMode,
+                replyTo = if (affected) null else local.replyTo,
+            )
+        }
+        if (affected && mode is ComposerModeUi.Editing) emit(ChatEffect.FillComposer(""))
+
+        viewModelScope.launch {
+            if (stored.isNotEmpty()) {
+                useCases.deleteMessagesForMe(conversationId, stored.map { it.id }.distinct())
+                    .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+            }
+            failedOutgoing.forEach { outgoing ->
+                useCases.discardMessage(conversationId, outgoing.clientId)
+            }
         }
     }
 

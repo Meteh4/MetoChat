@@ -39,6 +39,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -65,8 +66,9 @@ import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.RecordingError
-import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.sticker.StickerLibraryError
+import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
@@ -108,18 +110,22 @@ import com.metoly.metochat.feature.chat.impl.ui.audio.rememberAudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageCallbacks
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageList
+import com.metoly.metochat.feature.chat.impl.ui.component.MessageSelectionTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListPlaceholder
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.SelectedMessagesDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.AttachPanel
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.AttachPanelState
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerActions
 import com.metoly.metochat.feature.chat.impl.ui.component.rememberMessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.poll.CreatePollSheet
 import com.metoly.metochat.feature.chat.impl.ui.sticker.StickerEditorSheet
@@ -276,6 +282,28 @@ internal fun ChatScreen(
     val currentStickerAssets by rememberUpdatedState(state.stickerAssets)
     val currentScreenVisible by rememberUpdatedState(state.isScreenVisible)
     val peerName = state.peer?.title.orEmpty()
+    val selectedMessageKeysState = remember { mutableStateOf<Set<String>>(emptySet()) }
+    val onToggleMessageSelection = remember {
+        { key: String ->
+            val selected = selectedMessageKeysState.value
+            selectedMessageKeysState.value = if (key in selected) selected - key else selected + key
+        }
+    }
+    val availableMessageKeys = remember(state.items) {
+        state.items.filterIsInstance<MessageItemUi>().mapTo(mutableSetOf()) { it.key }.toSet()
+    }
+    LaunchedEffect(availableMessageKeys) {
+        selectedMessageKeysState.value = selectedMessageKeysState.value.intersect(availableMessageKeys)
+    }
+    val selectedMessageKeys = remember(selectedMessageKeysState.value, availableMessageKeys) {
+        selectedMessageKeysState.value.intersect(availableMessageKeys)
+    }
+    val selectedMessages = remember(state.items, selectedMessageKeys) {
+        state.items.filterIsInstance<MessageItemUi>().filter { it.key in selectedMessageKeys }
+    }
+    val isSelectionMode = selectedMessageKeys.isNotEmpty()
+    var isSelectedDeletionDialogVisible by remember { mutableStateOf(false) }
+    val clipboard = LocalClipboard.current
 
     // Stable callbacks: created once per onAction (R-PERF-9), so list rows can skip.
     val onLoadOlder = remember(onAction) { { onAction(ChatAction.LoadOlderMessages) } }
@@ -286,7 +314,7 @@ internal fun ChatScreen(
     LaunchedEffect(isAttachPanelOpen) {
         if (isAttachPanelOpen) onAction(ChatAction.LoadRecentMedia)
     }
-    val callbacks = remember(onAction, navigation, scope, listState, toastState, composerFocus) {
+    val callbacks = remember(onAction, navigation, scope, listState, toastState, composerFocus, onToggleMessageSelection) {
         MessageCallbacks(
             onRetry = { clientId -> onAction(ChatAction.RetryMessage(clientId)) },
             onDelete = { clientId -> onAction(ChatAction.DeleteMessage(clientId)) },
@@ -296,7 +324,7 @@ internal fun ChatScreen(
                 navigation.onOpenLocation(LocationViewerRoute(latitude, longitude, label))
             },
             onPrepareAudio = { key, source -> onAction(ChatAction.PrepareAudio(key, source)) },
-            onOpenActions = { key -> onAction(ChatAction.OpenMessageActions(key)) },
+            onToggleSelection = onToggleMessageSelection,
             onReply = { key ->
                 onAction(ChatAction.StartReply(key))
                 composerFocus.requestFocusSafely()
@@ -322,6 +350,54 @@ internal fun ChatScreen(
             onUnloadStickerAsset = { key -> onAction(ChatAction.UnloadStickerAsset(key)) },
         )
     }
+    val selectedDeletableKeys = remember(selectedMessages) {
+        selectedMessages.filter { it.messageId != null || it.status == MessageStatusUi.Failed }.map { it.key }
+    }
+    val canDeleteSelected = selectedMessages.isNotEmpty() && selectedDeletableKeys.size == selectedMessages.size
+    val starCandidates = remember(selectedMessages) { selectedMessages.filter { it.messageId != null } }
+    val canStarSelected = selectedMessages.isNotEmpty() && starCandidates.size == selectedMessages.size
+    val areAllSelectedStarred = canStarSelected && starCandidates.all { it.isStarred }
+    val selectedCopyText = remember(selectedMessages) {
+        selectedMessages
+            .asReversed()
+            .mapNotNull { it.copyableText()?.takeIf { text -> text.isNotBlank() } }
+            .joinToString(separator = "\n")
+    }
+    val onCopySelected = {
+        if (selectedCopyText.isNotEmpty()) {
+            scope.launch {
+                clipboard.setClipEntry(plainTextClipEntry(selectedCopyText))
+                selectedMessageKeysState.value = emptySet()
+                if (showsSystemCopyConfirmation) {
+                    haptics.success()
+                } else {
+                    toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success)
+                }
+            }
+        }
+    }
+    val onToggleSelectedStars = {
+        if (canStarSelected) {
+            onAction(
+                ChatAction.ToggleSelectedStars(
+                    keys = starCandidates.map { it.key },
+                    starred = !areAllSelectedStarred,
+                ),
+            )
+            selectedMessageKeysState.value = emptySet()
+        }
+    }
+    val onOpenSelectedActions: () -> Unit = {
+        selectedMessages.singleOrNull()?.let { selected ->
+            selectedMessageKeysState.value = emptySet()
+            onAction(ChatAction.OpenMessageActions(selected.key))
+        }
+    }
+    val onDeleteSelected = { if (canDeleteSelected) isSelectedDeletionDialogVisible = true }
+    LaunchedEffect(canDeleteSelected) {
+        if (!canDeleteSelected) isSelectedDeletionDialogVisible = false
+    }
+
     val composerActions = remember(onAction, requestMicrophone, playback, keyboard, focusManager, haptics) {
         ComposerActions(
             onSend = { text -> onAction(ChatAction.SendMessage(text)) },
@@ -369,6 +445,12 @@ internal fun ChatScreen(
         isBackEnabled = isRecording,
         onBackCompleted = { composerActions.onStopRecording(false) },
     )
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = isSelectionMode && !isRecording && attachPanel != AttachPanelState.Open &&
+            !isSelectedDeletionDialogVisible && !isStickerSheetOpen && !isPollSheetOpen,
+        onBackCompleted = { selectedMessageKeysState.value = emptySet() },
+    )
 
     Scaffold(modifier = modifier) { innerPadding ->
         Column(
@@ -406,8 +488,9 @@ internal fun ChatScreen(
                                 playback = playback,
                                 openingDocumentKey = state.openingDocumentKey,
                                 peerName = peerName,
-                                // The long-pressed message stays tinted while its actions are open.
+                                // The message whose overflow sheet is open stays tinted.
                                 highlightedKey = highlightedKey ?: state.messageActions?.key,
+                                selectedMessageKeys = selectedMessageKeys,
                                 topInset = topBarInset,
                                 bottomInset = composerInset,
                             )
@@ -418,17 +501,35 @@ internal fun ChatScreen(
                     }
                 }
                 CompositionLocalProvider(LocalMetoBackdropState provides chatBackdrop) {
-                    ChatTopBar(
-                        peer = state.peer,
-                        isPeerOnline = state.isPeerOnline,
-                        isPeerTyping = state.isPeerTyping,
-                        onBack = navigation.onBack,
-                        onOpenStarred = navigation.onOpenStarred,
-                        onDeleteChat = onDeleteChat,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .onSizeChanged { size -> topBarHeight = size.height },
-                    )
+                    val topBarModifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .onSizeChanged { size -> topBarHeight = size.height }
+                    if (isSelectionMode) {
+                        MessageSelectionTopBar(
+                            selectedCount = selectedMessages.size,
+                            canCopy = selectedCopyText.isNotEmpty(),
+                            canDelete = canDeleteSelected,
+                            canStar = canStarSelected,
+                            areAllStarred = areAllSelectedStarred,
+                            canOpenActions = selectedMessages.size == 1,
+                            onExit = { selectedMessageKeysState.value = emptySet() },
+                            onCopy = onCopySelected,
+                            onDelete = onDeleteSelected,
+                            onToggleStar = onToggleSelectedStars,
+                            onOpenActions = onOpenSelectedActions,
+                            modifier = topBarModifier,
+                        )
+                    } else {
+                        ChatTopBar(
+                            peer = state.peer,
+                            isPeerOnline = state.isPeerOnline,
+                            isPeerTyping = state.isPeerTyping,
+                            onBack = navigation.onBack,
+                            onOpenStarred = navigation.onOpenStarred,
+                            onDeleteChat = onDeleteChat,
+                            modifier = topBarModifier,
+                        )
+                    }
                     Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                         Box(modifier = Modifier.fillMaxWidth()) {
                             MetoToastHost(
@@ -524,6 +625,18 @@ internal fun ChatScreen(
         )
     }
 
+    if (isSelectedDeletionDialogVisible && canDeleteSelected) {
+        SelectedMessagesDeletionDialog(
+            count = selectedDeletableKeys.size,
+            onDelete = {
+                isSelectedDeletionDialogVisible = false
+                selectedMessageKeysState.value = emptySet()
+                onAction(ChatAction.DeleteSelectedMessages(selectedDeletableKeys))
+            },
+            onDismiss = { isSelectedDeletionDialogVisible = false },
+        )
+    }
+
     state.messageActions?.let { actions ->
         MessageActionsSheet(
             actions = actions,
@@ -558,6 +671,18 @@ internal fun ChatScreen(
             onDismiss = { onAction(ChatAction.DismissChatDeletion) },
         )
     }
+}
+
+private fun MessageItemUi.copyableText(): String? = when (val messageBody = body) {
+    is MessageBodyUi.Text -> messageBody.text
+    is MessageBodyUi.Images -> messageBody.caption
+    is MessageBodyUi.Video -> messageBody.caption
+    is MessageBodyUi.AudioFile -> messageBody.caption
+    is MessageBodyUi.Document -> messageBody.caption
+    is MessageBodyUi.Location -> messageBody.label
+    is MessageBodyUi.Audio, is MessageBodyUi.Sticker, is MessageBodyUi.Poll,
+    MessageBodyUi.Unsupported, MessageBodyUi.Deleted,
+    -> null
 }
 
 /** Focuses the field; does nothing while it is not shown (e.g. during a voice recording). */

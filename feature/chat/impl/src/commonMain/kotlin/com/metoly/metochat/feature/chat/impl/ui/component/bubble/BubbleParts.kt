@@ -125,10 +125,15 @@ private fun StatusIcon(status: MessageStatusUi, tint: Color) {
 
 /**
  * Upload state over a photo or video of an own message: a ring filling with the upload
- * ([progress] 0..1, spinning while `null`) around a button that cancels sending.
+ * ([progress] 0..1, spinning while `null`), optionally with a button to cancel sending.
  */
 @Composable
-internal fun UploadOverlay(progress: Float?, onCancel: () -> Unit, modifier: Modifier = Modifier) {
+internal fun UploadOverlay(
+    progress: Float?,
+    onCancel: () -> Unit,
+    canCancel: Boolean = true,
+    modifier: Modifier = Modifier,
+) {
     Box(
         modifier = modifier
             .size(ProgressSize)
@@ -140,12 +145,14 @@ internal fun UploadOverlay(progress: Float?, onCancel: () -> Unit, modifier: Mod
         } else {
             CircularProgressIndicator(color = Color.White)
         }
-        IconButton(onClick = onCancel) {
-            Icon(
-                painter = painterResource(MetoIcons.Close),
-                contentDescription = stringResource(Res.string.chat_media_cancel_upload),
-                tint = Color.White,
-            )
+        if (canCancel) {
+            IconButton(onClick = onCancel) {
+                Icon(
+                    painter = painterResource(MetoIcons.Close),
+                    contentDescription = stringResource(Res.string.chat_media_cancel_upload),
+                    tint = Color.White,
+                )
+            }
         }
     }
 }

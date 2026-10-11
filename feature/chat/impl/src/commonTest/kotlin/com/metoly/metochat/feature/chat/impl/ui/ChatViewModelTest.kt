@@ -57,6 +57,8 @@ import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.OutgoingMessage
+import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
@@ -780,6 +782,52 @@ class ChatViewModelTest {
         assertEquals(listOf(mine.id), messages.deletedForEveryone)
         assertEquals(listOf(listOf(peers.id)), messages.deletedForMe)
         assertNull(viewModel.state.value.messageDeletion)
+    }
+
+    @Test
+    fun deletingSelectedMessagesRemovesStoredMessagesForMeAndDiscardsFailedOutgoingMessages() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val stored = message(1)
+        val failedClientId = ClientMessageId("failed-client")
+        messages.timeline.emit(
+            AppResult.Success(
+                MessageTimeline(
+                    viewerId = UserId("me"),
+                    messages = listOf(stored),
+                    outgoing = listOf(
+                        OutgoingMessage(
+                            clientId = failedClientId,
+                            conversationId = conversationId,
+                            content = MessageContent.Text("Not sent"),
+                            createdAt = now,
+                            status = OutgoingMessageStatus.Failed(MessageError.Network),
+                        ),
+                    ),
+                    isLoaded = true,
+                ),
+            ),
+        )
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.DeleteSelectedMessages(listOf(key(stored), "me:${failedClientId.value}")))
+        advanceUntilIdle()
+
+        assertEquals(listOf(listOf(stored.id)), messages.deletedForMe)
+        assertEquals(listOf(failedClientId), messages.discarded)
+    }
+
+    @Test
+    fun starringSelectedMessagesAppliesTheStateToEachStoredMessage() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val first = message(2)
+        val second = message(1, sender = "me")
+        messages.timeline.emit(timeline(first, second))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.ToggleSelectedStars(listOf(key(first), key(second)), starred = true))
+        advanceUntilIdle()
+
+        assertEquals(listOf(first.id to true, second.id to true), messages.starChanges)
     }
 
     @Test

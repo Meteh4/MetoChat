@@ -62,7 +62,15 @@
     <string name="chat_message_edited">Edited</string>
     <string name="chat_message_deleted_mine">You deleted this message</string>
     <string name="chat_message_deleted_peer">This message was deleted</string>
-    <string name="chat_message_long_press_label">Message options</string>
+    <string name="chat_message_select_label">Select message</string>
+    <string name="chat_message_deselect_label">Deselect message</string>
+    <string name="chat_selection_count">%1$d selected</string>
+    <string name="chat_selection_exit">Exit selection</string>
+    <string name="chat_selection_more">More message actions</string>
+    <string name="chat_selection_copy">Copy selection</string>
+    <string name="chat_selection_delete">Delete selection</string>
+    <string name="chat_selection_star">Star selection</string>
+    <string name="chat_selection_unstar">Unstar selection</string>
     <string name="chat_reply_you">You</string>
     <string name="chat_reply_photo">Photo</string>
     <string name="chat_reply_video">Video</string>
@@ -87,6 +95,9 @@
     <string name="chat_actions_remove_reaction">Remove your %1$s reaction</string>
     <string name="chat_copied">Copied</string>
     <string name="chat_delete_message_title">Delete message?</string>
+    <string name="chat_delete_selected_title">Delete selected messages?</string>
+    <string name="chat_delete_selected_body_one">Remove this message from your chat? It remains visible to the other participant if it was sent.</string>
+    <string name="chat_delete_selected_body_many">Remove %1$d selected messages from your chat? Messages already sent remain visible to the other participant.</string>
     <string name="chat_delete_message_for_me">Delete for me</string>
     <string name="chat_delete_message_for_everyone">Delete for everyone</string>
     <string name="chat_delete_message_body_mine">Delete for everyone removes it on both phones. Delete for me only removes it here.</string>

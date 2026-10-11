@@ -17,8 +17,8 @@ internal class MessageCallbacks(
     val onOpenDocument: (key: String, source: MediaSource, fileName: String) -> Unit,
     val onOpenLocation: (latitude: Double, longitude: Double, label: String?) -> Unit,
     val onPrepareAudio: (key: String, source: MediaSource) -> Unit,
-    /** Long press: the actions sheet of message [key]. */
-    val onOpenActions: (key: String) -> Unit,
+    /** Long press, or tap while selecting: toggles message [key] in the selection. */
+    val onToggleSelection: (key: String) -> Unit,
     /** Swipe to reply. */
     val onReply: (key: String) -> Unit,
     /** Tap on a quote: show the quoted message. */

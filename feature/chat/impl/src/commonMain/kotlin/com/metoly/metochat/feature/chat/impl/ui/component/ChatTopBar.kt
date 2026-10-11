@@ -38,6 +38,13 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_starred
 import com.metoly.metochat.feature.chat.impl.resources.chat_more_options
 import com.metoly.metochat.feature.chat.impl.resources.chat_navigate_back
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_copy
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_count
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_delete
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_exit
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_more
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_star
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_unstar
 import com.metoly.metochat.feature.chat.impl.resources.chat_status_online
 import com.metoly.metochat.feature.chat.impl.resources.chat_status_typing
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
@@ -92,6 +99,81 @@ internal fun ChatTopBar(
         }
         if (peer != null) {
             ChatOptionsMenu(onOpenStarred = onOpenStarred, onDeleteChat = onDeleteChat)
+        }
+    }
+}
+
+/** The floating glass action bar shown while one or more messages are selected. */
+@Composable
+internal fun MessageSelectionTopBar(
+    selectedCount: Int,
+    canCopy: Boolean,
+    canDelete: Boolean,
+    canStar: Boolean,
+    areAllStarred: Boolean,
+    canOpenActions: Boolean,
+    onExit: () -> Unit,
+    onCopy: () -> Unit,
+    onDelete: () -> Unit,
+    onToggleStar: () -> Unit,
+    onOpenActions: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = MetoSpacing.xs, vertical = MetoSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MetoGlassIconButton(onClick = onExit, tint = MetoGlassDefaults.chromeTint) {
+            Icon(
+                painter = painterResource(MetoIcons.Close),
+                contentDescription = stringResource(Res.string.chat_selection_exit),
+            )
+        }
+        Text(
+            text = stringResource(Res.string.chat_selection_count, selectedCount),
+            modifier = Modifier.weight(1f).padding(horizontal = MetoSpacing.xxs),
+            style = MaterialTheme.typography.titleMedium,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        if (canOpenActions) {
+            MetoGlassIconButton(onClick = onOpenActions, tint = MetoGlassDefaults.chromeTint) {
+                Icon(
+                    painter = painterResource(MetoIcons.MoreVert),
+                    contentDescription = stringResource(Res.string.chat_selection_more),
+                )
+            }
+        }
+        if (canStar) {
+            MetoGlassIconButton(onClick = onToggleStar, tint = MetoGlassDefaults.chromeTint) {
+                Icon(
+                    painter = painterResource(MetoIcons.Star),
+                    contentDescription = stringResource(
+                        if (areAllStarred) Res.string.chat_selection_unstar else Res.string.chat_selection_star,
+                    ),
+                    tint = if (areAllStarred) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                )
+            }
+        }
+        if (canCopy) {
+            MetoGlassIconButton(onClick = onCopy, tint = MetoGlassDefaults.chromeTint) {
+                Icon(
+                    painter = painterResource(MetoIcons.ContentCopy),
+                    contentDescription = stringResource(Res.string.chat_selection_copy),
+                )
+            }
+        }
+        if (canDelete) {
+            MetoGlassIconButton(onClick = onDelete, tint = MetoGlassDefaults.chromeTint) {
+                Icon(
+                    painter = painterResource(MetoIcons.Delete),
+                    contentDescription = stringResource(Res.string.chat_selection_delete),
+                    tint = MaterialTheme.colorScheme.error,
+                )
+            }
         }
     }
 }
