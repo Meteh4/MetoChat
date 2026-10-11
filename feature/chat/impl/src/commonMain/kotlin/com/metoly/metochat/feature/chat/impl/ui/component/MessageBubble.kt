@@ -244,7 +244,7 @@ internal fun MessageBubble(
                                     accent = if (message.isMine) content else colors.primary,
                                     container = if (message.isMine) content.copy(alpha = QUOTE_ALPHA) else colors.primary.copy(alpha = QUOTE_ALPHA),
                                     modifier = Modifier.padding(start = MediaInset, end = MediaInset, top = MediaInset),
-                                    onClick = if (isSelectionMode) null else { callbacks.onOpenQuote(reply.messageId) },
+                                    onClick = if (isSelectionMode) null else ({ callbacks.onOpenQuote(reply.messageId) }),
                                 )
                             }
                         },
