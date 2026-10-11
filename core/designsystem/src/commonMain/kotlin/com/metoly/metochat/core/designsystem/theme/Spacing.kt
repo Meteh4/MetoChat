@@ -17,6 +17,9 @@ public object MetoSpacing {
     /** Minimum interactive target required for accessible touch input. */
     public val touchTarget: Dp = xxxl
 
+    /** Diameter of a prominent floating action button. */
+    public val floatingActionButtonSize: Dp = 56.dp
+
     /** Shared width for media, audio-file and poll message content; parent constraints may reduce it. */
     public val messageMediaWidth: Dp = 280.dp
 
