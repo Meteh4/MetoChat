@@ -150,7 +150,14 @@ private fun LastMessageText(message: LastMessageUi, isMine: Boolean, isUnread: B
 /** The text of the message, or a label of what it is when it has none. */
 @Composable
 private fun lastMessageLabel(message: LastMessageUi): String {
-    if (message.text.isNotEmpty() && message.kind != MessageKind.Audio && message.kind != MessageKind.Deleted) return message.text
+    if (
+        message.text.isNotEmpty() &&
+        message.kind != MessageKind.Audio &&
+        message.kind != MessageKind.Deleted &&
+        message.kind != MessageKind.System
+    ) {
+        return message.text
+    }
     val detail = message.detail
     return when (message.kind) {
         MessageKind.Text -> message.text
@@ -172,6 +179,7 @@ private fun lastMessageLabel(message: LastMessageUi): String {
         MessageKind.Location -> stringResource(Res.string.conversations_preview_location)
         MessageKind.Sticker -> stringResource(Res.string.conversations_preview_sticker)
         MessageKind.Poll -> stringResource(Res.string.conversations_preview_poll)
+        MessageKind.System -> stringResource(Res.string.conversations_preview_group_activity)
         MessageKind.Unsupported -> stringResource(Res.string.conversations_preview_unsupported)
         MessageKind.Deleted -> stringResource(Res.string.conversations_preview_deleted)
     }
@@ -186,6 +194,7 @@ private fun MessageKind.icon(): DrawableResource? = when (this) {
     MessageKind.Location -> MetoIcons.LocationOn
     MessageKind.Sticker -> MetoIcons.Image
     MessageKind.Poll -> MetoIcons.CheckCircle
+    MessageKind.System -> null
     MessageKind.Deleted -> MetoIcons.Block
     MessageKind.Text, MessageKind.Unsupported -> null
 }

@@ -35,6 +35,7 @@ import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
+import com.metoly.metochat.feature.chat.impl.ui.model.GroupEventItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import kotlinx.collections.immutable.ImmutableList
@@ -49,8 +50,11 @@ private const val CONTENT_TYPE_DAY = 0
 private const val CONTENT_TYPE_TYPING = 1
 private const val CONTENT_TYPE_LOADING = 2
 private const val CONTENT_TYPE_MESSAGE_BASE = 3
-private const val MESSAGE_BODY_KIND_COUNT = 11
+private const val MESSAGE_BODY_KIND_COUNT = 12
+private const val MESSAGE_SIDE_VARIANTS = 2
 private const val MESSAGE_REPLY_VARIANTS = 2
+private const val CONTENT_TYPE_GROUP_EVENT = CONTENT_TYPE_MESSAGE_BASE +
+    MESSAGE_BODY_KIND_COUNT * MESSAGE_SIDE_VARIANTS * MESSAGE_REPLY_VARIANTS
 
 /** Rows are reused only between bubbles of the same side and kind (similar layouts). */
 internal fun ChatItemUi.contentType(): Int = when (this) {
@@ -59,6 +63,7 @@ internal fun ChatItemUi.contentType(): Int = when (this) {
         body.kindIndex() * MESSAGE_REPLY_VARIANTS +
         (if (reply != null) 1 else 0)
     is DaySeparatorUi -> CONTENT_TYPE_DAY
+    is GroupEventItemUi -> CONTENT_TYPE_GROUP_EVENT
 }
 
 private fun MessageBodyUi.kindIndex(): Int = when (this) {
@@ -71,6 +76,7 @@ private fun MessageBodyUi.kindIndex(): Int = when (this) {
     is MessageBodyUi.Location -> 6
     is MessageBodyUi.Sticker -> 7
     is MessageBodyUi.Poll -> 8
+    is MessageBodyUi.System -> 11
     MessageBodyUi.Unsupported -> 9
     MessageBodyUi.Deleted -> 10
 }
@@ -183,6 +189,7 @@ internal fun MessageList(
                     isOpeningDocument = item.key == openingDocumentKey,
                     modifier = rowAnimation(),
                 )
+                is GroupEventItemUi -> GroupEventRow(event = item, modifier = rowAnimation())
                 is DaySeparatorUi -> DaySeparator(separator = item, modifier = rowAnimation())
             }
         }
@@ -215,7 +222,11 @@ private fun AutoScrollToNewest(
 ) {
     val newest = items.firstOrNull()
     val newestKey = newest?.key
-    val isOwnMessage = (newest as? MessageItemUi)?.isMine == true
+    val isOwnMessage = when (newest) {
+        is MessageItemUi -> newest.isMine
+        is GroupEventItemUi -> newest.isMine
+        else -> false
+    }
     LaunchedEffect(newestKey) {
         // An empty list (still loading, or cleared) keeps the last followed message.
         if (newestKey == null) return@LaunchedEffect

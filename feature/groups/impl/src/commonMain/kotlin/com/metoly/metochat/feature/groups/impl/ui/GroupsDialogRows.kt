@@ -24,11 +24,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.groups.impl.resources.Res
@@ -41,6 +42,21 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_role_admin
 import com.metoly.metochat.feature.groups.impl.resources.groups_role_member
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
+
+@Composable
+internal fun GroupPhotoAvatar(
+    photoPath: String?,
+    size: Dp,
+    contentDescription: String? = null,
+) {
+    MetoAvatar(
+        imageUrl = null,
+        imageSource = photoPath?.let(MediaSource::Remote),
+        contentDescription = contentDescription,
+        size = size,
+        placeholderPainter = painterResource(MetoIcons.Groups),
+    )
+}
 
 @Composable
 internal fun GroupFriendSelectionRow(
@@ -61,7 +77,7 @@ internal fun GroupFriendSelectionRow(
         MetoAvatar(
             imageUrl = friend.avatarUrl,
             contentDescription = null,
-            size = 38.dp,
+            size = MetoSpacing.touchTarget,
         )
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -94,7 +110,7 @@ internal fun GroupMemberRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {
-        MetoAvatar(imageUrl = member.avatarUrl, contentDescription = null, size = 36.dp)
+        MetoAvatar(imageUrl = member.avatarUrl, contentDescription = null, size = MetoSpacing.touchTarget)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 member.title,
@@ -161,7 +177,10 @@ internal fun FriendLoadMore(
         modifier = Modifier.fillMaxWidth(),
     ) {
         when (status) {
-            LoadMoreStatus.Loading -> CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+            LoadMoreStatus.Loading -> CircularProgressIndicator(
+                Modifier.size(MetoSpacing.lg + MetoSpacing.xxs),
+                strokeWidth = MetoSpacing.xxs,
+            )
             LoadMoreStatus.Failed -> Text(stringResource(Res.string.groups_action_load_more_friends))
             LoadMoreStatus.Idle -> Text(stringResource(Res.string.groups_action_load_more_friends))
         }

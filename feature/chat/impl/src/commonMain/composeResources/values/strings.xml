@@ -6,6 +6,12 @@
     <string name="chat_group_member_count_one">1 member</string>
     <string name="chat_group_member_count_many">%1$d members</string>
     <string name="chat_group_untitled">Untitled group</string>
+    <string name="chat_group_event_added">%1$s added %2$s to the group</string>
+    <string name="chat_group_event_added_you">You added %1$s to the group</string>
+    <string name="chat_group_event_removed">%1$s removed %2$s from the group</string>
+    <string name="chat_group_event_removed_you">You removed %1$s from the group</string>
+    <string name="chat_group_event_left">%1$s left the group</string>
+    <string name="chat_group_event_left_you">You left the group</string>
     <string name="chat_typing_indicator_description">Typing</string>
     <string name="chat_input_placeholder">Message</string>
     <string name="chat_action_send">Send</string>

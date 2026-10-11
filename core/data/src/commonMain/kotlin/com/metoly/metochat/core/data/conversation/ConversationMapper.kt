@@ -48,6 +48,7 @@ internal fun ConversationPreviewDto.toDomain(): ConversationPreview {
             )
         },
         currentUserRole = currentUserRole?.let { ConversationRole.fromValue(it) },
+        groupPhotoPath = groupPhotoPath,
     )
 }
 
@@ -59,7 +60,7 @@ private fun ConversationPreviewDto.lastMessagePreview(): LastMessagePreview? {
         id = MessageId(id),
         senderId = UserId(senderId),
         kind = if (lastMessageDeleted) MessageKind.Deleted else messageKindOf(lastMessageKind),
-        text = if (lastMessageDeleted) "" else lastMessageBody.orEmpty(),
+        text = if (lastMessageDeleted || lastMessageKind == MessageKindDto.SYSTEM) "" else lastMessageBody.orEmpty(),
         sentAt = sentAt,
         attachmentCount = lastMessageAttachmentCount.coerceAtLeast(0),
         fileName = lastMessageFileName,
@@ -79,5 +80,6 @@ internal fun messageKindOf(value: String?): MessageKind = when (value) {
     MessageKindDto.LOCATION -> MessageKind.Location
     MessageKindDto.STICKER -> MessageKind.Sticker
     MessageKindDto.POLL -> MessageKind.Poll
+    MessageKindDto.SYSTEM -> MessageKind.System
     else -> MessageKind.Unsupported
 }

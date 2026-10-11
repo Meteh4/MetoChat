@@ -30,4 +30,5 @@
     <string name="conversations_error_unknown">Something went wrong while loading your chats.</string>
     <string name="conversations_preview_sticker">Sticker</string>
     <string name="conversations_preview_poll">Poll</string>
+    <string name="conversations_preview_group_activity">Group activity</string>
 </resources>

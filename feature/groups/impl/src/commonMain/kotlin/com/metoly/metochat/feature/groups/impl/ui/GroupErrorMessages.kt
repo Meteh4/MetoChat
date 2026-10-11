@@ -4,6 +4,8 @@ import com.metoly.metochat.core.model.group.GroupError
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_friends
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_invalid_title
+import com.metoly.metochat.feature.groups.impl.resources.groups_error_invalid_photo
+import com.metoly.metochat.feature.groups.impl.resources.groups_error_photo_too_large
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_last_admin
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_member_required
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_network
@@ -21,6 +23,8 @@ internal fun GroupError.message(): StringResource = when (this) {
     GroupError.PermissionDenied -> Res.string.groups_error_permission
     GroupError.LastAdministrator -> Res.string.groups_error_last_admin
     GroupError.InvalidTitle -> Res.string.groups_error_invalid_title
+    GroupError.InvalidPhoto -> Res.string.groups_error_invalid_photo
+    GroupError.PhotoTooLarge -> Res.string.groups_error_photo_too_large
     GroupError.MembersMustBeFriends -> Res.string.groups_error_not_friends
     GroupError.MemberRequired -> Res.string.groups_error_member_required
     GroupError.TooManyMembers -> Res.string.groups_error_too_many_members

@@ -61,4 +61,6 @@ public data class ConversationEntity(
     val currentUserRole: String? = null,
     @ColumnInfo(name = "participants_json")
     val participantsJson: String? = null,
+    @ColumnInfo(name = "group_photo_path")
+    val groupPhotoPath: String? = null,
 )

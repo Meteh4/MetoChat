@@ -45,6 +45,11 @@ public sealed interface MessageContent {
     /** A poll: its question is the body of the message, its options and votes are in [poll]. */
     @Serializable
     public data class Poll(val poll: MessagePoll) : MessageContent
+
+    /** Server-authored group activity, such as a member joining or leaving. */
+    @Serializable
+    public data class System(val event: GroupMembershipEvent) : MessageContent
+
     /** A kind this app version does not know yet. */
     @Serializable
     public data object Unsupported : MessageContent
@@ -67,6 +72,7 @@ public val MessageContent.kind: MessageKind
         is MessageContent.Location -> MessageKind.Location
         is MessageContent.Sticker -> MessageKind.Sticker
         is MessageContent.Poll -> MessageKind.Poll
+        is MessageContent.System -> MessageKind.System
         MessageContent.Unsupported -> MessageKind.Unsupported
         MessageContent.Deleted -> MessageKind.Deleted
     }

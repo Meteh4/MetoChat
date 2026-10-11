@@ -137,7 +137,19 @@ internal object MetoDatabaseMigrations {
         )
     }
 
-    val ALL: Array<Migration> = arrayOf(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+    /** 6 → 7, store the private Storage path of each group's photo. */
+    val MIGRATION_6_7: Migration = Migration(6, 7) { connection ->
+        connection.execSQL("ALTER TABLE `conversations` ADD COLUMN `group_photo_path` TEXT")
+    }
+
+    val ALL: Array<Migration> = arrayOf(
+        MIGRATION_1_2,
+        MIGRATION_2_3,
+        MIGRATION_3_4,
+        MIGRATION_4_5,
+        MIGRATION_5_6,
+        MIGRATION_6_7,
+    )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {
         for (statement in statements) execSQL(statement)

@@ -715,7 +715,7 @@ private fun MessageItemUi.copyableText(): String? = when (val messageBody = body
     is MessageBodyUi.AudioFile -> messageBody.caption
     is MessageBodyUi.Document -> messageBody.caption
     is MessageBodyUi.Location -> messageBody.label
-    is MessageBodyUi.Audio, is MessageBodyUi.Sticker, is MessageBodyUi.Poll,
+    is MessageBodyUi.Audio, is MessageBodyUi.Sticker, is MessageBodyUi.Poll, is MessageBodyUi.System,
     MessageBodyUi.Unsupported, MessageBodyUi.Deleted,
     -> null
 }

@@ -6,6 +6,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.group.GroupError
+import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import kotlinx.coroutines.flow.Flow
@@ -30,6 +31,9 @@ public interface GroupRepository {
 
     /** Renames a group. Only an administrator may do this. */
     public suspend fun renameGroup(conversationId: ConversationId, title: String): EmptyResult<GroupError>
+
+    /** Uploads and saves a group's photo, consuming the picked temporary copy. Only an administrator may do this. */
+    public suspend fun updateGroupPhoto(conversationId: ConversationId, photo: LocalFile): EmptyResult<GroupError>
 
     /** Adds accepted friends to a group. Only an administrator may do this. */
     public suspend fun addMembers(conversationId: ConversationId, memberIds: List<UserId>): EmptyResult<GroupError>

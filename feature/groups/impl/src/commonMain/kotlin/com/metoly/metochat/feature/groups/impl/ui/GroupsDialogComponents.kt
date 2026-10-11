@@ -84,6 +84,9 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_member_count_man
 import com.metoly.metochat.feature.groups.impl.resources.groups_member_count_one
 import com.metoly.metochat.feature.groups.impl.resources.groups_member_subtitle
 import com.metoly.metochat.feature.groups.impl.resources.groups_members_title
+import com.metoly.metochat.feature.groups.impl.resources.groups_photo_change
+import com.metoly.metochat.feature.groups.impl.resources.groups_photo_change_description
+import com.metoly.metochat.feature.groups.impl.resources.groups_photo_title
 import com.metoly.metochat.feature.groups.impl.resources.groups_search_clear
 import com.metoly.metochat.feature.groups.impl.resources.groups_search_no_results
 import com.metoly.metochat.feature.groups.impl.resources.groups_selected_count
@@ -170,8 +173,12 @@ internal fun CreateGroupSheet(dialog: GroupDialogUi.Create, onAction: (GroupsAct
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun ManageGroupSheet(dialog: GroupDialogUi.Manage, onAction: (GroupsAction) -> Unit) {
-    val isBusyState = rememberUpdatedState(dialog.isSavingTitle || dialog.isSavingMembers)
+internal fun ManageGroupSheet(
+    dialog: GroupDialogUi.Manage,
+    onAction: (GroupsAction) -> Unit,
+    onPickGroupPhoto: () -> Unit,
+) {
+    val isBusyState = rememberUpdatedState(dialog.isSavingTitle || dialog.isSavingMembers || dialog.isSavingPhoto)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
         confirmValueChange = { target -> !isBusyState.value || target != SheetValue.Hidden },
@@ -180,7 +187,8 @@ internal fun ManageGroupSheet(dialog: GroupDialogUi.Manage, onAction: (GroupsAct
         dialog.title.isNotBlank() &&
         dialog.title.trim() != dialog.currentTitle &&
         !dialog.isSavingTitle &&
-        !dialog.isSavingMembers
+        !dialog.isSavingMembers &&
+        !dialog.isSavingPhoto
 
     MetoGlassModalBottomSheet(
         onDismissRequest = { if (!isBusyState.value) onAction(GroupsAction.DismissDialog) },
@@ -207,6 +215,7 @@ internal fun ManageGroupSheet(dialog: GroupDialogUi.Manage, onAction: (GroupsAct
             ManageGroupContent(
                 dialog = dialog,
                 onAction = onAction,
+                onPickGroupPhoto = onPickGroupPhoto,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
             )
             if (dialog.canManage) {
@@ -277,16 +286,66 @@ private fun GroupSettingsIdentityCard(dialog: GroupDialogUi.Manage) {
 private fun ManageGroupContent(
     dialog: GroupDialogUi.Manage,
     onAction: (GroupsAction) -> Unit,
+    onPickGroupPhoto: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier.verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.md),
     ) {
+        ManageGroupPhotoSection(
+            dialog = dialog,
+            onPickGroupPhoto = onPickGroupPhoto,
+        )
         if (dialog.canManage) ManageGroupNameSection(dialog = dialog, onAction = onAction)
         ManageGroupMembersSection(dialog = dialog, onAction = onAction)
         if (dialog.canManage) ManageGroupAddMembersSection(dialog = dialog, onAction = onAction)
         LeaveGroupAction(dialog = dialog, onAction = onAction)
+    }
+}
+
+@Composable
+private fun ManageGroupPhotoSection(
+    dialog: GroupDialogUi.Manage,
+    onPickGroupPhoto: () -> Unit,
+) {
+    Surface(
+        shape = MaterialTheme.shapes.large,
+        color = MaterialTheme.colorScheme.surfaceContainerLow,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(MetoSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
+        ) {
+            GroupPhotoAvatar(
+                photoPath = dialog.photoPath,
+                size = MetoSpacing.touchTarget + MetoSpacing.lg,
+                contentDescription = stringResource(Res.string.groups_photo_title),
+            )
+            Text(
+                text = stringResource(Res.string.groups_photo_title),
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f),
+            )
+            if (dialog.canManage) {
+                FilledTonalButton(
+                    onClick = onPickGroupPhoto,
+                    enabled = !dialog.isSavingPhoto && !dialog.isSavingTitle && !dialog.isSavingMembers,
+                ) {
+                    if (dialog.isSavingPhoto) {
+                        CircularProgressIndicator(Modifier.size(MetoSpacing.md), strokeWidth = MetoSpacing.xxs)
+                    } else {
+                        Icon(
+                            painter = painterResource(MetoIcons.Edit),
+                            contentDescription = stringResource(Res.string.groups_photo_change_description),
+                        )
+                    }
+                    Spacer(Modifier.width(MetoSpacing.xs))
+                    Text(stringResource(Res.string.groups_photo_change))
+                }
+            }
+        }
     }
 }
 
@@ -299,7 +358,7 @@ private fun ManageGroupNameSection(dialog: GroupDialogUi.Manage, onAction: (Grou
         Column(modifier = Modifier.fillMaxWidth().padding(MetoSpacing.md)) {
             GroupNameField(
                 value = dialog.title,
-                enabled = !dialog.isSavingTitle && !dialog.isSavingMembers,
+                enabled = !dialog.isSavingTitle && !dialog.isSavingMembers && !dialog.isSavingPhoto,
                 onValueChange = { onAction(GroupsAction.ManageTitleChanged(it)) },
             )
         }
@@ -351,7 +410,7 @@ private fun ManageGroupMembersSection(dialog: GroupDialogUi.Manage, onAction: (G
                     GroupMemberRow(
                         member = member,
                         canManage = dialog.canManage && member.id != dialog.currentUserId,
-                        enabled = !dialog.isSavingMembers,
+                        enabled = !dialog.isSavingMembers && !dialog.isSavingPhoto,
                         onRoleChange = { role -> onAction(GroupsAction.ChangeRole(member.id, role)) },
                         onRemove = { onAction(GroupsAction.RemoveMember(member.id)) },
                     )
@@ -365,7 +424,7 @@ private fun ManageGroupMembersSection(dialog: GroupDialogUi.Manage, onAction: (G
 private fun ManageGroupAddMembersSection(dialog: GroupDialogUi.Manage, onAction: (GroupsAction) -> Unit) {
     FilledTonalButton(
         onClick = { onAction(GroupsAction.ToggleAddMembers) },
-        enabled = !dialog.isSavingMembers,
+        enabled = !dialog.isSavingMembers && !dialog.isSavingPhoto,
         modifier = Modifier.fillMaxWidth(),
     ) {
         Icon(
@@ -394,7 +453,7 @@ private fun ManageGroupAddMembersSection(dialog: GroupDialogUi.Manage, onAction:
     MetoSecondaryButton(
         text = stringResource(Res.string.groups_action_add_selected),
         onClick = { onAction(GroupsAction.ConfirmAddMembers) },
-        enabled = dialog.selectedFriendIds.isNotEmpty() && !dialog.isSavingMembers,
+        enabled = dialog.selectedFriendIds.isNotEmpty() && !dialog.isSavingMembers && !dialog.isSavingPhoto,
         loading = dialog.isSavingMembers,
         icon = { Icon(painter = painterResource(MetoIcons.Add), contentDescription = null) },
     )
@@ -432,7 +491,7 @@ private fun ManageAddFriendPicker(dialog: GroupDialogUi.Manage, onAction: (Group
                 GroupFriendSelectionRow(
                     friend = friend,
                     selected = friend.id in dialog.selectedFriendIds,
-                    enabled = !dialog.isSavingMembers,
+                    enabled = !dialog.isSavingMembers && !dialog.isSavingPhoto,
                     onClick = { onAction(GroupsAction.ToggleAddFriend(friend.id)) },
                 )
             }
@@ -445,7 +504,7 @@ private fun LeaveGroupAction(dialog: GroupDialogUi.Manage, onAction: (GroupsActi
     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
     TextButton(
         onClick = { onAction(GroupsAction.RequestLeave) },
-        enabled = !dialog.isSavingTitle && !dialog.isSavingMembers,
+        enabled = !dialog.isSavingTitle && !dialog.isSavingMembers && !dialog.isSavingPhoto,
         colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
         modifier = Modifier.fillMaxWidth(),
     ) {

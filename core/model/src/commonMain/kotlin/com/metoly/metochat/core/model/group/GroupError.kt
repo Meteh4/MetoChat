@@ -20,6 +20,12 @@ public sealed interface GroupError {
     public data object InvalidTitle : GroupError
 
     @Serializable
+    public data object InvalidPhoto : GroupError
+
+    @Serializable
+    public data object PhotoTooLarge : GroupError
+
+    @Serializable
     public data object MembersMustBeFriends : GroupError
 
     @Serializable

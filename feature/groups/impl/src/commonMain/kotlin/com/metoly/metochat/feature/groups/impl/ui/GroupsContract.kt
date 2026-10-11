@@ -7,6 +7,7 @@ import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.group.GroupError
+import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -31,6 +32,7 @@ internal data class GroupRowUi(
     val title: String,
     val memberCount: Int,
     val unreadCount: Int,
+    val photoPath: String? = null,
 )
 
 @Immutable
@@ -73,6 +75,7 @@ internal sealed interface GroupDialogUi {
         val title: String,
         val currentTitle: String,
         val members: ImmutableList<GroupMemberUi>,
+        val photoPath: String? = null,
         val canManage: Boolean,
         val currentUserId: String?,
         val friends: ImmutableList<GroupFriendUi>,
@@ -83,6 +86,7 @@ internal sealed interface GroupDialogUi {
         val isAddingMembers: Boolean,
         val isSavingTitle: Boolean,
         val isSavingMembers: Boolean,
+        val isSavingPhoto: Boolean = false,
     ) : GroupDialogUi
 
     @Serializable
@@ -119,6 +123,9 @@ internal sealed interface GroupsAction {
 
     @Serializable
     data object SaveTitle : GroupsAction
+
+    @Serializable
+    data class GroupPhotoSelected(val photo: LocalFile) : GroupsAction
 
     @Serializable
     data object ToggleAddMembers : GroupsAction

@@ -33,5 +33,6 @@ public data class ConversationPreviewDto(
     @SerialName("conversation_kind") val conversationKind: String = "direct",
     @SerialName("conversation_title") val conversationTitle: String? = null,
     @SerialName("current_user_role") val currentUserRole: String? = null,
+    @SerialName("group_photo_path") val groupPhotoPath: String? = null,
     @SerialName("participants") val participants: List<ConversationParticipantDto> = emptyList(),
 )

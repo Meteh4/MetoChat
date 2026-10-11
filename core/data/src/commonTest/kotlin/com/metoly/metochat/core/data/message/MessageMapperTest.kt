@@ -2,6 +2,7 @@ package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
@@ -125,6 +126,26 @@ class MessageMapperTest {
             StickerArt.Bundled("heart"),
             (dto(MessageKindDto.STICKER, body = "heart").toContent() as MessageContent.Sticker).art,
         )
+    }
+
+    @Test
+    fun groupMembershipSystemEventDecodesItsNameSnapshots() {
+        val content = dto(
+            MessageKindDto.SYSTEM,
+            body = "{\"event\":\"member_added\",\"actor_id\":\"a\",\"actor_name\":\"Alex\",\"member_id\":\"b\",\"member_name\":\"Sana\"}",
+        ).toContent()
+
+        assertEquals(
+            MessageContent.System(
+                GroupMembershipEvent(
+                    kind = GroupMembershipEvent.Kind.MemberAdded,
+                    actorName = "Alex",
+                    memberName = "Sana",
+                ),
+            ),
+            content,
+        )
+        assertEquals(MessageContent.Unsupported, dto(MessageKindDto.SYSTEM, body = "{\"event\":\"unknown\"}").toContent())
     }
 
     @Test

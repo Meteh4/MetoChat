@@ -3,11 +3,11 @@ package com.metoly.metochat.feature.chat.impl.ui.model
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessagePoll
-import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.isDeleted
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.format.MediaFormatter
@@ -113,23 +113,33 @@ internal fun buildChatItems(
         val newer = entries.getOrNull(index - 1)
         val older = entries.getOrNull(index + 1)
         if (usedKeys.add(entry.key)) {
-            items += MessageItemUi(
-                key = entry.key,
-                clientId = entry.clientId,
-                messageId = entry.messageId,
-                body = entry.body,
-                time = entry.time,
-                isMine = entry.isMine,
-                senderName = if (entry.isMine) null else senderNames[entry.senderKey],
-                status = entry.status,
-                uploadProgress = entry.uploadProgress,
-                reply = entry.reply,
-                isEdited = entry.isEdited,
-                isStarred = entry.isStarred,
-                reactions = entry.reactions,
-                isFirstInGroup = older == null || !isSameGroup(older = older, newer = entry),
-                isLastInGroup = newer == null || !isSameGroup(older = entry, newer = newer),
-            )
+            val systemEvent = entry.body as? MessageBodyUi.System
+            if (systemEvent != null) {
+                items += GroupEventItemUi(
+                    key = entry.key,
+                    event = systemEvent.event,
+                    time = entry.time,
+                    isMine = entry.isMine,
+                )
+            } else {
+                items += MessageItemUi(
+                    key = entry.key,
+                    clientId = entry.clientId,
+                    messageId = entry.messageId,
+                    body = entry.body,
+                    time = entry.time,
+                    isMine = entry.isMine,
+                    senderName = if (entry.isMine) null else senderNames[entry.senderKey],
+                    status = entry.status,
+                    uploadProgress = entry.uploadProgress,
+                    reply = entry.reply,
+                    isEdited = entry.isEdited,
+                    isStarred = entry.isStarred,
+                    reactions = entry.reactions,
+                    isFirstInGroup = older == null || !isSameGroup(older = older, newer = entry),
+                    isLastInGroup = newer == null || !isSameGroup(older = entry, newer = newer),
+                )
+            }
         }
         // The oldest loaded message only starts a day if nothing older exists.
         val startsDay = if (older == null) !timeline.hasOlderMessages else older.date != entry.date
@@ -175,7 +185,8 @@ private fun entry(
 )
 
 private fun isSameGroup(older: Entry, newer: Entry): Boolean =
-    older.senderKey == newer.senderKey &&
+    older.body !is MessageBodyUi.System && newer.body !is MessageBodyUi.System &&
+        older.senderKey == newer.senderKey &&
         older.date == newer.date &&
         (newer.sentAt - older.sentAt).absoluteValue <= MessageGroupWindow
 
@@ -211,6 +222,7 @@ internal fun MessageContent.toBodyUi(): MessageBodyUi = when (this) {
     is MessageContent.Location -> MessageBodyUi.Location(point.latitude, point.longitude, label)
     is MessageContent.Sticker -> MessageBodyUi.Sticker(art.toStickerUi())
     is MessageContent.Poll -> MessageBodyUi.Poll(poll.toPollUi())
+    is MessageContent.System -> MessageBodyUi.System(event)
     MessageContent.Unsupported -> MessageBodyUi.Unsupported
     MessageContent.Deleted -> MessageBodyUi.Deleted
 }

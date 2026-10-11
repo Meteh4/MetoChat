@@ -44,6 +44,7 @@ internal fun ConversationPreview.toEntity(): ConversationEntity = ConversationEn
     participantsJson = participants.takeIf { kind == ConversationKind.Group }?.let {
         ParticipantJson.encodeToString(it)
     },
+    groupPhotoPath = groupPhotoPath,
 )
 
 internal fun ConversationEntity.toDomain(): ConversationPreview {
@@ -73,6 +74,7 @@ internal fun ConversationEntity.toDomain(): ConversationPreview {
                 .getOrDefault(emptyList())
         }.orEmpty(),
         currentUserRole = currentUserRole?.let { ConversationRole.fromValue(it) },
+        groupPhotoPath = groupPhotoPath,
     )
 }
 

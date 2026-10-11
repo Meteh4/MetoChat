@@ -4,6 +4,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
@@ -110,6 +111,27 @@ class ChatItemsMapperTest {
         )
         assertEquals(DateLabel.Today, (items[1] as DaySeparatorUi).label)
         assertEquals(DateLabel.Yesterday, (items[4] as DaySeparatorUi).label)
+    }
+
+    @Test
+    fun persistedMembershipEventsBecomeNonInteractiveRows() {
+        val event = message(1, "me", "2026-10-08T10:00:00Z").copy(
+            content = MessageContent.System(
+                GroupMembershipEvent(
+                    kind = GroupMembershipEvent.Kind.MemberAdded,
+                    actorName = "Alex",
+                    memberName = "Sana",
+                ),
+            ),
+        )
+
+        val items = build(listOf(event))
+        val eventItem = items.filterIsInstance<GroupEventItemUi>().single()
+
+        assertEquals("me:client-1", eventItem.key)
+        assertEquals("Sana", eventItem.event.memberName)
+        assertTrue(eventItem.isMine)
+        assertFalse(items.any { it is MessageItemUi })
     }
 
     @Test

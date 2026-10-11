@@ -18,12 +18,14 @@ import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoPresenceColors
+import com.metoly.metochat.core.model.media.MediaSource
 import org.jetbrains.compose.resources.painterResource
 
 private const val STATUS_DOT_FRACTION = 0.14f
@@ -31,11 +33,12 @@ private const val PLACEHOLDER_ICON_FRACTION = 0.2f
 private val StatusDotGap = 2.dp
 
 /**
- * Circular user avatar (R-IMG-8): the only place that loads profile pictures.
+ * Circular user or group avatar (R-IMG-8): the shared component that loads avatar images.
  *
- * Shows a person glyph until/unless [imageUrl] loads. With [isOnline] non-null, a status dot sits
- * on the bottom-end edge inside a transparent ring that is *cut out* of the avatar
- * ([BlendMode.Clear] on an offscreen layer), so it reads well on any background.
+ * Shows [placeholderPainter] (or a person glyph) until/unless [imageUrl] or [imageSource] loads.
+ * [MediaSource.Remote] values use the app's authenticated Coil interceptor; with [isOnline]
+ * non-null, a status dot sits on the bottom-end edge inside a transparent ring that is *cut out*
+ * of the avatar ([BlendMode.Clear] on an offscreen layer), so it reads well on any background.
  */
 @Composable
 public fun MetoAvatar(
@@ -44,7 +47,10 @@ public fun MetoAvatar(
     modifier: Modifier = Modifier,
     size: Dp = 48.dp,
     isOnline: Boolean? = null,
+    imageSource: MediaSource? = null,
+    placeholderPainter: Painter? = null,
 ) {
+    val imageModel: Any? = imageSource ?: imageUrl
     Box(
         modifier = modifier
             .size(size)
@@ -58,15 +64,15 @@ public fun MetoAvatar(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                painter = painterResource(MetoIcons.Person),
+                painter = placeholderPainter ?: painterResource(MetoIcons.Person),
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxSize().padding(size * PLACEHOLDER_ICON_FRACTION),
             )
-            if (imageUrl != null) {
+            if (imageModel != null) {
                 // Fixed size (R-IMG-4); no crossfade in lists (R-IMG-7, Coil default).
                 AsyncImage(
-                    model = imageUrl,
+                    model = imageModel,
                     contentDescription = contentDescription,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),

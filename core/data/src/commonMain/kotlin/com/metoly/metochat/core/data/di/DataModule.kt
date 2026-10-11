@@ -131,6 +131,9 @@ public val dataModule: Module = module {
     single<GroupRepository> {
         OfflineFirstGroupRepository(
             remote = get(),
+            media = get(),
+            files = get(),
+            imageCompressor = get(),
             conversationsRemote = get(),
             conversations = get(),
             messages = get(),

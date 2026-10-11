@@ -5,12 +5,14 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.conversation.timeKey
 import com.metoly.metochat.core.data.conversation.toConversationCursor
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.conversation.toEntity
-import com.metoly.metochat.core.data.conversation.timeKey
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
+import com.metoly.metochat.core.data.media.ImageCompressor
+import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
 import com.metoly.metochat.core.data.paging.KeysetPager
 import com.metoly.metochat.core.data.paging.NewestFirst
@@ -27,27 +29,38 @@ import com.metoly.metochat.core.database.dao.OutboxDao
 import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.dao.PendingReadDao
 import com.metoly.metochat.core.database.entity.ConversationEntity
+import com.metoly.metochat.core.domain.group.MAX_GROUP_PHOTO_SOURCE_BYTES
 import com.metoly.metochat.core.domain.group.repository.GroupRepository
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
-import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.group.GroupError
+import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
+import com.metoly.metochat.core.network.media.MediaRemoteDataSource
+import kotlin.uuid.ExperimentalUuidApi
+import kotlin.uuid.Uuid
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import kotlinx.io.buffered
 
 /** Group membership and metadata, cached on-device and refreshed from Supabase while online. */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class OfflineFirstGroupRepository(
     private val remote: GroupRemoteDataSource,
+    private val media: MediaRemoteDataSource,
+    private val files: LocalFileStore,
+    private val imageCompressor: ImageCompressor,
     private val conversationsRemote: ConversationRemoteDataSource,
     private val conversations: ConversationDao,
     private val messages: MessageDao,
@@ -143,6 +156,97 @@ internal class OfflineFirstGroupRepository(
     override suspend fun renameGroup(conversationId: ConversationId, title: String): EmptyResult<GroupError> =
         mutate(conversationId) { remote.renameGroup(conversationId.value, title.trim()) }
 
+    override suspend fun updateGroupPhoto(conversationId: ConversationId, photo: LocalFile): EmptyResult<GroupError> {
+        try {
+            return uploadGroupPhoto(conversationId, photo)
+        } finally {
+            withContext(NonCancellable) {
+                suspendRunCatching { files.delete(photo.uri) }
+                    .onFailure { log.w(it) { "Deleting the picked group photo failed" } }
+            }
+        }
+    }
+
+    @OptIn(ExperimentalUuidApi::class)
+    private suspend fun uploadGroupPhoto(conversationId: ConversationId, photo: LocalFile): EmptyResult<GroupError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
+
+        var uploadedPath: String? = null
+        val error = suspendRunCatching {
+            val current = remote.fetchGroup(conversationId.value)
+                ?: throw GroupOperationException(GroupError.NotFound)
+            if (current.currentUserRole != ConversationRole.Admin.value) {
+                throw GroupOperationException(GroupError.PermissionDenied)
+            }
+
+            val sourceSize = runCatching { files.size(photo.uri) }.getOrDefault(photo.sizeBytes)
+            if (sourceSize > MAX_GROUP_PHOTO_SOURCE_BYTES) {
+                throw GroupOperationException(GroupError.PhotoTooLarge)
+            }
+            val source = runCatching { files.readBytes(photo.uri) }
+                .getOrElse { throw GroupOperationException(GroupError.InvalidPhoto, it) }
+            if (source.isEmpty()) throw GroupOperationException(GroupError.InvalidPhoto)
+            if (source.size.toLong() > MAX_GROUP_PHOTO_SOURCE_BYTES) {
+                throw GroupOperationException(GroupError.PhotoTooLarge)
+            }
+
+            val jpeg = runCatching {
+                imageCompressor.compress(
+                    bytes = source,
+                    keepTransparency = false,
+                    maxDimension = GROUP_PHOTO_MAX_DIMENSION,
+                    quality = GROUP_PHOTO_QUALITY,
+                )
+            }.getOrElse { throw GroupOperationException(GroupError.InvalidPhoto, it) }
+            if (jpeg.isEmpty()) throw GroupOperationException(GroupError.InvalidPhoto)
+            if (jpeg.size.toLong() > MAX_GROUP_PHOTO_SOURCE_BYTES) {
+                throw GroupOperationException(GroupError.PhotoTooLarge)
+            }
+
+            val photoId = Uuid.random().toString()
+            val photoPath = "${conversationId.value}/$userId/$photoId/group-photo.jpg"
+            val temporaryPath = files.write(files.downloadsDirectory(), "group-photo-$photoId.jpg", jpeg)
+            try {
+                uploadedPath = photoPath
+                files.open(temporaryPath).buffered().use { content ->
+                    media.upload(
+                        path = photoPath,
+                        content = content,
+                        size = jpeg.size.toLong(),
+                        contentType = JPEG_CONTENT_TYPE,
+                        onProgress = {},
+                    )
+                }
+            } finally {
+                withContext(NonCancellable) {
+                    suspendRunCatching { files.delete(temporaryPath) }
+                        .onFailure { log.w(it) { "Deleting the compressed group photo failed" } }
+                }
+            }
+
+            remote.setGroupPhoto(conversationId.value, photoPath)
+            uploadedPath = null
+            current.groupPhotoPath?.let { oldPath ->
+                suspendRunCatching { media.delete(listOf(oldPath)) }
+                    .onFailure { log.w(it) { "Deleting the previous group photo failed" } }
+            }
+        }.exceptionOrNull()
+
+        if (error != null) {
+            uploadedPath?.let { path ->
+                withContext(NonCancellable) {
+                    suspendRunCatching { media.delete(listOf(path)) }
+                        .onFailure { log.w(it) { "Deleting an uncommitted group photo failed" } }
+                }
+            }
+            log.w(error) { "Updating a group photo failed" }
+            return AppResult.Failure(error.toGroupError())
+        }
+        refreshCachedGroup(conversationId.value)
+        return AppResult.Success(Unit)
+    }
+
     override suspend fun addMembers(conversationId: ConversationId, memberIds: List<UserId>): EmptyResult<GroupError> =
         mutate(conversationId) {
             remote.addMembers(conversationId.value, memberIds.distinct().map(UserId::value))
@@ -204,5 +308,13 @@ internal class OfflineFirstGroupRepository(
         const val LIST_KEY: String = "groups"
         const val PAGE_SIZE: Int = 50
         const val MAX_STORED: Int = 500
+        const val GROUP_PHOTO_MAX_DIMENSION: Int = 640
+        const val GROUP_PHOTO_QUALITY: Int = 84
+        const val JPEG_CONTENT_TYPE: String = "image/jpeg"
     }
 }
+
+internal class GroupOperationException(
+    val groupError: GroupError,
+    cause: Throwable? = null,
+) : Exception(groupError.toString(), cause)

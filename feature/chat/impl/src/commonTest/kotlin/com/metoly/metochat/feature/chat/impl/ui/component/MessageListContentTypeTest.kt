@@ -1,7 +1,9 @@
 package com.metoly.metochat.feature.chat.impl.ui.component
 
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.feature.chat.impl.ui.model.GroupEventItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
@@ -39,6 +41,13 @@ class MessageListContentTypeTest {
             MessageBodyUi.Location(latitude = 0.0, longitude = 0.0, label = null),
             MessageBodyUi.Sticker(StickerUi.Bundled("heart")),
             MessageBodyUi.Poll(PollUi(question = "Question", multiple = false, options = persistentListOf())),
+            MessageBodyUi.System(
+                GroupMembershipEvent(
+                    kind = GroupMembershipEvent.Kind.MemberAdded,
+                    actorName = "Alex",
+                    memberName = "Sam",
+                ),
+            ),
             MessageBodyUi.Unsupported,
             MessageBodyUi.Deleted,
         )
@@ -70,7 +79,19 @@ class MessageListContentTypeTest {
             }
         }
 
-        assertEquals(44, contentTypes.size)
+        assertEquals(48, contentTypes.size)
         assertFalse(0 in contentTypes || 1 in contentTypes || 2 in contentTypes)
+        assertFalse(
+            GroupEventItemUi(
+                key = "event",
+                event = GroupMembershipEvent(
+                    kind = GroupMembershipEvent.Kind.MemberAdded,
+                    actorName = "Alex",
+                    memberName = "Sam",
+                ),
+                time = "12:00",
+                isMine = false,
+            ).contentType() in contentTypes,
+        )
     }
 }

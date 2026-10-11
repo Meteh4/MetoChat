@@ -14,12 +14,14 @@ import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.RemoveGroupMemberUseCase
 import com.metoly.metochat.core.domain.group.usecase.RenameGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.UpdateGroupMemberRoleUseCase
+import com.metoly.metochat.core.domain.group.usecase.UpdateGroupPhotoUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
@@ -51,6 +53,7 @@ internal class GroupsViewModel(
     private val addGroupMembers: AddGroupMembersUseCase,
     private val removeGroupMember: RemoveGroupMemberUseCase,
     private val updateGroupMemberRole: UpdateGroupMemberRoleUseCase,
+    private val updateGroupPhoto: UpdateGroupPhotoUseCase,
     private val leaveGroup: LeaveGroupUseCase,
 ) : ViewModel() {
 
@@ -142,6 +145,7 @@ internal class GroupsViewModel(
                         title = active.title,
                         currentTitle = group.title.orEmpty(),
                         members = group.participants.map { it.toGroupMemberUi() }.toImmutableList(),
+                        photoPath = group.groupPhotoPath,
                         canManage = group.currentUserRole == ConversationRole.Admin,
                         currentUserId = currentUserId,
                         friends = friendOptions.filterNot { it.id in memberIds }.toImmutableList(),
@@ -152,6 +156,7 @@ internal class GroupsViewModel(
                         isAddingMembers = active.isAddingMembers,
                         isSavingTitle = active.isSavingTitle,
                         isSavingMembers = active.isSavingMembers,
+                        isSavingPhoto = active.isSavingPhoto,
                     )
                 }
             }
@@ -185,6 +190,7 @@ internal class GroupsViewModel(
                 copy(title = action.title.take(MAX_GROUP_TITLE_LENGTH))
             }
             GroupsAction.SaveTitle -> saveTitle()
+            is GroupsAction.GroupPhotoSelected -> savePhoto(action.photo)
             GroupsAction.ToggleAddMembers -> toggleAddMembers()
             is GroupsAction.ToggleAddFriend -> toggleAddFriend(action.friendId)
             GroupsAction.ConfirmAddMembers -> addMembers()
@@ -247,6 +253,28 @@ internal class GroupsViewModel(
                     local.update { current ->
                         val dialog = current.dialog as? GroupsLocalDialog.Manage
                         if (dialog == null) current else current.copy(dialog = dialog.copy(isSavingTitle = false))
+                    }
+                    _effects.send(GroupsEffect.ShowGroupError(result.error))
+                }
+            }
+        }
+    }
+
+    private fun savePhoto(photo: LocalFile) {
+        val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
+        val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
+        if (!manageUi.canManage || active.isSavingPhoto || active.isSavingTitle || active.isSavingMembers) return
+        local.update { it.copy(dialog = active.copy(isSavingPhoto = true)) }
+        viewModelScope.launch {
+            when (val result = updateGroupPhoto(ConversationId(active.groupId), photo)) {
+                is AppResult.Success -> local.update { current ->
+                    val dialog = current.dialog as? GroupsLocalDialog.Manage
+                    if (dialog == null) current else current.copy(dialog = dialog.copy(isSavingPhoto = false))
+                }
+                is AppResult.Failure -> {
+                    local.update { current ->
+                        val dialog = current.dialog as? GroupsLocalDialog.Manage
+                        if (dialog == null) current else current.copy(dialog = dialog.copy(isSavingPhoto = false))
                     }
                     _effects.send(GroupsEffect.ShowGroupError(result.error))
                 }
@@ -396,7 +424,7 @@ internal class GroupsViewModel(
             when (val active = current.dialog) {
                 is GroupsLocalDialog.Create -> if (active.isCreating) current else GroupsLocalState()
                 is GroupsLocalDialog.Manage -> {
-                    if (active.isSavingTitle || active.isSavingMembers) current else GroupsLocalState()
+                    if (active.isSavingTitle || active.isSavingMembers || active.isSavingPhoto) current else GroupsLocalState()
                 }
                 is GroupsLocalDialog.ConfirmLeave -> if (active.isLeaving) current else {
                     GroupsLocalState(dialog = GroupsLocalDialog.Manage(active.groupId, active.title))
@@ -411,6 +439,7 @@ internal class GroupsViewModel(
         title = title.orEmpty(),
         memberCount = participants.size,
         unreadCount = unreadCount,
+        photoPath = groupPhotoPath,
     )
 
     private fun UserProfile.toGroupFriendUi(): GroupFriendUi = GroupFriendUi(
@@ -444,6 +473,7 @@ internal class GroupsViewModel(
             val isAddingMembers: Boolean = false,
             val isSavingTitle: Boolean = false,
             val isSavingMembers: Boolean = false,
+            val isSavingPhoto: Boolean = false,
         ) : GroupsLocalDialog
 
         data class ConfirmLeave(

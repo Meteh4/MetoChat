@@ -137,7 +137,9 @@ internal fun MessageBubble(
     val motion = MaterialTheme.motionScheme
     val isFailed = message.status == MessageStatusUi.Failed
     val isSending = message.status == MessageStatusUi.Sending
-    val isActive = message.body != MessageBodyUi.Deleted && message.body != MessageBodyUi.Unsupported
+    val isActive = message.body != MessageBodyUi.Deleted &&
+        message.body != MessageBodyUi.Unsupported &&
+        message.body !is MessageBodyUi.System
     // A sticker has no bubble: it is drawn on the chat background, so its text uses the surface colors.
     val isSticker = message.body is MessageBodyUi.Sticker
     val container = when {
@@ -206,14 +208,16 @@ internal fun MessageBubble(
             ) {
                 Surface(
                     onClick = {
-                        if (isSelectionMode) {
-                            haptics.toggled(isOn = !isSelected)
-                            callbacks.onToggleSelection(message.key)
-                        } else {
-                            isMenuOpen = true
+                        if (isActive) {
+                            if (isSelectionMode) {
+                                haptics.toggled(isOn = !isSelected)
+                                callbacks.onToggleSelection(message.key)
+                            } else {
+                                isMenuOpen = true
+                            }
                         }
                     },
-                    enabled = isSelectionMode || isFailed,
+                    enabled = isActive && (isSelectionMode || isFailed),
                     shape = BubbleShape,
                     border = if (isSelected) BorderStroke(MetoSpacing.xxs, colors.primary) else null,
                     color = if (isSending && message.body is MessageBodyUi.Text) container.copy(alpha = SENDING_ALPHA) else container,
@@ -224,12 +228,14 @@ internal fun MessageBubble(
                             scaleY = pressScale.value
                         }
                         .animateContentSize(motion.defaultSpatialSpec())
-                        .longPressAnywhere(enabled = true, onLongPress = onLongPress)
+                        .longPressAnywhere(enabled = isActive, onLongPress = onLongPress)
                         .semantics {
-                            selected = isSelected
-                            onLongClick(label = longPressLabel) {
-                                onLongPress()
-                                true
+                            if (isActive) {
+                                selected = isSelected
+                                onLongClick(label = longPressLabel) {
+                                    onLongPress()
+                                    true
+                                }
                             }
                             customActions = if (message.messageId != null && isActive && !isSelectionMode) {
                                 listOf(
@@ -325,7 +331,8 @@ private fun MessageBodyUi.hasFixedWidth(): Boolean = when (this) {
     is MessageBodyUi.Images, is MessageBodyUi.Video, is MessageBodyUi.AudioFile, is MessageBodyUi.Document,
     is MessageBodyUi.Location, is MessageBodyUi.Sticker, is MessageBodyUi.Poll,
     -> true
-    is MessageBodyUi.Text, is MessageBodyUi.Audio, MessageBodyUi.Unsupported, MessageBodyUi.Deleted -> false
+    is MessageBodyUi.Text, is MessageBodyUi.Audio, is MessageBodyUi.System,
+    MessageBodyUi.Unsupported, MessageBodyUi.Deleted -> false
 }
 
 /**
@@ -490,6 +497,7 @@ private fun BubbleBody(
             interactive = interactive,
             onVote = { optionIds -> message.messageId?.let { callbacks.onVotePoll(it, optionIds) } },
         )
+        is MessageBodyUi.System -> Unit
 
         is MessageBodyUi.Location -> MediaColumn(message, caption = null, contentColor) {
             LocationPreview(

@@ -31,4 +31,6 @@ public data class ConversationPreview(
     val title: String? = null,
     val participants: List<ConversationParticipant> = emptyList(),
     val currentUserRole: ConversationRole? = null,
+    /** Private Storage path of a group's photo; `null` for direct conversations or groups without one. */
+    val groupPhotoPath: String? = null,
 )

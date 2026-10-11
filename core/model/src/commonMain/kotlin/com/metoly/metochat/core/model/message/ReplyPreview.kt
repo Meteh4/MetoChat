@@ -35,7 +35,7 @@ public fun Message.toReplyPreview(maxTextLength: Int = ReplyPreviewDefaults.MAX_
         is MessageContent.AudioFile -> content.caption
         is MessageContent.Document -> content.caption
         is MessageContent.Location -> content.label
-        is MessageContent.Audio, is MessageContent.Sticker, is MessageContent.Poll,
+        is MessageContent.Audio, is MessageContent.Sticker, is MessageContent.Poll, is MessageContent.System,
         MessageContent.Unsupported, MessageContent.Deleted,
         -> null
     }

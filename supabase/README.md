@@ -168,8 +168,8 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 | `profiles` | Public profile per user (`username`, `display_name`, `avatar_url`). Created by the `on_auth_user_created` trigger from the sign-up metadata (`display_name`, or `full_name` / `name` from OAuth), which also generates a unique `username` (`^[a-z0-9_]{3,20}$`). | Select: signed-in users. Update: own row only. No client inserts/deletes. |
 | `friendships` | One row per pair: `requester_id`, `addressee_id`, `status` (`pending` / `accepted` / `declined`). | Select: own rows only. No direct writes. |
 | `conversations` | A chat (`kind` direct / group, `created_at`, `last_message_at`). | Select: participants only. No direct writes. |
-| `conversation_participants` | Members of each conversation, with each member's read cursor `last_read_at` (every message up to it has been seen). | Select: members of your conversations. No direct writes. |
-| `messages` | One row per message: `sender_id`, `client_id`, `kind` (`text`, `image`, `multi_image`, `video`, `audio`, `document`, `location`), `body` (text, or the optional caption of photos / videos / documents, up to 4000 characters), `latitude` / `longitude` / `location_label` for locations, `created_at`. `(sender_id, client_id)` is unique, so a retried send is stored once. | Select: participants only. No direct writes. |
+| `conversation_participants` | Members of each conversation, with group role (`admin` / `member`) and each member's read cursor `last_read_at` (every message up to it has been seen). | Select: members of your conversations. No direct writes. |
+| `messages` | One row per message: `sender_id`, `client_id`, `kind` (`text`, `image`, `multi_image`, `video`, `audio`, `document`, `location`, `system`), `body` (text, event JSON, or optional media caption, up to 4000 characters), `latitude` / `longitude` / `location_label` for locations, `created_at`. `(sender_id, client_id)` is unique, so a retried send is stored once. System membership events are written only by group RPCs and cannot be edited, replied to, reacted to, starred, deleted, or hidden through message actions. | Select: participants only. No direct writes. |
 | `message_attachments` | One row per file of a message, ordered by `position`: Storage path, MIME type and size (taken from Storage, not from the app), original file name, width / height, duration, video thumbnail path, voice waveform. | Select: participants only. No direct writes. |
 | `sticker_packs` | Account-owned pack names and timestamps, with deletion tombstones for offline conflict resolution. | Select/insert/update: own `user_id` only. |
 | `sticker_pack_items` | Account-owned sticker metadata and private Storage path; deleted stickers remain as tombstones. | Select/insert/update: own `user_id`; composite foreign key keeps every item in the same user's pack. |
@@ -183,6 +183,14 @@ Social-graph and chat writes go through `security definer` RPCs that enforce the
 | `get_incoming_friend_requests(p_before_sent_at?, p_before_id?, p_limit = 50)` | Add friend sheet, keyset pagination (newest first) |
 | `get_friends(p_after_sort_key?, p_after_id?, p_limit = 50)` | Create chat sheet, keyset pagination by `profile_sort_key(display_name, username)` |
 | `create_direct_conversation(p_friend_id)` | Create chat sheet. Returns the existing chat if there already is one. |
+| `get_my_group_conversations(p_conversation_id?, p_before_activity_at?, p_before_id?, p_limit = 50)` | Groups tab and group settings: group photo path, member roles, last message, unread count, and participants. |
+| `create_group_conversation(p_title, p_member_ids)` | Creates a group with the caller as administrator and server-persisted member-added events. |
+| `rename_group_conversation(p_conversation_id, p_title)` | Renames a group; administrator only. |
+| `set_group_photo(p_conversation_id, p_photo_path)` | Changes the private group photo; administrator only, and validates that the path belongs to an uploaded image in `chat-media`. |
+| `add_group_members(p_conversation_id, p_member_ids)` | Adds accepted friends; administrator only, with server-persisted member-added events. |
+| `set_group_member_role(p_conversation_id, p_member_id, p_role)` | Changes a member/admin role; administrator only, and the final administrator cannot be demoted. |
+| `remove_group_member(p_conversation_id, p_member_id)` | Removes a regular member; records the membership event before changing membership. |
+| `leave_group_conversation(p_conversation_id)` | Leaves a group; records the membership event before changing membership. |
 | `get_my_conversations(p_conversation_id?, p_before_activity_at?, p_before_id?, p_limit = 50)` | Chats tab (keyset pagination, latest activity first) and chat header: peer, last message (with kind, attachment count, file name, duration), unread count (capped at 100), peer's read cursor |
 | `send_message(p_conversation_id, p_client_id, p_kind, p_body?, p_attachments = '[]', p_location?)` | Chat screen and location picker. Idempotent per client id. Verifies that every attachment was uploaded into the message's own folder. |
 | `get_messages(p_conversation_id, p_before_created_at?, p_before_id?, p_limit = 50)` | Chat screen, keyset pagination (newest first) |
@@ -190,15 +198,18 @@ Social-graph and chat writes go through `security definer` RPCs that enforce the
 
 Every list RPC clamps `p_limit` to 1–100 and returns the first page when called without a cursor (`20261010120000_pagination.sql`, [ADR 0004](../docs/adr/0004-offline-first-pagination.md)). The app stores these pages in its device database, so it also works offline.
 
-Domain errors use custom SQLSTATE codes (`MC001` user not found … `MC401` not authenticated) that the app maps to typed errors. `MC008` means an invalid message; media messages add `MC009` (an attachment is not in Storage; the app uploads it again and retries).
+Domain errors use custom SQLSTATE codes (`MC001` user not found … `MC401` not authenticated) that the app maps to typed errors. `MC008` means an invalid message; media messages add `MC009` (an attachment is not in Storage; the app uploads it again and retries); group operations use `MC012`–`MC016` for title, permissions, last-administrator protection, capacity, and required members.
+
+Group photos and server-persisted join / leave events are added by `20261015120700_group_photos_and_membership_events.sql` and `20261015120800_group_photos_and_membership_events.sql`. The enum change is isolated so PostgreSQL commits the new `system` message kind before RPCs reference it.
 
 **Storage.** Photos, videos, voice messages and documents are stored in the **private** bucket `chat-media` (50 MB per file, the free-plan limit), created by `20261009120000_media_messages.sql`:
 
 | Path | Who may read | Who may upload | Who may delete |
 |---|---|---|---|
 | `<conversation_id>/<sender_id>/<client_id>/<index>.<ext>` | Participants of the conversation | The user `<sender_id>`, if they are a participant | The sender, while no message references the file |
+| `<conversation_id>/<admin_user_id>/<photo_id>/group-photo.jpg` | Participants of the group | A participant may upload into their own folder; only an administrator can set the current photo path | The uploader, while no message references the file |
 
-Objects are never overwritten. The app shows photos through authenticated URLs and plays videos and voice messages through signed URLs (6 h). See [ADR 0003](../docs/adr/0003-media-messages.md).
+Objects are never overwritten. Group photos are re-encoded as JPEG (maximum 640 px, quality 84) before upload; their Storage paths stay private and load with authenticated image headers. The app shows photos through authenticated URLs and plays videos and voice messages through signed URLs (6 h). See [ADR 0003](../docs/adr/0003-media-messages.md).
 
 The **private** `sticker-library` bucket (5 MB per PNG/WebP file) and its tables are created by
 `20261015120300_sticker_library_backup.sql`. Paths are `<user_id>/<pack_id>/<sticker_id>.<ext>`;
@@ -242,6 +253,7 @@ Broadcast payloads are only refresh signals; the app re-reads through the RPCs a
 | Sending a photo, video, voice message, document or location fails; Logcat shows `PGRST202 … public.send_message` with `p_kind`, or `Bucket not found` | The `20261009120000_media_messages.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
 | Sticker packs do not appear on another signed-in device, or sticker backup fails with `Bucket not found` / RLS errors | The `20261015120300_sticker_library_backup.sql` migration has not been applied | Run `supabase db push`. Confirm the private `sticker-library` bucket and its `storage.objects` policies exist. |
 | Groups fail to refresh with `PGRST202` for `get_my_group_conversations` even though `20261015120400_group_conversations.sql` is listed as applied | The group RPCs may be missing from the database or PostgREST's schema cache | Run `supabase db push` to apply `20261015120600_restore_group_conversations.sql`, which idempotently restores the group SQL objects and refreshes the schema cache. |
+| Group photos cannot be saved or membership activity is not shown in chat | The `20261015120700_group_photos_and_membership_events.sql` or `20261015120800_group_photos_and_membership_events.sql` migration has not been applied | Run `supabase db push` and confirm both migrations are applied in order. |
 | Uploads fail with `new row violates row-level security policy` | The Storage policies of `chat-media` are missing, or the user is not a participant of the chat | Apply the media migration. Storage > Policies must list the three `chat-media` policies on `storage.objects`. |
 | Uploading a large video fails with `Payload too large` / 413 | The file is larger than 50 MB (bucket and free-plan limit) | Expected. The app rejects files over 50 MB before uploading; send a shorter video. |
 | Maps stay grey / place names never load | No internet access, or OpenStreetMap blocked the request (policy violation or rate limit) | Check the connection. The app sends an identifying User-Agent and at most one geocoding request per second; do not change `AppHttpIdentity` to a generic value. |

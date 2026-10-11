@@ -5,6 +5,7 @@ package com.metoly.metochat.feature.chat.impl.ui.model
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.DateLabel
 import kotlinx.collections.immutable.ImmutableList
@@ -57,6 +58,16 @@ internal data class MessageItemUi(
     val isLastInGroup: Boolean,
 ) : ChatItemUi
 
+/** A persisted group-membership event; deliberately separate from interactive message bubbles. */
+@Immutable
+@Serializable
+internal data class GroupEventItemUi(
+    override val key: String,
+    val event: GroupMembershipEvent,
+    val time: String,
+    val isMine: Boolean,
+) : ChatItemUi
+
 /** Heading above the first message of a day. */
 @Immutable
 @Serializable
@@ -99,7 +110,7 @@ internal data class PollOptionUi(
     val selected: Boolean,
 )
 
-/** What a bubble shows, one subtype per message kind. */
+/** Display data for one stored message; system events render as non-interactive timeline rows. */
 @Immutable
 @Serializable
 internal sealed interface MessageBodyUi {
@@ -166,6 +177,10 @@ internal sealed interface MessageBodyUi {
     /** A poll: the question, its options with their votes, and whether the user can vote yet. */
     @Serializable
     data class Poll(val poll: PollUi) : MessageBodyUi
+
+    /** Server-authored group activity; rendered as a centered, non-interactive timeline row. */
+    @Serializable
+    data class System(val event: GroupMembershipEvent) : MessageBodyUi
 
     /** A message kind this app version cannot show. */
     @Serializable

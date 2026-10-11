@@ -1,6 +1,7 @@
 package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.data.conversation.messageKindOf
+import com.metoly.metochat.core.data.local.LocalJson
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.MediaSource
@@ -8,6 +9,7 @@ import com.metoly.metochat.core.model.message.AudioAttachment
 import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.DocumentAttachment
+import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.ImageAttachment
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
@@ -26,6 +28,9 @@ import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import com.metoly.metochat.core.network.message.dto.ReplyPreviewDto
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
 
 internal fun MessageDto.toDomain(): Message = Message(
     id = MessageId(id),
@@ -97,8 +102,25 @@ internal fun MessageDto.toContent(): MessageContent {
                 )
             }
         }
+        MessageKindDto.SYSTEM -> body?.toGroupMembershipEvent()?.let { MessageContent.System(it) }
         else -> null
     } ?: MessageContent.Unsupported
+}
+
+/** Decodes only the stable public fields of a server-authored group-membership event. */
+private fun String.toGroupMembershipEvent(): GroupMembershipEvent? {
+    val payload = runCatching { LocalJson.parseToJsonElement(this) as? JsonObject }.getOrNull() ?: return null
+    fun value(name: String): String? = payload[name]?.jsonPrimitive?.contentOrNull?.takeIf(String::isNotBlank)
+
+    val kind = when (value("event")) {
+        "member_added" -> GroupMembershipEvent.Kind.MemberAdded
+        "member_removed" -> GroupMembershipEvent.Kind.MemberRemoved
+        "member_left" -> GroupMembershipEvent.Kind.MemberLeft
+        else -> return null
+    }
+    val actorName = value("actor_name") ?: return null
+    val memberName = value("member_name") ?: return null
+    return GroupMembershipEvent(kind = kind, actorName = actorName, memberName = memberName)
 }
 
 private fun AttachmentDto.toImage(): ImageAttachment = ImageAttachment(

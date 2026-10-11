@@ -22,7 +22,6 @@
     <string name="groups_friends_empty">No friends to add yet. Add friends before creating a group.</string>
     <string name="groups_manage_subtitle">Update the group name, manage members, or invite friends.</string>
     <string name="groups_member_subtitle">View group details and everyone in the group.</string>
-    <string name="groups_banner_manage_hint">Tap to manage this group</string>
     <string name="groups_action_cancel">Cancel</string>
     <string name="groups_action_save">Save</string>
     <string name="groups_action_hide_friends">Hide friends</string>
@@ -45,6 +44,11 @@
     <string name="groups_error_permission">Only group administrators can make that change.</string>
     <string name="groups_error_last_admin">Assign another administrator before removing the final administrator role.</string>
     <string name="groups_error_invalid_title">Enter a group name from 1 to 64 characters.</string>
+    <string name="groups_error_invalid_photo">Choose a photo that can be opened.</string>
+    <string name="groups_error_photo_too_large">This photo is too large to use as a group photo.</string>
+    <string name="groups_photo_title">Group photo</string>
+    <string name="groups_photo_change">Change photo</string>
+    <string name="groups_photo_change_description">Change the group photo</string>
     <string name="groups_error_not_friends">Group members must be your accepted friends.</string>
     <string name="groups_error_member_required">Choose at least one friend.</string>
     <string name="groups_error_too_many_members">A group can have up to 100 members.</string>
