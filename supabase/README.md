@@ -258,6 +258,12 @@ Everything is optional: `send-push` skips a provider whose secrets are missing, 
 secrets the triggers return immediately. Push also needs the app to be built with the platform values
 below — the app reports "notifications are unavailable in this build" instead of failing.
 
+**One platform is enough.** A project that only ships Android skips every `APNS_*` secret (and the
+other way around): the function then sends through the configured provider only, and the log names the
+missing one the first time a device of that platform needs it. What a platform still needs is its own
+provider secret, the `PUSH_WEBHOOK_SECRET`/Vault pair, the deployed function and its app build values —
+none of which are shared between Android and iOS.
+
 1. **Apply the migration** (`supabase db push`): `20261016120000_notifications.sql` creates
    `device_tokens`, `notification_preferences`, `conversation_participants.muted_until`, the RPCs,
    the triggers and the dispatch hook.

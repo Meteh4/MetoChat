@@ -337,7 +337,10 @@ async function sendWithFcm(
   device: DeviceRow,
   notification: { title: string; body: string; data: Record<string, string>; collapseKey: string; badge: number },
 ): Promise<PushResult> {
-  if (!config.fcm) return "failed";
+  if (!config.fcm) {
+    warnMissingProvider("FCM", "FCM_SERVICE_ACCOUNT");
+    return "failed";
+  }
   return await sendToInstallation(config.fcm, device.token, notification);
 }
 
@@ -346,8 +349,24 @@ async function sendWithApns(
   device: DeviceRow,
   notification: { title: string; body: string; data: Record<string, string>; collapseKey: string; badge: number },
 ): Promise<PushResult> {
-  if (!config.apns) return "failed";
+  if (!config.apns) {
+    warnMissingProvider("APNs", "APNS_KEY_P8, APNS_KEY_ID, APNS_TEAM_ID and APNS_BUNDLE_ID");
+    return "failed";
+  }
   return await sendToDevice(config.apns, device.token, notification);
+}
+
+/**
+ * Providers whose secrets are not set are skipped (a project may use one platform only). Saying so
+ * exactly once per instance keeps an unconfigured platform from looking like a broken one: without
+ * this, its devices would simply receive nothing, with no trace in the log.
+ */
+const warnedProviders = new Set<string>();
+
+function warnMissingProvider(provider: string, secrets: string): void {
+  if (warnedProviders.has(provider)) return;
+  warnedProviders.add(provider);
+  console.warn(`The ${provider} secrets are not set (${secrets}); its devices receive nothing.`);
 }
 
 async function loadDevices(rest: RestClient, userIds: string[]): Promise<DeviceRow[]> {
