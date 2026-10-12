@@ -307,12 +307,106 @@ below — the app reports "notifications are unavailable in this build" instead 
 | `FCM_SERVICE_ACCOUNT` | Firebase console > ⚙ Project settings > **Service accounts** > "Firebase Admin SDK" > **Generate new private key** → a `*-firebase-adminsdk-*.json` download. The whole file is the secret; the function reads `project_id`, `private_key` and `client_email` from it. |
 | `APNS_KEY_P8`, `APNS_KEY_ID` | Apple Developer > Certificates, Identifiers & Profiles > **Keys** > + > tick "Apple Push Notifications service (APNs)" > Register > Download. The file `AuthKey_<KEY_ID>.p8` can be downloaded **once** — keep it safe, and read the key id out of its name. One key serves both APNs environments. |
 | `APNS_TEAM_ID` | Apple Developer > Account > **Membership details** (10 characters); the same value as `TEAM_ID` in `iosApp/Configuration/Local.xcconfig`, which the project embeds into `DEVELOPMENT_TEAM`. |
-| `APNS_BUNDLE_ID` | The bundle identifier the app is actually built with: Xcode > target *MetoChat* > General > Bundle Identifier (i.e. `PRODUCT_BUNDLE_IDENTIFIER` from `Configuration/Config.xcconfig`, which is **suffixed with the team id** when `TEAM_ID` is set). APNs uses it as the `apns-topic`, so it has to match exactly. |
+| `APNS_BUNDLE_ID` | The bundle identifier the app is actually built with: Xcode > target *iosApp* (it builds `MetoChat.app`) > General > Bundle Identifier (i.e. `PRODUCT_BUNDLE_IDENTIFIER` from `Configuration/Config.xcconfig`, which is **suffixed with the team id** when `TEAM_ID` is set). APNs uses it as the `apns-topic`, so it has to match exactly. |
 | `APNS_ENVIRONMENT` | `sandbox` for Xcode debug runs, `production` for TestFlight/App Store builds — it has to match the signed `aps-environment` entitlement in `Configuration/MetoChat.entitlements` (which says `development` for the development gateway). Unset means `production`, so an Xcode build without this secret gets its device token rejected by APNs and the app's device row is then removed. |
 | `FIREBASE_ANDROID_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_SENDER_ID` | The Android app's `google-services.json` (Firebase console > Project settings > Your apps > the Android app): `client.client_info.mobilesdk_app_id`, `project_info.project_id`, `client.api_key[0].current_key`, `project_info.project_number`. These are app build values (`local.properties`), not function secrets. |
 
+### 5.2 macOS: the whole setup as commands
+
+Prerequisites, once: Xcode (App Store, or `xcode-select --install`), Docker Desktop only if you run the
+local stack, and
+
+```bash
+brew install supabase/tap/supabase
+brew install deno                 # only for the function's own tests
+brew install --cask temurin@21    # JDK for the Android build (Android Studio brings one too)
+```
+
+```bash
+cd <repository>
+supabase login                                # opens the browser
+supabase link --project-ref <PROJECT-REF>     # the ref of your project (it is in the dashboard URL)
+supabase db push                              # applies 20261016120000_notifications.sql
+supabase functions deploy send-push
+
+# A random value nobody issues; it goes into the function **and** into Vault (below).
+export PUSH_SECRET="$(openssl rand -hex 32)"
+supabase secrets set PUSH_WEBHOOK_SECRET="$PUSH_SECRET"
+
+# Keep the two downloaded keys outside the repository, readable only by you.
+mkdir -p ~/.config/metochat && chmod 700 ~/.config/metochat
+mv ~/Downloads/*-firebase-adminsdk-*.json ~/.config/metochat/fcm-service-account.json   # Firebase
+mv ~/Downloads/AuthKey_*.p8 ~/.config/metochat/                                         # Apple
+chmod 600 ~/.config/metochat/*
+
+supabase secrets set FCM_SERVICE_ACCOUNT="$(cat ~/.config/metochat/fcm-service-account.json)"
+supabase secrets set APNS_KEY_P8="$(cat ~/.config/metochat/AuthKey_<KEY_ID>.p8)" \
+                     APNS_KEY_ID=<KEY_ID> APNS_TEAM_ID=<TEAM_ID> \
+                     APNS_BUNDLE_ID="$(xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -showBuildSettings 2>/dev/null | awk -F' = ' '/PRODUCT_BUNDLE_IDENTIFIER/{print $2; exit}')"
+supabase secrets set APNS_ENVIRONMENT=sandbox   # Xcode debug builds; `production` when archiving
+supabase secrets list
+```
+
+The bundle identifier is read out of the project, so set `TEAM_ID` in
+`iosApp/Configuration/Local.xcconfig` first (it is part of the built id). `security find-identity -v -p
+codesigning` prints the team id in parentheses after each identity, and Xcode > target *iosApp* >
+General shows the same bundle identifier.
+
+Vault — no `psql` needed, the linked project runs it through the Management API:
+
+```bash
+cat > /tmp/vault-push.sql <<SQL
+select vault.create_secret('https://<PROJECT-REF>.supabase.co/functions/v1/send-push', 'notification_push_url');
+select vault.create_secret('$PUSH_SECRET', 'notification_push_secret');
+SQL
+supabase db query --linked -f /tmp/vault-push.sql
+```
+
+The four Android build values, straight out of `google-services.json`:
+
+```bash
+python3 - ~/Downloads/google-services.json <<'PY' >> local.properties
+import json, sys
+d = json.load(open(sys.argv[1]))
+c = d["client"][0]
+print("FIREBASE_ANDROID_APP_ID=" + c["client_info"]["mobilesdk_app_id"])
+print("FIREBASE_PROJECT_ID=" + d["project_info"]["project_id"])
+print("FIREBASE_API_KEY=" + c["api_key"][0]["current_key"])
+print("FIREBASE_SENDER_ID=" + d["project_info"]["project_number"])
+PY
+```
+
+(`local.properties` also needs `sdk.dir=$HOME/Library/Android/sdk` when the build runs outside Android
+Studio.) iOS: write the git-ignored `iosApp/Configuration/Local.xcconfig` and open the project:
+
+```bash
+cat > iosApp/Configuration/Local.xcconfig <<'EOF'
+TEAM_ID=<TEAM_ID>
+GOOGLE_IOS_CLIENT_ID_PREFIX=<the part before .apps.googleusercontent.com>
+METO_NATIVE_APPLE_SIGN_IN=NO
+METO_APPLE_CAPABILITIES=YES
+EOF
+open iosApp/iosApp.xcodeproj
+```
+
+Run it: `./gradlew :androidApp:installDebug` (Android), ⌘R in Xcode on a real device (iOS — a Simulator
+never receives a real push), `./gradlew :desktopApp:run` (desktop, in-app banners only). The suites:
+`./gradlew allTests` and `deno test supabase/functions`.
+
+Check the state with SQL from the terminal, and read the log in the dashboard — the CLI no longer ships
+a `functions logs` command:
+
+```bash
+cat > /tmp/check-push.sql <<'SQL'
+select * from net._http_response order by created desc limit 5;
+select * from public.device_tokens;
+SQL
+supabase db query --linked -f /tmp/check-push.sql
+```
+
 Verify: send a message from a second account to a backgrounded app; a notification should appear and
-open the chat. Nothing showing up? Check the function log (`supabase functions logs send-push`) and
+open the chat. Nothing showing up? Check the function log (Dashboard > Edge Functions > `send-push` >
+Logs) and
 
 ```sql
 select * from net._http_response order by created desc limit 5;   -- what the triggers posted
@@ -342,7 +436,7 @@ select * from public.device_tokens where user_id = '<user>';      -- what is reg
 | Sticker packs do not appear on another signed-in device, or sticker backup fails with `Bucket not found` / RLS errors | The `20261015120300_sticker_library_backup.sql` migration has not been applied | Run `supabase db push`. Confirm the private `sticker-library` bucket and its `storage.objects` policies exist. |
 | Groups fail to refresh with `PGRST202` for `get_my_group_conversations` even though `20261015120400_group_conversations.sql` is listed as applied | The group RPCs may be missing from the database or PostgREST's schema cache | Run `supabase db push` to apply `20261015120600_restore_group_conversations.sql`, which idempotently restores the group SQL objects and refreshes the schema cache. |
 | Group photos cannot be saved or membership activity is not shown in chat | The `20261015120700_group_photos_and_membership_events.sql` or `20261015120800_group_photos_and_membership_events.sql` migration has not been applied | Run `supabase db push` and confirm both migrations are applied in order. |
-| No push notification arrives, though the app says notifications are on | Nothing was posted, or `send-push` could not send | Check `select * from net._http_response order by created desc limit 5;` (nothing → the Vault secrets are missing, step 4), then `supabase functions logs send-push` and `select * from public.device_tokens` (no row → the app never registered: permission denied, or `FIREBASE_*` is empty and the settings screen says push is unavailable). |
+| No push notification arrives, though the app says notifications are on | Nothing was posted, or `send-push` could not send | Check `select * from net._http_response order by created desc limit 5;` (nothing → the Vault secrets are missing, step 4), then the function log (Dashboard > Edge Functions > `send-push` > Logs) and `select * from public.device_tokens` (no row → the app never registered: permission denied, or `FIREBASE_*` is empty and the settings screen says push is unavailable). |
 | Push works on Android but not on iOS (or the other way around) | The other provider's secrets are missing; `send-push` skips a provider without configuration | Set the `FCM_SERVICE_ACCOUNT` or the `APNS_*` secrets (step 3). APNs `BadDeviceToken` for a simulator build is expected: an iOS Simulator cannot receive real pushes. |
 | iOS pushes arrive in a debug build but not in TestFlight / the App Store build (or the other way around) | `APNS_ENVIRONMENT` does not match the signing: Xcode debug builds use the **sandbox** (`api.sandbox.push.apple.com`), TestFlight and App Store builds the production gateway — and the signed `aps-environment` entitlement has to say the same (`Configuration/MetoChat.entitlements` ships `development`) | `APNS_ENVIRONMENT=sandbox` while developing with Xcode; for TestFlight/App Store set `APNS_ENVIRONMENT=production` **and** change the entitlement value to `production` before archiving. |
 | A device registered once and then silently stopped receiving push, with an APNs `BadDeviceToken`/`410` or FCM `UNREGISTERED` in the log | The token was rejected for this environment or installation, so the function deleted the device row (by design) | Fix the cause (APNs environment, Firebase project), then bring the app to the foreground: the registration sync runs again and re-registers the device. |
