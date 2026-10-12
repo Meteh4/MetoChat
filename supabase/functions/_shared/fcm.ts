@@ -57,10 +57,13 @@ export async function sendToInstallation(
   if (response.ok) return "sent";
 
   const detail = await response.text();
-  if (response.status === 404 || detail.includes("UNREGISTERED") || detail.includes("INVALID_ARGUMENT")) {
+  if (response.status === 404 || detail.includes("UNREGISTERED")) {
     console.warn(`FCM rejected installation ${installationId}: ${response.status} ${detail}`);
     return "invalid";
   }
+  // 400 INVALID_ARGUMENT is a problem with the *request* — a payload field, the project, the key —
+  // not with the installation. The device stays registered, so fixing the request is enough; only a
+  // gone installation (404 / UNREGISTERED) retires the row.
 
   console.error(`FCM send failed with ${response.status}: ${detail}`);
   return "failed";

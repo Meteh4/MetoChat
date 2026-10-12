@@ -3,6 +3,7 @@ package com.metoly.metochat.core.data.notification
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.common.onSuccess
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
@@ -71,14 +72,19 @@ internal class DefaultPushRegistrationRepository(
         val target = messaging.observeTarget().first()
         val permission = messaging.observePermission().first()
 
+        val platform = messaging.platform.value
         val shouldReceive = messaging.isSupported && permission.isGranted
         return when {
-            shouldReceive && target != null -> call { remote.registerDevice(messaging.platform.value, target) }
+            shouldReceive && target != null -> call { remote.registerDevice(platform, target) }
+                .onSuccess { log.i { "Registered this installation for $platform push." } }
             // Nothing is allowed to arrive here: the row must go, or the server keeps pushing to a
             // device whose user revoked the permission.
             target != null -> call { remote.unregisterDevice(target) }
+                .onSuccess { log.i { "Removed this installation's push registration: notifications are not allowed." } }
             // The platform has not delivered a target yet: wait, it will announce one.
-            else -> AppResult.Success(Unit)
+            else -> AppResult.Success(Unit).also {
+                log.d { "No push target yet; waiting for the platform to deliver one." }
+            }
         }
     }
 
