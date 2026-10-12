@@ -28,7 +28,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -46,6 +49,7 @@ import com.metoly.metochat.core.model.notification.PushPermission
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.ui.permission.AppPermission
+import com.metoly.metochat.core.ui.permission.rememberAppSettingsOpener
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.profile_action_cancel
@@ -62,6 +66,7 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_no_push_disabled
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_permission_action
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_permission_body
+import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_permission_settings
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_permission_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_preview
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_preview_description
@@ -87,6 +92,11 @@ internal fun ProfileDestination(viewModel: ProfileViewModel = koinViewModel()) {
     val requestNotifications = rememberPermissionRequest(AppPermission.Notifications) { granted ->
         viewModel.onAction(ProfileAction.NotificationPermissionAnswered(granted))
     }
+    val openNotificationSettings = rememberAppSettingsOpener()
+    // The platform shows its prompt once (once ever on iOS, until the app is reinstalled): after the
+    // user answered it, only the system settings can change the answer, so the row sends them there
+    // instead of offering a button that would silently do nothing.
+    var hasAnsweredThePrompt by rememberSaveable { mutableStateOf(false) }
 
     ObserveAsEvents(viewModel.effects) { effect ->
         when (effect) {
@@ -105,7 +115,12 @@ internal fun ProfileDestination(viewModel: ProfileViewModel = koinViewModel()) {
         state = state,
         toastState = toastState,
         onAction = viewModel::onAction,
-        onRequestNotificationPermission = requestNotifications,
+        onRequestNotificationPermission = {
+            hasAnsweredThePrompt = true
+            requestNotifications()
+        },
+        onOpenNotificationSettings = openNotificationSettings,
+        canPromptForNotifications = !hasAnsweredThePrompt,
     )
 }
 
@@ -117,6 +132,8 @@ internal fun ProfileScreen(
     toastState: MetoToastState,
     onAction: (ProfileAction) -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onOpenNotificationSettings: (() -> Unit)?,
+    canPromptForNotifications: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val bottomBarInset = LocalMetoBottomBarInset.current
@@ -151,6 +168,8 @@ internal fun ProfileScreen(
                     settings = state.notifications,
                     onAction = onAction,
                     onRequestNotificationPermission = onRequestNotificationPermission,
+                    onOpenNotificationSettings = onOpenNotificationSettings,
+                    canPromptForNotifications = canPromptForNotifications,
                 )
                 Spacer(Modifier.height(MetoSpacing.xl))
                 MetoSecondaryButton(
@@ -184,6 +203,8 @@ private fun NotificationSettingsSection(
     settings: NotificationSettingsUiState,
     onAction: (ProfileAction) -> Unit,
     onRequestNotificationPermission: () -> Unit,
+    onOpenNotificationSettings: (() -> Unit)?,
+    canPromptForNotifications: Boolean,
 ) {
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -197,7 +218,12 @@ private fun NotificationSettingsSection(
         MetoGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(vertical = MetoSpacing.xs)) {
                 if (settings.isPushSupported && settings.permission != PushPermission.Granted) {
-                    PermissionRow(onRequestNotificationPermission)
+                    PermissionRow(
+                        permission = settings.permission,
+                        canPrompt = settings.permission != PushPermission.Denied || canPromptForNotifications,
+                        onRequestNotificationPermission = onRequestNotificationPermission,
+                        onOpenNotificationSettings = onOpenNotificationSettings,
+                    )
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 }
                 NotificationSwitchRow(
@@ -240,8 +266,19 @@ private fun NotificationSettingsSection(
     }
 }
 
+/**
+ * Notifications are off for this device. [canPrompt] says whether the platform would still show its
+ * prompt; when it would not, the button opens the app's page in the system settings instead (the
+ * same pattern as the photo library access in the chat).
+ */
 @Composable
-private fun PermissionRow(onRequestNotificationPermission: () -> Unit) {
+private fun PermissionRow(
+    permission: PushPermission,
+    canPrompt: Boolean,
+    onRequestNotificationPermission: () -> Unit,
+    onOpenNotificationSettings: (() -> Unit)?,
+) {
+    val action: (() -> Unit)? = if (canPrompt) onRequestNotificationPermission else onOpenNotificationSettings
     Column(
         modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
@@ -255,12 +292,21 @@ private fun PermissionRow(onRequestNotificationPermission: () -> Unit) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        MetoSecondaryButton(
-            text = stringResource(Res.string.profile_notifications_permission_action),
-            onClick = onRequestNotificationPermission,
-            icon = { Icon(painter = painterResource(MetoIcons.Notifications), contentDescription = null) },
-            modifier = Modifier.fillMaxWidth(),
-        )
+        if (action != null) {
+            MetoSecondaryButton(
+                text = stringResource(
+                    // Where the platform has no page of its own (desktop) there is nothing to open.
+                    if (canPrompt || onOpenNotificationSettings == null) {
+                        Res.string.profile_notifications_permission_action
+                    } else {
+                        Res.string.profile_notifications_permission_settings
+                    },
+                ),
+                onClick = action,
+                icon = { Icon(painter = painterResource(MetoIcons.Notifications), contentDescription = null) },
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
     }
 }
 

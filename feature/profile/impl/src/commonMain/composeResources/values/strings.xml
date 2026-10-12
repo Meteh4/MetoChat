@@ -17,6 +17,7 @@
     <string name="profile_notifications_permission_title">Notifications are switched off</string>
     <string name="profile_notifications_permission_body">The system hides them, so new messages would only show up inside the app. You can change that in the system settings.</string>
     <string name="profile_notifications_permission_action">Allow notifications</string>
+    <string name="profile_notifications_permission_settings">Open settings</string>
     <string name="profile_notifications_hidden_by_system">Notifications stay off until you allow them in the system settings.</string>
     <string name="profile_notifications_error_network">You are offline. Notification settings need a connection.</string>
     <string name="profile_notifications_error_session_expired">Your session expired. Sign in again to change the notification settings.</string>

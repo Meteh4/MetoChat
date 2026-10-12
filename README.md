@@ -48,7 +48,9 @@ Navigation 3, Koin and Supabase.
    without them the app runs normally and reports that notifications are unavailable in this build.
    iOS push additionally needs the `APNS_*` secrets and the entitlements described in
    [supabase/README.md](./supabase/README.md) §5 — §5.1 lists where each value comes from; Desktop
-   needs nothing and shows notifications inside its window.
+   needs nothing and shows notifications inside its window. Android asks for the notification
+   permission **in the app** (Profile → Notifications → "Allow notifications", R-PERM-1: no prompt
+   while the app opens) and registers the device once it is granted.
 3. **Run**
    - Android: `./gradlew :androidApp:assembleDebug` (or the run configuration in Android Studio)
    - Desktop: `./gradlew :desktopApp:run`

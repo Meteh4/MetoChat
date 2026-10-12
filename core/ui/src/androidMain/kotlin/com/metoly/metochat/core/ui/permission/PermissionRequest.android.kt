@@ -10,6 +10,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 
 @Composable
@@ -27,11 +28,23 @@ public actual fun rememberPermissionRequest(
     }
     return remember(context, permissions, launcher) {
         {
-            // Nothing to ask for on this Android version.
-            val alreadyGranted = permissions.isEmpty() || permissions.any {
-                ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+            val alreadyGranted = when {
+                permissions.isNotEmpty() -> permissions.any {
+                    ContextCompat.checkSelfPermission(context, it) == PackageManager.PERMISSION_GRANTED
+                }
+                // Nothing to ask on this Android version: the app's notification switch in the system
+                // settings decides. Reporting "granted" while the system hides the notifications
+                // would make the settings screen lie to the user.
+                permission == AppPermission.Notifications ->
+                    NotificationManagerCompat.from(context).areNotificationsEnabled()
+                else -> true
             }
-            if (alreadyGranted) currentOnResult(true) else launcher.launch(permissions)
+            when {
+                alreadyGranted -> currentOnResult(true)
+                // Nothing to ask for, and the system does not allow it: only its settings can.
+                permissions.isEmpty() -> currentOnResult(false)
+                else -> launcher.launch(permissions)
+            }
         }
     }
 }
