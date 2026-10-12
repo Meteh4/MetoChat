@@ -58,7 +58,13 @@ internal class DefaultPushRegistrationRepository(
                 Sync(userId = userId, target = target, permission = permission, canReach = isOnline && isInForeground)
             }
                 .distinctUntilChanged()
-                .collectLatest { state -> if (state.isWorthSyncing) sync() }
+                .collectLatest { state ->
+                    if (state.isWorthSyncing) {
+                        sync()
+                    } else {
+                        log.d { "No push registration sync: signed out, or the app is not on screen." }
+                    }
+                }
         }
     }
 
@@ -80,10 +86,17 @@ internal class DefaultPushRegistrationRepository(
             // Nothing is allowed to arrive here: the row must go, or the server keeps pushing to a
             // device whose user revoked the permission.
             target != null -> call { remote.unregisterDevice(target) }
-                .onSuccess { log.i { "Removed this installation's push registration: notifications are not allowed." } }
-            // The platform has not delivered a target yet: wait, it will announce one.
+                .onSuccess {
+                    log.w {
+                        "Removed this installation's push registration: notifications are not allowed " +
+                            "($permission), so a push would never be shown."
+                    }
+                }
+            // The platform has not delivered a target yet: wait, it will announce one. The
+            // permission is in the line because it decides what happens once the target arrives —
+            // without it, "no target" reads like the only thing standing in the way.
             else -> AppResult.Success(Unit).also {
-                log.d { "No push target yet; waiting for the platform to deliver one." }
+                log.d { "No push target yet; waiting for the platform to deliver one (notifications: $permission)." }
             }
         }
     }
