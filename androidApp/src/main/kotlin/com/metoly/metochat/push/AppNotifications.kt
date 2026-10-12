@@ -47,11 +47,15 @@ internal object AppNotifications {
      * Shows (or replaces) the notification of one conversation: [tag] is the conversation, so a
      * second message of the same chat replaces the first instead of stacking up. A tap opens
      * [deepLink] through [MainActivity], exactly like a link from outside the app (R-NAV-13).
+     *
+     * @return `true` when the notification reached the panel; `false` when there was nothing to say
+     *   or the user hides notifications of this app. The caller logs it, which is what makes a push
+     *   that arrived but stayed invisible distinguishable from one that never arrived.
      */
     @SuppressLint("MissingPermission") // Guarded by canNotify: the user may hide notifications any moment.
-    fun show(context: Context, tag: String, title: String, body: String, deepLink: String?) {
-        if (title.isEmpty() && body.isEmpty()) return
-        if (!canNotify(context)) return
+    fun show(context: Context, tag: String, title: String, body: String, deepLink: String?): Boolean {
+        if (title.isEmpty() && body.isEmpty()) return false
+        if (!canNotify(context)) return false
 
         val intent = Intent(context, MainActivity::class.java).apply {
             action = Intent.ACTION_VIEW
@@ -76,7 +80,9 @@ internal object AppNotifications {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
 
-        runCatching { NotificationManagerCompat.from(context).notify(tag, NOTIFICATION_ID, notification) }
+        return runCatching {
+            NotificationManagerCompat.from(context).notify(tag, NOTIFICATION_ID, notification)
+        }.isSuccess
     }
 
     private fun canNotify(context: Context): Boolean {

@@ -19,6 +19,9 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.koin.android)
     implementation(libs.firebase.messaging)
+    // Logging: the push service reports what FCM delivered, so a missing notification can be traced
+    // with `adb logcat` (R-*: logging uses Kermit, never println).
+    implementation(libs.kermit)
 }
 
 android {

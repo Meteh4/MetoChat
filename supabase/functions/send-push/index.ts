@@ -317,10 +317,17 @@ async function deliver(
   const badge = await unreadBadge(rest, userId);
   const results = await Promise.all(targets.map(async (device) => {
     const payload = { ...notification, badge };
-    const result: PushResult = device.platform === "ios"
-      ? await sendWithApns(config, device, payload)
-      : await sendWithFcm(config, device, payload);
-    return { device, result };
+    try {
+      const result: PushResult = device.platform === "ios"
+        ? await sendWithApns(config, device, payload)
+        : await sendWithFcm(config, device, payload);
+      return { device, result };
+    } catch (error) {
+      // One unreachable device must not cancel the other devices of this account: delivery is best
+      // effort, and the reason stays in the log.
+      console.error(`Sending to the device ${device.id} failed: ${error}`);
+      return { device, result: "failed" as PushResult };
+    }
   }));
 
   await Promise.all(results.filter(({ result }) => result === "invalid").map(async ({ device }) => {
