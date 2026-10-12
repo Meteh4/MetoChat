@@ -81,12 +81,21 @@ val firebaseAppId = secret("FIREBASE_ANDROID_APP_ID")
 val firebaseProjectId = secret("FIREBASE_PROJECT_ID")
 val firebaseApiKey = secret("FIREBASE_API_KEY")
 val firebaseSenderId = secret("FIREBASE_SENDER_ID")
-val firebaseValues = listOf(firebaseAppId, firebaseProjectId, firebaseApiKey, firebaseSenderId)
-if (firebaseValues.any { it.isNotEmpty() } && firebaseValues.any { it.isEmpty() }) {
+// Half a configuration registers no device at all, so the build names the values that are missing
+// instead of leaving the developer to guess which of the four did not land.
+val firebaseValues = mapOf(
+    "FIREBASE_ANDROID_APP_ID" to firebaseAppId,
+    "FIREBASE_PROJECT_ID" to firebaseProjectId,
+    "FIREBASE_API_KEY" to firebaseApiKey,
+    "FIREBASE_SENDER_ID" to firebaseSenderId,
+)
+val missingFirebaseValues = firebaseValues.filterValues { it.isEmpty() }.keys
+if (missingFirebaseValues.size in 1 until firebaseValues.size) {
     logger.warn(
-        "w: Android push is half configured: set FIREBASE_ANDROID_APP_ID, FIREBASE_PROJECT_ID, " +
-            "FIREBASE_API_KEY and FIREBASE_SENDER_ID together (see local.properties.example). " +
-            "Without all four, Android devices are not registered for notifications.",
+        "w: Android push is half configured: ${missingFirebaseValues.joinToString()} " +
+            (if (missingFirebaseValues.size == 1) "is" else "are") +
+            " empty. Set all four values from google-services.json (see local.properties.example); " +
+            "without them Android devices are not registered for notifications.",
     )
 }
 
