@@ -43,9 +43,9 @@ public object AndroidPushTargets {
 
     /**
      * `true` while the app is on screen. Notifications are then announced **inside** the app (the
-     * banner), so the service shows no system notification; while the app is in the background it
-     * does. Without a running Koin graph (a push started the process and the app is not up yet)
-     * this reports `false`: showing the notification is better than dropping the message.
+     * banner), so the service shows no system notification; while the app is in the background — or
+     * when a push started this process and no screen exists yet — it does. Without a running Koin
+     * graph this reports `false` too: showing the notification is better than dropping the message.
      */
     public fun isAppInForeground(): Boolean = runCatching {
         KoinPlatform.getKoin().get<LiveUpdatesRepository>().isAppInForeground.value

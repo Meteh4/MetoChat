@@ -8,6 +8,9 @@ public interface LiveUpdatesRepository {
     /**
      * `true` while the app is on screen. Notifications use it: pushes are shown while the app is in
      * the background, the in-app banner while it is in the foreground (ADR 0013).
+     *
+     * It starts as `false` — a process that has not shown a screen yet counts as background, so a
+     * push that starts the app while it is closed still becomes a notification.
      */
     public val isAppInForeground: StateFlow<Boolean>
 

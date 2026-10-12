@@ -21,7 +21,8 @@ import kotlinx.coroutines.launch
  * makes its lists refetch, so nothing sent meanwhile is missed.
  *
  * It also publishes whether the app is on screen: notifications split on it — the OS push covers the
- * background, the in-app banner the foreground (ADR 0013).
+ * background, the in-app banner the foreground (ADR 0013). The value starts as `false` (background),
+ * because the process may have been started by a push, without any screen.
  */
 internal class RealtimeLiveUpdatesRepository(
     private val connection: RealtimeConnection,
@@ -33,7 +34,10 @@ internal class RealtimeLiveUpdatesRepository(
 
     private val backgroundSince = MutableStateFlow<TimeMark?>(null)
 
-    private val foreground = MutableStateFlow(true)
+    // Background until a screen reports otherwise. A push starts this process while the app is
+    // closed, and that process has no screen at all: starting as "foreground" made it drop the very
+    // notification it was started for. The shell reports the first `true` as soon as it composes.
+    private val foreground = MutableStateFlow(false)
 
     override val isAppInForeground: StateFlow<Boolean> = foreground.asStateFlow()
 
