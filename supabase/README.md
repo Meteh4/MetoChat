@@ -268,33 +268,48 @@ below — the app reports "notifications are unavailable in this build" instead 
    `supabase/config.toml` already sets `[functions.send-push] verify_jwt = false` (the caller is the
    database and authenticates with the shared secret; `pg_net` has no user session to send).
    `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by the platform inside the function.
-3. **Function secrets** (`supabase secrets set NAME=value`, never in this repository):
+3. **Function secrets** (`supabase secrets set NAME=value`, never in this repository — §5.1 says
+   where each value comes from):
    ```bash
-   supabase secrets set PUSH_WEBHOOK_SECRET=<long random value>
-   supabase secrets set FCM_SERVICE_ACCOUNT="$(cat firebase-service-account.json)"   # Android
-   supabase secrets set APNS_KEY_P8="$(cat AuthKey_XXXXXXXXXX.p8)" APNS_KEY_ID=XXXXXXXXXX \
-                        APNS_TEAM_ID=YYYYYYYYYY APNS_BUNDLE_ID=com.metoly.metochat.MetoChat
-   # supabase secrets set APNS_ENVIRONMENT=sandbox   # Xcode debug builds; production is the default
+   supabase secrets set PUSH_WEBHOOK_SECRET="$(openssl rand -hex 32)"                # invent it here
+   supabase secrets set FCM_SERVICE_ACCOUNT="$(cat ~/Downloads/*-firebase-adminsdk-*.json)"  # Android
+   supabase secrets set APNS_KEY_P8="$(cat ~/Downloads/AuthKey_XXXXXXXXXX.p8)" APNS_KEY_ID=XXXXXXXXXX \
+                        APNS_TEAM_ID=YYYYYYYYYY APNS_BUNDLE_ID=<the built bundle identifier>       # iOS
+   supabase secrets set APNS_ENVIRONMENT=sandbox   # Xcode debug builds (see §5.1); production is the default
    ```
-   `FCM_SERVICE_ACCOUNT` is the **whole JSON** of a Firebase service account key (Firebase console >
-   Project settings > Service accounts > Generate new private key).
+   `FCM_SERVICE_ACCOUNT` is the **whole JSON** of a Firebase service account key. A project that only
+   uses one platform sets only that provider's secrets.
 4. **Vault secrets** (SQL Editor), so the triggers know where to post and with which secret — use the
    same value as `PUSH_WEBHOOK_SECRET`:
    ```sql
    select vault.create_secret('https://<project-ref>.supabase.co/functions/v1/send-push', 'notification_push_url');
    select vault.create_secret('<the same long random value>', 'notification_push_secret');
    ```
-5. **Android app** (Firebase console > Project settings > Your apps > Android app, package
-   `com.metoly.metochat` with the SHA-1 of the key that signs the build): copy the four values into
-   `local.properties` — `FIREBASE_ANDROID_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`,
-   `FIREBASE_SENDER_ID` — and rebuild. Make sure **Cloud Messaging API (V1)** is enabled in the
-   Firebase project. No `google-services.json` and no Google Services Gradle plugin are needed: the
-   app initializes Firebase itself from these values.
-6. **iOS app:** create an **APNs key** (Apple Developer > Keys > +, "Apple Push Notifications
-   service") and note its Key ID and your Team ID; the bundle id is the one the app is built with
-   (`PRODUCT_BUNDLE_IDENTIFIER` in `Configuration/Config.xcconfig`). Set `METO_APPLE_CAPABILITIES=YES`
-   in `iosApp/Configuration/Local.xcconfig` (it signs the `aps-environment` entitlement; needs a paid
-   Apple Developer Program team) and rebuild in Xcode.
+5. **Android app** (Firebase console > Project settings > **Your apps** > *Add app* > Android,
+   package name `com.metoly.metochat`; the SHA-1 fingerprint is only needed for Google sign-in, not
+   for push): copy the four values out of the app's `google-services.json` into `local.properties` —
+   `FIREBASE_ANDROID_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_SENDER_ID` — and
+   rebuild. Make sure **Cloud Messaging API (V1)** is enabled in the Firebase project. No
+   `google-services.json` and no Google Services Gradle plugin are needed: the app initializes
+   Firebase itself from these values.
+6. **iOS app:** create an **APNs key** (Apple Developer > Certificates, Identifiers & Profiles >
+   **Keys** > +, "Apple Push Notifications service (APNs)") and note its Key ID; set
+   `METO_APPLE_CAPABILITIES=YES` in `iosApp/Configuration/Local.xcconfig` (it signs the
+   `aps-environment` entitlement; needs a paid Apple Developer Program team) and rebuild in Xcode.
+
+### 5.1 Where each value comes from
+
+| Value | Where it comes from |
+|---|---|
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Injected by the platform into every Edge Function, nothing to set. Manually: Dashboard > Project Settings > API (project URL) and API keys (the `service_role` / secret key — server side only, it must never reach the app). |
+| `PUSH_WEBHOOK_SECRET` | Invented here; nobody issues it: `openssl rand -hex 32`. The database trigger sends it as `x-metochat-push-secret`, so the same value goes into the Vault secret `notification_push_secret`, otherwise the function answers `401` to the triggers. |
+| Vault `notification_push_url` | `https://<project-ref>.supabase.co/functions/v1/send-push`; `<project-ref>` is the one in the dashboard URL (`supabase projects list`). Local stack: `http://kong:8000/functions/v1/send-push`. |
+| `FCM_SERVICE_ACCOUNT` | Firebase console > ⚙ Project settings > **Service accounts** > "Firebase Admin SDK" > **Generate new private key** → a `*-firebase-adminsdk-*.json` download. The whole file is the secret; the function reads `project_id`, `private_key` and `client_email` from it. |
+| `APNS_KEY_P8`, `APNS_KEY_ID` | Apple Developer > Certificates, Identifiers & Profiles > **Keys** > + > tick "Apple Push Notifications service (APNs)" > Register > Download. The file `AuthKey_<KEY_ID>.p8` can be downloaded **once** — keep it safe, and read the key id out of its name. One key serves both APNs environments. |
+| `APNS_TEAM_ID` | Apple Developer > Account > **Membership details** (10 characters); the same value as `TEAM_ID` in `iosApp/Configuration/Local.xcconfig`, which the project embeds into `DEVELOPMENT_TEAM`. |
+| `APNS_BUNDLE_ID` | The bundle identifier the app is actually built with: Xcode > target *MetoChat* > General > Bundle Identifier (i.e. `PRODUCT_BUNDLE_IDENTIFIER` from `Configuration/Config.xcconfig`, which is **suffixed with the team id** when `TEAM_ID` is set). APNs uses it as the `apns-topic`, so it has to match exactly. |
+| `APNS_ENVIRONMENT` | `sandbox` for Xcode debug runs, `production` for TestFlight/App Store builds — it has to match the signed `aps-environment` entitlement in `Configuration/MetoChat.entitlements` (which says `development` for the development gateway). Unset means `production`, so an Xcode build without this secret gets its device token rejected by APNs and the app's device row is then removed. |
+| `FIREBASE_ANDROID_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_SENDER_ID` | The Android app's `google-services.json` (Firebase console > Project settings > Your apps > the Android app): `client.client_info.mobilesdk_app_id`, `project_info.project_id`, `client.api_key[0].current_key`, `project_info.project_number`. These are app build values (`local.properties`), not function secrets. |
 
 Verify: send a message from a second account to a backgrounded app; a notification should appear and
 open the chat. Nothing showing up? Check the function log (`supabase functions logs send-push`) and
@@ -329,7 +344,9 @@ select * from public.device_tokens where user_id = '<user>';      -- what is reg
 | Group photos cannot be saved or membership activity is not shown in chat | The `20261015120700_group_photos_and_membership_events.sql` or `20261015120800_group_photos_and_membership_events.sql` migration has not been applied | Run `supabase db push` and confirm both migrations are applied in order. |
 | No push notification arrives, though the app says notifications are on | Nothing was posted, or `send-push` could not send | Check `select * from net._http_response order by created desc limit 5;` (nothing → the Vault secrets are missing, step 4), then `supabase functions logs send-push` and `select * from public.device_tokens` (no row → the app never registered: permission denied, or `FIREBASE_*` is empty and the settings screen says push is unavailable). |
 | Push works on Android but not on iOS (or the other way around) | The other provider's secrets are missing; `send-push` skips a provider without configuration | Set the `FCM_SERVICE_ACCOUNT` or the `APNS_*` secrets (step 3). APNs `BadDeviceToken` for a simulator build is expected: an iOS Simulator cannot receive real pushes. |
-| iOS pushes arrive in a debug build but not in TestFlight / the App Store build (or the other way around) | `APNS_ENVIRONMENT` does not match the signing: Xcode debug builds use the **sandbox** (`api.sandbox.push.apple.com`), TestFlight and App Store builds the production gateway | Set `APNS_ENVIRONMENT=sandbox` while developing with Xcode, remove it for TestFlight/App Store builds. |
+| iOS pushes arrive in a debug build but not in TestFlight / the App Store build (or the other way around) | `APNS_ENVIRONMENT` does not match the signing: Xcode debug builds use the **sandbox** (`api.sandbox.push.apple.com`), TestFlight and App Store builds the production gateway — and the signed `aps-environment` entitlement has to say the same (`Configuration/MetoChat.entitlements` ships `development`) | `APNS_ENVIRONMENT=sandbox` while developing with Xcode; for TestFlight/App Store set `APNS_ENVIRONMENT=production` **and** change the entitlement value to `production` before archiving. |
+| A device registered once and then silently stopped receiving push, with an APNs `BadDeviceToken`/`410` or FCM `UNREGISTERED` in the log | The token was rejected for this environment or installation, so the function deleted the device row (by design) | Fix the cause (APNs environment, Firebase project), then bring the app to the foreground: the registration sync runs again and re-registers the device. |
+| The function log says `Unauthorized` and `net._http_response` shows `401` | `PUSH_WEBHOOK_SECRET` and the Vault secret `notification_push_secret` differ (or one is missing) | Set both to the same value: `supabase secrets set PUSH_WEBHOOK_SECRET=…` and `select vault.update_secret((select id from vault.secrets where name = 'notification_push_secret'), '<same value>');` |
 | Uploads fail with `new row violates row-level security policy` | The Storage policies of `chat-media` are missing, or the user is not a participant of the chat | Apply the media migration. Storage > Policies must list the three `chat-media` policies on `storage.objects`. |
 | Uploading a large video fails with `Payload too large` / 413 | The file is larger than 50 MB (bucket and free-plan limit) | Expected. The app rejects files over 50 MB before uploading; send a shorter video. |
 | Maps stay grey / place names never load | No internet access, or OpenStreetMap blocked the request (policy violation or rate limit) | Check the connection. The app sends an identifying User-Agent and at most one geocoding request per second; do not change `AppHttpIdentity` to a generic value. |

@@ -44,9 +44,10 @@ Navigation 3, Koin and Supabase.
    `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. `local.properties` is git-ignored.
    Never use the `service_role` key.
    For **Android push notifications**, also set the `FIREBASE_*` values there (Firebase console >
-   Project settings > Your apps > the Android app); without them the app runs normally and reports
-   that notifications are unavailable in this build. iOS push additionally needs the `APNS_*`
-   secrets and the entitlements described in [supabase/README.md](./supabase/README.md) §5; Desktop
+   Project settings > Your apps > the Android app, one-to-one with its `google-services.json`);
+   without them the app runs normally and reports that notifications are unavailable in this build.
+   iOS push additionally needs the `APNS_*` secrets and the entitlements described in
+   [supabase/README.md](./supabase/README.md) §5 — §5.1 lists where each value comes from; Desktop
    needs nothing and shows notifications inside its window.
 3. **Run**
    - Android: `./gradlew :androidApp:assembleDebug` (or the run configuration in Android Studio)
