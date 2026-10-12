@@ -1,5 +1,6 @@
 package com.metoly.metochat.di
 
+import com.metoly.metochat.DeepLinkRoutes
 import com.metoly.metochat.app.AppViewModel
 import com.metoly.metochat.core.data.di.dataModule
 import com.metoly.metochat.core.domain.di.domainModule
@@ -31,6 +32,8 @@ internal val appModule: Module = module {
         chatFeatureModule,
     )
     viewModelOf(::AppViewModel)
+    // Holds the synthetic back stack of a deep link until a graph can show it (R-NAV-13).
+    single { DeepLinkRoutes() }
 }
 
 /** Starts Koin once (Android/desktop). iOS uses `initKoin(nativeSignIn:)` from iosMain. Repeated calls are ignored. */

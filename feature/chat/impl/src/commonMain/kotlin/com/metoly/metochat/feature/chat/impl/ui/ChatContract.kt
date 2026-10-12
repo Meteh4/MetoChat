@@ -11,6 +11,7 @@ import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
+import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
@@ -53,6 +54,8 @@ internal data class StickerEditorUi(
  * @property messageActions the actions sheet of one selected message, `null` when closed.
  * @property messageDeletion the delete confirmation of a message, `null` when closed.
  * @property isDeleteChatDialogVisible the user is asked to confirm deleting the whole chat.
+ * @property isMuted notifications of this chat are silenced for the user right now.
+ * @property isMuteDialogVisible the user is choosing how long the chat stays silenced.
  * @property isDeletingChat the chat is being deleted (the confirmation is disabled meanwhile).
  * @property recentMedia the recent photos of the attachment panel.
  * @property selectedRecentMedia recent photos staged as attachments, in staging order (their
@@ -80,6 +83,8 @@ internal data class ChatUiState(
     val messageDeletion: MessageDeletionUi? = null,
     val isDeleteChatDialogVisible: Boolean = false,
     val isDeletingChat: Boolean = false,
+    val isMuted: Boolean = false,
+    val isMuteDialogVisible: Boolean = false,
     val recentMedia: RecentMediaUi = RecentMediaUi.Hidden,
     val selectedRecentMedia: ImmutableList<String> = persistentListOf(),
     val importingRecentMedia: ImmutableList<String> = persistentListOf(),
@@ -246,6 +251,21 @@ internal sealed interface ChatAction {
     @Serializable
     data object DismissMessageDeletion : ChatAction
 
+    /** Opens the choice of how long notifications of this chat stay off. */
+    @Serializable
+    data object OpenMuteDialog : ChatAction
+
+    @Serializable
+    data object DismissMuteDialog : ChatAction
+
+    /** Silences notifications of this chat for [duration]. */
+    @Serializable
+    data class MuteConversation(val duration: MuteDuration) : ChatAction
+
+    /** Switches notifications of this chat back on. */
+    @Serializable
+    data object UnmuteConversation : ChatAction
+
     @Serializable
     data object RequestChatDeletion : ChatAction
 
@@ -280,6 +300,10 @@ internal sealed interface ChatEffect {
 
     @Serializable
     data class ShowConversationError(val error: ConversationError) : ChatEffect
+
+    /** Notifications of this chat were silenced ([isMuted]), or switched back on. */
+    @Serializable
+    data class ConversationMuteChanged(val isMuted: Boolean) : ChatEffect
 
     @Serializable
     data class ShowRecordingError(val error: RecordingError) : ChatEffect

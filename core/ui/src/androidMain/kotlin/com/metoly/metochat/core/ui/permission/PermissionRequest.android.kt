@@ -49,6 +49,13 @@ private fun AppPermission.manifestPermissions(): Array<String> = when (this) {
     } else {
         emptyArray()
     }
+    // Android 13+ asks the user; older versions have no runtime permission (the settings screen
+    // still decides whether a notification is shown at all).
+    AppPermission.Notifications -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        arrayOf(Manifest.permission.POST_NOTIFICATIONS)
+    } else {
+        emptyArray()
+    }
 }
 
 /** Android 14+ lets the user pick the shared photos (READ_MEDIA_VISUAL_USER_SELECTED). */

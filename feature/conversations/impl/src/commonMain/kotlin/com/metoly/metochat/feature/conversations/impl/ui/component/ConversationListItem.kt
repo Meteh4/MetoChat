@@ -26,6 +26,7 @@ import com.metoly.metochat.core.ui.user.UserListItem
 import com.metoly.metochat.feature.conversations.impl.resources.Res
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_chat
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_last_message_mine_prefix
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_muted
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_audio
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_deleted
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_document
@@ -98,12 +99,25 @@ private fun ActivityInfo(conversation: ConversationItemUi, isUnread: Boolean) {
         horizontalAlignment = Alignment.End,
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
     ) {
-        conversation.timestamp?.let { timestamp ->
-            Text(
-                text = timestamp.asString(),
-                style = MaterialTheme.typography.labelSmall,
-                color = if (isUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+        ) {
+            conversation.timestamp?.let { timestamp ->
+                Text(
+                    text = timestamp.asString(),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = if (isUnread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (conversation.isMuted) {
+                Icon(
+                    painter = painterResource(MetoIcons.NotificationsOff),
+                    contentDescription = stringResource(Res.string.conversations_muted),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(MutedIconSize),
+                )
+            }
         }
         conversation.unreadBadge?.let { badge ->
             Badge(containerColor = MaterialTheme.colorScheme.primary) { Text(badge) }
@@ -201,3 +215,4 @@ private fun MessageKind.icon(): DrawableResource? = when (this) {
 }
 
 private val PreviewIconSize = 16.dp
+private val MutedIconSize = 14.dp

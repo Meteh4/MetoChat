@@ -116,6 +116,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.MessageListPlaceholder
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.MuteConversationDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.SelectedMessagesDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.AttachPanel
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.AttachPanelState
@@ -204,6 +205,15 @@ internal fun ChatDestination(
             is ChatEffect.FillComposer -> {
                 composerState.setTextAndPlaceCursorAtEnd(effect.text)
                 if (effect.text.isNotEmpty()) composerFocus.requestFocusSafely()
+            }
+            is ChatEffect.ConversationMuteChanged -> scope.launch {
+                // Worded from the effect: the data of the chat list, the text of the screen (R-LANG-3).
+                val confirmations = if (effect.isMuted) {
+                    Res.string.chat_notifications_muted
+                } else {
+                    Res.string.chat_notifications_unmuted
+                }
+                toastState.show(getString(confirmations))
             }
             ChatEffect.ChatDeleted -> navigation.onBack()
             // Every other effect reports a failure.
@@ -561,8 +571,11 @@ internal fun ChatScreen(
                             peer = state.peer,
                             isPeerOnline = state.isPeerOnline,
                             isPeerTyping = state.isPeerTyping,
+                            isMuted = state.isMuted,
                             onBack = navigation.onBack,
                             onOpenStarred = navigation.onOpenStarred,
+                            onOpenMuteDialog = { onAction(ChatAction.OpenMuteDialog) },
+                            onUnmute = { onAction(ChatAction.UnmuteConversation) },
                             onDeleteChat = onDeleteChat,
                             modifier = topBarModifier,
                         )
@@ -698,6 +711,12 @@ internal fun ChatScreen(
             onDismiss = { onAction(ChatAction.DismissMessageDeletion) },
         )
     }
+    if (state.isMuteDialogVisible) {
+        MuteConversationDialog(
+            onSelect = { duration -> onAction(ChatAction.MuteConversation(duration)) },
+            onDismiss = { onAction(ChatAction.DismissMuteDialog) },
+        )
+    }
     if (state.isDeleteChatDialogVisible) {
         ChatDeletionDialog(
             peerName = peerName,
@@ -806,7 +825,9 @@ private suspend fun ChatEffect.message(): String = when (this) {
         StickerLibraryError.StorageFailure -> getString(Res.string.chat_sticker_error_storage_failure)
     }
     // Handled by the screen, never shown as text.
-    is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer, ChatEffect.ChatDeleted -> ""
+    is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer, ChatEffect.ChatDeleted,
+    is ChatEffect.ConversationMuteChanged,
+    -> ""
 }
 
 private suspend fun MediaError.message(): String = when (this) {

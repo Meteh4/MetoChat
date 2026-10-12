@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -31,6 +32,9 @@ import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
+import com.metoly.metochat.core.model.notification.InAppNotification
+import com.metoly.metochat.core.ui.notification.MetoNotificationBannerHost
+import com.metoly.metochat.core.ui.notification.rememberMetoNotificationBannerState
 import com.metoly.metochat.image.createMetoImageLoader
 import com.metoly.metochat.navigation.RootNavigation
 import kotlinx.coroutines.launch
@@ -55,17 +59,21 @@ public fun App() {
             onStopOrDispose { appViewModel.onForegroundChanged(isInForeground = false) }
         }
         AppToastLayer {
-            Crossfade(targetState = rootState, label = "RootState") { root ->
-                when (root) {
-                    RootState.Loading -> MetoLoadingScreen()
-                    RootState.Auth, RootState.Main -> RootNavigation(root = root, appViewModel = appViewModel)
+            AppNotificationLayer(appViewModel) {
+                Crossfade(targetState = rootState, label = "RootState") { root ->
+                    when (root) {
+                        RootState.Loading -> MetoLoadingScreen()
+                        RootState.Auth, RootState.Main -> RootNavigation(root = root, appViewModel = appViewModel)
+                    }
                 }
             }
         }
     }
 }
 
-/** Provides [LocalMetoToaster] and shows its toasts above every screen. */
+/**
+ * Provides [LocalMetoToaster] and shows its toasts above every screen.
+ */
 @Composable
 private fun AppToastLayer(content: @Composable () -> Unit) {
     val toastState = rememberMetoToastState()
@@ -84,3 +92,40 @@ private fun AppToastLayer(content: @Composable () -> Unit) {
         )
     }
 }
+
+/**
+ * Shows the announcements of new messages above every screen (ADR 0013). The app is on screen, so no
+ * OS notification is shown for them: this banner is the foreground counterpart of a push.
+ *
+ * Tapping it opens the conversation through the very deep link a push carries (R-NAV-13), so the
+ * back stack behind the chat is the app's own.
+ */
+@Composable
+private fun AppNotificationLayer(appViewModel: AppViewModel, content: @Composable () -> Unit) {
+    val bannerState = rememberMetoNotificationBannerState()
+    val scope = rememberCoroutineScope()
+    val notifications = remember(appViewModel) { appViewModel.inAppNotifications }
+    LaunchedEffect(notifications) {
+        // Banners replace each other instead of queueing: the newest message is the interesting one.
+        notifications.collect { notification -> scope.launch { bannerState.show(notification) } }
+    }
+
+    Box(modifier = Modifier.fillMaxSize()) {
+        content()
+        MetoNotificationBannerHost(
+            state = bannerState,
+            onOpen = { notification: InAppNotification ->
+                bannerState.dismiss()
+                handleDeepLink(notification.conversationId.value.toChatDeepLink())
+            },
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                .padding(horizontal = MetoSpacing.lg)
+                .padding(top = MetoSpacing.sm),
+        )
+    }
+}
+
+/** The link a push notification for one chat carries, so a tap behaves the same everywhere. */
+private fun String.toChatDeepLink(): String = "metochat://chat/$this"

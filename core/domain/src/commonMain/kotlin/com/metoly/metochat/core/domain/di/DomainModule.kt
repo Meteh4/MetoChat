@@ -46,6 +46,15 @@ import com.metoly.metochat.core.domain.media.usecase.LoadImageBytesUseCase
 import com.metoly.metochat.core.domain.media.usecase.SaveMediaToDeviceUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.notification.usecase.ObserveInAppNotificationsUseCase
+import com.metoly.metochat.core.domain.notification.usecase.ObserveNotificationPreferencesUseCase
+import com.metoly.metochat.core.domain.notification.usecase.ObservePushChannelUseCase
+import com.metoly.metochat.core.domain.notification.usecase.ObservePushPermissionUseCase
+import com.metoly.metochat.core.domain.notification.usecase.RemovePushRegistrationUseCase
+import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversationUseCase
+import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
+import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
+import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
@@ -154,4 +163,13 @@ public val domainModule: Module = module {
     factoryOf(::RemoveStickerUseCase)
     factoryOf(::RemoveStickerBackgroundUseCase)
 
+    factoryOf(::ObserveNotificationPreferencesUseCase)
+    factoryOf(::UpdateNotificationPreferencesUseCase)
+    factoryOf(::SetConversationMutedUseCase)
+    factoryOf(::ObserveInAppNotificationsUseCase)
+    factoryOf(::SetActiveConversationUseCase)
+    factoryOf(::ObservePushPermissionUseCase)
+    factoryOf(::ObservePushChannelUseCase)
+    factoryOf(::SyncPushRegistrationUseCase)
+    factoryOf(::RemovePushRegistrationUseCase)
 }

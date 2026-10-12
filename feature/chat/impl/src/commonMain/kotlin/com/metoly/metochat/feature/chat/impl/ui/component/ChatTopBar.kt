@@ -40,8 +40,11 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_one
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_untitled
+import com.metoly.metochat.feature.chat.impl.resources.chat_menu_mute
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_starred
+import com.metoly.metochat.feature.chat.impl.resources.chat_menu_unmute
 import com.metoly.metochat.feature.chat.impl.resources.chat_more_options
+import com.metoly.metochat.feature.chat.impl.resources.chat_muted
 import com.metoly.metochat.feature.chat.impl.resources.chat_navigate_back
 import com.metoly.metochat.feature.chat.impl.resources.chat_selection_copy
 import com.metoly.metochat.feature.chat.impl.resources.chat_selection_count
@@ -59,6 +62,7 @@ import org.jetbrains.compose.resources.stringResource
 private val AvatarSize = 40.dp
 private val TitlePlaceholderWidth = 120.dp
 private val TitlePlaceholderHeight = 16.dp
+private val MutedIconSize = 14.dp
 
 /** As tall as the round glass buttons beside it, with the avatar in its start cap. */
 private val PeerPillMinHeight = 48.dp
@@ -78,8 +82,11 @@ internal fun ChatTopBar(
     peer: ChatPeerUi?,
     isPeerOnline: Boolean,
     isPeerTyping: Boolean,
+    isMuted: Boolean,
     onBack: () -> Unit,
     onOpenStarred: () -> Unit,
+    onOpenMuteDialog: () -> Unit,
+    onUnmute: () -> Unit,
     onDeleteChat: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -100,10 +107,17 @@ internal fun ChatTopBar(
             modifier = Modifier.weight(1f).padding(horizontal = MetoSpacing.sm),
             contentAlignment = Alignment.CenterStart,
         ) {
-            PeerPill(peer = peer, isPeerOnline = isPeerOnline, isPeerTyping = isPeerTyping)
+            PeerPill(peer = peer, isPeerOnline = isPeerOnline, isPeerTyping = isPeerTyping, isMuted = isMuted)
         }
-        if (peer != null && !peer.isGroup) {
-            ChatOptionsMenu(onOpenStarred = onOpenStarred, onDeleteChat = onDeleteChat)
+        if (peer != null) {
+            ChatOptionsMenu(
+                isMuted = isMuted,
+                canDeleteChat = !peer.isGroup,
+                onOpenStarred = onOpenStarred,
+                onOpenMuteDialog = onOpenMuteDialog,
+                onUnmute = onUnmute,
+                onDeleteChat = onDeleteChat,
+            )
         }
     }
 }
@@ -185,7 +199,7 @@ internal fun MessageSelectionTopBar(
 
 /** Avatar, name and status in a tinted glass pill; a shimmer stands in for the name while loading. */
 @Composable
-private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boolean) {
+private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boolean, isMuted: Boolean) {
     MetoGlassSurface(shape = CircleShape, tint = MetoGlassDefaults.chromeTint, fullyBlurred = true) {
         Row(
             modifier = Modifier
@@ -223,16 +237,30 @@ private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boo
                 )
             } else {
                 Column {
-                    Text(
-                        text = if (peer.isGroup && peer.title.isBlank()) {
-                            stringResource(Res.string.chat_group_untitled)
-                        } else {
-                            peer.title
-                        },
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = if (peer.isGroup && peer.title.isBlank()) {
+                                stringResource(Res.string.chat_group_untitled)
+                            } else {
+                                peer.title
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false),
+                        )
+                        if (isMuted) {
+                            Icon(
+                                painter = painterResource(MetoIcons.NotificationsOff),
+                                contentDescription = stringResource(Res.string.chat_muted),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(MutedIconSize),
+                            )
+                        }
+                    }
                     if (peer.isGroup) {
                         Text(
                             text = when {
@@ -266,7 +294,14 @@ private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boo
 }
 
 @Composable
-private fun ChatOptionsMenu(onOpenStarred: () -> Unit, onDeleteChat: () -> Unit) {
+private fun ChatOptionsMenu(
+    isMuted: Boolean,
+    canDeleteChat: Boolean,
+    onOpenStarred: () -> Unit,
+    onOpenMuteDialog: () -> Unit,
+    onUnmute: () -> Unit,
+    onDeleteChat: () -> Unit,
+) {
     var isMenuOpen by remember { mutableStateOf(false) }
     Box {
         MetoGlassIconButton(onClick = { isMenuOpen = true }, tint = MetoGlassDefaults.chromeTint) {
@@ -277,7 +312,14 @@ private fun ChatOptionsMenu(onOpenStarred: () -> Unit, onDeleteChat: () -> Unit)
         }
         MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
             item(Res.string.chat_menu_starred, icon = MetoIcons.Star, onClick = onOpenStarred)
-            item(Res.string.chat_delete_chat, icon = MetoIcons.Delete, isDestructive = true, onClick = onDeleteChat)
+            if (isMuted) {
+                item(Res.string.chat_menu_unmute, icon = MetoIcons.Notifications, onClick = onUnmute)
+            } else {
+                item(Res.string.chat_menu_mute, icon = MetoIcons.NotificationsOff, onClick = onOpenMuteDialog)
+            }
+            if (canDeleteChat) {
+                item(Res.string.chat_delete_chat, icon = MetoIcons.Delete, isDestructive = true, onClick = onDeleteChat)
+            }
         }
     }
 }

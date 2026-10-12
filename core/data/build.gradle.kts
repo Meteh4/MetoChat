@@ -30,6 +30,8 @@ kotlin {
             implementation(libs.androidx.credentials)
             implementation(libs.androidx.credentials.playServicesAuth)
             implementation(libs.googleid)
+            // Push notifications: Firebase Cloud Messaging, targeted by the Firebase Installation ID.
+            implementation(libs.firebase.messaging)
         }
     }
 }

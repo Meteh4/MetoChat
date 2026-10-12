@@ -29,6 +29,11 @@
         android:name="android.permission.WRITE_EXTERNAL_STORAGE"
         android:maxSdkVersion="28" />
     <!--
+        Notifications (message and friend-request pushes, ADR 0013). Asked for in the notification
+        settings; denied, the app registers no device and shows nothing.
+    -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!--
         No CAMERA permission on purpose: photos are taken by the system camera app
         (ACTION_IMAGE_CAPTURE), which needs no permission unless the app declares CAMERA.
         Files picked or taken are shared through FileKit's own FileProvider.
@@ -71,7 +76,47 @@
                     android:host="auth-callback"
                     android:scheme="metochat" />
             </intent-filter>
+            <!-- Notification taps: metochat://chat/<conversation id> (must match DeepLinkRoutes). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="chat"
+                    android:scheme="metochat" />
+            </intent-filter>
+            <!-- metochat://friend-requests -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="friend-requests"
+                    android:scheme="metochat" />
+            </intent-filter>
         </activity>
+
+        <!--
+            Firebase Cloud Messaging. The installation is registered under its Firebase Installation
+            ID (the meta-data flag below), never under the deprecated registration token, and the app
+            initializes Firebase itself from the values of `local.properties`
+            (see `FirebaseAndroidConfig`), so no google-services.json and no Google Services plugin
+            are needed.
+        -->
+        <meta-data
+            android:name="firebase_messaging_installation_id_enabled"
+            android:value="true" />
+        <service
+            android:name=".push.MetoFirebaseMessagingService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="com.google.firebase.MESSAGING_EVENT" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

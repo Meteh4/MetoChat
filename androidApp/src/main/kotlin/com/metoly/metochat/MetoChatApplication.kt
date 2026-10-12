@@ -2,6 +2,7 @@ package com.metoly.metochat
 
 import android.app.Application
 import com.metoly.metochat.di.initKoin
+import com.metoly.metochat.push.AppNotifications
 import org.koin.android.ext.koin.androidContext
 
 class MetoChatApplication : Application() {
@@ -13,5 +14,7 @@ class MetoChatApplication : Application() {
         initKoin {
             androidContext(this@MetoChatApplication)
         }
+        // Before the first push arrives; Android 8+ needs the channel to show anything.
+        AppNotifications.createChannel(this)
     }
 }

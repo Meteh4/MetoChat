@@ -74,6 +74,22 @@ fun isSecretKey(key: String): Boolean {
 val supabaseUrl = normalizeSupabaseUrl(secret("SUPABASE_URL"))
 val supabasePublishableKey = secret("SUPABASE_PUBLISHABLE_KEY")
 
+// Firebase Android configuration (FCM). Public client identifiers, not secrets; empty = Android push
+// stays disabled and the app registers no device (iOS uses APNs and needs nothing here).
+// Firebase console > Project settings > Your apps > Android app > google-services.json holds these.
+val firebaseAppId = secret("FIREBASE_ANDROID_APP_ID")
+val firebaseProjectId = secret("FIREBASE_PROJECT_ID")
+val firebaseApiKey = secret("FIREBASE_API_KEY")
+val firebaseSenderId = secret("FIREBASE_SENDER_ID")
+val firebaseValues = listOf(firebaseAppId, firebaseProjectId, firebaseApiKey, firebaseSenderId)
+if (firebaseValues.any { it.isNotEmpty() } && firebaseValues.any { it.isEmpty() }) {
+    logger.warn(
+        "w: Android push is half configured: set FIREBASE_ANDROID_APP_ID, FIREBASE_PROJECT_ID, " +
+            "FIREBASE_API_KEY and FIREBASE_SENDER_ID together (see local.properties.example). " +
+            "Without all four, Android devices are not registered for notifications.",
+    )
+}
+
 // OAuth client IDs are public identifiers (not secrets). Empty value = native Google sign-in disabled,
 // the app falls back to the browser OAuth flow. Must be the *Web application* client ID: Android's
 // Credential Manager uses it as `serverClientId`, so it becomes the ID token audience Supabase checks.
@@ -106,5 +122,9 @@ buildkonfig {
         buildConfigField(STRING, "SUPABASE_URL", supabaseUrl)
         buildConfigField(STRING, "SUPABASE_PUBLISHABLE_KEY", supabasePublishableKey)
         buildConfigField(STRING, "GOOGLE_WEB_CLIENT_ID", googleWebClientId)
+        buildConfigField(STRING, "FIREBASE_ANDROID_APP_ID", firebaseAppId)
+        buildConfigField(STRING, "FIREBASE_PROJECT_ID", firebaseProjectId)
+        buildConfigField(STRING, "FIREBASE_API_KEY", firebaseApiKey)
+        buildConfigField(STRING, "FIREBASE_SENDER_ID", firebaseSenderId)
     }
 }

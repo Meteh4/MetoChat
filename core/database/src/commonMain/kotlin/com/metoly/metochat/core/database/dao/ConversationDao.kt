@@ -29,4 +29,12 @@ public interface ConversationDao {
     /** Optimistic read receipt: the user has seen everything. */
     @Query("UPDATE conversations SET unread_count = 0 WHERE id = :id")
     public suspend fun clearUnread(id: String)
+
+    /** The stored mute state of one conversation, `null` when it is not silenced. */
+    @Query("SELECT muted_until_micros FROM conversations WHERE id = :id")
+    public suspend fun mutedUntil(id: String): Long?
+
+    /** Optimistic mute: the chat list shows the change before the server confirms it. */
+    @Query("UPDATE conversations SET muted_until_micros = :mutedUntilMicros WHERE id = :id")
+    public suspend fun setMutedUntil(id: String, mutedUntilMicros: Long?)
 }

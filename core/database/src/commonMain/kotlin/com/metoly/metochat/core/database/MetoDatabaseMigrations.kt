@@ -142,6 +142,11 @@ internal object MetoDatabaseMigrations {
         connection.execSQL("ALTER TABLE `conversations` ADD COLUMN `group_photo_path` TEXT")
     }
 
+    /** 7 → 8, the mute state of each conversation (notifications, ADR 0013). */
+    val MIGRATION_7_8: Migration = Migration(7, 8) { connection ->
+        connection.execSQL("ALTER TABLE `conversations` ADD COLUMN `muted_until_micros` INTEGER")
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -149,6 +154,7 @@ internal object MetoDatabaseMigrations {
         MIGRATION_4_5,
         MIGRATION_5_6,
         MIGRATION_6_7,
+        MIGRATION_7_8,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

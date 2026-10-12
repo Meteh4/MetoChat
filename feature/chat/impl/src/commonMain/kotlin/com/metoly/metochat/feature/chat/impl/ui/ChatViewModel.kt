@@ -90,6 +90,7 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
@@ -125,6 +126,7 @@ private data class LocalState(
     val messageDeletion: MessageDeletionUi? = null,
     val isDeleteChatDialogVisible: Boolean = false,
     val isDeletingChat: Boolean = false,
+    val isMuteDialogVisible: Boolean = false,
     val recentMedia: RecentMediaUi = RecentMediaUi.Hidden,
     val importingRecentMedia: ImmutableList<String> = persistentListOf(),
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
@@ -332,6 +334,8 @@ internal class ChatViewModel(
             messageDeletion = local.messageDeletion,
             isDeleteChatDialogVisible = local.isDeleteChatDialogVisible,
             isDeletingChat = local.isDeletingChat,
+            isMuted = loaded?.preview?.mutedUntil?.let { mutedUntil -> mutedUntil > clock.now() } ?: false,
+            isMuteDialogVisible = local.isMuteDialogVisible,
             recentMedia = local.recentMedia,
             selectedRecentMedia = local.attachments.mapNotNull { it.libraryId }.toImmutableList(),
             importingRecentMedia = local.importingRecentMedia,
@@ -350,6 +354,13 @@ internal class ChatViewModel(
     init {
         markAsReadWhileVisible()
         publishTypingSignals()
+        trackActiveConversation()
+    }
+
+    override fun onCleared() {
+        // The user is no longer reading this conversation: it may be announced again.
+        useCases.setActiveConversation(null)
+        super.onCleared()
     }
 
     fun onAction(action: ChatAction) {
@@ -393,6 +404,10 @@ internal class ChatViewModel(
             is ChatAction.RequestMessageDeletion -> requestMessageDeletion(action.key)
             is ChatAction.ConfirmMessageDeletion -> deleteMessage(forEveryone = action.forEveryone)
             ChatAction.DismissMessageDeletion -> localState.update { it.copy(messageDeletion = null) }
+            ChatAction.OpenMuteDialog -> localState.update { it.copy(isMuteDialogVisible = true) }
+            ChatAction.DismissMuteDialog -> localState.update { it.copy(isMuteDialogVisible = false) }
+            is ChatAction.MuteConversation -> setMuted(action.duration.endsAt(clock.now()))
+            ChatAction.UnmuteConversation -> setMuted(null)
             ChatAction.RequestChatDeletion -> localState.update { it.copy(isDeleteChatDialogVisible = true) }
             ChatAction.ConfirmChatDeletion -> deleteChat()
             ChatAction.DismissChatDeletion -> localState.update { local ->
@@ -845,6 +860,28 @@ internal class ChatViewModel(
                     emit(ChatEffect.ShowConversationError(result.error))
                 }
             }
+        }
+    }
+
+    /**
+     * Silences notifications of this chat until [mutedUntil] (or switches them back on with `null`).
+     * The server stores the mute per participant, so the state comes back through the conversation
+     * stream and the chat list shows the muted chat as well.
+     */
+    private fun setMuted(mutedUntil: Instant?) {
+        localState.update { it.copy(isMuteDialogVisible = false) }
+        viewModelScope.launch {
+            when (val result = useCases.setConversationMuted(conversationId, mutedUntil)) {
+                is AppResult.Success -> emit(ChatEffect.ConversationMuteChanged(isMuted = mutedUntil != null))
+                is AppResult.Failure -> emit(ChatEffect.ShowConversationError(result.error))
+            }
+        }
+    }
+
+    /** Reports the open chat, so its own new messages are not announced as notifications (ADR 0013). */
+    private fun trackActiveConversation() {
+        viewModelScope.launch {
+            isVisible.collect { visible -> useCases.setActiveConversation(conversationId.takeIf { visible }) }
         }
     }
 

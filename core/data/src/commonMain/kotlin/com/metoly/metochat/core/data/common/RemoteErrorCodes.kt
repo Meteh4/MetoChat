@@ -6,7 +6,8 @@ package com.metoly.metochat.core.data.common
  * MC401), `supabase/migrations/20261008200000_messaging.sql` (MC007, MC008),
  * `supabase/migrations/20261009120000_media_messages.sql` (MC009),
  * `supabase/migrations/20261011120000_message_actions.sql` (MC010, MC011), and
- * `supabase/migrations/20261015120400_group_conversations.sql` (MC012–MC016).
+ * `supabase/migrations/20261015120400_group_conversations.sql` (MC012–MC016), and
+ * `supabase/migrations/20261016120000_notifications.sql` (MC020).
  */
 internal object RemoteErrorCodes {
     const val USER_NOT_FOUND: String = "MC001"
@@ -32,6 +33,9 @@ internal object RemoteErrorCodes {
     const val GROUP_LAST_ADMINISTRATOR: String = "MC014"
     const val GROUP_TOO_MANY_MEMBERS: String = "MC015"
     const val GROUP_MEMBER_REQUIRED: String = "MC016"
+
+    /** `register_device_token`: the platform or the push target is not usable. */
+    const val INVALID_DEVICE_TOKEN: String = "MC020"
 
     const val NOT_AUTHENTICATED: String = "MC401"
 }

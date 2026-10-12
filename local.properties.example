@@ -13,3 +13,13 @@ SUPABASE_PUBLISHABLE_KEY=sb_publishable_xxxxxxxxxxxxxxxxxxxxxxxx
 # Google Cloud Console > APIs & Services > Credentials > OAuth client ID of type *Web application*
 # (the same client whose ID/secret are entered in Supabase > Authentication > Providers > Google).
 GOOGLE_WEB_CLIENT_ID=1234567890-xxxxxxxxxxxxxxxx.apps.googleusercontent.com
+
+# Android push notifications (Firebase Cloud Messaging). Public identifiers, not secrets.
+# Firebase console > Project settings > Your apps > Android app: the same values as in its
+# google-services.json. All four are needed; leave them empty to ship without Android push
+# (the notification settings then say that this build cannot show them).
+# iOS uses Apple Push Notification service directly and needs nothing here.
+FIREBASE_ANDROID_APP_ID=1:1234567890:android:abcdef1234567890
+FIREBASE_PROJECT_ID=your-firebase-project
+FIREBASE_API_KEY=AIzaSy...
+FIREBASE_SENDER_ID=1234567890

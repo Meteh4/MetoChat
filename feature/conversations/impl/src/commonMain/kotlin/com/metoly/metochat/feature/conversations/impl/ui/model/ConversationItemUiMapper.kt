@@ -6,6 +6,7 @@ import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
+import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 
@@ -16,6 +17,7 @@ internal fun ConversationPreview.toItemUi(
     onlineUserIds: Set<UserId>,
     timeZone: TimeZone,
     today: LocalDate,
+    now: Instant,
 ): ConversationItemUi {
     val message = lastMessage
     val peerProfile = peer
@@ -33,6 +35,7 @@ internal fun ConversationPreview.toItemUi(
             unreadCount > MAX_UNREAD_BADGE -> "$MAX_UNREAD_BADGE+"
             else -> unreadCount.toString()
         },
+        isMuted = mutedUntil != null && mutedUntil > now,
     )
 }
 

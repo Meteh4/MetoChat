@@ -1,0 +1,223 @@
+# ADR 0013: Notifications (push and in-app)
+
+- **Status:** Accepted
+- **Date:** 2026-10-12
+
+## Context
+
+MetoChat had no notifications at all: a message of somebody else was only visible while the app was
+open, on the screen the user happened to be on. The chat list refetched itself through Realtime
+signals (`conversations_changed` on the private `inbox:<user_id>` topic, ADR 0002/0007), which is
+exactly the moment the app knows a message arrived — but nothing reached the user while the app was
+in the background.
+
+The app targets **Android, iOS and Desktop (JVM)** from one `shared` module, and its whole backend is
+Supabase (PROJECT_RULES §1/§8): tables, `security definer` RPCs, Realtime, and Edge Functions. There
+is no server of our own, no third-party notification service (OneSignal and friends are out: another
+account, another bill, another place where user data lives), and no `service_role` key in the client
+(§8.1).
+
+Platform push is not symmetric:
+
+- **Android** delivers through **Firebase Cloud Messaging**. Since firebase-messaging 25.1 an
+  installation is targeted by its **Firebase Installation ID** (FID) — the registration-token API is
+  deprecated and the two must never be mixed. A data-only message wakes the app through the FCM
+  service, which decides what to show.
+- **iOS** delivers through **APNs** with the team's `.p8` key. The alert is shown by the system, so
+  the payload carries the wording; whether it appears in the foreground is up to the app's
+  `UNUserNotificationCenterDelegate`.
+- **Desktop** has no push channel at all: a desktop app is either on screen or not running. Windows
+  and Linux have no equivalent of APNs/FCM that a Compose Desktop app could use without shipping
+  another dependency and another set of credentials.
+
+Two user-facing requirements shaped the design:
+
+1. Nobody wants to be notified of the chat they are reading — including the foreground case, where an
+   OS notification would be redundant (and on iOS would even appear over the chat).
+2. Users must be able to turn notifications down: global switches (direct messages, groups, friend
+   requests, whether the text of a message is shown) and a per-conversation mute.
+
+## Decisions
+
+### 1. The database decides *when*, one Edge Function decides *what* — and the client sends nothing
+
+`send_message`, `send_friend_request`, `create_group_conversation` and the membership RPCs all run
+inside Postgres, so triggers on `messages`, `friendships` and `conversation_participants` know
+exactly when something happened. They call `public.dispatch_notification_push(jsonb)`, which posts
+the **identifiers only** through `pg_net` to the `send-push` Edge Function, authenticated with a
+shared secret header (`x-metochat-push-secret`):
+
+```
+{ "type": "message",            "conversation_id": …, "message_id": …, "sender_id": … }
+{ "type": "friend_request",     "friendship_id": …, "requester_id": …, "addressee_id": … }
+{ "type": "group_member_added", "conversation_id": …, "member_id": …, "actor_id": … }
+```
+
+The function resolves everything else with the `service_role` key: participants, their mute and
+preference rows, their devices, the wording, the badge count, the deep link — and sends through FCM
+(Android) and APNs (iOS). The endpoint and the secret live in **Vault** (`notification_push_url`,
+`notification_push_secret`), never in the schema; without both the trigger returns immediately, so a
+project that does not use push behaves exactly as before.
+
+Consequences of that split: the client never talks to `functions-kt` for notifications (the function
+is server-to-server, `verify_jwt = false` plus the shared secret — `supabase/config.toml`), the
+secret never reaches a device, and a trigger can never be trusted to render a sentence.
+
+### 2. Delivering a notification must never break the write that caused it
+
+The trigger functions swallow every error (`begin … exception when others then raise warning`), the
+function answers **200 for every well-formed event** (`{ "delivered": n }` or `{ "ignored": reason }`)
+so `pg_net` does not retry a notification that no longer makes sense, and delivery per device is
+independent: one rejected device does not stop the others. `401` (wrong secret), `400` (unparsable
+JSON) and `500` (own environment secrets missing) are the only failures the caller can do anything
+about. Sending a message must not fail because a push provider was down.
+
+The function is idempotent in the sense that matters: it re-reads the row it is about (`message`,
+`friendship`, membership) and drops the notification when the world moved on (`deleted_at` set,
+request no longer `pending`, sender already unmounted, chat gone) or when it is stale (a message or
+request older than 10 minutes; a device nobody refreshed for 180 days).
+
+### 3. Android is targeted by the Firebase Installation ID, without the Google Services plugin
+
+The app calls `FirebaseMessaging.getInstance().register()`; FCM answers through
+`FirebaseMessagingService.onRegistered(installationId)`, which the app shell stores
+(`AndroidPushTargets`, in memory and on disk) and registers with the server. That requires the
+manifest flag `firebase_messaging_installation_id_enabled = true`; under it, `getToken()`,
+`deleteToken()` and `onNewToken()` are deprecated and throw, so they are not used anywhere. The same
+FID mode needs the FCM HTTP v1 `fid` field of the `message` object (never `token`).
+
+The SDK is configured by hand from four BuildKonfig values (`FIREBASE_ANDROID_APP_ID`,
+`FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_SENDER_ID`, read from `local.properties`), so
+the build needs **neither `google-services.json` nor the Google Services Gradle plugin**: an
+incomplete configuration simply means `isSupported = false` and the settings screen says so, instead
+of a silent no-op or a build that fails for people without a Firebase project.
+
+Android messages are **data only** (`android.priority = high`, ttl 600 s, collapse key
+`conversation:<id>`), so the app — not the SDK — builds the notification. `MetoFirebaseMessagingService`
+posts it (`AppNotifications`, one channel `messages`, one notification per conversation, tap opens
+`metochat://chat/<id>`) unless the app is on screen, in which case the in-app banner is already
+telling the user.
+
+### 4. iOS uses APNs directly, and the foreground stays silent
+
+No Firebase SDK on iOS: the device token comes from `UIApplication.registerForRemoteNotifications()`
+and the wording is in the APNs alert (`apns-topic` = bundle id, `apns-priority` 10, expiry +600 s,
+`aps.sound = default`, badge from the unread count, `thread-id` = the conversation). A hidden Swift
+bridge (`iosApp/iosApp/Push/PushBridge.swift`, `PushAppDelegate`) reports the permission and the
+token to Kotlin through `IosPushBridge`, because Kotlin cannot subclass `UIApplicationDelegate`.
+
+`PushBridge` is the notification-centre delegate and returns **no presentation options** in
+`willPresent`: a push that arrives while the app is on screen is not shown, the in-app banner takes
+over. Tapping a notification forwards the payload's `deep_link` to `handleDeepLink`, i.e. the same
+path an outside link takes.
+
+The bridge only uses types declared in `shared` (`IosNotificationPermission`, not `PushPermission`
+from `core:model`): a Kotlin/Native framework exports the declarations of its own module, not those
+of an `implementation` dependency.
+
+Push needs the `aps-environment` entitlement, so `MetoChat.entitlements` is signed in selectively
+through `METO_APPLE_CAPABILITIES` in `Config.xcconfig` (default: follow `METO_NATIVE_APPLE_SIGN_IN`).
+A free/personal Apple team cannot sign push, and the build stays possible: no entitlement means no
+token, which the app reports as "no push on this device".
+
+### 5. The in-app banner covers the foreground — and all of Desktop
+
+`RealtimeInAppNotificationCenter` follows the **same private inbox signal** the chat list does and
+refetches the top of the chat list whenever it rings; `InAppNotificationDecider` turns that snapshot
+into at most one announcement per conversation. This reuses the existing realtime machinery (ADR
+0002/0007) instead of adding a second channel, so an announcement can never disagree with the list
+the user sees behind the banner. A fresh baseline is taken whenever the app comes to the foreground
+or the account changes, so messages that arrived while the app was away are not announced twice.
+
+The rules match the server's: no message of the user, never a `system` or deleted message, nothing
+older than two minutes, nothing muted, nothing switched off, nothing for the conversation on screen
+(`SetActiveConversationUseCase`, reported by the open chat screen).
+
+The announcement carries **data, not a sentence** (`InAppNotification`: sender, group title, kind,
+text, attachment count) and the UI words it (R-LANG-3) — the same way the chat list words a
+`LastMessagePreview`. Desktop shows exactly this banner and no OS notification.
+
+### 6. Mute is an instant, preferences are rows, and both belong to the server
+
+`conversation_participants.muted_until` (NULL = not muted, a far-future value = "until I switch it
+back on") rather than a boolean: "mute for 8 hours" needs no cleanup job, and both the chat list and
+the sender read one column. `NotificationPreferences` (messages / groups / friend requests /
+preview) lives in `notification_preferences`, materialized with defaults on first read.
+
+Both are the **server's** state: it is the server that decides whether a push leaves, and the client
+must not believe it knows better. So a change is written first (`set_conversation_muted`,
+`set_notification_preferences`) and only then mirrored locally; offline, the app says so instead of
+pretending it was saved. The mute is stored per participant but optimistically applied to the Room
+copy of the chat list, so the chat shows the change at once, and the stored value is restored when
+the server refuses.
+
+Devices are the third piece: `device_tokens` holds one row per installation (unique on
+`platform, token`, so re-registering moves ownership), written by `register_device_token` /
+`unregister_device_token`. The row is removed on **sign-out** and whenever the permission is revoked
+or the platform retires the target, so a second account on the same device never receives the first
+one's messages; the sender also drops tokens the provider rejects (FCM 404/`UNREGISTERED`, APNs 410
+/ `BadDeviceToken` / `Unregistered`) and rows nobody refreshed for 180 days.
+
+The client side of that is `PushRegistrationRepository.sync()`: signed in, push supported, permission
+granted → register the target, and keep it in line whenever the target, the permission, the session,
+the connection or the foreground state changes.
+
+### 7. The permission is asked where it is visible
+
+`AppPermission.Notifications` (already in `core:ui`) is asked from the notification settings screen,
+where the user can see what it is for; the first push is never the reason for a prompt. Answering it
+runs `syncPushRegistration()`, which registers this installation on a grant and removes it on a
+denial. Android 13+ uses `POST_NOTIFICATIONS`; iOS uses `UNUserNotificationCenter` (the permission is
+asked by the UI, the *token* by `IosPushBridge.registerForRemoteNotifications`).
+
+### 8. Deep links, not "open the app"
+
+A notification tap must open the conversation, not just the app. The payload carries
+`deep_link` (`metochat://chat/<conversation_id>`, `metochat://friend-requests`), which
+`DeepLinkRoutes` turns into a synthetic back stack (`[HomeRoute, ChatRoute(id)]`); the shell applies
+it as soon as the main graph exists (R-NAV-13), so Back leaves the chat instead of closing the app.
+The in-app banner calls the same function with the same URL. Android adds two `<intent-filter>`s for
+those hosts, iOS needs no extra configuration (`CFBundleURLTypes` already covers the scheme).
+
+## Alternatives considered
+
+- **OneSignal / Firebase-as-a-service.** Rejected: a third party in the data path of every message,
+  another account, another bill, and it replaces a decision the server already makes (`send-push`
+  knows the participants, mutes and preferences).
+- **Realtime alone, no OS push.** Rejected: a backgrounded mobile app receives nothing (and iOS
+  suspends it), which is the whole point of a notification.
+- **Firebase on iOS too** (one provider, one payload shape). Rejected: it would add a second SDK, the
+  `GoogleService-Info.plist`, and a device-token flow where APNs already provides one directly;
+  Android keeps FCM because it is the only channel Google Play services delivers.
+- **Sending from the client** after `send_message` returns. Rejected: the sender would need the
+  recipients' devices and preferences (impossible under RLS), could skip the notification by closing
+  the app, and a group message would fan out N times.
+- **A `pg_cron` job draining a `notifications` queue.** Rejected for now: `pg_net` already delivers
+  asynchronously and the function does the work; a queue only becomes interesting if retries with
+  backoff are needed.
+- **Topic subscriptions on Android** (`conversation:<id>`). Rejected: topic membership needs a
+  registration token (not a FID), the mute and preference state is per user, and `collapse_key`
+  already gives one notification per conversation.
+
+## Consequences
+
+- **Setup is per platform, and optional per provider**: `local.properties` (Firebase values) enables
+  Android, the `APNS_*` secrets plus the entitlement enable iOS, and a project may use only one of
+  them. `supabase/README.md` documents the steps; `send-push` skips a provider whose secrets are
+  absent.
+- **Push is best effort by design.** A drop (provider outage, missing configuration, Vault secret
+  missing, device without a token) is invisible to the user: the message is in the chat list, which
+  is the source of truth. Delivery diagnostics live in the function log and in `net._http_response`.
+- **The notification wording lives in one place** (`supabase/functions/_shared/content.ts`), while
+  the in-app banner is worded from the same data in `core:ui`. Changing a sentence means changing the
+  module that draws it, not the payload.
+- **The badge is an approximation**: `get_unread_message_count` sums the unread messages of up to
+  100 per conversation and caps the total at 99; Android shows it as a number badge where the
+  launcher supports it, iOS on the app icon.
+- **Mute is per participant, and the sender respects it**: the app hides the information from the
+  notification, but the muted user still sees the message when they open the chat.
+- **Desktop is not a second-class citizen, but it has no OS notification.** The banner is the feature
+  there, and `PushMessaging` reports `isSupported = false` instead of pretending.
+- **`PROJECT_RULES` §8 lists `functions-kt` for push.** Nothing in the client calls the push function
+  (it is server-to-server), so the rule is untouched; the client keeps `functions-kt` installed for
+  server-side logic it calls directly.

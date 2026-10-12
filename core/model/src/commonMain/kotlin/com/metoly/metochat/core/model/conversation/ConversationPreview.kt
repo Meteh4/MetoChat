@@ -16,6 +16,8 @@ import kotlinx.serialization.Serializable
  * @property lastMessage the newest message, `null` while the conversation is empty.
  * @property unreadCount messages the signed-in user has not seen (capped at 100).
  * @property peerLastReadAt read cursor used to show Seen status; for groups, all other members must have read.
+ * @property mutedUntil while in the future, notifications of this conversation are suppressed for
+ *   the signed-in user; `null` when the conversation is not silenced ([MuteDuration]).
  */
 @Serializable
 public data class ConversationPreview(
@@ -33,4 +35,6 @@ public data class ConversationPreview(
     val currentUserRole: ConversationRole? = null,
     /** Private Storage path of a group's photo; `null` for direct conversations or groups without one. */
     val groupPhotoPath: String? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
+    val mutedUntil: Instant? = null,
 )

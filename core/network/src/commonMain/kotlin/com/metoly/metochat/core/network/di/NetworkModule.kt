@@ -1,9 +1,11 @@
 package com.metoly.metochat.core.network.di
 
+import com.metoly.metochat.core.network.FirebaseAndroidConfig
 import com.metoly.metochat.core.network.OAuthClientIds
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
 import com.metoly.metochat.core.network.conversation.SupabaseConversationRemoteDataSource
 import com.metoly.metochat.core.network.createMetoSupabaseClient
+import com.metoly.metochat.core.network.firebaseAndroidConfigFromBuildConfig
 import com.metoly.metochat.core.network.friend.FriendRemoteDataSource
 import com.metoly.metochat.core.network.friend.SupabaseFriendRemoteDataSource
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
@@ -16,6 +18,8 @@ import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.SupabaseMessageRemoteDataSource
 import com.metoly.metochat.core.network.message.SupabaseTypingRemoteDataSource
 import com.metoly.metochat.core.network.message.TypingRemoteDataSource
+import com.metoly.metochat.core.network.notification.NotificationRemoteDataSource
+import com.metoly.metochat.core.network.notification.SupabaseNotificationRemoteDataSource
 import com.metoly.metochat.core.network.oAuthClientIdsFromBuildConfig
 import com.metoly.metochat.core.network.presence.PresenceRemoteDataSource
 import com.metoly.metochat.core.network.presence.SupabasePresenceRemoteDataSource
@@ -38,6 +42,7 @@ public val networkModule: Module = module {
     single<SupabaseClient> { createMetoSupabaseClient() }
     single<Auth> { get<SupabaseClient>().auth }
     single<OAuthClientIds> { oAuthClientIdsFromBuildConfig() }
+    single<FirebaseAndroidConfig> { firebaseAndroidConfigFromBuildConfig() }
 
     single { RealtimeChannelSupervisor(supabase = get()) }
     single<RealtimeConnection> { get<RealtimeChannelSupervisor>() }
@@ -51,6 +56,7 @@ public val networkModule: Module = module {
     singleOf(::SupabaseMessageRemoteDataSource) { bind<MessageRemoteDataSource>() }
     singleOf(::SupabaseTypingRemoteDataSource) { bind<TypingRemoteDataSource>() }
     singleOf(::SupabaseMediaRemoteDataSource) { bind<MediaRemoteDataSource>() }
+    singleOf(::SupabaseNotificationRemoteDataSource) { bind<NotificationRemoteDataSource>() }
     singleOf(::SupabaseStickerLibraryBackupRemoteDataSource) { bind<StickerLibraryBackupRemoteDataSource>() }
     single<GeocodingRemoteDataSource> { NominatimGeocodingRemoteDataSource() }
 }

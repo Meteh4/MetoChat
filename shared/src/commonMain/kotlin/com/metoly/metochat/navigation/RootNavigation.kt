@@ -5,9 +5,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavKey
@@ -15,6 +18,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import com.metoly.metochat.DeepLinkRoutes
 import com.metoly.metochat.app.AppViewModel
 import com.metoly.metochat.app.RootState
 import com.metoly.metochat.core.designsystem.component.MetoGlassSheet
@@ -48,6 +52,17 @@ internal fun RootNavigation(root: RootState, appViewModel: AppViewModel) {
         entryProvider<NavKey> {
             installers.forEach { installer -> with(installer) { install(navigator) } }
         }
+    }
+
+    // A notification tapped while the app was closed (or while the session was still being
+    // restored) waits here until this graph can show it (R-NAV-13).
+    val deepLinkRoutes = remember(koin) { koin.get<DeepLinkRoutes>() }
+    val pendingDeepLink by deepLinkRoutes.pending.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingDeepLink, root) {
+        val stack = pendingDeepLink ?: return@LaunchedEffect
+        if (root != RootState.Main) return@LaunchedEffect
+        navigator.replaceAll(stack)
+        deepLinkRoutes.consume()
     }
 
     val transitions = root.navTransitions()

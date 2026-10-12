@@ -1,3 +1,5 @@
 <resources>
     <string name="app_name">MetoChat</string>
+    <string name="notification_channel_messages">Messages</string>
+    <string name="notification_channel_messages_description">New messages and friend requests.</string>
 </resources>

@@ -45,6 +45,7 @@ internal fun ConversationPreview.toEntity(): ConversationEntity = ConversationEn
         ParticipantJson.encodeToString(it)
     },
     groupPhotoPath = groupPhotoPath,
+    mutedUntilMicros = mutedUntil?.toEpochMicros(),
 )
 
 internal fun ConversationEntity.toDomain(): ConversationPreview {
@@ -75,6 +76,7 @@ internal fun ConversationEntity.toDomain(): ConversationPreview {
         }.orEmpty(),
         currentUserRole = currentUserRole?.let { ConversationRole.fromValue(it) },
         groupPhotoPath = groupPhotoPath,
+        mutedUntil = mutedUntilMicros?.let(::instantOfEpochMicros),
     )
 }
 

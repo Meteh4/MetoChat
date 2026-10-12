@@ -1,0 +1,119 @@
+package com.metoly.metochat.core.data.notification
+
+import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.common.keepListening
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.conversation.toDomain
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
+import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
+import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.notification.InAppNotification
+import com.metoly.metochat.core.model.notification.NotificationPreferences
+import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
+import kotlin.time.Clock
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.launch
+
+/**
+ * Announces new messages inside the running app.
+ *
+ * It follows the **same inbox signal** the chat list does — the database tells the client that a
+ * conversation changed — and refetches the newest conversations whenever it rings, so an
+ * announcement never needs a second realtime channel and can never disagree with the list the user
+ * sees behind the banner. Nothing is fetched while the app is in the background (the OS push covers
+ * that) or while the device is offline.
+ *
+ * [InAppNotificationDecider] holds the decision of what is an announcement; this class only feeds it
+ * with fresh data and the state of the app (foreground, active conversation, preferences).
+ */
+internal class RealtimeInAppNotificationCenter(
+    private val remote: ConversationRemoteDataSource,
+    private val owner: LocalDataOwner,
+    private val network: NetworkMonitor,
+    private val liveUpdates: LiveUpdatesRepository,
+    preferences: NotificationRepository,
+    private val decider: InAppNotificationDecider,
+    private val clock: Clock,
+    applicationScope: CoroutineScope,
+) : InAppNotificationCenter {
+
+    private val log = Logger.withTag("InAppNotifications")
+
+    private val activeConversationId = MutableStateFlow<String?>(null)
+    private val currentPreferences = MutableStateFlow(NotificationPreferences.Default)
+    private val announcements = MutableSharedFlow<InAppNotification>(
+        extraBufferCapacity = ANNOUNCEMENT_BUFFER,
+        // A banner nobody collects (no UI: a background service process) is not worth waiting for.
+        onBufferOverflow = BufferOverflow.DROP_OLDEST,
+    )
+
+    init {
+        applicationScope.launch {
+            preferences.observePreferences().collect { result ->
+                if (result is AppResult.Success) currentPreferences.value = result.data
+            }
+        }
+        applicationScope.launch {
+            combine(owner.userId, liveUpdates.isAppInForeground) { userId, isInForeground -> userId to isInForeground }
+                .distinctUntilChanged()
+                .collectLatest { (userId, isInForeground) ->
+                    // A new baseline: whatever happened while the app was away was pushed by the OS.
+                    decider.reset()
+                    if (userId == null || !isInForeground) return@collectLatest
+                    listen(userId)
+                }
+        }
+    }
+
+    override fun observeNotifications(): Flow<InAppNotification> = announcements.asSharedFlow()
+
+    override fun setActiveConversation(conversationId: ConversationId?) {
+        activeConversationId.value = conversationId?.value
+    }
+
+    private suspend fun listen(userId: String) {
+        network.isOnline.collectLatest { online ->
+            if (!online) return@collectLatest
+            remote.conversationChanges(userId)
+                .keepListening(log, description = "the in-app notifications")
+                .onStart { emit(Unit) }
+                .collectLatest { announce(userId) }
+        }
+    }
+
+    private suspend fun announce(userId: String) {
+        val snapshot = suspendRunCatching { remote.fetchMyConversations(before = null, limit = SNAPSHOT_SIZE) }
+            .onFailure { error -> log.w(error) { "Fetching the chats for an in-app notification failed" } }
+            .getOrNull()
+            ?: return
+        val fresh = snapshot.map { it.toDomain() }
+        val announcements = decider.decide(
+            snapshot = fresh,
+            userId = userId,
+            activeConversationId = activeConversationId.value,
+            preferences = currentPreferences.value,
+            now = clock.now(),
+        )
+        announcements.forEach { announcement -> this.announcements.emit(announcement) }
+    }
+
+    private companion object {
+        /** Only the top of the chat list can hold a message that just arrived. */
+        const val SNAPSHOT_SIZE: Int = 30
+
+        const val ANNOUNCEMENT_BUFFER: Int = 8
+    }
+}

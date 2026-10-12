@@ -27,6 +27,8 @@ import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
 import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
+import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversationUseCase
+import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.domain.sticker.CreateStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.DeleteStickerPackUseCase
@@ -37,6 +39,7 @@ import com.metoly.metochat.core.domain.sticker.RemoveStickerBackgroundUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.domain.validation.MessageLimits
+import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.DeviceMedia
@@ -60,14 +63,17 @@ import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.toReplyPreview
+import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConnectivityRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeDeviceMediaLibrary
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeInAppNotificationCenter
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMessageRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeNotificationRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakePresenceRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeStickerLibraryRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeTypingRepository
@@ -126,6 +132,8 @@ class ChatViewModelTest {
     private val connectivity = FakeConnectivityRepository()
     private val library = FakeDeviceMediaLibrary()
     private val stickers = FakeStickerLibraryRepository()
+    private val notifications = FakeNotificationRepository()
+    private val notificationCenter = FakeInAppNotificationCenter()
 
     @BeforeTest
     fun setUp() {
@@ -137,11 +145,12 @@ class ChatViewModelTest {
         Dispatchers.resetMain()
     }
 
-    private fun preview(unreadCount: Int = 0) = ConversationPreview(
+    private fun preview(unreadCount: Int = 0, mutedUntil: Instant? = null) = ConversationPreview(
         id = conversationId,
         peer = jane,
         lastActivityAt = now,
         unreadCount = unreadCount,
+        mutedUntil = mutedUntil,
     )
 
     private fun message(n: Int, sender: String = "jane") = Message(
@@ -179,6 +188,8 @@ class ChatViewModelTest {
                 setMessageStar = SetMessageStarUseCase(messages),
                 voteOnPoll = VoteOnPollUseCase(messages),
                 deleteConversation = DeleteConversationUseCase(conversations),
+                setConversationMuted = SetConversationMutedUseCase(notifications),
+                setActiveConversation = SetActiveConversationUseCase(notificationCenter),
                 media = ChatMediaUseCases(
                     startVoiceRecording = StartVoiceRecordingUseCase(recorder),
                     sendVoiceRecording = SendVoiceRecordingUseCase(recorder, SendMessageUseCase(messages)),
@@ -924,5 +935,52 @@ class ChatViewModelTest {
         assertTrue(viewModel.state.value.attachments.isEmpty())
         assertTrue(viewModel.state.value.importingRecentMedia.isEmpty())
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowMediaLibraryError(MediaLibraryError.Unavailable)), effects)
+    }
+
+    @Test
+    fun mutingAConversationStoresTheEndOfTheMuteAndConfirms() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.MuteConversation(MuteDuration.EightHours))
+        advanceUntilIdle()
+
+        // The server stores when the mute ends; the screen confirms it right away.
+        assertEquals(
+            listOf<Pair<ConversationId, Instant?>>(conversationId to Instant.parse("2026-10-08T20:00:00Z")),
+            notifications.mutes,
+        )
+        assertEquals(listOf<ChatEffect>(ChatEffect.ConversationMuteChanged(isMuted = true)), effects)
+    }
+
+    @Test
+    fun unmutingAConversationClearsTheMuteAndConfirms() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview(mutedUntil = Instant.parse("2026-10-09T12:00:00Z")))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isMuted)
+
+        viewModel.onAction(ChatAction.UnmuteConversation)
+        advanceUntilIdle()
+
+        assertEquals(listOf<Pair<ConversationId, Instant?>>(conversationId to null), notifications.mutes)
+        assertEquals(listOf<ChatEffect>(ChatEffect.ConversationMuteChanged(isMuted = false)), effects)
+    }
+
+    @Test
+    fun aRefusedMuteIsReported() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        notifications.result = AppResult.Failure(ConversationError.Network)
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.MuteConversation(MuteDuration.OneHour))
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf<ChatEffect>(ChatEffect.ShowConversationError(ConversationError.Network)),
+            effects,
+        )
     }
 }

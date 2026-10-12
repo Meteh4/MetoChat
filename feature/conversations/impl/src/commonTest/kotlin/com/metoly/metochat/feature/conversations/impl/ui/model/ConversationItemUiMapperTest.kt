@@ -21,13 +21,19 @@ class ConversationItemUiMapperTest {
 
     private val jane = UserProfile(id = UserId("jane"), username = "jane", displayName = "Jane Doe")
     private val today = LocalDate(2026, 10, 8)
+    private val now = Instant.parse("2026-10-08T14:10:00Z")
 
-    private fun preview(lastMessage: LastMessagePreview? = null, unreadCount: Int = 0) = ConversationPreview(
+    private fun preview(
+        lastMessage: LastMessagePreview? = null,
+        unreadCount: Int = 0,
+        mutedUntil: Instant? = null,
+    ) = ConversationPreview(
         id = ConversationId("conversation"),
         peer = jane,
         lastActivityAt = Instant.parse("2026-10-07T09:00:00Z"),
         lastMessage = lastMessage,
         unreadCount = unreadCount,
+        mutedUntil = mutedUntil,
     )
 
     private fun lastMessage(
@@ -48,7 +54,7 @@ class ConversationItemUiMapperTest {
         durationMillis = durationMillis,
     )
 
-    private fun ConversationPreview.map(online: Set<UserId> = emptySet()) = toItemUi(online, TimeZone.UTC, today)
+    private fun ConversationPreview.map(online: Set<UserId> = emptySet()) = toItemUi(online, TimeZone.UTC, today, now)
 
     @Test
     fun conversationWithoutMessagesShowsWhenItStarted() {
@@ -118,5 +124,14 @@ class ConversationItemUiMapperTest {
     fun unreadCountIsCapped() {
         assertEquals("7", preview(unreadCount = 7).map().unreadBadge)
         assertEquals("99+", preview(unreadCount = 100).map().unreadBadge)
+    }
+
+    @Test
+    fun aConversationIsMarkedMutedOnlyWhileTheMuteLasts() {
+        assertFalse(preview().map().isMuted)
+        // A mute in the past has expired: the row looks normal again.
+        assertFalse(preview(mutedUntil = Instant.parse("2026-10-08T13:00:00Z")).map().isMuted)
+        assertTrue(preview(mutedUntil = Instant.parse("2026-10-08T15:00:00Z")).map().isMuted)
+        assertTrue(preview(mutedUntil = Instant.parse("9999-12-31T23:59:59Z")).map().isMuted)
     }
 }

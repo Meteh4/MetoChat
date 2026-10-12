@@ -63,4 +63,7 @@ public data class ConversationEntity(
     val participantsJson: String? = null,
     @ColumnInfo(name = "group_photo_path")
     val groupPhotoPath: String? = null,
+    /** Instant the user silenced this conversation until; `null` when it is not silenced. */
+    @ColumnInfo(name = "muted_until_micros")
+    val mutedUntilMicros: Long? = null,
 )
