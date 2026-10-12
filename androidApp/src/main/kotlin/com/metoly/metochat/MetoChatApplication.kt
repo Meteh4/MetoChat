@@ -1,6 +1,7 @@
 package com.metoly.metochat
 
 import android.app.Application
+import com.metoly.metochat.core.data.notification.AndroidFirebaseApp
 import com.metoly.metochat.di.initKoin
 import com.metoly.metochat.push.AppNotifications
 import org.koin.android.ext.koin.androidContext
@@ -14,6 +15,11 @@ class MetoChatApplication : Application() {
         initKoin {
             androidContext(this@MetoChatApplication)
         }
+        // Before any other component of this process: a push starts a process that has no screen and
+        // hands the message straight to the messaging service, and every Firebase component resolves
+        // the default app on its own. Initializing it when the app first registers was too late there
+        // (ADR 0013); without a complete configuration this only logs why push stays off.
+        AndroidFirebaseApp.initialize(this)
         // Before the first push arrives; Android 8+ needs the channel to show anything.
         AppNotifications.createChannel(this)
     }

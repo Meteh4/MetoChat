@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Connectivity callbacks: offline mode pauses sync and resumes it when the network returns. -->
@@ -107,6 +108,17 @@
             (see `FirebaseAndroidConfig`), so no google-services.json and no Google Services plugin
             are needed.
         -->
+        <!--
+            The SDK's startup provider initializes the default app from the `google_app_id` resource,
+            which only the Google Services plugin writes; this build has none (ADR 0013), so the
+            provider could only log "no default options were found" and leave the process without a
+            Firebase app until the app made one. `MetoChatApplication` initializes Firebase itself,
+            before any component of the process can run, so the provider is removed from the merge.
+        -->
+        <provider
+            android:name="com.google.firebase.provider.FirebaseInitProvider"
+            tools:node="remove" />
+
         <meta-data
             android:name="firebase_messaging_installation_id_enabled"
             android:value="true" />

@@ -92,6 +92,14 @@ the build needs **neither `google-services.json` nor the Google Services Gradle 
 incomplete configuration simply means `isSupported = false` and the settings screen says so, instead
 of a silent no-op or a build that fails for people without a Firebase project.
 
+The default app is created by the app itself — `AndroidFirebaseApp`, called from
+`MetoChatApplication.onCreate` — and not by the SDK's startup provider, which is removed from the
+merged manifest: the `google_app_id` resource it reads only exists with the plugin, so on its own it
+could do nothing but log *"Default FirebaseApp failed to initialize because no default options were
+found"* and leave the process without a default app. Which process matters: a push starts the app
+without a screen and hands the message straight to the messaging service, which resolves the default
+app on its own, so initializing Firebase when the app first registers was too late there.
+
 Android messages are **data only** (`android.priority = high`, ttl 600 s, collapse key
 `conversation:<id>`), so the app — not the SDK — builds the notification. `MetoFirebaseMessagingService`
 posts it (`AppNotifications`, one channel `messages`, one notification per conversation, tap opens

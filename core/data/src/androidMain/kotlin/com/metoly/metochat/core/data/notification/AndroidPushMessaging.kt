@@ -7,8 +7,6 @@ import android.os.Build
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import co.touchlab.kermit.Logger
-import com.google.firebase.FirebaseApp
-import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.model.notification.PushPermission
@@ -24,10 +22,11 @@ import kotlinx.coroutines.flow.asStateFlow
  * through `FirebaseMessagingService.onRegistered`, which the app shell forwards to
  * [AndroidPushTargets].
  *
- * Firebase is initialized here from [FirebaseAndroidConfig] (the values of `google-services.json`),
- * so the build needs neither the Google Services Gradle plugin nor that file. Without a complete
- * configuration, [isSupported] is `false`: the settings screen says notifications are unavailable in
- * this build instead of silently doing nothing.
+ * Firebase is configured from [FirebaseAndroidConfig] (the values of `google-services.json`), so the
+ * build needs neither the Google Services Gradle plugin nor that file; the default app itself is
+ * created by [AndroidFirebaseApp], which the app shell calls when a process starts — a push starts
+ * one without any screen. Without a complete configuration, [isSupported] is `false`: the settings
+ * screen says notifications are unavailable in this build instead of silently doing nothing.
  */
 internal class AndroidPushMessaging(
     private val context: Context,
@@ -49,8 +48,9 @@ internal class AndroidPushMessaging(
     override suspend fun requestRegistration() {
         // The user may have changed the permission in the system settings meanwhile.
         permission.value = currentPermission()
-        if (!isSupported) return
-        ensureFirebaseApp()
+        // The shell initializes Firebase when the process starts (see [AndroidFirebaseApp]); this
+        // only covers a process that somehow ran without it.
+        if (!AndroidFirebaseApp.initialize(context, firebase)) return
         val registration = runCatching { FirebaseMessaging.getInstance().register() }
             .getOrElse { error ->
                 log.e(error) { "FCM registration could not even be requested." }
@@ -67,21 +67,6 @@ internal class AndroidPushMessaging(
             .addOnFailureListener { error ->
                 log.w(error) { "FCM registration failed; this device does not receive notifications." }
             }
-    }
-
-    private fun ensureFirebaseApp() {
-        if (FirebaseApp.getApps(context).isNotEmpty()) return
-        runCatching {
-            FirebaseApp.initializeApp(
-                context,
-                FirebaseOptions.Builder()
-                    .setApplicationId(firebase.appId)
-                    .setProjectId(firebase.projectId)
-                    .setApiKey(firebase.apiKey)
-                    .setGcmSenderId(firebase.senderId)
-                    .build(),
-            )
-        }.onFailure { error -> log.e(error) { "Initializing Firebase failed; push stays disabled" } }
     }
 
     /**
