@@ -51,8 +51,22 @@ internal class AndroidPushMessaging(
         permission.value = currentPermission()
         if (!isSupported) return
         ensureFirebaseApp()
-        runCatching { FirebaseMessaging.getInstance().register() }
-            .onFailure { error -> log.w(error) { "Registering this installation with FCM failed" } }
+        val registration = runCatching { FirebaseMessaging.getInstance().register() }
+            .getOrElse { error ->
+                log.e(error) { "FCM registration could not even be requested." }
+                return
+            }
+        // `register()` only *asks* FCM; the answer arrives asynchronously, and a device without
+        // Google Play services (or without a usable network) fails there — as does a project whose
+        // service account does not belong to the app's Firebase project. Both used to be silent,
+        // leaving "no push ever arrives" without any explanation.
+        registration
+            .addOnSuccessListener {
+                log.i { "FCM accepted the registration; the installation id follows via onRegistered." }
+            }
+            .addOnFailureListener { error ->
+                log.w(error) { "FCM registration failed; this device does not receive notifications." }
+            }
     }
 
     private fun ensureFirebaseApp() {
