@@ -31,6 +31,8 @@ import com.metoly.metochat.core.designsystem.resources.ic_mail
 import com.metoly.metochat.core.designsystem.resources.ic_mic
 import com.metoly.metochat.core.designsystem.resources.ic_more_vert
 import com.metoly.metochat.core.designsystem.resources.ic_my_location
+import com.metoly.metochat.core.designsystem.resources.ic_notifications
+import com.metoly.metochat.core.designsystem.resources.ic_notifications_off
 import com.metoly.metochat.core.designsystem.resources.ic_open_in_new
 import com.metoly.metochat.core.designsystem.resources.ic_pause
 import com.metoly.metochat.core.designsystem.resources.ic_person

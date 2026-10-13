@@ -92,6 +92,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_too_
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsupported
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
+import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
+import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_unmuted
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_cutout_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_file_too_large
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_file_unreadable
