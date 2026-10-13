@@ -612,6 +612,7 @@ internal fun ChatScreen(
                             resultCount = state.search.results.size.takeIf {
                                 state.search.isLoaded && state.search.results.isNotEmpty()
                             },
+                            hasMoreResults = state.search.hasMore,
                             isSearching = state.search.isSearching,
                             fieldState = searchFieldState,
                             focusRequester = searchFocus,

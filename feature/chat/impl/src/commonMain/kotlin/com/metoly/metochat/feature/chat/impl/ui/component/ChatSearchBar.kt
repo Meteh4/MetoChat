@@ -75,6 +75,8 @@ private const val SearchDebounceMillis = MetoUserSearch.DEBOUNCE_MILLIS
  *
  * @param resultCount the matches found so far, `null` while they are not known (the field is then
  *   empty after the term).
+ * @param hasMoreResults the server has more matches than the ones listed; the count is then shown
+ *   as "30+", because it counts what arrived, not what exists.
  * @param isSearching a page of matches is on its way; the field shows a spinner for it.
  * @param fieldState the text of the box. Only the term the typing settled on is reported through
  *   [onQueryChange], so the server hears one query per pause.
@@ -84,6 +86,7 @@ private const val SearchDebounceMillis = MetoUserSearch.DEBOUNCE_MILLIS
 @Composable
 internal fun ChatSearchBar(
     resultCount: Int?,
+    hasMoreResults: Boolean,
     isSearching: Boolean,
     fieldState: TextFieldState,
     focusRequester: FocusRequester,
@@ -137,7 +140,7 @@ internal fun ChatSearchBar(
                     if (isSearching) {
                         CircularProgressIndicator(modifier = Modifier.size(ProgressSize), strokeWidth = 2.dp)
                     } else if (resultCount != null) {
-                        SearchResultCount(count = resultCount)
+                        SearchResultCount(count = resultCount, hasMore = hasMoreResults)
                     }
                     if (hasText) {
                         IconButton(onClick = { fieldState.clearText() }) {
@@ -188,12 +191,15 @@ private fun SearchField(
     )
 }
 
-/** How many matches the term found, capped so the field keeps its width. */
+/**
+ * How many matches the term found, capped so the field keeps its width: "12 matches", "30+" while
+ * more pages are waiting, "99+" once counting stops being useful.
+ */
 @Composable
-private fun SearchResultCount(count: Int) {
+private fun SearchResultCount(count: Int, hasMore: Boolean) {
     Text(
-        text = if (count > CountCap) {
-            stringResource(Res.string.chat_search_count_capped, CountCap)
+        text = if (count > CountCap || hasMore) {
+            stringResource(Res.string.chat_search_count_capped, minOf(count, CountCap))
         } else {
             pluralStringResource(Res.plurals.chat_search_count, count, count)
         },
