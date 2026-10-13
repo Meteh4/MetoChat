@@ -43,8 +43,9 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
  * (`MetoAmbientGlow.kt`, shared, not re-drawn here): a radial wash of light over the
  * glass, clipped to the button's shape — the light stays inside the button and never
  * spills onto the content around it. It is fed by the shared `ambientLightBrush` and
- * strengthens under the finger. The light colour is [containerColor], or [contentColor]
- * for a transparent lens, lifted towards white so it reads as light on every tint.
+ * strengthens under the finger. The light colour is [containerColor], or [contentColor] on
+ * untinted glass (a transparent or surface-coloured lens has no colour of its own, so the
+ * light takes the button's accent), lifted towards white so it reads as light on every tint.
  *
  * Like the selection controls, the button is ringed with a 2dp light-grey border
  * (`outlineVariant`, `MetoSpacing.xxs`) in every rendering mode — liquid, frosted and
@@ -91,8 +92,10 @@ public fun MetoGlassFab(
     )
     val pressScale = glassPressScale(interactionSource, pressedScale = FAB_PRESSED_SCALE)
 
-    val tintColor = if (containerColor == Color.Transparent) contentColor else containerColor
-    val lightColor = lerp(tintColor, Color.White, LIGHT_TINT_FRACTION)
+    // Untinted glass (transparent, or the surface colour like the message field) has no colour
+    // of its own: the radial light then takes the content colour, so it stays visible on it.
+    val isUntinted = containerColor == Color.Transparent || containerColor == MaterialTheme.colorScheme.surface
+    val lightColor = lerp(if (isUntinted) contentColor else containerColor, Color.White, LIGHT_TINT_FRACTION)
 
     CompositionLocalProvider(LocalContentColor provides contentColor) {
         Box(
