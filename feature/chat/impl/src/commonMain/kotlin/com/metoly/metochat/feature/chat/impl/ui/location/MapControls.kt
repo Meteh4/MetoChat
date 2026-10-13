@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -24,9 +25,12 @@ private val ProgressSize = 20.dp
 
 /**
  * Zoom buttons (pinch works too, but not with a mouse or for everyone) and, when [onLocate] is
- * set, a button that moves to the device location. All three are the shared [MetoGlassFab],
- * so the map's floating actions are the same glass buttons as everywhere else (opaque where
- * the map offers no backdrop to blur).
+ * set, a button that moves to the device location. All three are the shared [MetoGlassFab], so the
+ * map's floating actions are the same buttons as everywhere else.
+ *
+ * The map offers no backdrop to blur, so these keep an explicit tint: [MetoGlassFab] would
+ * otherwise fall back to a flat fill in its untinted glass colour, which reads as an unpainted
+ * disc on a map.
  */
 @Composable
 internal fun MapControls(
@@ -41,7 +45,10 @@ internal fun MapControls(
         horizontalAlignment = Alignment.End,
     ) {
         if (onLocate != null) {
-            MetoGlassFab(onClick = { if (!isLocating) onLocate() }) {
+            MetoGlassFab(
+                onClick = { if (!isLocating) onLocate() },
+                containerColor = MaterialTheme.colorScheme.primaryContainer,
+            ) {
                 if (isLocating) {
                     CircularProgressIndicator(modifier = Modifier.size(ProgressSize), strokeWidth = 2.dp)
                 } else {
@@ -52,10 +59,10 @@ internal fun MapControls(
                 }
             }
         }
-        MetoGlassFab(onClick = mapState::zoomIn) {
+        MetoGlassFab(onClick = mapState::zoomIn, containerColor = MaterialTheme.colorScheme.primaryContainer) {
             Icon(painter = painterResource(MetoIcons.Add), contentDescription = stringResource(Res.string.location_zoom_in))
         }
-        MetoGlassFab(onClick = mapState::zoomOut) {
+        MetoGlassFab(onClick = mapState::zoomOut, containerColor = MaterialTheme.colorScheme.primaryContainer) {
             Icon(painter = painterResource(MetoIcons.Remove), contentDescription = stringResource(Res.string.location_zoom_out))
         }
     }

@@ -193,10 +193,9 @@ internal fun ConversationsScreen(
                         .padding(end = MetoSpacing.lg, bottom = bottomBarInset + MetoSpacing.lg),
                     shape = CircleShape,
                     size = MetoSpacing.floatingActionButtonSize,
-                    // The message field's glass: untinted surface glass, fully blurred.
-                    containerColor = MaterialTheme.colorScheme.surface,
+                    // MetoGlassFab's glass is the message field's by default; only the icon
+                    // colour is the brand accent here.
                     contentColor = MaterialTheme.colorScheme.primary,
-                    fullyBlurred = true,
                 ) {
                     Icon(
                         painter = painterResource(MetoIcons.AddComment),
