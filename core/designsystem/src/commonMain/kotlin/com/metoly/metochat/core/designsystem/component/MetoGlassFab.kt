@@ -86,7 +86,7 @@ public fun MetoGlassFab(
                 .size(size)
                 // The backlight halo behind the glass; not clipped, so it spills onto the
                 // content around the button like the selection controls' ambient light.
-                .drawBehind { drawAmbientLight(color = lightColor, radius = size.minDimension / 2f, progress = glowStrength) }
+                .drawBehind { drawAmbientLight(color = lightColor, radius = this.size.minDimension / 2f, progress = glowStrength) }
                 .graphicsLayer {
                     scaleX = pressScale.value
                     scaleY = pressScale.value
@@ -94,7 +94,7 @@ public fun MetoGlassFab(
                 .clip(shape)
                 .then(fill.modifier)
                 // The radial light wash over the glass itself, clipped to the shape.
-                .drawBehind { drawRadialLight(color = lightColor, radius = size.minDimension, intensity = glowStrength) }
+                .drawBehind { drawRadialLight(color = lightColor, radius = this.size.minDimension, intensity = glowStrength) }
                 .then(outline)
                 .clickable(
                     interactionSource = interactionSource,
