@@ -26,6 +26,9 @@ public object MetoSpacing {
     /** Visual diameter of the circular radio button; its interactive target stays [touchTarget]. */
     public val radioButtonSize: Dp = 24.dp
 
+    /** The box the loading indicator morphs inside; a shallow shape breathes smaller within it. */
+    public val loadingIndicatorSize: Dp = 96.dp
+
     /** Shared width for media, audio-file and poll message content; parent constraints may reduce it. */
     public val messageMediaWidth: Dp = 280.dp
 

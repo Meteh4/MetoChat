@@ -19,7 +19,6 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -43,6 +42,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicator
+import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicatorDefaults
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -165,7 +166,12 @@ internal fun MediaViewerScreen(
 ) {
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
         if (state.isLoading) {
-            CircularProgressIndicator(color = Color.White, modifier = Modifier.align(Alignment.Center))
+            // The viewer is black by design in both themes, so the indicator is lit in white
+            // rather than in the theme primary, which would not carry on it.
+            MetoLoadingIndicator(
+                modifier = Modifier.align(Alignment.Center),
+                colors = MetoLoadingIndicatorDefaults.colors(indicatorColor = Color.White),
+            )
         } else {
             MediaPager(state = state, actions = actions)
         }

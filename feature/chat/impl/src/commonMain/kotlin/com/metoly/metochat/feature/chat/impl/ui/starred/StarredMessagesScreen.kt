@@ -30,6 +30,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicator
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
@@ -90,7 +91,8 @@ internal fun StarredMessagesScreen(
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             when {
                 state.items.isNotEmpty() -> StarredList(state, onAction, onOpenConversation)
-                state.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+                // The whole area is waiting: the morphing indicator, not a small spinner.
+                state.isLoading -> MetoLoadingIndicator(modifier = Modifier.align(Alignment.Center))
                 state.hasFailed -> StarredMessage(
                     text = stringResource(Res.string.chat_starred_load_failed),
                     action = { onAction(StarredMessagesAction.Retry) },
