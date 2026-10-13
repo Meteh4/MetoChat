@@ -39,7 +39,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -152,8 +151,6 @@ internal fun ConversationsScreen(
                     modifier = Modifier.padding(bottom = bottomBarInset),
                     shape = CircleShape,
                     size = MetoSpacing.floatingActionButtonSize,
-                    containerColor = Color.Transparent,
-                    contentColor = MaterialTheme.colorScheme.primary,
                 ) {
                     Icon(
                         painter = painterResource(MetoIcons.AddComment),
