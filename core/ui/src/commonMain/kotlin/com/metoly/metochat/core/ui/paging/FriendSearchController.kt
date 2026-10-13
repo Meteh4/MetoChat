@@ -3,7 +3,7 @@ package com.metoly.metochat.core.ui.paging
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.model.friend.FriendCursor
 import com.metoly.metochat.core.model.friend.FriendError
-import com.metoly.metochat.core.model.friend.FriendSearchPage
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.user.MetoUserSearch
 import kotlinx.coroutines.CoroutineScope
@@ -13,6 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+
+/** One page of a friend search, as the repository answers it. */
+public typealias FriendSearchResult = AppResult<SearchPage<UserProfile, FriendCursor>, FriendError>
 
 /**
  * What a friend search shows right now.
@@ -51,12 +54,12 @@ public data class FriendSearchState(
  * [onFailure]: the screens fall back to matching the stored friends, which is what a search shows
  * while offline. Every other failure is the caller's to word.
  *
- * @param search asks the repository for one page ([SearchFriendsUseCase]).
+ * @param search asks the repository for one page (the caller's `SearchFriendsUseCase`).
  * @param onFailure reports a failure that is not the network's.
  */
 public class FriendSearchController(
     private val scope: CoroutineScope,
-    private val search: suspend (query: String, after: FriendCursor?) -> AppResult<FriendSearchPage, FriendError>,
+    private val search: suspend (query: String, after: FriendCursor?) -> FriendSearchResult,
     private val onFailure: suspend (FriendError) -> Unit = {},
 ) {
 
@@ -101,7 +104,7 @@ public class FriendSearchController(
                 is AppResult.Success -> _state.value = FriendSearchState(
                     query = query,
                     // A page after the first adds to what is shown; the first one replaces it.
-                    friends = if (cursor == null) result.data.friends else shown.friends + result.data.friends,
+                    friends = if (cursor == null) result.data.items else shown.friends + result.data.items,
                     cursor = result.data.nextCursor,
                     hasMore = result.data.hasMore,
                     isLoaded = true,
@@ -109,7 +112,8 @@ public class FriendSearchController(
                 )
                 is AppResult.Failure -> {
                     _state.update { it.copy(status = LoadMoreStatus.Failed, isLoaded = true) }
-                    if (result.error != FriendError.Network) onFailure(result.error)
+                    val error = result.error
+                    if (error != FriendError.Network) onFailure(error)
                 }
             }
             job = null

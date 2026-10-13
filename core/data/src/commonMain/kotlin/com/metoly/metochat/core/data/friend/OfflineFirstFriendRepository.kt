@@ -29,8 +29,8 @@ import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.friend.FriendRequest
 import com.metoly.metochat.core.model.friend.FriendRequestId
 import com.metoly.metochat.core.model.friend.FriendRequestOutcome
-import com.metoly.metochat.core.model.friend.FriendSearchPage
 import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.network.friend.FriendRemoteDataSource
@@ -156,17 +156,17 @@ internal class OfflineFirstFriendRepository(
     override suspend fun searchFriends(
         query: String,
         after: FriendCursor?,
-    ): AppResult<FriendSearchPage, FriendError> {
+    ): AppResult<SearchPage<UserProfile, FriendCursor>, FriendError> {
         val term = query.trim().removePrefix("@").trim()
-        if (term.isEmpty()) return AppResult.Success(FriendSearchPage(friends = emptyList()))
+        if (term.isEmpty()) return AppResult.Success(SearchPage(items = emptyList()))
 
         // One row more than a page: getting it means there is another page (R-PAGE-1). Nothing is
         // stored — a search is a question about the whole friend list, not a list of its own.
         return suspendRunCatching {
             val rows = remote.fetchFriends(after?.toCursorDto(), SEARCH_PAGE_SIZE + 1, term)
             val page = rows.take(SEARCH_PAGE_SIZE)
-            FriendSearchPage(
-                friends = page.map { it.toDomain() },
+            SearchPage(
+                items = page.map { it.toDomain() },
                 nextCursor = page.lastOrNull()?.let { FriendCursor(sortKey = it.sortKey, userId = UserId(it.userId)) },
                 hasMore = rows.size > page.size,
             )

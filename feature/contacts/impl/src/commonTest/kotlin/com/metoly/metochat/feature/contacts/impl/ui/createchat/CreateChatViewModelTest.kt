@@ -8,7 +8,7 @@ import com.metoly.metochat.core.domain.friend.usecase.SearchFriendsUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.friend.FriendError
-import com.metoly.metochat.core.model.friend.FriendSearchPage
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.contacts.impl.fake.FakeConversationRepository
@@ -162,7 +162,7 @@ class CreateChatViewModelTest {
 
     @Test
     fun searchingAsksTheServerAndListsTheMatches() = runTest(dispatcher) {
-        friends.searchResult = AppResult.Success(FriendSearchPage(friends = listOf(bob)))
+        friends.searchResult = AppResult.Success(SearchPage(items = listOf(bob)))
         val (viewModel, _) = createViewModel()
         advanceUntilIdle()
 
@@ -178,7 +178,7 @@ class CreateChatViewModelTest {
 
     @Test
     fun aSearchWithoutMatchesShowsNoResultsInsteadOfTheEmptyFriendList() = runTest(dispatcher) {
-        friends.searchResult = AppResult.Success(FriendSearchPage(friends = emptyList()))
+        friends.searchResult = AppResult.Success(SearchPage(items = emptyList()))
         val (viewModel, _) = createViewModel()
         advanceUntilIdle()
 

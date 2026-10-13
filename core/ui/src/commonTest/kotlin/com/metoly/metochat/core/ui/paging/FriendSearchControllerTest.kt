@@ -3,7 +3,7 @@ package com.metoly.metochat.core.ui.paging
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.model.friend.FriendCursor
 import com.metoly.metochat.core.model.friend.FriendError
-import com.metoly.metochat.core.model.friend.FriendSearchPage
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import kotlin.test.Test
@@ -27,9 +27,9 @@ class FriendSearchControllerTest {
 
     private class RecordingSearch {
         val queries = mutableListOf<Pair<String, FriendCursor?>>()
-        var result: AppResult<FriendSearchPage, FriendError> = AppResult.Success(FriendSearchPage(friends = emptyList()))
+        var result: FriendSearchResult = AppResult.Success(SearchPage(items = emptyList()))
 
-        suspend fun page(query: String, after: FriendCursor?): AppResult<FriendSearchPage, FriendError> {
+        suspend fun page(query: String, after: FriendCursor?): FriendSearchResult {
             queries += query to after
             return result
         }
@@ -48,7 +48,7 @@ class FriendSearchControllerTest {
     fun aQueryReplacesTheResultsAndLoadsTheNextPageAfterTheLastMatch() = runTest(dispatcher) {
         val search = RecordingSearch()
         search.result = AppResult.Success(
-            FriendSearchPage(friends = listOf(jane), nextCursor = cursor, hasMore = true),
+            SearchPage(items = listOf(jane), nextCursor = cursor, hasMore = true),
         )
         val controller = controller(search)
 
@@ -62,7 +62,7 @@ class FriendSearchControllerTest {
         assertTrue(state.isLoaded)
         assertEquals(LoadMoreStatus.Idle, state.status)
 
-        search.result = AppResult.Success(FriendSearchPage(friends = listOf(joan)))
+        search.result = AppResult.Success(SearchPage(items = listOf(joan)))
         controller.loadMore()
         advanceUntilIdle()
 
@@ -76,7 +76,7 @@ class FriendSearchControllerTest {
     fun aFailedPageStopsAutomaticLoadingUntilTheRetry() = runTest(dispatcher) {
         val search = RecordingSearch()
         search.result = AppResult.Success(
-            FriendSearchPage(friends = listOf(jane), nextCursor = cursor, hasMore = true),
+            SearchPage(items = listOf(jane), nextCursor = cursor, hasMore = true),
         )
         val failures = mutableListOf<FriendError>()
         val controller = controller(search) { failures += it }
@@ -95,7 +95,7 @@ class FriendSearchControllerTest {
         assertEquals(listOf(jane), controller.state.value.friends, "What was loaded stays")
         assertEquals(listOf<FriendError>(FriendError.Unknown), failures)
 
-        search.result = AppResult.Success(FriendSearchPage(friends = listOf(joan)))
+        search.result = AppResult.Success(SearchPage(items = listOf(joan)))
         controller.retry()
         advanceUntilIdle()
 
@@ -122,14 +122,14 @@ class FriendSearchControllerTest {
     @Test
     fun aNewQueryDropsTheResultsOfTheOldOne() = runTest(dispatcher) {
         val search = RecordingSearch()
-        search.result = AppResult.Success(FriendSearchPage(friends = listOf(jane)))
+        search.result = AppResult.Success(SearchPage(items = listOf(jane)))
         val controller = controller(search)
 
         controller.search("jane")
         advanceUntilIdle()
         assertEquals(listOf(jane), controller.state.value.friends)
 
-        search.result = AppResult.Success(FriendSearchPage(friends = listOf(joan)))
+        search.result = AppResult.Success(SearchPage(items = listOf(joan)))
         controller.search("joan")
         advanceUntilIdle()
         assertEquals(listOf(joan), controller.state.value.friends)

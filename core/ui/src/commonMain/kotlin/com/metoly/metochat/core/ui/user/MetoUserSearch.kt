@@ -3,20 +3,21 @@ package com.metoly.metochat.core.ui.user
 import com.metoly.metochat.core.model.user.UserProfile
 
 /**
- * The client side of a user (friend) search, shared by every place that searches people: the new-chat
- * sheet, the group dialogs and the profile pickers.
+ * The client side of a user (friend) search, shared by every place that searches people: the
+ * new-chat sheet, the group dialogs and the profile pickers.
  *
- * The search itself belongs to the server — the device only stores the pages it has shown, so
- * filtering what is stored would miss everyone who was never loaded (R-PAGE-2). These helpers are
- * what remains on the device:
+ * The search itself belongs to the server (R-PAGE-8): the device only stores the pages it has
+ * shown, so filtering what is stored would silently miss everyone who was never loaded. These
+ * helpers are what remains on the device:
  *
  * - [normalize] turns what was typed into the term that is sent (the same `@`-tolerance the server
  *   applies, so both sides search the same thing);
- * - [matches] reproduces the server's matching for the friends that *are* stored: while the server
- *   cannot be reached the list falls back to it instead of showing nothing (R-PERF, offline first
- *   §8.8);
- * - [DEBOUNCE_MILLIS] is how long typing pauses before a request goes out: the text field holds the
- *   keystrokes, the data layer hears one query per pause (R-PERF-10).
+ * - [matches] reproduces the server's matching for the friends that *are* stored, so a screen can
+ *   still answer with what the device knows while the server cannot be reached (§8.8, offline
+ *   first).
+ *
+ * [DEBOUNCE_MILLIS] is how long typing pauses before a request goes out: the text field holds the
+ * keystrokes, the data layer hears one query per pause (R-PERF-10).
  */
 public object MetoUserSearch {
 
@@ -36,7 +37,8 @@ public object MetoUserSearch {
 
     /**
      * Whether [profile] answers an already normalized [normalizedQuery]: the username or the display
-     * name contains it, case-insensitively — the same fields and the same way as `get_friends`.
+     * name contains it, case-insensitively — the same fields and the same way as the server's
+     * `get_friends` (R-PAGE-8).
      */
     public fun matches(profile: UserProfile, normalizedQuery: String): Boolean {
         if (normalizedQuery.isEmpty()) return true

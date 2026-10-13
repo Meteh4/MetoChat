@@ -18,9 +18,9 @@ import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.friend.FriendRequest
 import com.metoly.metochat.core.model.friend.FriendRequestId
 import com.metoly.metochat.core.model.friend.FriendRequestOutcome
-import com.metoly.metochat.core.model.friend.FriendSearchPage
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import kotlin.time.Instant
@@ -55,7 +55,8 @@ class FakeFriendRepository : FriendRepository {
     val incomingRequests = MutableStateFlow<AppResult<PagedList<FriendRequest>, FriendError>>(loaded())
     val friends = MutableStateFlow<AppResult<PagedList<UserProfile>, FriendError>>(loaded())
     var loadMoreResult: EmptyResult<FriendError> = AppResult.Success(Unit)
-    var searchResult: AppResult<FriendSearchPage, FriendError> = AppResult.Success(FriendSearchPage(friends = emptyList()))
+    var searchResult: AppResult<SearchPage<UserProfile, FriendCursor>, FriendError> =
+        AppResult.Success(SearchPage(items = emptyList()))
     val searchQueries = mutableListOf<String>()
     var friendPageLoads = 0
         private set
@@ -79,7 +80,10 @@ class FakeFriendRepository : FriendRepository {
         return loadMoreResult
     }
 
-    override suspend fun searchFriends(query: String, after: FriendCursor?): AppResult<FriendSearchPage, FriendError> {
+    override suspend fun searchFriends(
+        query: String,
+        after: FriendCursor?,
+    ): AppResult<SearchPage<UserProfile, FriendCursor>, FriendError> {
         searchQueries += query
         return searchResult
     }
