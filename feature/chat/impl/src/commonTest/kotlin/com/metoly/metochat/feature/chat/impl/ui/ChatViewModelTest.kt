@@ -201,7 +201,7 @@ class ChatViewModelTest {
         kind = MediaFileKind.Video,
         mimeType = "video/mp4",
         sizeBytes = 8_412_660,
-        downloadedAtMicros = now.toEpochMicros(),
+        downloadedAtMicros = now.epochSeconds * 1_000_000,
         savedToDevice = false,
     )
 
