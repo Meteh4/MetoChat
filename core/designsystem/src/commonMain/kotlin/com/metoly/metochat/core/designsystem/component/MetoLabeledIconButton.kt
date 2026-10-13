@@ -116,8 +116,10 @@ public fun MetoLabeledIconButton(
                     if (!enabled) alpha = DISABLED_ALPHA
                 }
                 .clip(CircleShape)
+                // The falloff reaches exactly the ring, so the light dies out at the edge instead
+                // of being cut off there by the clip: centre outward, as the disc is lit.
                 .drawBehind {
-                    drawRadialLight(color = tint, radius = size.minDimension, intensity = lightIntensity)
+                    drawRadialLight(color = tint, radius = size.minDimension / 2f, intensity = lightIntensity)
                 }
                 .border(width = MetoBorder.width, color = MetoBorder.color, shape = CircleShape),
             contentAlignment = Alignment.Center,
