@@ -6,6 +6,7 @@ import com.metoly.metochat.core.data.paging.NameKey
 import com.metoly.metochat.core.data.paging.TimeKey
 import com.metoly.metochat.core.database.entity.FriendEntity
 import com.metoly.metochat.core.database.entity.FriendRequestEntity
+import com.metoly.metochat.core.model.friend.FriendCursor
 import com.metoly.metochat.core.model.friend.FriendRequest
 import com.metoly.metochat.core.model.friend.FriendRequestId
 import com.metoly.metochat.core.model.user.UserId
@@ -24,6 +25,13 @@ internal fun FriendDto.toEntity(): FriendEntity = FriendEntity(
     avatarUrl = avatarUrl,
 )
 
+internal fun FriendDto.toDomain(): UserProfile = UserProfile(
+    id = UserId(userId),
+    username = username,
+    displayName = displayName,
+    avatarUrl = avatarUrl,
+)
+
 internal fun FriendEntity.toDomain(): UserProfile = UserProfile(
     id = UserId(userId),
     username = username,
@@ -34,6 +42,8 @@ internal fun FriendEntity.toDomain(): UserProfile = UserProfile(
 internal fun FriendEntity.nameKey(): NameKey = NameKey(sortKey, userId)
 
 internal fun NameKey.toFriendCursor(): FriendCursorDto = FriendCursorDto(sortKey = sortKey, userId = id)
+
+internal fun FriendCursor.toCursorDto(): FriendCursorDto = FriendCursorDto(sortKey = sortKey, userId = userId.value)
 
 internal fun FriendRequestDto.toEntity(): FriendRequestEntity = FriendRequestEntity(
     id = requestId,

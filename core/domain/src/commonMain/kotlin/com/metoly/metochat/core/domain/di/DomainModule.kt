@@ -24,6 +24,7 @@ import com.metoly.metochat.core.domain.friend.usecase.LoadMoreIncomingFriendRequ
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
+import com.metoly.metochat.core.domain.friend.usecase.SearchFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
 import com.metoly.metochat.core.domain.group.usecase.AddGroupMembersUseCase
 import com.metoly.metochat.core.domain.group.usecase.CreateGroupUseCase
@@ -104,6 +105,7 @@ public val domainModule: Module = module {
     factoryOf(::LoadMoreIncomingFriendRequestsUseCase)
     factoryOf(::ObserveFriendsUseCase)
     factoryOf(::LoadMoreFriendsUseCase)
+    factoryOf(::SearchFriendsUseCase)
     factoryOf(::SendFriendRequestUseCase)
     factoryOf(::RespondToFriendRequestUseCase)
     factoryOf(::ObserveGroupsUseCase)

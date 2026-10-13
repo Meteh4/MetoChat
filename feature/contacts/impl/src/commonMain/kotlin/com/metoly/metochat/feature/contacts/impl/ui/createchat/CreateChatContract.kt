@@ -22,6 +22,10 @@ internal data class CreateChatUiState(
     val isCreating: Boolean = false,
     val canLoadMore: Boolean = false,
     val loadMoreStatus: LoadMoreStatus = LoadMoreStatus.Idle,
+    /** The device knows at least one friend: without any, the sheet offers to find one (R-FB-7). */
+    val hasFriends: Boolean = false,
+    /** The normalized term the shown results belong to; empty means the whole friend list. */
+    val searchQuery: String = "",
 ) {
     val canCreate: Boolean get() = selectedFriendId != null && !isCreating
 }
@@ -42,6 +46,10 @@ internal sealed interface CreateChatAction {
 
     @Serializable
     data object CreateClicked : CreateChatAction
+
+    /** The search box settled on this query (`MetoUserSearch.DEBOUNCE_MILLIS` after the last edit). */
+    @Serializable
+    data class SearchQueryChanged(val query: String) : CreateChatAction
 
     /** The friend list was scrolled near its end. */
     @Serializable

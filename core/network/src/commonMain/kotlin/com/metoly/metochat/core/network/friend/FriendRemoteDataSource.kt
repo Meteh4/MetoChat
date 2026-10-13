@@ -13,8 +13,16 @@ public interface FriendRemoteDataSource {
     /** One page of pending requests addressed to the user, newest first: the first, or the one after [before]. */
     public suspend fun fetchIncomingRequests(before: FriendRequestCursorDto?, limit: Int): List<FriendRequestDto>
 
-    /** One page of the user's friends by name: the first, or the one after [after]. */
-    public suspend fun fetchFriends(after: FriendCursorDto?, limit: Int): List<FriendDto>
+    /**
+     * One page of the user's friends by name: the first, or the one after [after], and — with
+     * [query] — only those whose username or display name contains it (case-insensitive; the server
+     * matches, the device only holds the pages it has shown).
+     */
+    public suspend fun fetchFriends(
+        after: FriendCursorDto?,
+        limit: Int,
+        query: String? = null,
+    ): List<FriendDto>
 
     public suspend fun sendFriendRequest(addresseeId: String): FriendshipStatusDto
 

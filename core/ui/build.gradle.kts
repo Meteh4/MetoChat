@@ -18,6 +18,9 @@ kotlin {
             // Request headers of OpenStreetMap tiles (identifying User-Agent).
             implementation(libs.coil.network.core)
         }
+        commonTest.dependencies {
+            implementation(libs.kotlinx.coroutines.test)
+        }
         androidMain.dependencies {
             // Runtime permission requests.
             implementation(libs.androidx.activity.compose)

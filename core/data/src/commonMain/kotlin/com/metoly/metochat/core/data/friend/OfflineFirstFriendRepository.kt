@@ -24,10 +24,12 @@ import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.entity.FriendEntity
 import com.metoly.metochat.core.database.entity.FriendRequestEntity
 import com.metoly.metochat.core.domain.friend.repository.FriendRepository
+import com.metoly.metochat.core.model.friend.FriendCursor
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.friend.FriendRequest
 import com.metoly.metochat.core.model.friend.FriendRequestId
 import com.metoly.metochat.core.model.friend.FriendRequestOutcome
+import com.metoly.metochat.core.model.friend.FriendSearchPage
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
@@ -151,6 +153,32 @@ internal class OfflineFirstFriendRepository(
     override suspend fun loadMoreFriends(): EmptyResult<FriendError> =
         loadMore("friends") { userId -> friendPagers[userId].loadMore(network.isOnline.value) }
 
+    override suspend fun searchFriends(
+        query: String,
+        after: FriendCursor?,
+    ): AppResult<FriendSearchPage, FriendError> {
+        val term = query.trim().removePrefix("@").trim()
+        if (term.isEmpty()) return AppResult.Success(FriendSearchPage(friends = emptyList()))
+
+        // One row more than a page: getting it means there is another page (R-PAGE-1). Nothing is
+        // stored — a search is a question about the whole friend list, not a list of its own.
+        return suspendRunCatching {
+            val rows = remote.fetchFriends(after?.toCursorDto(), SEARCH_PAGE_SIZE + 1, term)
+            val page = rows.take(SEARCH_PAGE_SIZE)
+            FriendSearchPage(
+                friends = page.map { it.toDomain() },
+                nextCursor = page.lastOrNull()?.let { FriendCursor(sortKey = it.sortKey, userId = UserId(it.userId)) },
+                hasMore = rows.size > page.size,
+            )
+        }.fold(
+            onSuccess = { AppResult.Success(it) },
+            onFailure = { error ->
+                log.w(error) { "Searching friends failed" }
+                AppResult.Failure(error.toFriendError())
+            },
+        )
+    }
+
     override suspend fun sendFriendRequest(userId: UserId): AppResult<FriendRequestOutcome, FriendError> =
         suspendRunCatching { remote.sendFriendRequest(userId.value) }.fold(
             onSuccess = { AppResult.Success(it.toRequestOutcome()) },
@@ -196,6 +224,9 @@ internal class OfflineFirstFriendRepository(
 
         /** PROJECT_RULES §8.4: 30–50 per page. */
         const val PAGE_SIZE: Int = 50
+
+        /** A search shows the first matches quickly; more of them come page by page. */
+        const val SEARCH_PAGE_SIZE: Int = 30
         const val MAX_STORED_FRIENDS: Int = 1_000
         const val MAX_STORED_REQUESTS: Int = 500
     }

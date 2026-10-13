@@ -13,10 +13,12 @@ import com.metoly.metochat.core.model.auth.AuthUser
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.friend.FriendCursor
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.friend.FriendRequest
 import com.metoly.metochat.core.model.friend.FriendRequestId
 import com.metoly.metochat.core.model.friend.FriendRequestOutcome
+import com.metoly.metochat.core.model.friend.FriendSearchPage
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
@@ -53,6 +55,8 @@ class FakeFriendRepository : FriendRepository {
     val incomingRequests = MutableStateFlow<AppResult<PagedList<FriendRequest>, FriendError>>(loaded())
     val friends = MutableStateFlow<AppResult<PagedList<UserProfile>, FriendError>>(loaded())
     var loadMoreResult: EmptyResult<FriendError> = AppResult.Success(Unit)
+    var searchResult: AppResult<FriendSearchPage, FriendError> = AppResult.Success(FriendSearchPage(friends = emptyList()))
+    val searchQueries = mutableListOf<String>()
     var friendPageLoads = 0
         private set
     var requestPageLoads = 0
@@ -73,6 +77,11 @@ class FakeFriendRepository : FriendRepository {
     override suspend fun loadMoreFriends(): EmptyResult<FriendError> {
         friendPageLoads++
         return loadMoreResult
+    }
+
+    override suspend fun searchFriends(query: String, after: FriendCursor?): AppResult<FriendSearchPage, FriendError> {
+        searchQueries += query
+        return searchResult
     }
 
     override suspend fun sendFriendRequest(userId: UserId): AppResult<FriendRequestOutcome, FriendError> {

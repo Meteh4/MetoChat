@@ -2,7 +2,9 @@ package com.metoly.metochat.core.domain.friend.repository
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.model.friend.FriendCursor
 import com.metoly.metochat.core.model.friend.FriendError
+import com.metoly.metochat.core.model.friend.FriendSearchPage
 import com.metoly.metochat.core.model.friend.FriendRequest
 import com.metoly.metochat.core.model.friend.FriendRequestId
 import com.metoly.metochat.core.model.friend.FriendRequestOutcome
@@ -28,6 +30,16 @@ public interface FriendRepository {
 
     /** Adds the next page to [observeFriends]. */
     public suspend fun loadMoreFriends(): EmptyResult<FriendError>
+
+    /**
+     * One page of friends whose username or display name matches [query], in the same name order as
+     * [observeFriends]; the first page, or the one after [after].
+     *
+     * This asks the server, because the device only stores the pages it has shown: filtering what is
+     * stored would silently miss friends that were never loaded (R-PAGE-2). A blank [query] returns
+     * nothing — the list itself is what to show then.
+     */
+    public suspend fun searchFriends(query: String, after: FriendCursor?): AppResult<FriendSearchPage, FriendError>
 
     public suspend fun sendFriendRequest(userId: UserId): AppResult<FriendRequestOutcome, FriendError>
 

@@ -86,6 +86,7 @@ private val PreviewCreateDialog = GroupDialogUi.Create(
     canLoadMoreFriends = false,
     friendLoadMoreStatus = LoadMoreStatus.Idle,
     isCreating = false,
+    hasFriends = true,
 )
 
 private val PreviewManageDialog = GroupDialogUi.Manage(
@@ -103,6 +104,7 @@ private val PreviewManageDialog = GroupDialogUi.Manage(
     isAddingMembers = false,
     isSavingTitle = false,
     isSavingMembers = false,
+    hasFriends = true,
 )
 
 @Preview

@@ -4,9 +4,11 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.conversation.usecase.CreateDirectConversationUseCase
 import com.metoly.metochat.core.domain.friend.usecase.LoadMoreFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
+import com.metoly.metochat.core.domain.friend.usecase.SearchFriendsUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.friend.FriendError
+import com.metoly.metochat.core.model.friend.FriendSearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.contacts.impl.fake.FakeConversationRepository
@@ -58,6 +60,7 @@ class CreateChatViewModelTest {
         val viewModel = CreateChatViewModel(
             observeFriends = ObserveFriendsUseCase(friends),
             loadMoreFriends = LoadMoreFriendsUseCase(friends),
+            searchFriends = SearchFriendsUseCase(friends),
             observeOnlineUsers = ObserveOnlineUsersUseCase(presence),
             createDirectConversation = CreateDirectConversationUseCase(conversations),
         )
@@ -155,6 +158,53 @@ class CreateChatViewModelTest {
         friends.friends.value = loaded(jane, bob)
         advanceUntilIdle()
         assertFalse(viewModel.state.value.canLoadMore)
+    }
+
+    @Test
+    fun searchingAsksTheServerAndListsTheMatches() = runTest(dispatcher) {
+        friends.searchResult = AppResult.Success(FriendSearchPage(friends = listOf(bob)))
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(CreateChatAction.SearchQueryChanged("@bob"))
+        advanceUntilIdle()
+
+        assertEquals(listOf("bob"), friends.searchQueries)
+        val state = viewModel.state.value
+        assertEquals(listOf("@bob"), state.friends.map { it.contact.nickname })
+        assertEquals("bob", state.searchQuery)
+        assertTrue(state.hasFriends, "The stored friends are still known")
+    }
+
+    @Test
+    fun aSearchWithoutMatchesShowsNoResultsInsteadOfTheEmptyFriendList() = runTest(dispatcher) {
+        friends.searchResult = AppResult.Success(FriendSearchPage(friends = emptyList()))
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(CreateChatAction.SearchQueryChanged("unknown"))
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertFalse(state.isLoading)
+        assertTrue(state.hasFriends, "The device knows friends, the query simply matched none")
+        assertTrue(state.friends.isEmpty())
+    }
+
+    @Test
+    fun anOfflineSearchFallsBackToTheStoredFriends() = runTest(dispatcher) {
+        friends.searchResult = AppResult.Failure(FriendError.Network)
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(CreateChatAction.SearchQueryChanged("jane"))
+        advanceUntilIdle()
+
+        // The stored list answers the query, so searching offline still finds the friends it knows —
+        // and the failure is not worth a toast while the fallback is showing them.
+        assertEquals(listOf("@jane"), viewModel.state.value.friends.map { it.contact.nickname })
+        assertEquals(LoadMoreStatus.Failed, viewModel.state.value.loadMoreStatus)
+        assertEquals(emptyList<CreateChatEffect>(), effects)
     }
 
     @Test
