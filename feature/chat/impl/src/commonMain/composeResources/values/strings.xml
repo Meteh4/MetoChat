@@ -135,6 +135,7 @@
     <string name="media_viewer_rotate">Rotate</string>
     <string name="media_viewer_delete">Delete</string>
     <string name="media_viewer_saved">Saved to your device.</string>
+    <string name="media_viewer_already_saved">Saved on this device</string>
     <string name="media_viewer_save_failed">Couldn\'t save this file.</string>
     <string name="media_viewer_save_access">Allow access to your photos in Settings to save files.</string>
     <string name="media_viewer_share_failed">Couldn\'t share this file.</string>

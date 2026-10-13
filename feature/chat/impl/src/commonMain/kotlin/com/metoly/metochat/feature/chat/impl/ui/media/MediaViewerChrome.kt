@@ -45,6 +45,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.validation.MessageValidator
 import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.media_viewer_already_saved
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_back
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_delete
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_more
@@ -181,7 +182,12 @@ private fun MediaOptionsMenu(
         }
         MetoDropdownMenu(expanded = isOpen, onDismissRequest = { isOpen = false }) {
             val key = page.key
-            item(Res.string.media_viewer_save, icon = MetoIcons.Download, enabled = !isBusy) { onSave(key) }
+            // A file this device already holds in its gallery is not offered again (ADR 0014).
+            if (page.isSavedToDevice) {
+                item(Res.string.media_viewer_already_saved, icon = MetoIcons.CheckCircle, enabled = false) {}
+            } else {
+                item(Res.string.media_viewer_save, icon = MetoIcons.Download, enabled = !isBusy) { onSave(key) }
+            }
             if (canShare) {
                 item(Res.string.media_viewer_share, icon = MetoIcons.Share, enabled = !isBusy) { onShare(key) }
             }

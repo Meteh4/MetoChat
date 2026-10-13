@@ -5,6 +5,7 @@ import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationU
 import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
+import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.SaveMediaToDeviceUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
@@ -14,8 +15,10 @@ import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.media.MediaSaveError
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.media.StoredMediaFile
 import com.metoly.metochat.core.model.message.AudioAttachment
 import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
@@ -145,6 +148,7 @@ class MediaViewerViewModelTest {
             useCases = MediaViewerUseCases(
                 observeConversationMedia = ObserveConversationMediaUseCase(messages),
                 observeConversation = ObserveConversationUseCase(conversations),
+                observeStoredMedia = ObserveStoredMediaUseCase(mediaFiles),
                 loadOlderMessages = LoadOlderMessagesUseCase(messages),
                 getPlayableUrl = GetPlayableUrlUseCase(media, mediaFiles),
                 getOpenableFile = GetOpenableFileUseCase(downloadMedia),
@@ -343,8 +347,33 @@ class MediaViewerViewModelTest {
         )
         // The gallery save is remembered next to the file, so it is not offered again as new.
         assertEquals(listOf("c/jane/clip.mp4"), mediaFiles.savedToDevice)
+        advanceUntilIdle()
+        assertTrue(viewModel.page("video:0").isSavedToDevice)
         assertEquals(listOf<MediaViewerEffect>(MediaViewerEffect.Saved), effects)
         assertTrue(viewModel.state.value.busyKeys.isEmpty())
+    }
+
+    @Test
+    fun aFileAlreadySavedOnThisDeviceSaysSo() = runTest(dispatcher) {
+        mediaFiles.stored.value = listOf(
+            StoredMediaFile(
+                path = "c/jane/single.jpg",
+                localPath = "/files/media/c_jane_single.jpg/MetoChat-20261009-110000.jpg",
+                fileName = "MetoChat-20261009-110000.jpg",
+                kind = MediaFileKind.Image,
+                mimeType = "image/jpeg",
+                sizeBytes = 486_000,
+                downloadedAtMicros = now.epochSeconds * 1_000_000,
+                savedToDevice = true,
+            ),
+        )
+        val (viewModel, _) = createViewModel(clientId = "photo")
+        messages.timeline.emit(timeline(photoMessage, albumMessage))
+        advanceUntilIdle()
+
+        // The photo that is in the gallery says so; the album's, which nobody saved, still offers to be.
+        assertTrue(viewModel.page("photo:0").isSavedToDevice)
+        assertFalse(viewModel.page("album:0").isSavedToDevice)
     }
 
     @Test

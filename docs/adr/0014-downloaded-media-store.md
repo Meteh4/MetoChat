@@ -95,20 +95,30 @@ file or document keeps the name it was sent with. Storage's own per-message name
 `1.m4a`) say nothing to a user reading a storage list or opening the file in another app, so they
 are never used as copy names.
 
-### 6. Still to come
+### 6. The store is the user's to see and to empty
 
-The storage-management screen over `ObserveStoredMediaUseCase` (list, sizes, delete one or all) and
-the viewer's "saved to device" state are the next two steps; both read the store this ADR defines.
-The viewer keeps streaming for now: it shows media that is on screen for a moment, and its save
-button already goes through `SaveMediaToDeviceUseCase`.
+A **storage screen** (Profile → *Storage and files*, `StorageRoute` in feature:profile) lists what
+the store holds — each file's kind, the name it keeps, its size, the day it arrived, and whether it
+was also saved to the gallery — with the space they take together at the top. Files are deleted one
+at a time (a long press or a tap starts marking, `MetoCheckbox` marks, the top bar marks all) or all
+at once, after a question. The list *follows* the store instead of being told about it: a download
+that finishes appears, a deleted file disappears, and an empty store is never shown as "nothing
+here" before the store has answered once.
+
+The **viewer** reads the same store: a page whose file is already in the device's gallery says
+"Saved on this device" instead of offering to save it again, and a save made from the viewer flips
+that page — the record, not the screen, is what remembers. The viewer keeps streaming the media it
+shows: it is on screen for a moment, and its save goes through `SaveMediaToDeviceUseCase`, which
+downloads into the store on the way to the gallery.
 
 ## Consequences
 
 - Media that was downloaded once plays, opens and shows **with no connection at all**.
 - The app knows what it holds and what it saved, so a button never offers to do something already
   done.
-- Disk use grows with use and is not bounded by an OS cache policy any more — which is exactly why
-  the management screen in decision 6 is part of the same feature, not a later idea.
+- Disk use grows with use and is not bounded by an OS cache policy any more, so the storage screen
+  of decision 6 is part of the same feature rather than a later idea: the space the app takes is
+  visible and it is the user's to give back.
 - The send pipeline is unchanged: delivery still retries from the outbox scratch files.
 - `MediaRepository.downloadToCache` is gone; anything that needs a local file goes through the use
   cases above.

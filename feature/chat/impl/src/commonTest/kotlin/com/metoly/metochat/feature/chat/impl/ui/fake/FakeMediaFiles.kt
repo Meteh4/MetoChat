@@ -19,7 +19,10 @@ class FakeMediaFileRepository : MediaFileRepository {
     /** Local copies this device holds, by Storage path. */
     val localCopies = mutableMapOf<String, String>()
 
-    /** What the storage list shows; a test pushes the records it wants to see. */
+    /**
+     * What the storage list shows; a test pushes the records it wants to see. Deletions and a
+     * gallery save keep it truthful, exactly as the store they stand for does.
+     */
     val stored = MutableStateFlow<List<StoredMediaFile>>(emptyList())
 
     val downloads = mutableListOf<String>()
@@ -57,14 +60,17 @@ class FakeMediaFileRepository : MediaFileRepository {
     override suspend fun delete(path: String) {
         deleted += path
         localCopies -= path
+        stored.value = stored.value.filterNot { it.path == path }
     }
 
     override suspend fun deleteAll() {
         deleteAllCount++
         localCopies.clear()
+        stored.value = emptyList()
     }
 
     override suspend fun markSavedToDevice(path: String) {
         savedToDevice += path
+        stored.value = stored.value.map { if (it.path == path) it.copy(savedToDevice = true) else it }
     }
 }

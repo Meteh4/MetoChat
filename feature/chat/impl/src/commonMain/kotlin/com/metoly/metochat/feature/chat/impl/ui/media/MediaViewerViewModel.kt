@@ -7,6 +7,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
+import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.SaveMediaToDeviceUseCase
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.source
@@ -40,6 +41,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
@@ -54,6 +56,7 @@ import kotlinx.serialization.Serializable
 internal class MediaViewerUseCases(
     val observeConversationMedia: ObserveConversationMediaUseCase,
     val observeConversation: ObserveConversationUseCase,
+    val observeStoredMedia: ObserveStoredMediaUseCase,
     val loadOlderMessages: LoadOlderMessagesUseCase,
     val getPlayableUrl: GetPlayableUrlUseCase,
     val getOpenableFile: GetOpenableFileUseCase,
@@ -92,6 +95,8 @@ internal class MediaViewerViewModel(
 
     /** The latest media of the conversation; `null` until the first emission. */
     private val media = MutableStateFlow<ConversationMedia?>(null)
+    /** The Storage paths this device already saved to its gallery, per the store's records. */
+    private val savedPaths = MutableStateFlow<Set<String>>(emptySet())
     private val conversationNames = MutableStateFlow(ConversationNames())
     private val playbacks = MutableStateFlow<PersistentMap<String, ResolvedPlayback>>(persistentMapOf())
     private val local = MutableStateFlow(LocalState())
@@ -106,18 +111,20 @@ internal class MediaViewerViewModel(
     private var fruitlessLoads = 0
 
     val state: StateFlow<MediaViewerUiState> = combine(
-        media,
+        // One flow of five is all `combine` takes: the media and the store's answer about it travel together.
+        combine(media, savedPaths) { current, saved -> MediaAndSaved(current, saved) },
         conversationNames,
         playbacks,
         local,
         startPage,
-    ) { current, names, resolved, screen, start ->
+    ) { bundle, names, resolved, screen, start ->
+        val current = bundle.media
         if (current == null || start == null) {
             MediaViewerUiState(peerName = names.conversationName)
         } else {
             MediaViewerUiState(
                 isLoading = false,
-                pages = current.toPages(resolved, names.senderNames),
+                pages = current.toPages(resolved, names.senderNames, bundle.savedPaths),
                 startPage = start,
                 peerName = names.conversationName,
                 deletion = screen.deletion,
@@ -134,6 +141,11 @@ internal class MediaViewerViewModel(
                     is AppResult.Failure -> _effects.send(MediaViewerEffect.ShowMessageError(result.error))
                 }
             }
+        }
+        viewModelScope.launch {
+            useCases.observeStoredMedia()
+                .catch { error -> log.w(error) { "Observing the saved files failed" } }
+                .collect { files -> savedPaths.value = files.filter { it.savedToDevice }.map { it.path }.toSet() }
         }
         viewModelScope.launch {
             useCases.observeConversation(conversationId).collect { result ->
@@ -386,6 +398,7 @@ internal class MediaViewerViewModel(
     private fun ConversationMedia.toPages(
         playbacks: Map<String, ResolvedPlayback>,
         senderNames: Map<String, String>,
+        savedPaths: Set<String>,
     ) = run {
         val zone = timeZone()
         val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
@@ -400,6 +413,8 @@ internal class MediaViewerViewModel(
                 content = item.toContent(playbacks[item.key]),
                 canReply = message != null && MessageActionPolicy.canReply(message),
                 canDelete = message != null,
+                // The store keys a file by its Storage path, which is how the chat keys it too.
+                isSavedToDevice = item.source.fileKey in savedPaths,
             )
         }.toImmutableList()
     }
@@ -443,6 +458,9 @@ internal class MediaViewerViewModel(
     /** The streaming URL of a video or sound page; [uri] `null`: it could not be fetched. */
     @Serializable
     private data class ResolvedPlayback(val uri: String?)
+
+    /** The conversation's media with the store's answer about what this device already saved. */
+    private class MediaAndSaved(val media: ConversationMedia?, val savedPaths: Set<String>)
 
     private data class ConversationNames(
         val conversationName: String = "",
