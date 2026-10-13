@@ -1,7 +1,7 @@
 package com.metoly.metochat.core.designsystem.component
 
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -11,6 +11,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -28,7 +29,9 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp as lerpColor
 import androidx.compose.ui.semantics.Role
+import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import kotlinx.coroutines.launch
 
 /**
  * MetoChat's circular checkbox (see `COMPONENT_RULES.md`, R-COMP-*).
@@ -38,6 +41,12 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
  * gradient with a soft specular highlight, like light caught in frosted acrylic) plus a halo
  * of the same colour spilling just outside the ring. While the glow settles, the check mark
  * draws itself stroke by stroke. Unchecking runs the same choreography in reverse.
+ *
+ * There is deliberately no Material ripple (no default Material 3 indication): the press
+ * feedback is the circle itself. Under the finger the disc shrinks and a soft circular wash
+ * fills the inside of the ring; on release it springs back with a pop, growing into the new
+ * state. A toggle the checkbox performs itself is also felt with `MetoHaptics.toggled`
+ * (R-FB-2); a display-only checkbox plays nothing, because its parent owns that tap.
  *
  * One animated progress value drives the glow, the ring colour and the check mark, and it is
  * read only in the draw / layer phases, so animating never recomposes (R-MOT-4, R-PERF-5).
@@ -68,6 +77,7 @@ public fun MetoCheckbox(
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val motion = MaterialTheme.motionScheme
+    val haptics = rememberMetoHaptics()
     val progress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
         animationSpec = motion.fastSpatialSpec<Float>(),
@@ -79,8 +89,16 @@ public fun MetoCheckbox(
         animationSpec = motion.fastSpatialSpec<Float>(),
         label = "metoCheckboxPress",
     )
-    val indication = LocalIndication.current
-
+    // One-shot pop on activation (grow past size, then settle), started from the click itself,
+    // so keyboard and accessibility activations bounce too, not only touches.
+    val clickScope = rememberCoroutineScope()
+    val clickPop = remember { Animatable(1f) }
+    // The circular wash inside the ring while pressed: the custom replacement for a ripple.
+    val pressedWash by animateFloatAsState(
+        targetValue = if (isPressed && onCheckedChange != null) 1f else 0f,
+        animationSpec = motion.fastEffectsSpec<Float>(),
+        label = "metoCheckboxPressedWash",
+    )
     Box(
         modifier = modifier
             .then(if (onCheckedChange != null) Modifier.size(MetoSpacing.touchTarget) else Modifier)
@@ -91,8 +109,16 @@ public fun MetoCheckbox(
                         enabled = enabled,
                         role = Role.Checkbox,
                         interactionSource = source,
-                        indication = indication,
-                        onValueChange = onCheckedChange,
+                        // No Material indication: press feedback is circular (see KDoc).
+                        indication = null,
+                        onValueChange = { newValue ->
+                            haptics.toggled(newValue)
+                            clickScope.launch {
+                                clickPop.animateTo(CLICK_POP_SCALE, motion.fastSpatialSpec<Float>())
+                                clickPop.animateTo(1f, motion.fastSpatialSpec<Float>())
+                            }
+                            onCheckedChange(newValue)
+                        },
                     )
                 } else {
                     Modifier
@@ -107,11 +133,13 @@ public fun MetoCheckbox(
                     // Animated values are read in the layer phase only (R-PERF-5): the disc
                     // grows into its glow and answers a press, without recomposing.
                     val settled = progress.coerceIn(0f, 1f)
-                    val scale = pressScale * (UNCHECKED_SCALE + (1f - UNCHECKED_SCALE) * settled)
+                    val scale = pressScale * clickPop.value * (UNCHECKED_SCALE + (1f - UNCHECKED_SCALE) * settled)
                     scaleX = scale
                     scaleY = scale
                 }
-                .drawBehind { drawMetoCheckbox(progress = progress, colors = colors, enabled = enabled) },
+                .drawBehind {
+                    drawMetoCheckbox(progress = progress, pressedProgress = pressedWash, colors = colors, enabled = enabled)
+                },
         )
     }
 }
@@ -126,7 +154,7 @@ internal fun checkMarkProgress(checkedProgress: Float): Float =
     ((checkedProgress - CHECK_MARK_START) / (1f - CHECK_MARK_START)).coerceIn(0f, 1f)
 
 /** Draws the halo, the acrylic disc, the ring and the check mark for one animation frame. */
-private fun DrawScope.drawMetoCheckbox(progress: Float, colors: MetoCheckboxColors, enabled: Boolean) {
+private fun DrawScope.drawMetoCheckbox(progress: Float, pressedProgress: Float, colors: MetoCheckboxColors, enabled: Boolean) {
     val settled = progress.coerceIn(0f, 1f)
     val radius = size.minDimension / 2f
     val checkedColor = colors.checkedColorFor(enabled)
@@ -134,8 +162,16 @@ private fun DrawScope.drawMetoCheckbox(progress: Float, colors: MetoCheckboxColo
         drawAmbientGlow(color = checkedColor, radius = radius, progress = settled)
         drawAcrylicFill(color = checkedColor, radius = radius, progress = settled)
     }
-    // The 2dp ring: its colour follows the glow from light grey to the checked colour.
     val borderWidth = MetoSpacing.xxs.toPx()
+    if (pressedProgress > 0f) {
+        // Circular pressed wash, flush with the inside of the ring (never a boxed ripple).
+        drawCircle(
+            color = checkedColor.copy(alpha = PRESSED_WASH_ALPHA * pressedProgress.coerceIn(0f, 1f)),
+            radius = radius - borderWidth,
+            center = center,
+        )
+    }
+    // The 2dp ring: its colour follows the glow from light grey to the checked colour.
     drawCircle(
         color = colors.borderColorFor(enabled = enabled, progress = settled),
         radius = radius - borderWidth / 2f,
@@ -233,7 +269,9 @@ private fun DrawScope.drawCheckMark(progress: Float, color: Color, radius: Float
 /** The glow reaches this fraction of the animation before the check mark starts drawing. */
 private const val CHECK_MARK_START = 0.35f
 
-private const val PRESSED_SCALE = 0.9f
+private const val PRESSED_SCALE = 0.84f
+private const val CLICK_POP_SCALE = 1.12f
+private const val PRESSED_WASH_ALPHA = 0.16f
 private const val UNCHECKED_SCALE = 0.94f
 
 private const val AMBIENT_GLOW_ALPHA = 0.45f
