@@ -118,7 +118,7 @@ public fun MetoGlassFab(
 private const val GLASS_TINT_ALPHA = 0.6f
 
 /** Alpha of the 2dp light-grey border, so it sits on busy content instead of stamping over it. */
-private const val BORDER_ALPHA = 0.8f
+private const val BORDER_ALPHA = 0.31f
 
 /** How far the light colour is lifted towards white, so the wash reads as light, not tint. */
 private const val LIGHT_TINT_FRACTION = 0.55f

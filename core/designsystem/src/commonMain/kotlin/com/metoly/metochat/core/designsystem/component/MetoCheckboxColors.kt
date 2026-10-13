@@ -68,7 +68,7 @@ public object MetoCheckboxDefaults {
     private const val DISABLED_ALPHA = 0.38f
 
     /** Alpha of the 2dp light-grey unchecked ring, so it blends with what is behind it. */
-    private const val BORDER_ALPHA = 0.8f
+    private const val BORDER_ALPHA = 0.31f
 
     /** How far the checked ring is lifted towards white: its lit rim. */
     private const val RIM_LIGHT_FRACTION = 0.3f
