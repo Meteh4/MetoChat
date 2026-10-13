@@ -1008,7 +1008,7 @@ class ChatViewModelTest {
         assertTrue(search.isActive)
         assertEquals("Message 1", search.query)
         // The term travels to the server, not through the pages the device happens to store.
-        assertEquals(listOf("Message 1" to null), messages.searches)
+        assertEquals(listOf<Pair<String, MessageCursor?>>("Message 1" to null), messages.searches)
         assertEquals(listOf(match.id.value), search.results.map { it.messageId })
         assertEquals(DateLabel.Today, search.results.single().day)
         assertNull(search.results.single().senderName, "A direct chat needs no sender")
@@ -1023,7 +1023,10 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.LoadMoreSearchResults)
         advanceUntilIdle()
 
-        assertEquals(listOf("Message 1" to null, "Message 1" to cursor), messages.searches)
+        assertEquals(
+            listOf<Pair<String, MessageCursor?>>("Message 1" to null, "Message 1" to cursor),
+            messages.searches,
+        )
         assertEquals(listOf(match.id.value, older.id.value), viewModel.state.value.search.results.map { it.messageId })
         assertFalse(viewModel.state.value.search.hasMore)
     }

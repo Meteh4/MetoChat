@@ -9,9 +9,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -158,7 +159,7 @@ internal fun ChatSearchBar(
     }
 }
 
-/** The glass field itself: the term, with the hint shown while it is empty. */
+/** The glass field itself: the term, with the hint waiting behind it while it is empty. */
 @Composable
 private fun SearchField(
     fieldState: TextFieldState,
@@ -166,29 +167,27 @@ private fun SearchField(
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    BasicTextField(
-        state = fieldState,
-        modifier = modifier.focusRequester(focusRequester),
-        singleLine = true,
-        textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        keyboardActions = KeyboardActions(onSearch = { onDone() }),
-        decorationBox = { inner ->
-            Box(contentAlignment = Alignment.CenterStart) {
-                if (fieldState.text.isEmpty()) {
-                    Text(
-                        text = stringResource(Res.string.chat_search_placeholder),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                inner()
-            }
-        },
-    )
+    val isEmpty by remember(fieldState) { derivedStateOf { fieldState.text.isEmpty() } }
+    Box(modifier = modifier, contentAlignment = Alignment.CenterStart) {
+        if (isEmpty) {
+            Text(
+                text = stringResource(Res.string.chat_search_placeholder),
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        BasicTextField(
+            state = fieldState,
+            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+            lineLimits = TextFieldLineLimits.SingleLine,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            onKeyboardAction = { onDone() },
+        )
+    }
 }
 
 /**

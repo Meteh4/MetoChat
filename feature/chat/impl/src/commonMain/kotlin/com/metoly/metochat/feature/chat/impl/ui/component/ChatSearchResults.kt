@@ -16,6 +16,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Stable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,6 +28,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.message.MessageError
@@ -190,9 +192,14 @@ private fun highlighted(text: String, query: String): AnnotatedString {
     }
 }
 
-/** The list's padding, plus [topInset] for the search bar floating over its first rows. */
+/**
+ * The list's padding, plus [topInset] for the search bar floating over its first rows. Read only
+ * while the list measures, so measuring the bar relays the list out without recomposing it.
+ */
+@Stable
 private class SearchListPadding(private val topInset: () -> Dp) : PaddingValues {
+    override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = MetoSpacing.lg
     override fun calculateTopPadding(): Dp = MetoSpacing.lg + topInset()
-
+    override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp = MetoSpacing.lg
     override fun calculateBottomPadding(): Dp = MetoSpacing.xl
 }

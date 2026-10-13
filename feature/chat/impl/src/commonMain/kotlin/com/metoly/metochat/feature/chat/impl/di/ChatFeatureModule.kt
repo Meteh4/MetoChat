@@ -20,7 +20,35 @@ import org.koin.dsl.module
 public val chatFeatureModule: Module = module {
     factoryOf(::ChatMediaUseCases)
     factoryOf(::ChatStickerUseCases)
-    factoryOf(::ChatUseCases)
+    // The chat gathers 23 use cases, one more than Koin's `factoryOf` overloads reach, so the call
+    // is spelled out: every parameter is still resolved from the module graph by its type.
+    factory {
+        ChatUseCases(
+            observeConversation = get(),
+            observeMessages = get(),
+            observeTypingUsers = get(),
+            observeOnlineUsers = get(),
+            loadOlderMessages = get(),
+            searchMessages = get(),
+            sendMessage = get(),
+            retryMessage = get(),
+            discardMessage = get(),
+            setTyping = get(),
+            markConversationRead = get(),
+            observeConnectivity = get(),
+            editMessage = get(),
+            deleteMessageForEveryone = get(),
+            deleteMessagesForMe = get(),
+            setMessageReaction = get(),
+            setMessageStar = get(),
+            voteOnPoll = get(),
+            deleteConversation = get(),
+            setConversationMuted = get(),
+            setActiveConversation = get(),
+            media = get(),
+            stickers = get(),
+        )
+    }
     factoryOf(::MediaViewerUseCases)
     // Ids arrive as Strings: Koin cannot look up parameters by value-class type.
     viewModel { (conversationId: String) ->
