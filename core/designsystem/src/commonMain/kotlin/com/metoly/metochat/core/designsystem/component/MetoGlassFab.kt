@@ -54,6 +54,8 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
  * @param shape A rounded square by default; liquid glass follows it when it is a
  *   [RoundedCornerShape] (`CircleShape` is one).
  * @param containerColor The glass tint, or [Color.Transparent] for a colorless glass treatment.
+ * @param fullyBlurred Blurs the whole backdrop instead of leaving part of it sharp, like the
+ *   message field's glass: for floating controls over busy scrolling content.
  */
 @Composable
 public fun MetoGlassFab(
@@ -63,6 +65,7 @@ public fun MetoGlassFab(
     size: Dp = FabSize,
     containerColor: Color = MaterialTheme.colorScheme.primaryContainer,
     contentColor: Color = contentColorFor(containerColor),
+    fullyBlurred: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -78,6 +81,7 @@ public fun MetoGlassFab(
         opaqueColor = containerColor,
         containerColor = containerColor,
         tint = if (containerColor == Color.Transparent) null else containerColor.copy(alpha = GLASS_TINT_ALPHA),
+        fullyBlurred = fullyBlurred,
         interactionSource = interactionSource,
         // No glass rim: the 2dp light-grey border below is the only outline.
         withRim = false,
