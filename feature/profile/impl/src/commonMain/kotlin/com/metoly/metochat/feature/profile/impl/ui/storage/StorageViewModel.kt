@@ -16,7 +16,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.startWith
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -46,7 +46,9 @@ internal class StorageViewModel(
     private val isConfirmingDeleteAll = MutableStateFlow(false)
 
     val state: StateFlow<StorageUiState> = combine(
-        observeStoredMedia().map<StoredMediaFile, Store> { files -> Store.Loaded(files) }.startWith(Store.Loading),
+        observeStoredMedia()
+            .map<List<StoredMediaFile>, Store> { files -> Store.Loaded(files) }
+            .onStart { emit(Store.Loading) },
         selection,
         isDeleting,
         isConfirmingDeleteAll,
