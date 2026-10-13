@@ -3,10 +3,12 @@ package com.metoly.metochat.core.data.fake
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.database.LocalTransactions
+import com.metoly.metochat.core.database.dao.MediaFileDao
 import com.metoly.metochat.core.database.dao.MessageDao
 import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.database.dao.OutboxDao
 import com.metoly.metochat.core.database.dao.PagingStateDao
+import com.metoly.metochat.core.database.entity.MediaFileEntity
 import com.metoly.metochat.core.database.entity.MessageEntity
 import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.database.entity.OutboxEntity
@@ -50,6 +52,36 @@ internal class FakeMessageDao : MessageDao {
 
     override suspend fun deleteConversation(conversationId: String) {
         rows.update { current -> current.filterValues { it.conversationId != conversationId } }
+    }
+}
+
+/** The `media_files` table in memory: the record of what this device downloaded and kept. */
+internal class FakeMediaFileDao : MediaFileDao {
+
+    val rows = MutableStateFlow<Map<String, MediaFileEntity>>(emptyMap())
+
+    override fun observeAll(): Flow<List<MediaFileEntity>> =
+        rows.map { all -> all.values.sortedByDescending { it.downloadedAtMicros } }
+
+    override suspend fun find(path: String): MediaFileEntity? = rows.value[path]
+
+    override suspend fun upsert(file: MediaFileEntity) {
+        rows.update { current -> current + (file.path to file) }
+    }
+
+    override suspend fun markSavedToDevice(path: String) {
+        rows.update { current ->
+            val row = current[path] ?: return@update current
+            current + (path to row.copy(savedToDevice = true))
+        }
+    }
+
+    override suspend fun delete(path: String) {
+        rows.update { current -> current - path }
+    }
+
+    override suspend fun deleteAll() {
+        rows.value = emptyMap()
     }
 }
 

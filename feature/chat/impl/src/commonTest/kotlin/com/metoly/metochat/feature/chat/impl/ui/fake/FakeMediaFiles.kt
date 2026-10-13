@@ -1,0 +1,70 @@
+package com.metoly.metochat.feature.chat.impl.ui.fake
+
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
+import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaFileKind
+import com.metoly.metochat.core.model.media.StoredMediaFile
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/**
+ * The device's store of downloaded message files. A successful download is remembered in
+ * [localCopies], so a second call for the same file plays it without downloading again, exactly
+ * like the real store.
+ */
+class FakeMediaFileRepository : MediaFileRepository {
+    var downloadResult: AppResult<String, MediaError> = AppResult.Success("/files/media/c_u_1_0.pdf/file.pdf")
+
+    /** Local copies this device holds, by Storage path. */
+    val localCopies = mutableMapOf<String, String>()
+
+    /** What the storage list shows; a test pushes the records it wants to see. */
+    val stored = MutableStateFlow<List<StoredMediaFile>>(emptyList())
+
+    val downloads = mutableListOf<String>()
+    val downloadNames = mutableListOf<String>()
+    val downloadKinds = mutableListOf<MediaFileKind>()
+    val progresses = mutableListOf<Float?>()
+    val deleted = mutableListOf<String>()
+    val savedToDevice = mutableListOf<String>()
+    var deleteAllCount = 0
+
+    override suspend fun localFileFor(path: String): String? = localCopies[path]
+
+    override fun storedFiles(): Flow<List<StoredMediaFile>> = stored
+
+    override suspend fun ensureDownloaded(
+        path: String,
+        fileName: String,
+        kind: MediaFileKind,
+        mimeType: String?,
+        sizeBytes: Long?,
+        onProgress: (Float?) -> Unit,
+    ): AppResult<String, MediaError> {
+        downloads += path
+        downloadNames += fileName
+        downloadKinds += kind
+        onProgress(if (sizeBytes == null || sizeBytes <= 0) null else 0f)
+        val result = downloadResult
+        if (result is AppResult.Success) {
+            localCopies[path] = result.data
+            onProgress(1f)
+        }
+        return result
+    }
+
+    override suspend fun delete(path: String) {
+        deleted += path
+        localCopies -= path
+    }
+
+    override suspend fun deleteAll() {
+        deleteAllCount++
+        localCopies.clear()
+    }
+
+    override suspend fun markSavedToDevice(path: String) {
+        savedToDevice += path
+    }
+}

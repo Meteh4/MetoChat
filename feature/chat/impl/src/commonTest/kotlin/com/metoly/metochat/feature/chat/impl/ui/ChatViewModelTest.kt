@@ -6,6 +6,7 @@ import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUs
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
 import com.metoly.metochat.core.domain.media.usecase.ImportDeviceMediaUseCase
@@ -132,6 +133,8 @@ class ChatViewModelTest {
     private val typing = FakeTypingRepository()
     private val presence = FakePresenceRepository()
     private val media = FakeMediaRepository()
+    private val mediaFiles = FakeMediaFileRepository()
+    private val downloadMedia = DownloadMediaUseCase(mediaFiles)
     private val recorder = FakeVoiceRecorder()
     private val connectivity = FakeConnectivityRepository()
     private val library = FakeDeviceMediaLibrary()
@@ -199,8 +202,8 @@ class ChatViewModelTest {
                     startVoiceRecording = StartVoiceRecordingUseCase(recorder),
                     sendVoiceRecording = SendVoiceRecordingUseCase(recorder, SendMessageUseCase(messages)),
                     cancelVoiceRecording = CancelVoiceRecordingUseCase(recorder),
-                    getPlayableUrl = GetPlayableUrlUseCase(media),
-                    getOpenableFile = GetOpenableFileUseCase(media),
+                    getPlayableUrl = GetPlayableUrlUseCase(media, mediaFiles),
+                    getOpenableFile = GetOpenableFileUseCase(downloadMedia),
                     loadRecentDeviceMedia = LoadRecentDeviceMediaUseCase(library),
                     importDeviceMedia = ImportDeviceMediaUseCase(library),
                 ),
@@ -612,8 +615,8 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.OpenDocument(key = "m1", source = source, fileName = "cv.pdf")) // Ignored: already opening.
         runCurrent()
 
-        assertEquals(listOf("c/u/1/0.pdf"), media.downloads)
-        assertEquals(listOf<ChatEffect>(ChatEffect.OpenFile("/cache/downloads/file.pdf")), effects)
+        assertEquals(listOf("c/u/1/0.pdf"), mediaFiles.downloads)
+        assertEquals(listOf<ChatEffect>(ChatEffect.OpenFile("/files/media/c_u_1_0.pdf/file.pdf")), effects)
         assertEquals(null, viewModel.state.value.openingDocumentKey)
     }
 
@@ -624,7 +627,7 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.OpenDocument(key = "m1", source = MediaSource.Local("/picked/cv.pdf"), fileName = "cv.pdf"))
         runCurrent()
 
-        assertTrue(media.downloads.isEmpty())
+        assertTrue(mediaFiles.downloads.isEmpty())
         assertEquals(listOf<ChatEffect>(ChatEffect.OpenFile("/picked/cv.pdf")), effects)
     }
 

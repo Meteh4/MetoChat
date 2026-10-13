@@ -25,7 +25,9 @@ import kotlinx.coroutines.withContext
 
 /**
  * Files of the private `chat-media` bucket. Stored files never change, so signed URLs are reused
- * while valid and downloaded documents are kept in the cache directory (the OS may clear it).
+ * while valid, and the small images it reads for rendering are kept in the cache directory (the OS
+ * may clear it). Files a user downloads on purpose live in [PersistentMediaFileRepository] instead,
+ * which keeps them where the OS does not clear them.
  */
 internal class SupabaseMediaRepository(
     private val remote: MediaRemoteDataSource,
@@ -86,12 +88,13 @@ internal class SupabaseMediaRepository(
         }
     }
 
-    override suspend fun downloadToCache(path: String, fileName: String): AppResult<String, MediaError> =
+    /** Copies a stored file into the cache once, so reading it again is a file read. */
+    private suspend fun downloadToCache(path: String, fileName: String): AppResult<String, MediaError> =
         withContext(ioDispatcher) {
             // One download per file; a second request waits and then finds the finished copy.
             lockFor(path).withLock {
                 val directory = files.child(files.downloadsDirectory(), path.replace('/', '_'))
-                val target = files.child(directory, safeFileName(fileName))
+                val target = files.child(directory, SafeMediaFileNames.of(fileName))
                 if (files.exists(target)) return@withLock AppResult.Success(target)
 
                 val partial = "$target$PARTIAL_SUFFIX"
@@ -124,24 +127,5 @@ internal class SupabaseMediaRepository(
 
         private const val PARTIAL_SUFFIX = ".part"
         private const val MAX_STICKER_RENDER_BYTES = 5 * 1024 * 1024
-        private const val MAX_FILE_NAME_LENGTH = 120
-        private const val FALLBACK_FILE_NAME = "file"
-        private val UNSAFE_FILE_NAME_CHARACTERS = setOf('/', '\\', ':', '*', '?', '"', '<', '>', '|')
-
-        /** [fileName] without characters that are illegal in file names on any platform. */
-        fun safeFileName(fileName: String): String {
-            val cleaned = fileName
-                .map { if (it in UNSAFE_FILE_NAME_CHARACTERS || it.isISOControl()) '_' else it }
-                .joinToString("")
-                .trim()
-                .trimStart('.')
-            if (cleaned.length <= MAX_FILE_NAME_LENGTH) return cleaned.ifEmpty { FALLBACK_FILE_NAME }
-            // Keeps the extension, which tells the opening app what the file is.
-            val extension = MimeTypes.extensionOf(cleaned).take(MAX_EXTENSION_KEEP)
-            val base = cleaned.take(MAX_FILE_NAME_LENGTH - extension.length - 1)
-            return if (extension.isEmpty()) cleaned.take(MAX_FILE_NAME_LENGTH) else "$base.$extension"
-        }
-
-        private const val MAX_EXTENSION_KEEP = 10
     }
 }

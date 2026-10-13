@@ -23,7 +23,8 @@ import kotlinx.coroutines.launch
  *
  * - **Signed in** as the stored owner: the data stays (offline start shows it at once).
  * - **Signed in** as somebody else (account switch): everything of the previous account is erased
- *   — database, outbox files, and sticker-library files — before the new owner is published.
+ *   — database, outbox files, sticker-library files, and downloaded media — before the new owner
+ *   is published.
  * - **Signed out**: everything is erased.
  * - **Loading** (session restore at start) and password recovery: nothing is published and
  *   nothing is erased; the stored data waits for the session's answer.
@@ -99,5 +100,8 @@ internal class SessionLocalDataOwner(
             .onFailure { log.w(it) { "Deleting the outbox files failed" } }
         suspendRunCatching { files.delete(files.stickerLibraryDirectory()) }
             .onFailure { log.w(it) { "Deleting the local sticker library files failed" } }
+        // Media another account downloaded is that account's, not this device's to keep.
+        suspendRunCatching { files.delete(files.mediaDirectory()) }
+            .onFailure { log.w(it) { "Deleting the downloaded media files failed" } }
     }
 }

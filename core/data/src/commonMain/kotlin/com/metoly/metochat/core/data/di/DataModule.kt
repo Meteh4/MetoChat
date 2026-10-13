@@ -19,6 +19,7 @@ import com.metoly.metochat.core.data.media.FileKitImageCompressor
 import com.metoly.metochat.core.data.media.FileKitLocalFileStore
 import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.media.LocalFileStore
+import com.metoly.metochat.core.data.media.PersistentMediaFileRepository
 import com.metoly.metochat.core.data.media.SupabaseMediaRepository
 import com.metoly.metochat.core.data.message.MessagePreparer
 import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
@@ -45,6 +46,7 @@ import com.metoly.metochat.core.domain.friend.repository.FriendRepository
 import com.metoly.metochat.core.domain.group.repository.GroupRepository
 import com.metoly.metochat.core.domain.location.repository.LocationRepository
 import com.metoly.metochat.core.domain.media.library.DeviceMediaSaver
+import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
@@ -194,6 +196,15 @@ public val dataModule: Module = module {
     }
     single<MediaRepository> {
         SupabaseMediaRepository(remote = get(), files = get(), clock = get(), ioDispatcher = get(named(IO_DISPATCHER)))
+    }
+    single<MediaFileRepository> {
+        PersistentMediaFileRepository(
+            remote = get(),
+            files = get(),
+            records = get(),
+            clock = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
     }
     single<LocationRepository> {
         OsmLocationRepository(device = get(), geocoding = get(), languageTag = ::deviceLanguageTag)

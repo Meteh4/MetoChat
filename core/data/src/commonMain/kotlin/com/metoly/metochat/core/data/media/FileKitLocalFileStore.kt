@@ -72,6 +72,8 @@ internal class FileKitLocalFileStore : LocalFileStore {
 
     override fun downloadsDirectory(): String = (FileKit.cacheDir / DOWNLOADS).path
 
+    override fun mediaDirectory(): String = (FileKit.filesDir / MEDIA).path
+
     override fun recordingsDirectory(): String = (FileKit.cacheDir / RECORDINGS).path
 
     override fun stickerLibraryDirectory(): String = (FileKit.filesDir / STICKER_LIBRARY).path
@@ -79,6 +81,7 @@ internal class FileKitLocalFileStore : LocalFileStore {
     private companion object {
         const val OUTBOX = "outbox"
         const val DOWNLOADS = "downloads"
+        const val MEDIA = "media"
         const val RECORDINGS = "recordings"
         const val STICKER_LIBRARY = "sticker_library"
     }
