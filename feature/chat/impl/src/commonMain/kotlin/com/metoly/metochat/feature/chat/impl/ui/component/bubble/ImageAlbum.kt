@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -21,9 +22,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_more
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_photo
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageUi
 import kotlinx.collections.immutable.ImmutableList
 import org.jetbrains.compose.resources.stringResource
@@ -40,12 +44,23 @@ private const val MORE_SCRIM_ALPHA = 0.5f
  * Photos of a message, [MediaBubbleWidth] wide: one photo in its own shape (within limits), two
  * side by side, three as one large and two small, four or more as a grid whose last tile shows
  * how many are left. Tapping a photo calls [onOpen] with its index.
+ *
+ * A photo of somebody else is fetched onto this device as soon as it is seen ([autoDownload]): its
+ * tile keeps the shape the photo will fill, shows the download arriving in it, and then shows the
+ * photo from the copy on the device — so it is there again with no connection at all. A photo the
+ * user sent is left to the image loader as it always was: it is theirs, and it is on its way out.
+ *
+ * [onDownload] is asked with `isAutomatic = true` when a tile fetches its own photo and with
+ * `isAutomatic = false` when the user pressed the button: only the second may complain aloud.
  */
 @Composable
 internal fun ImageAlbum(
     images: ImmutableList<ImageUi>,
+    downloads: MediaDownloads,
+    autoDownload: Boolean,
     enabled: Boolean,
     onOpen: (index: Int) -> Unit,
+    onDownload: (image: ImageUi, isAutomatic: Boolean) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.width(MediaBubbleWidth), verticalArrangement = Arrangement.spacedBy(Gap)) {
@@ -53,21 +68,40 @@ internal fun ImageAlbum(
             0 -> Unit
             1 -> {
                 val ratio = (images[0].aspectRatio ?: 1f).coerceIn(MIN_SINGLE_RATIO, MAX_SINGLE_RATIO)
-                AlbumTile(images[0], enabled, { onOpen(0) }, Modifier.fillMaxWidth().aspectRatio(ratio))
+                AlbumTile(
+                    image = images[0],
+                    downloads = downloads,
+                    autoDownload = autoDownload,
+                    enabled = enabled,
+                    onClick = { onOpen(0) },
+                    onDownload = { automatic -> onDownload(images[0], automatic) },
+                    modifier = Modifier.fillMaxWidth().aspectRatio(ratio),
+                )
             }
-            2 -> TileRow(images, indices = 0..1, height = TallCell, enabled = enabled, onOpen = onOpen)
+            2 -> AlbumRow(images, 0..1, TallCell, downloads, autoDownload, enabled, onOpen, onDownload)
             3 -> {
-                AlbumTile(images[0], enabled, { onOpen(0) }, Modifier.fillMaxWidth().height(TallCell))
-                TileRow(images, indices = 1..2, height = ShortCell, enabled = enabled, onOpen = onOpen)
+                AlbumTile(
+                    image = images[0],
+                    downloads = downloads,
+                    autoDownload = autoDownload,
+                    enabled = enabled,
+                    onClick = { onOpen(0) },
+                    onDownload = { automatic -> onDownload(images[0], automatic) },
+                    modifier = Modifier.fillMaxWidth().height(TallCell),
+                )
+                AlbumRow(images, 1..2, ShortCell, downloads, autoDownload, enabled, onOpen, onDownload)
             }
             else -> {
-                TileRow(images, indices = 0..1, height = ShortCell, enabled = enabled, onOpen = onOpen)
-                TileRow(
+                AlbumRow(images, 0..1, ShortCell, downloads, autoDownload, enabled, onOpen, onDownload)
+                AlbumRow(
                     images,
-                    indices = 2..3,
-                    height = ShortCell,
-                    enabled = enabled,
-                    onOpen = onOpen,
+                    2..3,
+                    ShortCell,
+                    downloads,
+                    autoDownload,
+                    enabled,
+                    onOpen,
+                    onDownload,
                     hiddenCount = images.size - MAX_TILES,
                 )
             }
@@ -76,18 +110,30 @@ internal fun ImageAlbum(
 }
 
 @Composable
-private fun TileRow(
+private fun AlbumRow(
     images: ImmutableList<ImageUi>,
     indices: IntRange,
     height: Dp,
+    downloads: MediaDownloads,
+    autoDownload: Boolean,
     enabled: Boolean,
     onOpen: (index: Int) -> Unit,
+    onDownload: (image: ImageUi, isAutomatic: Boolean) -> Unit,
     hiddenCount: Int = 0,
 ) {
     Row(modifier = Modifier.fillMaxWidth().height(height), horizontalArrangement = Arrangement.spacedBy(Gap)) {
         for (index in indices) {
+            val image = images[index]
             Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                AlbumTile(images[index], enabled, { onOpen(index) }, Modifier.fillMaxSize())
+                AlbumTile(
+                    image = image,
+                    downloads = downloads,
+                    autoDownload = autoDownload,
+                    enabled = enabled,
+                    onClick = { onOpen(index) },
+                    onDownload = { automatic -> onDownload(image, automatic) },
+                    modifier = Modifier.fillMaxSize(),
+                )
                 if (index == indices.last && hiddenCount > 0) {
                     Box(
                         modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = MORE_SCRIM_ALPHA)),
@@ -105,14 +151,52 @@ private fun TileRow(
     }
 }
 
+/**
+ * One photo: the copy on this device when it holds one, otherwise the space the photo will fill
+ * with its download arriving in it. [modifier] sizes the tile; the photo fills whatever shape it is
+ * given, so an album keeps its layout whether or not its photos are there yet.
+ */
 @Composable
-private fun AlbumTile(image: ImageUi, enabled: Boolean, onClick: () -> Unit, modifier: Modifier) {
-    AsyncImage(
-        model = image.source,
-        contentDescription = stringResource(Res.string.chat_media_photo),
-        contentScale = ContentScale.Crop,
+private fun AlbumTile(
+    image: ImageUi,
+    downloads: MediaDownloads,
+    autoDownload: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onDownload: (isAutomatic: Boolean) -> Unit,
+    modifier: Modifier,
+) {
+    val download = downloads.stateOf(image.source)
+    val localPath = (download as? MediaDownloadUi.Downloaded)?.localPath
+    val isWaiting = autoDownload && localPath == null
+    // One ask per photo: while it arrives, or after a refusal the user has to answer, it is not asked again.
+    val needsFetch = isWaiting && download == MediaDownloadUi.NotDownloaded
+    LaunchedEffect(needsFetch) {
+        if (needsFetch) onDownload(isAutomatic = true)
+    }
+    val model: MediaSource? = when {
+        localPath != null -> MediaSource.Local(localPath)
+        isWaiting -> null
+        else -> image.source
+    }
+
+    PictureWithGlassControl(
+        hasControl = model == null,
         modifier = modifier
             .background(MaterialTheme.colorScheme.surfaceVariant)
-            .clickable(enabled = enabled, onClick = onClick),
-    )
+            // A photo that is not here yet has its download button to answer, not the viewer.
+            .clickable(enabled = enabled && model != null, onClick = onClick),
+        picture = {
+            if (model != null) {
+                AsyncImage(
+                    model = model,
+                    contentDescription = stringResource(Res.string.chat_media_photo),
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        },
+    ) {
+        MediaDownloadControl(state = download, enabled = enabled, onDownload = { onDownload(isAutomatic = false) })
+    }
 }

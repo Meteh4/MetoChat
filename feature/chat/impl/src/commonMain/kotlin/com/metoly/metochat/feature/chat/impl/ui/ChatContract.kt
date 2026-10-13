@@ -19,6 +19,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
@@ -237,7 +238,23 @@ internal sealed interface ChatAction {
     @Serializable
     data object MicrophonePermissionDenied : ChatAction
 
-    /** Play the voice message of message [key]: its URL arrives as [ChatEffect.PlayAudio]. */
+    /**
+     * Fetch a message's file onto this device, so it plays, opens and shows without a connection:
+     * what a bubble's download control asks for, and what a photo asks for as soon as it is seen.
+     * Progress goes to `MediaDownloads` (one bubble reads it) rather than through an effect, and a
+     * file that is already here or already arriving is ignored.
+     *
+     * @property isAutomatic a photo fetched because it is on screen, not because the user asked:
+     *   these wait their turn behind a small number of permits and fail quietly.
+     */
+    @Serializable
+    data class DownloadMedia(
+        val source: MediaSource,
+        val file: MediaFileUi,
+        val isAutomatic: Boolean = false,
+    ) : ChatAction
+
+    /** Play the voice message of message [key]: its file arrives as [ChatEffect.PlayAudio]. */
     @Serializable
     data class PrepareAudio(val key: String, val source: MediaSource) : ChatAction
 

@@ -1,5 +1,6 @@
 package com.metoly.metochat.feature.chat.impl.di
 
+import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.feature.chat.impl.navigation.ChatEntryProviderInstaller
@@ -8,6 +9,7 @@ import com.metoly.metochat.feature.chat.impl.ui.ChatStickerUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatViewModel
 import com.metoly.metochat.feature.chat.impl.ui.location.LocationPickerViewModel
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerUseCases
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerViewModel
 import com.metoly.metochat.feature.chat.impl.ui.starred.StarredMessagesViewModel
@@ -19,6 +21,9 @@ import org.koin.dsl.module
 
 public val chatFeatureModule: Module = module {
     factoryOf(::ChatMediaUseCases)
+    // Where a file is for this device outlives the screen showing it: leaving a chat does not
+    // forget what its downloads achieved, and coming back does not ask for them again.
+    single { MediaDownloads() }
     factoryOf(::ChatStickerUseCases)
     // The chat gathers 23 use cases, one more than Koin's `factoryOf` overloads reach, so the call
     // is spelled out: every parameter is still resolved from the module graph by its type.
@@ -56,6 +61,8 @@ public val chatFeatureModule: Module = module {
             conversationId = ConversationId(conversationId),
             useCases = get(),
             clock = get(),
+            downloads = get(),
+            downloadScope = get(named(APPLICATION_SCOPE)),
         )
     }
     viewModel { (conversationId: String, clientId: String, position: Int) ->

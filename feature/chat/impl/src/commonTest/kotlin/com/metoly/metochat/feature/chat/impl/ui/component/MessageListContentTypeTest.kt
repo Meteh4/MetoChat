@@ -1,9 +1,11 @@
 package com.metoly.metochat.feature.chat.impl.ui.component
 
+import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.feature.chat.impl.ui.model.GroupEventItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
@@ -24,14 +26,21 @@ class MessageListContentTypeTest {
             MessageBodyUi.Images(persistentListOf(), caption = null),
             MessageBodyUi.Video(
                 source = MediaSource.Local("/video.mp4"),
+                file = MediaFileUi(fileName = "video.mp4", kind = MediaFileKind.Video),
                 thumbnail = null,
                 aspectRatio = null,
                 durationLabel = null,
                 caption = null,
             ),
-            MessageBodyUi.Audio(MediaSource.Local("/voice.ogg"), durationMillis = 0L, waveform = persistentListOf()),
+            MessageBodyUi.Audio(
+                source = MediaSource.Local("/voice.ogg"),
+                file = MediaFileUi(fileName = "voice.ogg", kind = MediaFileKind.Audio),
+                durationMillis = 0L,
+                waveform = persistentListOf(),
+            ),
             MessageBodyUi.AudioFile(
                 source = MediaSource.Local("/audio.mp3"),
+                file = MediaFileUi(fileName = "audio.mp3", kind = MediaFileKind.Audio),
                 fileName = "audio.mp3",
                 durationMillis = null,
                 details = "",

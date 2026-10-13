@@ -1,16 +1,8 @@
 package com.metoly.metochat.feature.chat.impl.ui.model
 
-import com.metoly.metochat.core.model.message.ImageAttachment
-import com.metoly.metochat.core.model.message.MessageContent
-import com.metoly.metochat.core.model.message.MessagePoll
-import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
-import com.metoly.metochat.core.model.message.ReplyPreview
-import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.isDeleted
-import com.metoly.metochat.core.model.user.UserId
-import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.minutes
@@ -66,7 +58,7 @@ internal fun buildChatItems(
             clientId = message.clientId.value,
             messageId = null,
             senderKey = viewer,
-            body = message.content.toBodyUi(),
+            body = message.content.toBodyUi(message.createdAt, timeZone),
             sentAt = message.createdAt,
             isMine = true,
             status = when (message.status) {
@@ -88,7 +80,7 @@ internal fun buildChatItems(
             clientId = message.clientId.value,
             messageId = message.id.value,
             senderKey = message.senderId.value,
-            body = message.content.toBodyUi(),
+            body = message.content.toBodyUi(message.sentAt, timeZone),
             sentAt = message.sentAt,
             isMine = isMine,
             status = when {
@@ -190,89 +182,3 @@ private fun isSameGroup(older: Entry, newer: Entry): Boolean =
         older.date == newer.date &&
         (newer.sentAt - older.sentAt).absoluteValue <= MessageGroupWindow
 
-internal fun MessageContent.toBodyUi(): MessageBodyUi = when (this) {
-    is MessageContent.Text -> MessageBodyUi.Text(body)
-    is MessageContent.Image -> MessageBodyUi.Images(persistentListOf(image.toImageUi()), caption)
-    is MessageContent.MultiImage -> MessageBodyUi.Images(images.map { it.toImageUi() }.toImmutableList(), caption)
-    is MessageContent.Video -> MessageBodyUi.Video(
-        source = video.source,
-        thumbnail = video.thumbnail,
-        aspectRatio = aspectRatio(video.width, video.height),
-        durationLabel = video.durationMillis?.let(MediaFormatter::duration),
-        caption = caption,
-    )
-    is MessageContent.Audio -> MessageBodyUi.Audio(
-        source = audio.source,
-        durationMillis = audio.durationMillis,
-        waveform = audio.waveform.toImmutableList(),
-    )
-    is MessageContent.AudioFile -> MessageBodyUi.AudioFile(
-        source = audio.source,
-        fileName = audio.fileName,
-        durationMillis = audio.durationMillis,
-        details = documentDetails(audio.fileName, audio.sizeBytes),
-        caption = caption,
-    )
-    is MessageContent.Document -> MessageBodyUi.Document(
-        source = document.source,
-        fileName = document.fileName,
-        details = documentDetails(document.fileName, document.sizeBytes),
-        caption = caption,
-    )
-    is MessageContent.Location -> MessageBodyUi.Location(point.latitude, point.longitude, label)
-    is MessageContent.Sticker -> MessageBodyUi.Sticker(art.toStickerUi())
-    is MessageContent.Poll -> MessageBodyUi.Poll(poll.toPollUi())
-    is MessageContent.System -> MessageBodyUi.System(event)
-    MessageContent.Unsupported -> MessageBodyUi.Unsupported
-    MessageContent.Deleted -> MessageBodyUi.Deleted
-}
-
-/** The quote shown above a reply (and in the composer while replying). */
-internal fun ReplyPreview.toReplyUi(
-    viewerId: UserId,
-    senderNames: Map<String, String> = emptyMap(),
-): ReplyUi = ReplyUi(
-    messageId = messageId.value,
-    isFromMe = senderId == viewerId,
-    senderName = if (senderId == viewerId) null else senderNames[senderId.value],
-    kind = kind,
-    text = text,
-    detail = fileName ?: durationMillis?.let(MediaFormatter::duration),
-    thumbnail = thumbnail,
-)
-
-/** Groups reactions by emoji, in the order each emoji was first given. */
-internal fun List<MessageReaction>.toReactionUi(viewerId: UserId): ImmutableList<ReactionUi> {
-    if (isEmpty()) return persistentListOf()
-    return groupBy { it.emoji }
-        .map { (emoji, reactions) -> ReactionUi(emoji = emoji, count = reactions.size, isMine = reactions.any { it.userId == viewerId }) }
-        .toImmutableList()
-}
-
-private fun ImageAttachment.toImageUi(): ImageUi = ImageUi(source = source, aspectRatio = aspectRatio(width, height))
-
-private fun aspectRatio(width: Int?, height: Int?): Float? =
-    if (width != null && height != null && width > 0 && height > 0) width.toFloat() / height else null
-
-/** "PDF · 1.2 MB"; parts that are unknown are left out. */
-internal fun documentDetails(fileName: String, sizeBytes: Long?): String {
-    val dot = fileName.lastIndexOf('.')
-    val extension = if (dot > 0 && dot < fileName.lastIndex) fileName.substring(dot + 1).uppercase() else null
-    return listOfNotNull(
-        extension?.takeIf { it.length <= MAX_EXTENSION_LABEL_LENGTH },
-        sizeBytes?.takeIf { it >= 0 }?.let(MediaFormatter::fileSize),
-    ).joinToString(separator = " · ")
-}
-
-private const val MAX_EXTENSION_LABEL_LENGTH = 5
-
-private fun StickerArt.toStickerUi(): StickerUi = when (this) {
-    is StickerArt.Uploaded -> StickerUi.Uploaded(image.toImageUi())
-    is StickerArt.Bundled -> StickerUi.Bundled(id)
-}
-
-private fun MessagePoll.toPollUi(): PollUi = PollUi(
-    question = question,
-    multiple = multiple,
-    options = options.map { PollOptionUi(it.id, it.text, it.votes, it.selected) }.toImmutableList(),
-)

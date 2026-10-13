@@ -123,22 +123,30 @@ internal sealed interface MessageBodyUi {
     data class Images(val images: ImmutableList<ImageUi>, val caption: String?) : MessageBodyUi
 
     /**
+     * @property file what downloading the video needs; the poster frame shows until it is here.
      * @property durationLabel e.g. "1:05", `null` when unknown.
      * @property aspectRatio width / height, `null` when unknown.
      */
     @Serializable
     data class Video(
         val source: MediaSource,
+        val file: MediaFileUi,
         val thumbnail: MediaSource?,
         val aspectRatio: Float?,
         val durationLabel: String?,
         val caption: String?,
     ) : MessageBodyUi
 
-    /** A voice message; [waveform] has 0..100 per bar (may be empty). */
+    /**
+     * A voice message; [waveform] has 0..100 per bar (may be empty).
+     *
+     * @property file what downloading it needs: the play control is a download control until the
+     *   recording is on this device.
+     */
     @Serializable
     data class Audio(
         val source: MediaSource,
+        val file: MediaFileUi,
         val durationMillis: Long,
         val waveform: ImmutableList<Int>,
     ) : MessageBodyUi
@@ -146,12 +154,15 @@ internal sealed interface MessageBodyUi {
     /**
      * A picked audio file (music, a recording from another app).
      *
+     * @property file what downloading it needs: the play control is a download control until the
+     *   file is on this device.
      * @property durationMillis its length, `null` when unknown (then read while it plays).
      * @property details e.g. "MP3 · 3.2 MB".
      */
     @Serializable
     data class AudioFile(
         val source: MediaSource,
+        val file: MediaFileUi,
         val fileName: String,
         val durationMillis: Long?,
         val details: String,
@@ -216,7 +227,11 @@ internal data class ReplyUi(
 @Serializable
 internal data class ReactionUi(val emoji: String, val count: Int, val isMine: Boolean)
 
-/** @property aspectRatio width / height, `null` when unknown. */
+/**
+ * @property file what downloading the photo needs; a photo of somebody else is fetched as soon as
+ *   it is seen, and shows once its copy is on this device.
+ * @property aspectRatio width / height, `null` when unknown.
+ */
 @Immutable
 @Serializable
-internal data class ImageUi(val source: MediaSource, val aspectRatio: Float?)
+internal data class ImageUi(val source: MediaSource, val file: MediaFileUi, val aspectRatio: Float?)
