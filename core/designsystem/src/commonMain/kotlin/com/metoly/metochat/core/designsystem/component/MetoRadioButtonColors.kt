@@ -7,8 +7,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 
 /**
- * The colours of a [MetoRadioButton] in every state: [selectedColor] is the acrylic glow
- * colour (halo and disc gradient) of a selected, enabled radio button,
+ * The colours of a [MetoRadioButton] in every state: [selectedColor] is the ambient light
+ * colour (the backlit halo and the lit disc) of a selected, enabled radio button,
  * [unselectedBorderColor] the light-grey ring, [selectedBorderColor] the ring once the glow
  * has filled the circle, and [dotColor] the core dot drawn inside it; the `disabled…`
  * colours are their muted counterparts. Create instances through
@@ -41,9 +41,10 @@ public class MetoRadioButtonColors internal constructor(
 public object MetoRadioButtonDefaults {
 
     /**
-     * The themed [MetoRadioButtonColors]: a primary acrylic glow, a light-grey unselected
-     * ring (`outlineVariant`) and a core dot in `onPrimary`, mirroring
-     * [MetoCheckboxDefaults.colors]. Every colour can be overridden for a call site that
+     * The themed [MetoRadioButtonColors]: a primary ambient light, a light-grey
+     * unselected ring (`outlineVariant`) and a core dot in `onPrimary`, mirroring
+     * [MetoCheckboxDefaults.colors]. The selected ring defaults to the light colour lifted
+     * towards white — the rim the backlight catches. Every colour can be overridden for a call site that
      * genuinely needs its own set; the disabled colours then derive from the overridden
      * ones unless they are given too.
      */
@@ -51,7 +52,7 @@ public object MetoRadioButtonDefaults {
     public fun colors(
         selectedColor: Color = MaterialTheme.colorScheme.primary,
         unselectedBorderColor: Color = MaterialTheme.colorScheme.outlineVariant,
-        selectedBorderColor: Color = selectedColor,
+        selectedBorderColor: Color = lerp(selectedColor, Color.White, RIM_LIGHT_FRACTION),
         dotColor: Color = MaterialTheme.colorScheme.onPrimary,
         disabledSelectedColor: Color = selectedColor.copy(alpha = DISABLED_ALPHA),
         disabledUnselectedBorderColor: Color = unselectedBorderColor.copy(alpha = DISABLED_ALPHA),
@@ -67,4 +68,7 @@ public object MetoRadioButtonDefaults {
     )
 
     private const val DISABLED_ALPHA = 0.38f
+
+    /** How far the selected ring is lifted towards white: the rim light of the backlight. */
+    private const val RIM_LIGHT_FRACTION = 0.3f
 }

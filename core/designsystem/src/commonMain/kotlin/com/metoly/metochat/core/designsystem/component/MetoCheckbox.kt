@@ -32,11 +32,12 @@ import kotlinx.coroutines.launch
 /**
  * MetoChat's circular checkbox (see `COMPONENT_RULES.md`, R-COMP-*).
  *
- * Unchecked, it is an empty circle with a 2dp light-grey ring. When [checked], an acrylic
- * ambient glow blooms inside the ring: a translucent, luminous disc (a light-tinted radial
- * gradient with a soft specular highlight, like light caught in frosted acrylic) plus a halo
- * of the same colour spilling just outside the ring. While the glow settles, the check mark
- * draws itself stroke by stroke. Unchecking runs the same choreography in reverse.
+ * Unchecked, it is an empty circle with a 2dp light-grey ring. When [checked], it lights
+ * up as if a spotlight switched on behind it: ambient light spills out from behind the
+ * disc in a soft halo while the disc itself fills with solid, lit colour — light, not
+ * glass (no blur, no translucency, no specular highlight). While the light settles, the
+ * check mark draws itself stroke by stroke. Unchecking runs the same choreography in
+ * reverse.
  *
  * There is deliberately no Material ripple (no default Material 3 indication): the press
  * feedback is the circle itself. Under the finger the disc shrinks and a soft circular wash
@@ -149,14 +150,14 @@ public fun MetoCheckbox(
 internal fun checkMarkProgress(checkedProgress: Float): Float =
     ((checkedProgress - CHECK_MARK_START) / (1f - CHECK_MARK_START)).coerceIn(0f, 1f)
 
-/** Draws the halo, the acrylic disc, the ring and the check mark for one animation frame. */
+/** Draws the ambient light, the lit disc, the ring and the check mark for one frame. */
 private fun DrawScope.drawMetoCheckbox(progress: Float, pressedProgress: Float, colors: MetoCheckboxColors, enabled: Boolean) {
     val settled = progress.coerceIn(0f, 1f)
     val radius = size.minDimension / 2f
     val checkedColor = colors.checkedColorFor(enabled)
     if (settled > 0f) {
-        drawAmbientGlow(color = checkedColor, radius = radius, progress = settled)
-        drawAcrylicFill(color = checkedColor, radius = radius, progress = settled)
+        drawAmbientLight(color = checkedColor, radius = radius, progress = settled)
+        drawLitDisc(color = checkedColor, radius = radius, progress = settled)
     }
     val borderWidth = MetoSpacing.xxs.toPx()
     if (pressedProgress > 0f) {

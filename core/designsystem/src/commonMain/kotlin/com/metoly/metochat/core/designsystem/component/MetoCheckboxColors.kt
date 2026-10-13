@@ -7,8 +7,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 
 /**
- * The colours of a [MetoCheckbox] in every state: [checkedColor] is the acrylic glow colour
- * (halo and disc gradient) of a checked, enabled checkbox, [uncheckedBorderColor] the
+ * The colours of a [MetoCheckbox] in every state: [checkedColor] is the ambient light colour
+ * (the backlit halo and the lit disc) of a checked, enabled checkbox, [uncheckedBorderColor] the
  * light-grey ring, [checkedBorderColor] the ring once the glow has filled the circle, and
  * [checkmarkColor] the drawn mark; the `disabled…` colours are their muted counterparts.
  * Create instances through [MetoCheckboxDefaults.colors] so theme changes stay in one place.
@@ -40,8 +40,9 @@ public class MetoCheckboxColors internal constructor(
 public object MetoCheckboxDefaults {
 
     /**
-     * The themed [MetoCheckboxColors]: a primary acrylic glow, a light-grey unchecked ring
-     * (`outlineVariant`) and a check mark in `onPrimary`. Every colour can be overridden for
+     * The themed [MetoCheckboxColors]: a primary ambient light, a light-grey unchecked
+     * ring (`outlineVariant`) and a check mark in `onPrimary`. The checked ring defaults to
+     * the light colour lifted towards white — the rim the backlight catches. Every colour can be overridden for
      * a call site that genuinely needs its own set; the disabled colours then derive from
      * the overridden ones unless they are given too.
      */
@@ -49,7 +50,7 @@ public object MetoCheckboxDefaults {
     public fun colors(
         checkedColor: Color = MaterialTheme.colorScheme.primary,
         uncheckedBorderColor: Color = MaterialTheme.colorScheme.outlineVariant,
-        checkedBorderColor: Color = checkedColor,
+        checkedBorderColor: Color = lerp(checkedColor, Color.White, RIM_LIGHT_FRACTION),
         checkmarkColor: Color = MaterialTheme.colorScheme.onPrimary,
         disabledCheckedColor: Color = checkedColor.copy(alpha = DISABLED_ALPHA),
         disabledUncheckedBorderColor: Color = uncheckedBorderColor.copy(alpha = DISABLED_ALPHA),
@@ -65,4 +66,7 @@ public object MetoCheckboxDefaults {
     )
 
     private const val DISABLED_ALPHA = 0.38f
+
+    /** How far the checked ring is lifted towards white: the rim light of the backlight. */
+    private const val RIM_LIGHT_FRACTION = 0.3f
 }

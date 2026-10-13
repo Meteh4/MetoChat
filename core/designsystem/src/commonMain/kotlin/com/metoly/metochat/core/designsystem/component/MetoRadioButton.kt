@@ -26,13 +26,15 @@ import kotlinx.coroutines.launch
 
 /**
  * MetoChat's circular radio button, the single-choice sibling of [MetoCheckbox] (see
- * `COMPONENT_RULES.md`, R-COMP-*). The two share the acrylic glow, the press language and
+ * `COMPONENT_RULES.md`, R-COMP-*). The two share the ambient light, the press language and
  * the API shape; they differ only in what forms inside the ring.
  *
- * Unselected, it is an empty circle with a 2dp light-grey ring. When [selected], the same
- * acrylic ambient glow as the checkbox blooms inside the ring (translucent, light-tinted
- * disc plus a halo spilling outside it), and a core dot grows into the middle of the glow
- * while the glow settles. Deselecting runs the same choreography in reverse.
+ * Unselected, it is an empty circle with a 2dp light-grey ring. When [selected], it lights
+ * up like the checkbox, as if a spotlight switched on behind it: ambient light spills out
+ * from behind the disc while the disc fills with solid, lit colour — light, not glass
+ * (no blur, no translucency, no specular highlight) — and a core dot grows into the
+ * middle of the lit disc while the light settles. Deselecting runs the same choreography
+ * in reverse.
  *
  * There is deliberately no Material ripple (no default Material 3 indication): the press
  * feedback is the circle itself. Under the finger the disc shrinks and a soft circular wash
@@ -149,14 +151,14 @@ public fun MetoRadioButton(
 internal fun radioDotProgress(selectedProgress: Float): Float =
     ((selectedProgress - DOT_START) / (1f - DOT_START)).coerceIn(0f, 1f)
 
-/** Draws the halo, the acrylic disc, the ring and the core dot for one animation frame. */
+/** Draws the ambient light, the lit disc, the ring and the core dot for one frame. */
 private fun DrawScope.drawMetoRadioButton(progress: Float, pressedProgress: Float, colors: MetoRadioButtonColors, enabled: Boolean) {
     val settled = progress.coerceIn(0f, 1f)
     val radius = size.minDimension / 2f
     val selectedColor = colors.selectedColorFor(enabled)
     if (settled > 0f) {
-        drawAmbientGlow(color = selectedColor, radius = radius, progress = settled)
-        drawAcrylicFill(color = selectedColor, radius = radius, progress = settled)
+        drawAmbientLight(color = selectedColor, radius = radius, progress = settled)
+        drawLitDisc(color = selectedColor, radius = radius, progress = settled)
     }
     val borderWidth = MetoSpacing.xxs.toPx()
     if (pressedProgress > 0f) {
@@ -177,7 +179,7 @@ private fun DrawScope.drawMetoRadioButton(progress: Float, pressedProgress: Floa
     drawRadioDot(progress = settled, color = colors.dotColorFor(enabled), radius = radius)
 }
 
-/** The core dot: a filled circle growing from the centre of the glow. */
+/** The core dot: a filled circle growing from the centre of the lit disc. */
 private fun DrawScope.drawRadioDot(progress: Float, color: Color, radius: Float) {
     val grown = radioDotProgress(progress)
     if (grown <= 0f) return

@@ -10,7 +10,7 @@
 > **Reference implementations:** `component/MetoCheckbox.kt` and
 > `component/MetoRadioButton.kt` (with their `…Previews.kt` files and the
 > `MetoCheckboxProgressTest` / `MetoRadioButtonProgressTest` unit tests). The two
-> circular selection controls share the acrylic glow (`component/MetoAcrylicGlow.kt`),
+> circular selection controls share the ambient light (`component/MetoAmbientGlow.kt`),
 > the circular press feedback and the API shape; they differ only in what forms inside
 > the ring. When in doubt, copy their shape, not their pixels.
 
@@ -78,7 +78,7 @@
 | **R-COMP-19** | Colours, dimensions, radii and durations MUST NOT be hard-coded (PROJECT_RULES.md §11.2). Colours come from `MaterialTheme.colorScheme` (or an existing token object such as `MetoPresenceColors` when a colour is intentionally theme-independent); sizes and spacing from `MetoSpacing`; typography from `MaterialTheme.typography`; corners from `MaterialTheme.shapes` or the component's documented shape. A value with no token yet gets a named token in `MetoSpacing`/the theme, or a clearly named private constant at the bottom of the file when it is meaningful only inside that component (geometry fractions, alphas). Raw numbers in drawing code are geometry (fractions of the component's own size), never dp/colour literals. |
 | **R-COMP-20** | Every state the user can be in has a designed appearance before merge: default, pressed/focused (where applicable), selected/checked, disabled for each of those, and error where the component can show one. Disabled never means "invisible": it is the enabled appearance at the theme's disabled alpha, and it still does not respond. |
 | **R-COMP-21** | Custom drawing (glows, rings, marks) is done with `drawBehind`/`drawWithCache`/Canvas in the draw phase, clipped to the component's shape. Layers are ordered background → fill/glow → border → content/icon, and an effect that spills outside the shape (an ambient glow) is drawn behind the component without changing its layout size, so lists do not jump when it appears. |
-| **R-COMP-22** | Glass/acrylic looks are built from the design system's encapsulated effects (`glassFill()`, the `MetoGlass*` components) or from theme-colour gradients that simulate the same light (tint → base → shade + specular highlight) when no backdrop exists; a component MUST NOT add a Haze dependency or a backdrop requirement of its own. Any new third-party visual dependency needs an ADR. |
+| **R-COMP-22** | Glass looks live only in the design system's encapsulated glass (`glassFill()`, the `MetoGlass*` components). Other lighting is not glass — the selection controls' ambient light, for example, reads as a spotlight behind the control: a radial light falloff behind a **solid, opaque** fill, drawn from theme colours through the shared helpers (`MetoAmbientGlow.kt`); no backdrop blur, no translucent fill, no specular highlight. A component MUST NOT add a Haze dependency or a backdrop requirement of its own. Any new third-party visual dependency needs an ADR. |
 | **R-COMP-23** | Icons come from `MetoIcons` (`painterResource(MetoIcons.X)`) and strings from `composeResources` (`Res.string.…`, English only). A component never embeds a raw vector path, a hard-coded user-facing string, or a platform asset. Decorative icons get `contentDescription = null` (§7). |
 
 ## 6. Motion
