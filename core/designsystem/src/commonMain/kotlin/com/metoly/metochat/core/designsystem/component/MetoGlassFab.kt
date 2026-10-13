@@ -33,9 +33,10 @@ import com.metoly.metochat.core.designsystem.decoration.glassPressScale
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 /**
- * A floating action button made of interactive glass. [containerColor] tints the glass, or can be
- * transparent for an untinted lens. It swells and lights up under the finger while the content under
- * it shows through, blurred. It blurs the nearest [LocalMetoBackdropState]; without one it uses the
+ * A floating action button made of interactive glass. [containerColor] is the glass colour, as in
+ * every other glass surface: the theme surface colour for untinted glass (what the message field
+ * uses), a container colour to tint it, or transparent for a colorless lens. It swells and lights
+ * up under the finger while the content under it shows through, blurred. It blurs the nearest [LocalMetoBackdropState]; without one it uses the
  * container color as a flat fill.
  *
  * Over the glass sits the same radial light as the selection controls' light
@@ -53,7 +54,8 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
  * @param size The button diameter; defaults to a compact touch target.
  * @param shape A rounded square by default; liquid glass follows it when it is a
  *   [RoundedCornerShape] (`CircleShape` is one).
- * @param containerColor The glass tint, or [Color.Transparent] for a colorless glass treatment.
+ * @param containerColor The glass colour: tinted, the surface colour for untinted glass, or
+ *   [Color.Transparent] for a colorless glass treatment.
  * @param fullyBlurred Blurs the whole backdrop instead of leaving part of it sharp, like the
  *   message field's glass: for floating controls over busy scrolling content.
  */
@@ -80,7 +82,8 @@ public fun MetoGlassFab(
         shape = shape as? RoundedCornerShape,
         opaqueColor = containerColor,
         containerColor = containerColor,
-        tint = if (containerColor == Color.Transparent) null else containerColor.copy(alpha = GLASS_TINT_ALPHA),
+        // No extra tint layer: the glass colour comes from containerColor alone, exactly as
+        // glassFill fills every other glass surface (message field, glass icon buttons).
         fullyBlurred = fullyBlurred,
         interactionSource = interactionSource,
         // No glass rim: the 2dp light-grey border below is the only outline.
@@ -118,8 +121,6 @@ public fun MetoGlassFab(
         }
     }
 }
-
-private const val GLASS_TINT_ALPHA = 0.6f
 
 /** Alpha of the 2dp light-grey border, so it sits on busy content instead of stamping over it. */
 private const val BORDER_ALPHA = 0.31f
