@@ -9,10 +9,12 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
  * The light shared by the circular selection controls ([MetoCheckbox],
  * [MetoRadioButton]) and the glass floating action button (`MetoGlassFab`).
  *
- * The light never leaves the component: there is no halo behind or around a control and
- * nothing spills onto the surrounding content. A selection control simply fills with
- * [drawLitDisc] — solid, lit colour inside its ring — and the glass FAB wears the same
- * radial falloff as a wash over its own glass ([drawRadialLight]), clipped to its shape.
+ * The light almost never leaves the component, and then only just barely: a selection
+ * control fills with [drawLitDisc] — solid, lit colour inside its ring — and casts a
+ * short reflection onto the surface immediately around its ring ([drawLightReflection],
+ * reaching only half a radius out, where the wide halo would have gone several times
+ * further). The glass FAB has no reflection at all: it wears the same radial falloff as
+ * a wash over its own glass ([drawRadialLight]), clipped to its shape.
  *
  * This is light, not glass: there is no blur, no backdrop, no translucency in the fill
  * and no specular highlight — the disc is opaque. Both helpers are pure drawing; the
@@ -36,6 +38,21 @@ internal fun ambientLightBrush(color: Color, center: Offset, radius: Float, prog
     )
 
 /**
+ * The short reflection a lit disc casts around its own ring: the ambient falloff, but
+ * capped at [REFLECTION_RADIUS_FRACTION] of the disc radius, so the light hugs the
+ * component instead of washing over the content around it. Drawn before the disc, so
+ * only the part outside the ring is ever visible.
+ */
+internal fun DrawScope.drawLightReflection(color: Color, radius: Float, progress: Float) {
+    val reflectionRadius = radius * REFLECTION_RADIUS_FRACTION
+    drawCircle(
+        brush = ambientLightBrush(color = color, center = center, radius = reflectionRadius, progress = progress),
+        radius = reflectionRadius,
+        center = center,
+    )
+}
+
+/**
  * A radial wash of light over a surface (the glass FAB): brightest in the middle, fading
  * to nothing at [radius]. Uses the ambient falloff at miniature scale; the caller clips
  * it to its own shape.
@@ -57,6 +74,9 @@ internal fun DrawScope.drawLitDisc(color: Color, radius: Float, progress: Float)
         alpha = progress,
     )
 }
+
+/** How far the lit disc's reflection reaches, as a multiple of the disc radius. */
+private const val REFLECTION_RADIUS_FRACTION = 1.5f
 
 private const val LIGHT_CORE_ALPHA = 0.5f
 private const val LIGHT_MID_ALPHA = 0.22f

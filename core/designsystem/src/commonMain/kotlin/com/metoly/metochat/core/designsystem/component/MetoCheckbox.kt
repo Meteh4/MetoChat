@@ -33,9 +33,10 @@ import kotlinx.coroutines.launch
  * MetoChat's circular checkbox (see `COMPONENT_RULES.md`, R-COMP-*).
  *
  * Unchecked, it is an empty circle with a 2dp light-grey ring. When [checked], it lights
- * up: the disc fills with solid, lit colour, and the light stays inside the ring — it
- * never spills onto the surrounding content. Light, not glass (no blur, no translucency,
- * no specular highlight). While the light settles, the check mark draws itself stroke by
+ * up: the disc fills with solid, lit colour inside the ring and casts only a short
+ * reflection onto the surface hugging the ring (half a radius out) — the rest of the
+ * light never leaves the component. Light, not glass (no blur, no translucency, no
+ * specular highlight). While the light settles, the check mark draws itself stroke by
  * stroke. Unchecking runs the same choreography in reverse.
  *
  * There is deliberately no Material ripple (no default Material 3 indication): the press
@@ -149,12 +150,13 @@ public fun MetoCheckbox(
 internal fun checkMarkProgress(checkedProgress: Float): Float =
     ((checkedProgress - CHECK_MARK_START) / (1f - CHECK_MARK_START)).coerceIn(0f, 1f)
 
-/** Draws the lit disc, the ring and the check mark for one animation frame. */
+/** Draws the short reflection, the lit disc, the ring and the check mark for one frame. */
 private fun DrawScope.drawMetoCheckbox(progress: Float, pressedProgress: Float, colors: MetoCheckboxColors, enabled: Boolean) {
     val settled = progress.coerceIn(0f, 1f)
     val radius = size.minDimension / 2f
     val checkedColor = colors.checkedColorFor(enabled)
     if (settled > 0f) {
+        drawLightReflection(color = checkedColor, radius = radius, progress = settled)
         drawLitDisc(color = checkedColor, radius = radius, progress = settled)
     }
     val borderWidth = MetoSpacing.xxs.toPx()

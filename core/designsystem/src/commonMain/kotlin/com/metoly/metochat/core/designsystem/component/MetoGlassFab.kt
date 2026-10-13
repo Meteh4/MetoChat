@@ -2,6 +2,7 @@ package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -44,6 +45,10 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
  * strengthens under the finger. The light colour is [containerColor], or [contentColor]
  * for a transparent lens, lifted towards white so it reads as light on every tint.
  *
+ * Like the selection controls, the button is ringed with a 2dp light-grey border
+ * (`outlineVariant`, `MetoSpacing.xxs`) in every rendering mode — liquid, frosted and
+ * opaque alike — drawn over the glass and the light wash.
+ *
  * @param size The button diameter; defaults to a compact touch target.
  * @param shape A rounded square by default; liquid glass follows it when it is a
  *   [RoundedCornerShape] (`CircleShape` is one).
@@ -75,7 +80,6 @@ public fun MetoGlassFab(
         interactionSource = interactionSource,
         withRim = true,
     )
-    val outline = Modifier.metoGlassOutline(fill.kind, MaterialTheme.colorScheme.onSurface, shape)
     val pressScale = glassPressScale(interactionSource, pressedScale = FAB_PRESSED_SCALE)
 
     val tintColor = if (containerColor == Color.Transparent) contentColor else containerColor
@@ -93,7 +97,8 @@ public fun MetoGlassFab(
                 .then(fill.modifier)
                 // The radial light wash over the glass itself, clipped to the shape.
                 .drawBehind { drawRadialLight(color = lightColor, radius = this.size.minDimension, intensity = glowStrength) }
-                .then(outline)
+                // The 2dp light-grey border, as on the selection controls.
+                .border(width = MetoSpacing.xxs, color = MaterialTheme.colorScheme.outlineVariant, shape = shape)
                 .clickable(
                     interactionSource = interactionSource,
                     // Liquid glass answers a press itself: light under the finger, and it swells.

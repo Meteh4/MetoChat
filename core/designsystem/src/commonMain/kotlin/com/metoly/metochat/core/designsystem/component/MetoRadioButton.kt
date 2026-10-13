@@ -30,10 +30,11 @@ import kotlinx.coroutines.launch
  * the API shape; they differ only in what forms inside the ring.
  *
  * Unselected, it is an empty circle with a 2dp light-grey ring. When [selected], it
- * lights up like the checkbox: the disc fills with solid, lit colour, and the light
- * stays inside the ring — it never spills onto the surrounding content. Light, not glass
- * (no blur, no translucency, no specular highlight). A core dot grows into the middle of
- * the lit disc while the light settles; deselecting runs the choreography in reverse.
+ * lights up like the checkbox: the disc fills with solid, lit colour inside the ring
+ * and casts only a short reflection onto the surface hugging the ring (half a radius
+ * out) — the rest of the light never leaves the component. Light, not glass (no blur,
+ * no translucency, no specular highlight). A core dot grows into the middle of the lit
+ * disc while the light settles; deselecting runs the choreography in reverse.
  *
  * There is deliberately no Material ripple (no default Material 3 indication): the press
  * feedback is the circle itself. Under the finger the disc shrinks and a soft circular wash
@@ -150,12 +151,13 @@ public fun MetoRadioButton(
 internal fun radioDotProgress(selectedProgress: Float): Float =
     ((selectedProgress - DOT_START) / (1f - DOT_START)).coerceIn(0f, 1f)
 
-/** Draws the lit disc, the ring and the core dot for one animation frame. */
+/** Draws the short reflection, the lit disc, the ring and the core dot for one frame. */
 private fun DrawScope.drawMetoRadioButton(progress: Float, pressedProgress: Float, colors: MetoRadioButtonColors, enabled: Boolean) {
     val settled = progress.coerceIn(0f, 1f)
     val radius = size.minDimension / 2f
     val selectedColor = colors.selectedColorFor(enabled)
     if (settled > 0f) {
+        drawLightReflection(color = selectedColor, radius = radius, progress = settled)
         drawLitDisc(color = selectedColor, radius = radius, progress = settled)
     }
     val borderWidth = MetoSpacing.xxs.toPx()
