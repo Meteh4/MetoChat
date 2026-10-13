@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,7 +26,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.component.MetoCheckbox
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_multiple_hint
@@ -39,14 +38,12 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.PollOptionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.PollUi
 import kotlin.math.roundToInt
-import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 private val PollWidth = MetoSpacing.messageMediaWidth
 private val PollCardShape = RoundedCornerShape(MetoSpacing.xl)
 private val PollOptionShape = RoundedCornerShape(MetoSpacing.lg)
-private val PollCheckboxShape = RoundedCornerShape(MetoSpacing.xxs)
 private val PollCardPadding = MetoSpacing.md + MetoSpacing.xxs
 private val PollIndicatorSize = MetoSpacing.lg + MetoSpacing.xs
 private val PollBorderWidth = MetoSpacing.xxs / 2f
@@ -183,7 +180,7 @@ private fun PollOptionRow(
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            PollChoiceIndicator(selected = option.selected, multiple = multiple)
+            PollChoiceIndicator(selected = option.selected, multiple = multiple, enabled = enabled)
             Text(
                 text = option.text,
                 style = MaterialTheme.typography.bodyMedium,
@@ -212,7 +209,7 @@ private fun PollOptionRow(
                 progress = { share },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = PollIndicatorSize + MetoSpacing.xs)
+                    .padding(start = (if (multiple) MetoSpacing.checkboxSize else PollIndicatorSize) + MetoSpacing.xs)
                     .height(MetoSpacing.xxs),
                 color = if (option.selected) colors.primary else colors.primary.copy(alpha = 0.72f),
                 trackColor = colors.outlineVariant.copy(alpha = POLL_TRACK_ALPHA),
@@ -221,31 +218,16 @@ private fun PollOptionRow(
     }
 }
 
+/**
+ * The choice marker of one option. Multiple-choice polls use the shared [MetoCheckbox] as a
+ * display-only indicator (this row owns the toggle semantics); single-choice polls keep the
+ * radio ring, which is a different control and not a checkbox.
+ */
 @Composable
-private fun PollChoiceIndicator(selected: Boolean, multiple: Boolean) {
+private fun PollChoiceIndicator(selected: Boolean, multiple: Boolean, enabled: Boolean) {
     val colors = MaterialTheme.colorScheme
     if (multiple) {
-        Box(
-            modifier = Modifier
-                .size(PollIndicatorSize)
-                .clip(PollCheckboxShape)
-                .background(if (selected) colors.primary else Color.Transparent)
-                .border(
-                    width = MetoSpacing.xxs,
-                    color = if (selected) colors.primary else colors.outline,
-                    shape = PollCheckboxShape,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (selected) {
-                Icon(
-                    painter = painterResource(MetoIcons.Check),
-                    contentDescription = null,
-                    tint = colors.onPrimary,
-                    modifier = Modifier.size(MetoSpacing.md),
-                )
-            }
-        }
+        MetoCheckbox(checked = selected, onCheckedChange = null, enabled = enabled)
     } else {
         Box(
             modifier = Modifier.size(PollIndicatorSize).border(

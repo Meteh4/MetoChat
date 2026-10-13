@@ -20,6 +20,9 @@ public object MetoSpacing {
     /** Diameter of a prominent floating action button. */
     public val floatingActionButtonSize: Dp = 56.dp
 
+    /** Visual diameter of the circular checkbox; its interactive target stays [touchTarget]. */
+    public val checkboxSize: Dp = 24.dp
+
     /** Shared width for media, audio-file and poll message content; parent constraints may reduce it. */
     public val messageMediaWidth: Dp = 280.dp
 

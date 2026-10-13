@@ -782,6 +782,13 @@ val dataModule = module {
 
 ### 11.3 Composable authoring rules
 
+Reusable components (in `core:designsystem`, and screen-local ones in a feature's `component/`
+folder) are authored under the dedicated rule set in
+[`core/designsystem/COMPONENT_RULES.md`](core/designsystem/COMPONENT_RULES.md) (**R-COMP-***:
+placement, API shape, tokens, motion, accessibility, previews, tests, and the component
+Definition of Done). `MetoCheckbox` is its reference implementation. That file supplements this
+section; where the two disagree, this document wins.
+
 - The **first optional parameter** of every public composable is `modifier: Modifier = Modifier`, applied only to the root element.
 - Composables are designed to be **stateless**; state is hoisted.
 - Composable parameters are **stable** types only (primitives, `String`, `@Immutable` models, `ImmutableList`, lambdas).
@@ -1018,6 +1025,7 @@ The following list must be ticked in every PR description:
 - [ ] Recomposition counts were checked with Layout Inspector (section 12.3 targets).
 - [ ] No hard-coded text/colors/dimensions; Compose Resources and theme tokens are used.
 - [ ] Light/dark `@Preview`s were added.
+- [ ] New/changed reusable components follow `core/designsystem/COMPONENT_RULES.md` (R-COMP-*), including its Definition of Done; feature modules use the design-system component instead of a local re-implementation.
 - [ ] Visible state changes are animated with `MaterialTheme.motionScheme` specs and do not replay on scroll (R-MOT-*).
 - [ ] Permissions are asked at the moment of use, with an explanation, a settings path after refusal, and a permission-free fallback (R-PERM-*).
 - [ ] Actions give perceivable feedback through `MetoHaptics` and typed toasts (`MetoToastKind`), are safe against double taps, and follow platform conventions (R-FB-*).
