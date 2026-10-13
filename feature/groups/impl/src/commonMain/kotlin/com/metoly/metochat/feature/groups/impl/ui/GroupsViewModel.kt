@@ -6,6 +6,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
 import com.metoly.metochat.core.domain.friend.usecase.LoadMoreFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
+import com.metoly.metochat.core.domain.friend.usecase.SearchFriendsUseCase
 import com.metoly.metochat.core.domain.group.usecase.AddGroupMembersUseCase
 import com.metoly.metochat.core.domain.group.usecase.CreateGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LeaveGroupUseCase
@@ -25,7 +26,10 @@ import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.core.ui.paging.FriendSearchController
+import com.metoly.metochat.core.ui.paging.FriendSearchState
 import com.metoly.metochat.core.ui.paging.LoadMoreController
+import com.metoly.metochat.core.ui.user.MetoUserSearch
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -38,6 +42,7 @@ import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 
 /** Group list, creation and role-based member management. */
@@ -46,6 +51,7 @@ internal class GroupsViewModel(
     loadMoreGroups: LoadMoreGroupsUseCase,
     observeFriends: ObserveFriendsUseCase,
     loadMoreFriends: LoadMoreFriendsUseCase,
+    searchFriends: SearchFriendsUseCase,
     observeConnectivity: ObserveConnectivityUseCase,
     observeCurrentUserProfile: ObserveCurrentUserProfileUseCase,
     private val createGroup: CreateGroupUseCase,
@@ -70,6 +76,17 @@ internal class GroupsViewModel(
     private val friendsLoadMore = LoadMoreController(
         scope = viewModelScope,
         load = { loadMoreFriends() },
+        onFailure = { error -> _effects.send(GroupsEffect.ShowFriendError(error)) },
+    )
+
+    /**
+     * The friend search of the open dialog. It asks the server (the device only stores the pages it
+     * has shown, R-PAGE-2) and falls back to matching the stored friends while the network is gone —
+     * the dialogs show whichever is current.
+     */
+    private val friendSearch = FriendSearchController(
+        scope = viewModelScope,
+        search = { query, cursor -> searchFriends(query, cursor) },
         onFailure = { error -> _effects.send(GroupsEffect.ShowFriendError(error)) },
     )
 
@@ -107,7 +124,9 @@ internal class GroupsViewModel(
         }
     }
 
-    private val pages = combine(groups, friends) { groupPage, friendPage -> groupPage to friendPage }
+    private val pages = combine(groups, friends, friendSearch.state) { groupPage, friendPage, search ->
+        FriendsPage(groupPage, friendPage, search)
+    }
     private val pagingStatus = combine(groupsLoadMore.status, friendsLoadMore.status) { group, friend ->
         group to friend
     }
@@ -118,10 +137,22 @@ internal class GroupsViewModel(
         observeConnectivity().onStart { emit(true) },
         observeCurrentUserProfile(),
         local,
-    ) { (groupPage, friendPage), (groupLoadStatus, friendLoadStatus), online, currentUser, localState ->
+    ) { page, (groupLoadStatus, friendLoadStatus), online, currentUser, localState ->
+        val (groupPage, friendPage, search) = page
         val visibleGroups = groupPage.items.filter { it.kind == ConversationKind.Group }
         val groupRows = visibleGroups.map { it.toGroupRowUi() }.toImmutableList()
-        val friendOptions = friendPage.items.map { it.toGroupFriendUi() }.toImmutableList()
+        // What the friend boxes list: the search results while a query is active, otherwise the
+        // stored friends — and, with the server unreachable, the stored ones that match the query.
+        val shownFriends = when {
+            !search.isActive -> friendPage.items
+            search.friends.isNotEmpty() -> search.friends
+            !search.isLoaded -> emptyList()
+            else -> MetoUserSearch.filter(friendPage.items, search.query)
+        }
+        val friendOptions = shownFriends.map { it.toGroupFriendUi() }.toImmutableList()
+        val canLoadMoreFriends = if (search.isActive) search.hasMore else friendPage.hasMore
+        // The pager's status while the list itself is shown, the search's own one while a query runs.
+        val friendLoadMoreStatus = if (search.isActive) search.status else friendLoadStatus
         val currentUserId = currentUser?.id?.value
         val dialog = when (val active = localState.dialog) {
             null -> null
@@ -129,10 +160,12 @@ internal class GroupsViewModel(
                 title = active.title,
                 selectedFriendIds = active.selectedFriendIds,
                 friends = friendOptions,
-                isFriendsLoading = !friendPage.isLoaded,
-                canLoadMoreFriends = friendPage.hasMore,
-                friendLoadMoreStatus = friendLoadStatus,
+                isFriendsLoading = if (search.isActive) !search.isLoaded else !friendPage.isLoaded,
+                canLoadMoreFriends = canLoadMoreFriends,
+                friendLoadMoreStatus = friendLoadMoreStatus,
                 isCreating = active.isCreating,
+                friendQuery = search.query,
+                hasFriends = friendPage.items.isNotEmpty(),
             )
             is GroupsLocalDialog.Manage -> {
                 val group = visibleGroups.firstOrNull { it.id.value == active.groupId }
@@ -149,11 +182,13 @@ internal class GroupsViewModel(
                         canManage = group.currentUserRole == ConversationRole.Admin,
                         currentUserId = currentUserId,
                         friends = friendOptions.filterNot { it.id in memberIds }.toImmutableList(),
-                        isFriendsLoading = !friendPage.isLoaded,
+                        isFriendsLoading = if (search.isActive) !search.isLoaded else !friendPage.isLoaded,
                         selectedFriendIds = active.selectedFriendIds,
-                        canLoadMoreFriends = friendPage.hasMore,
-                        friendLoadMoreStatus = friendLoadStatus,
+                        canLoadMoreFriends = canLoadMoreFriends,
+                        friendLoadMoreStatus = friendLoadMoreStatus,
                         isAddingMembers = active.isAddingMembers,
+                        friendQuery = search.query,
+                        hasFriends = friendPage.items.isNotEmpty(),
                         isSavingTitle = active.isSavingTitle,
                         isSavingMembers = active.isSavingMembers,
                         isSavingPhoto = active.isSavingPhoto,
@@ -178,7 +213,10 @@ internal class GroupsViewModel(
 
     fun onAction(action: GroupsAction) {
         when (action) {
-            GroupsAction.CreateClicked -> local.update { it.copy(dialog = GroupsLocalDialog.Create()) }
+            GroupsAction.CreateClicked -> {
+                friendSearch.search("")
+                local.update { it.copy(dialog = GroupsLocalDialog.Create()) }
+            }
             GroupsAction.DismissDialog -> dismissDialog()
             is GroupsAction.CreateTitleChanged -> updateCreate {
                 copy(title = action.title.take(MAX_GROUP_TITLE_LENGTH))
@@ -200,8 +238,13 @@ internal class GroupsViewModel(
             GroupsAction.ConfirmLeave -> leave()
             GroupsAction.LoadMoreGroups -> groupsLoadMore.loadMore()
             GroupsAction.RetryLoadMoreGroups -> groupsLoadMore.retry()
-            GroupsAction.LoadMoreFriends -> friendsLoadMore.loadMore()
-            GroupsAction.RetryLoadMoreFriends -> friendsLoadMore.retry()
+            is GroupsAction.FriendQueryChanged -> friendSearch.search(action.query)
+            GroupsAction.LoadMoreFriends -> {
+                if (friendSearch.state.value.isActive) friendSearch.loadMore() else friendsLoadMore.loadMore()
+            }
+            GroupsAction.RetryLoadMoreFriends -> {
+                if (friendSearch.state.value.isActive) friendSearch.retry() else friendsLoadMore.retry()
+            }
         }
     }
 
@@ -229,6 +272,7 @@ internal class GroupsViewModel(
 
     private fun openManage(groupId: String) {
         val group = state.value.groups.firstOrNull { it.id == groupId } ?: return
+        friendSearch.search("")
         local.value = GroupsLocalState(
             dialog = GroupsLocalDialog.Manage(groupId = groupId, title = group.title),
         )
@@ -292,15 +336,19 @@ internal class GroupsViewModel(
                 ConversationId(active.groupId),
                 active.selectedFriendIds.map(::UserId),
             )) {
-                is AppResult.Success -> local.update { current ->
-                    val dialog = current.dialog as? GroupsLocalDialog.Manage
-                    if (dialog == null) current else current.copy(
-                        dialog = dialog.copy(
-                            isAddingMembers = false,
-                            selectedFriendIds = emptySet(),
-                            isSavingMembers = false,
-                        ),
-                    )
+                is AppResult.Success -> {
+                    // The members arrived: the picker closes, and its search goes with it.
+                    friendSearch.search("")
+                    local.update { current ->
+                        val dialog = current.dialog as? GroupsLocalDialog.Manage
+                        if (dialog == null) current else current.copy(
+                            dialog = dialog.copy(
+                                isAddingMembers = false,
+                                selectedFriendIds = emptySet(),
+                                isSavingMembers = false,
+                            ),
+                        )
+                    }
                 }
                 is AppResult.Failure -> {
                     local.update { current ->
@@ -391,6 +439,8 @@ internal class GroupsViewModel(
     private fun toggleAddMembers() {
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
         if (!manageUi.canManage) return
+        // Hiding the list also drops the query that filtered it: the box is gone with the list.
+        if (manageUi.isAddingMembers) friendSearch.search("")
         updateManage {
             copy(isAddingMembers = !isAddingMembers, selectedFriendIds = emptySet())
         }
@@ -420,7 +470,8 @@ internal class GroupsViewModel(
     }
 
     private fun dismissDialog() {
-        local.update { current ->
+        val before = local.value
+        val dismissed = local.updateAndGet { current ->
             when (val active = current.dialog) {
                 is GroupsLocalDialog.Create -> if (active.isCreating) current else GroupsLocalState()
                 is GroupsLocalDialog.Manage -> {
@@ -432,6 +483,9 @@ internal class GroupsViewModel(
                 null -> current
             }
         }
+        // The next dialog starts from its own list, not from what the closed one searched for — but a
+        // refusal to close (a running request) keeps everything, search included.
+        if (dismissed != before) friendSearch.search("")
     }
 
     private fun ConversationPreview.toGroupRowUi(): GroupRowUi = GroupRowUi(
@@ -455,6 +509,13 @@ internal class GroupsViewModel(
         handle = "@${profile.username}",
         avatarUrl = profile.avatarUrl,
         role = role,
+    )
+
+    /** The three lists one dialog needs: the groups, the friends and the current friend search. */
+    private data class FriendsPage(
+        val groups: PagedList<ConversationPreview>,
+        val friends: PagedList<UserProfile>,
+        val search: FriendSearchState,
     )
 
     private data class GroupsLocalState(val dialog: GroupsLocalDialog? = null)

@@ -8,6 +8,8 @@ import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.launch
 
@@ -17,6 +19,10 @@ import kotlinx.coroutines.launch
  * apps), or the network comes back. The socket's heartbeat would notice too, but only after up to
  * 30 seconds plus a reconnect delay, during which no message would arrive. Every rejoined channel
  * makes its lists refetch, so nothing sent meanwhile is missed.
+ *
+ * It also publishes whether the app is on screen: notifications split on it — the OS push covers the
+ * background, the in-app banner the foreground (ADR 0013). The value starts as `false` (background),
+ * because the process may have been started by a push, without any screen.
  */
 internal class RealtimeLiveUpdatesRepository(
     private val connection: RealtimeConnection,
@@ -27,6 +33,13 @@ internal class RealtimeLiveUpdatesRepository(
 ) : LiveUpdatesRepository {
 
     private val backgroundSince = MutableStateFlow<TimeMark?>(null)
+
+    // Background until a screen reports otherwise. A push starts this process while the app is
+    // closed, and that process has no screen at all: starting as "foreground" made it drop the very
+    // notification it was started for. The shell reports the first `true` as soon as it composes.
+    private val foreground = MutableStateFlow(false)
+
+    override val isAppInForeground: StateFlow<Boolean> = foreground.asStateFlow()
 
     init {
         scope.launch {
@@ -39,6 +52,7 @@ internal class RealtimeLiveUpdatesRepository(
     }
 
     override fun setAppInForeground(isInForeground: Boolean) {
+        foreground.value = isInForeground
         if (!isInForeground) {
             backgroundSince.compareAndSet(expect = null, update = timeSource.markNow())
             return

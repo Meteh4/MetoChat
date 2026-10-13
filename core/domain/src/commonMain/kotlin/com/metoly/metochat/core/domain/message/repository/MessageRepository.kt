@@ -4,14 +4,16 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.ReplyPreview
-import kotlinx.coroutines.flow.Flow
-import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.paging.SearchPage
 import kotlin.time.Instant
+import kotlinx.coroutines.flow.Flow
 
 /** Messages of the signed-in user's conversations. */
 public interface MessageRepository {
@@ -76,4 +78,18 @@ public interface MessageRepository {
      * last message of the previous page, or `null` for the first page.
      */
     public suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError>
+
+    /**
+     * One page of the messages of [conversationId] whose text contains [query], newest first: the
+     * newest matches, or — with [after] — the page right before them.
+     *
+     * This asks the server, because the device only stores the pages it has shown: filtering what is
+     * stored would silently miss everything older (R-PAGE-8). A blank [query] returns nothing — the
+     * conversation itself is what to show then.
+     */
+    public suspend fun searchMessages(
+        conversationId: ConversationId,
+        query: String,
+        after: MessageCursor?,
+    ): AppResult<SearchPage<Message, MessageCursor>, MessageError>
 }

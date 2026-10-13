@@ -5,4 +5,20 @@
     <string name="ui_paging_load_failed">Couldn’t load more</string>
     <string name="ui_paging_retry">Retry</string>
     <string name="ui_connectivity_waiting">Waiting for network…</string>
+    <!-- In-app notification banner: the foreground counterpart of a push notification. -->
+    <string name="ui_notification_new_message">New message</string>
+    <string name="ui_notification_photo">Photo</string>
+    <plurals name="ui_notification_photos">
+        <item quantity="one">%1$d photo</item>
+        <item quantity="other">%1$d photos</item>
+    </plurals>
+    <string name="ui_notification_video">Video</string>
+    <string name="ui_notification_voice">Voice message</string>
+    <string name="ui_notification_audio">Audio file</string>
+    <string name="ui_notification_document">Document</string>
+    <string name="ui_notification_location">Location</string>
+    <string name="ui_notification_sticker">Sticker</string>
+    <string name="ui_notification_poll">Poll</string>
+    <string name="ui_notification_group_untitled">Group chat</string>
+    <string name="ui_notification_group_body">%1$s: %2$s</string>
 </resources>

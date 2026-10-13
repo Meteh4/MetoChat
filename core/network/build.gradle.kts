@@ -74,6 +74,31 @@ fun isSecretKey(key: String): Boolean {
 val supabaseUrl = normalizeSupabaseUrl(secret("SUPABASE_URL"))
 val supabasePublishableKey = secret("SUPABASE_PUBLISHABLE_KEY")
 
+// Firebase Android configuration (FCM). Public client identifiers, not secrets; empty = Android push
+// stays disabled and the app registers no device (iOS uses APNs and needs nothing here).
+// Firebase console > Project settings > Your apps > Android app > google-services.json holds these.
+val firebaseAppId = secret("FIREBASE_ANDROID_APP_ID")
+val firebaseProjectId = secret("FIREBASE_PROJECT_ID")
+val firebaseApiKey = secret("FIREBASE_API_KEY")
+val firebaseSenderId = secret("FIREBASE_SENDER_ID")
+// Half a configuration registers no device at all, so the build names the values that are missing
+// instead of leaving the developer to guess which of the four did not land.
+val firebaseValues = mapOf(
+    "FIREBASE_ANDROID_APP_ID" to firebaseAppId,
+    "FIREBASE_PROJECT_ID" to firebaseProjectId,
+    "FIREBASE_API_KEY" to firebaseApiKey,
+    "FIREBASE_SENDER_ID" to firebaseSenderId,
+)
+val missingFirebaseValues = firebaseValues.filterValues { it.isEmpty() }.keys
+if (missingFirebaseValues.size in 1 until firebaseValues.size) {
+    logger.warn(
+        "w: Android push is half configured: ${missingFirebaseValues.joinToString()} " +
+            (if (missingFirebaseValues.size == 1) "is" else "are") +
+            " empty. Set all four values from google-services.json (see local.properties.example); " +
+            "without them Android devices are not registered for notifications.",
+    )
+}
+
 // OAuth client IDs are public identifiers (not secrets). Empty value = native Google sign-in disabled,
 // the app falls back to the browser OAuth flow. Must be the *Web application* client ID: Android's
 // Credential Manager uses it as `serverClientId`, so it becomes the ID token audience Supabase checks.
@@ -106,5 +131,9 @@ buildkonfig {
         buildConfigField(STRING, "SUPABASE_URL", supabaseUrl)
         buildConfigField(STRING, "SUPABASE_PUBLISHABLE_KEY", supabasePublishableKey)
         buildConfigField(STRING, "GOOGLE_WEB_CLIENT_ID", googleWebClientId)
+        buildConfigField(STRING, "FIREBASE_ANDROID_APP_ID", firebaseAppId)
+        buildConfigField(STRING, "FIREBASE_PROJECT_ID", firebaseProjectId)
+        buildConfigField(STRING, "FIREBASE_API_KEY", firebaseApiKey)
+        buildConfigField(STRING, "FIREBASE_SENDER_ID", firebaseSenderId)
     }
 }

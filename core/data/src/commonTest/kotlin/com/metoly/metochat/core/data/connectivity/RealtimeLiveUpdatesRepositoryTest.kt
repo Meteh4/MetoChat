@@ -7,6 +7,8 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
 
@@ -114,5 +116,21 @@ class RealtimeLiveUpdatesRepositoryTest {
         repository()
 
         assertEquals(0, connection.reconnects)
+    }
+
+    @Test
+    fun aProcessWithoutAScreenCountsAsBackground() = runTest {
+        // A push can start this process while the app is closed; the notification it carries must be
+        // shown, so "no screen yet" has to mean background (ADR 0013).
+        assertFalse(repository().isAppInForeground.value)
+    }
+
+    @Test
+    fun theShellReportsTheForeground() = runTest {
+        val repository = repository()
+
+        repository.setAppInForeground(true)
+
+        assertTrue(repository.isAppInForeground.value)
     }
 }

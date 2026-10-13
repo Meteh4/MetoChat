@@ -6,6 +6,9 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.viewModelScope
 import com.metoly.metochat.core.domain.auth.usecase.ObserveAuthStateUseCase
 import com.metoly.metochat.core.domain.connectivity.usecase.SetAppInForegroundUseCase
+import com.metoly.metochat.core.domain.notification.usecase.ObserveInAppNotificationsUseCase
+import com.metoly.metochat.core.model.notification.InAppNotification
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -22,7 +25,11 @@ import kotlinx.coroutines.flow.stateIn
 internal class AppViewModel(
     observeAuthState: ObserveAuthStateUseCase,
     private val setAppInForeground: SetAppInForegroundUseCase,
+    observeInAppNotifications: ObserveInAppNotificationsUseCase,
 ) : ViewModel() {
+
+    /** Messages of other people, announced inside the app while it is on screen (ADR 0013). */
+    val inAppNotifications: Flow<InAppNotification> = observeInAppNotifications()
 
     private val authState = observeAuthState()
 

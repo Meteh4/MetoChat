@@ -24,6 +24,7 @@ import com.metoly.metochat.core.domain.friend.usecase.LoadMoreIncomingFriendRequ
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
+import com.metoly.metochat.core.domain.friend.usecase.SearchFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
 import com.metoly.metochat.core.domain.group.usecase.AddGroupMembersUseCase
 import com.metoly.metochat.core.domain.group.usecase.CreateGroupUseCase
@@ -46,17 +47,27 @@ import com.metoly.metochat.core.domain.media.usecase.LoadImageBytesUseCase
 import com.metoly.metochat.core.domain.media.usecase.SaveMediaToDeviceUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.notification.usecase.ObserveInAppNotificationsUseCase
+import com.metoly.metochat.core.domain.notification.usecase.ObserveNotificationPreferencesUseCase
+import com.metoly.metochat.core.domain.notification.usecase.ObservePushChannelUseCase
+import com.metoly.metochat.core.domain.notification.usecase.ObservePushPermissionUseCase
+import com.metoly.metochat.core.domain.notification.usecase.RemovePushRegistrationUseCase
+import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversationUseCase
+import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
+import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
+import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.LoadStarredMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveConversationMediaUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
-import com.metoly.metochat.core.domain.message.usecase.LoadStarredMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
@@ -95,6 +106,7 @@ public val domainModule: Module = module {
     factoryOf(::LoadMoreIncomingFriendRequestsUseCase)
     factoryOf(::ObserveFriendsUseCase)
     factoryOf(::LoadMoreFriendsUseCase)
+    factoryOf(::SearchFriendsUseCase)
     factoryOf(::SendFriendRequestUseCase)
     factoryOf(::RespondToFriendRequestUseCase)
     factoryOf(::ObserveGroupsUseCase)
@@ -128,6 +140,7 @@ public val domainModule: Module = module {
     factoryOf(::SetMessageStarUseCase)
     factoryOf(::VoteOnPollUseCase)
     factoryOf(::LoadStarredMessagesUseCase)
+    factoryOf(::SearchMessagesUseCase)
     factoryOf(::DeleteConversationUseCase)
     factoryOf(::ObserveTypingUsersUseCase)
     factoryOf(::SetTypingUseCase)
@@ -154,4 +167,13 @@ public val domainModule: Module = module {
     factoryOf(::RemoveStickerUseCase)
     factoryOf(::RemoveStickerBackgroundUseCase)
 
+    factoryOf(::ObserveNotificationPreferencesUseCase)
+    factoryOf(::UpdateNotificationPreferencesUseCase)
+    factoryOf(::SetConversationMutedUseCase)
+    factoryOf(::ObserveInAppNotificationsUseCase)
+    factoryOf(::SetActiveConversationUseCase)
+    factoryOf(::ObservePushPermissionUseCase)
+    factoryOf(::ObservePushChannelUseCase)
+    factoryOf(::SyncPushRegistrationUseCase)
+    factoryOf(::RemovePushRegistrationUseCase)
 }

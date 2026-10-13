@@ -21,6 +21,7 @@
     <string name="conversations_preview_unsupported">Unsupported message</string>
     <string name="conversations_preview_deleted">Message deleted</string>
     <string name="conversations_delete_chat">Delete chat</string>
+    <string name="conversations_muted">Muted</string>
     <string name="conversations_delete_title">Delete chat with %1$s?</string>
     <string name="conversations_delete_body">All messages are removed from your devices. The other person keeps their copy, and the chat comes back if either of you writes again.</string>
     <string name="conversations_delete_confirm">Delete</string>

@@ -215,3 +215,40 @@ private fun ChatEmptyPreview() {
 private fun ChatUnavailablePreview() {
     ChatPreview(ChatUiState(isUnavailable = true, isLoading = false), darkTheme = true)
 }
+
+private val PreviewSearchResults = persistentListOf(
+    ChatSearchResultUi(
+        messageId = "id-8",
+        text = "Perfect, see you there!",
+        day = DateLabel.Today,
+        time = "14:08",
+    ),
+    ChatSearchResultUi(
+        messageId = "id-3",
+        senderName = "Jane Doe",
+        text = "How about the café at 3? There is a table free.",
+        day = DateLabel.Yesterday,
+        time = "18:40",
+    ),
+)
+
+@Preview
+@Composable
+private fun ChatSearchPreview() {
+    ChatPreview(
+        ChatUiState(
+            peer = PreviewPeer,
+            isPeerOnline = true,
+            isLoading = false,
+            items = PreviewItems,
+            search = ChatSearchUi(
+                isActive = true,
+                query = "there",
+                results = PreviewSearchResults,
+                isLoaded = true,
+                hasMore = true,
+            ),
+        ),
+        darkTheme = true,
+    )
+}

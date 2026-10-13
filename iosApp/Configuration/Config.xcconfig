@@ -14,11 +14,24 @@ GOOGLE_IOS_CLIENT_ID_PREFIX=
 GOOGLE_IOS_CLIENT_ID=$(GOOGLE_IOS_CLIENT_ID_PREFIX).apps.googleusercontent.com
 GOOGLE_IOS_URL_SCHEME=com.googleusercontent.apps.$(GOOGLE_IOS_CLIENT_ID_PREFIX)
 
-// Apple: YES adds the "Sign in with Apple" entitlement (requires a paid Apple Developer Program team;
-// personal/free teams cannot sign the capability, so it is off by default).
+// Apple: YES shows the "Sign in with Apple" button, which needs the entitlement below.
 METO_NATIVE_APPLE_SIGN_IN=NO
+
+// Apple capabilities this build is signed with: "Sign in with Apple" and "Push Notifications"
+// (aps-environment, see docs/adr/0013-notifications.md). One entitlements file is signed in, and
+// Xcode adds the matching capabilities to the App ID while signing. Both need a paid Apple
+// Developer Program team, so a personal/free team must leave this NO: the app then has no native
+// Apple sign-in and registers no device for push (everything else keeps working).
+// By default the capabilities follow the sign-in flag above; set NO / YES to decide on their own —
+// YES is what enables iOS push notifications.
+METO_APPLE_CAPABILITIES=$(METO_NATIVE_APPLE_SIGN_IN)
 METO_ENTITLEMENTS_YES=Configuration/MetoChat.entitlements
 METO_ENTITLEMENTS_NO=
-CODE_SIGN_ENTITLEMENTS=$(METO_ENTITLEMENTS_$(METO_NATIVE_APPLE_SIGN_IN))
+CODE_SIGN_ENTITLEMENTS=$(METO_ENTITLEMENTS_$(METO_APPLE_CAPABILITIES))
+
+// The entitlements file signs `aps-environment = development` (the APNs sandbox gateway), which an
+// Xcode debug build talks to. TestFlight and App Store builds talk to the production gateway:
+// change that value to `production` before archiving, and set the function secret
+// APNS_ENVIRONMENT to match (supabase/README.md §5.1).
 
 #include? "Local.xcconfig"

@@ -75,7 +75,7 @@ public abstract class MetoDatabase : RoomDatabase() {
     public abstract fun stickerLibraryDao(): StickerLibraryDao
 
     internal companion object {
-        const val VERSION: Int = 7
+        const val VERSION: Int = 8
         const val FILE_NAME: String = "metochat.db"
     }
 }

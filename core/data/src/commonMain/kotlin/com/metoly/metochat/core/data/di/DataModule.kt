@@ -24,6 +24,10 @@ import com.metoly.metochat.core.data.message.MessagePreparer
 import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
 import com.metoly.metochat.core.data.message.OutboxWriter
 import com.metoly.metochat.core.data.message.SupabaseTypingRepository
+import com.metoly.metochat.core.data.notification.DefaultPushRegistrationRepository
+import com.metoly.metochat.core.data.notification.InAppNotificationDecider
+import com.metoly.metochat.core.data.notification.OfflineFirstNotificationRepository
+import com.metoly.metochat.core.data.notification.RealtimeInAppNotificationCenter
 import com.metoly.metochat.core.data.presence.SupabasePresenceRepository
 import com.metoly.metochat.core.data.sticker.OfflineFirstStickerLibraryRepository
 import com.metoly.metochat.core.data.sticker.StickerLibraryBackupSynchronizer
@@ -44,6 +48,9 @@ import com.metoly.metochat.core.domain.media.library.DeviceMediaSaver
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
+import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
+import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
+import com.metoly.metochat.core.domain.notification.repository.PushRegistrationRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
 import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository
 import com.metoly.metochat.core.domain.user.repository.UserRepository
@@ -211,4 +218,40 @@ public val dataModule: Module = module {
         )
     }
     single<TypingRepository> { SupabaseTypingRepository(remote = get(), sessionRepository = get()) }
+
+    // Notifications (ADR 0013). The in-app center is eager: announcements must work from the first
+    // foreground moment, without a screen that happens to collect them.
+    single { InAppNotificationDecider() }
+    single<NotificationRepository> {
+        OfflineFirstNotificationRepository(
+            remote = get(),
+            conversations = get(),
+            owner = get(),
+            network = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    single<InAppNotificationCenter>(createdAtStart = true) {
+        RealtimeInAppNotificationCenter(
+            remote = get(),
+            owner = get(),
+            network = get(),
+            liveUpdates = get(),
+            preferences = get(),
+            decider = get(),
+            clock = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    // Eager: the registration of this installation is kept in line with the session from startup on.
+    single<PushRegistrationRepository>(createdAtStart = true) {
+        DefaultPushRegistrationRepository(
+            messaging = get(),
+            remote = get(),
+            owner = get(),
+            network = get(),
+            liveUpdates = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
 }

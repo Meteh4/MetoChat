@@ -15,6 +15,7 @@ coil = "3.6.3"
 composeMediaPlayer = "0.11.4"
 composeMultiplatform = "1.12.1"
 filekit = "0.16.0"
+firebase-messaging = "26.0.0"
 googleid = "1.2.1"
 mlkit-segmentation-selfie = "16.0.0-beta6"
 haze = "2.0.1"
@@ -117,6 +118,9 @@ coil-network-core = { module = "io.coil-kt.coil3:coil-network-core", version.ref
 # Files: pickers, camera, open with another app, image compression (FileKit)
 filekit-core = { module = "io.github.vinceglb:filekit-core", version.ref = "filekit" }
 filekit-dialogs-compose = { module = "io.github.vinceglb:filekit-dialogs-compose", version.ref = "filekit" }
+
+# Push notifications on Android (Firebase Cloud Messaging, targeted by Firebase Installation ID).
+firebase-messaging = { module = "com.google.firebase:firebase-messaging", version.ref = "firebase-messaging" }
 
 # Zoomable photos (Telephoto)
 telephoto-zoomable = { module = "me.saket.telephoto:zoomable", version.ref = "telephoto" }

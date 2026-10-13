@@ -27,6 +27,10 @@ internal class LruCache<K : Any, V>(private val maxSize: Int) {
         return hit
     }
 
+    fun clear() {
+        entries.value = LinkedHashMap()
+    }
+
     fun put(key: K, value: V) {
         entries.update { current ->
             LinkedHashMap(current).apply {

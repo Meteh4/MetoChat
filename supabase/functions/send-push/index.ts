@@ -1,0 +1,419 @@
+// send-push: the only place that decides whether a notification leaves the server (ADR 0013).
+//
+// The database triggers (`20261016120000_notifications.sql`) forward identifiers through pg_net:
+//   { "type": "message",            "conversation_id": …, "message_id": …, "sender_id": … }
+//   { "type": "friend_request",     "friendship_id": …, "requester_id": …, "addressee_id": … }
+//   { "type": "group_member_added", "conversation_id": …, "member_id": …, "actor_id": … }
+//
+// Everything else — participants, mutes, preferences, devices, wording, badge, provider payload —
+// is resolved here with the service role. Delivery is best effort: one failing device never stops
+// the others, and the function always answers 200 for a well-formed event so pg_net does not retry
+// a notification that no longer makes sense.
+
+import { readConfig, type PushConfig } from "../_shared/config.ts";
+import { RestClient, inFilter } from "../_shared/rest.ts";
+import {
+  friendRequestNotification,
+  groupMemberAddedNotification,
+  messageNotification,
+  type ConversationRow,
+  type MessageRow,
+  type ProfileRow,
+} from "../_shared/content.ts";
+import { sendToInstallation } from "../_shared/fcm.ts";
+import { sendToDevice } from "../_shared/apns.ts";
+import type { PushResult } from "../_shared/push.ts";
+
+/** Notifications about older messages only annoy: the app already showed them when it was opened. */
+const MAX_MESSAGE_AGE_MS = 10 * 60 * 1000;
+
+/** A device nobody refreshed for this long is treated as gone (app uninstalled, account abandoned). */
+const MAX_DEVICE_AGE_MS = 180 * 24 * 60 * 60 * 1000;
+
+interface DeviceRow {
+  id: string;
+  user_id: string;
+  platform: string;
+  token: string;
+  updated_at: string;
+}
+
+interface ParticipantRow {
+  user_id: string;
+  muted_until: string | null;
+}
+
+interface Recipient {
+  userId: string;
+  devices: DeviceRow[];
+}
+
+Deno.serve(async (request: Request): Promise<Response> => {
+  if (request.method !== "POST") return json({ error: "Method not allowed" }, 405);
+
+  let config: PushConfig;
+  try {
+    config = readConfig();
+  } catch (error) {
+    console.error(`The function is not configured: ${error}`);
+    return json({ error: "Not configured" }, 500);
+  }
+
+  // The trigger authenticates with a shared secret; the function is deployed with `verify_jwt = false`
+  // because pg_net has no user session to send.
+  if (!config.webhookSecret || request.headers.get("x-metochat-push-secret") !== config.webhookSecret) {
+    return json({ error: "Unauthorized" }, 401);
+  }
+
+  let event: Record<string, unknown>;
+  try {
+    event = await request.json() as Record<string, unknown>;
+  } catch {
+    return json({ error: "Invalid JSON" }, 400);
+  }
+
+  const rest = new RestClient(config);
+  try {
+    switch (event.type) {
+      case "message":
+        return json(await handleMessage(config, rest, event));
+      case "friend_request":
+        return json(await handleFriendRequest(config, rest, event));
+      case "group_member_added":
+        return json(await handleGroupMemberAdded(config, rest, event));
+      default:
+        console.warn(`Ignoring unknown event type: ${JSON.stringify(event)}`);
+        return json({ ignored: "unknown_type" });
+    }
+  } catch (error) {
+    // A 200 keeps pg_net from retrying a payload that will fail the same way next time; the reason
+    // stays in the function log.
+    console.error(`Handling ${JSON.stringify(event)} failed: ${error}`);
+    return json({ failed: `${error}` });
+  }
+});
+
+/** A new message: everyone else in the conversation, except its sender. */
+async function handleMessage(
+  config: PushConfig,
+  rest: RestClient,
+  event: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const conversationId = asText(event.conversation_id);
+  const messageId = asText(event.message_id);
+  if (!conversationId || !messageId) return { ignored: "missing_ids" };
+
+  const messages = await rest.select<MessageRow>("messages", {
+    id: `eq.${messageId}`,
+    select: "id,conversation_id,sender_id,kind,body,location_label,created_at,deleted_at",
+    limit: "1",
+  });
+  const message = messages[0];
+  if (!message) return { ignored: "message_gone" };
+  if (Date.now() - Date.parse(message.created_at) > MAX_MESSAGE_AGE_MS) return { ignored: "message_too_old" };
+
+  const conversations = await rest.select<ConversationRow>("conversations", {
+    id: `eq.${conversationId}`,
+    select: "id,kind,title",
+    limit: "1",
+  });
+  const conversation = conversations[0] ?? null;
+  const isGroup = conversation?.kind === "group";
+
+  const participants = await rest.select<ParticipantRow>("conversation_participants", {
+    conversation_id: `eq.${conversationId}`,
+    select: "user_id,muted_until",
+  });
+  const now = Date.now();
+  const recipients = participants.filter((participant) =>
+    participant.user_id !== message.sender_id && !isMuted(participant.muted_until, now)
+  );
+  if (recipients.length === 0) return { delivered: 0, reason: "nobody_to_notify" };
+
+  const recipientIds = recipients.map((participant) => participant.user_id);
+  const [senders, preferences, devices] = await Promise.all([
+    rest.select<ProfileRow>("profiles", {
+      id: `eq.${message.sender_id}`,
+      select: "id,username,display_name",
+      limit: "1",
+    }),
+    rest.select<{
+      user_id: string;
+      messages_enabled: boolean;
+      groups_enabled: boolean;
+      preview_enabled: boolean;
+    }>("notification_preferences", {
+      user_id: inFilter(recipientIds),
+      select: "user_id,messages_enabled,groups_enabled,preview_enabled",
+    }),
+    loadDevices(rest, recipientIds),
+  ]);
+  const sender = senders[0] ?? null;
+
+  const allowedBySwitch = new Map(
+    preferences.map((row) => [row.user_id, isGroup ? row.groups_enabled : row.messages_enabled]),
+  );
+  const previewAllowed = new Map(preferences.map((row) => [row.user_id, row.preview_enabled]));
+
+  // A missing preferences row means "everything on" (`get_notification_preferences` materializes
+  // the defaults when the app first reads them).
+  const receiving = recipients.filter((participant) => allowedBySwitch.get(participant.user_id) ?? true);
+  if (receiving.length === 0) return { delivered: 0, reason: "disabled_by_preference" };
+
+  const delivery = await Promise.all(receiving.map(async (participant) => {
+    const content = messageNotification({
+      message,
+      conversation,
+      sender,
+      previewEnabled: previewAllowed.get(participant.user_id) ?? true,
+    });
+    if (!content) return 0;
+    return await deliver(config, rest, participant.user_id, devices, {
+      title: content.title,
+      body: content.body,
+      data: {
+        type: "message",
+        conversation_id: content.conversationId,
+        message_id: message.id,
+        sender_id: message.sender_id,
+        deep_link: content.deepLink,
+      },
+      collapseKey: `conversation:${content.conversationId}`,
+    });
+  }));
+
+  return { delivered: delivery.reduce((total, count) => total + count, 0) };
+}
+
+async function handleFriendRequest(
+  config: PushConfig,
+  rest: RestClient,
+  event: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const friendshipId = asText(event.friendship_id);
+  if (!friendshipId) return { ignored: "missing_ids" };
+
+  const friendships = await rest.select<{
+    id: string;
+    requester_id: string;
+    addressee_id: string;
+    status: string;
+    created_at: string;
+  }>("friendships", {
+    id: `eq.${friendshipId}`,
+    select: "id,requester_id,addressee_id,status,created_at",
+    limit: "1",
+  });
+  const friendship = friendships[0];
+  // Answered (or withdrawn) while the notification was on its way.
+  if (!friendship || friendship.status !== "pending") return { ignored: "not_pending" };
+  if (Date.now() - Date.parse(friendship.created_at) > MAX_MESSAGE_AGE_MS) return { ignored: "request_too_old" };
+
+  const preferences = await rest.select<{ friend_requests_enabled: boolean; preview_enabled: boolean }>(
+    "notification_preferences",
+    {
+      user_id: `eq.${friendship.addressee_id}`,
+      select: "friend_requests_enabled,preview_enabled",
+    },
+  );
+  if (preferences[0] && !preferences[0].friend_requests_enabled) {
+    return { delivered: 0, reason: "disabled_by_preference" };
+  }
+
+  const [requesters, devices] = await Promise.all([
+    rest.select<ProfileRow>("profiles", {
+      id: `eq.${friendship.requester_id}`,
+      select: "id,username,display_name",
+      limit: "1",
+    }),
+    loadDevices(rest, [friendship.addressee_id]),
+  ]);
+
+  const content = friendRequestNotification(requesters[0] ?? null);
+  const delivered = await deliver(config, rest, friendship.addressee_id, devices, {
+    title: content.title,
+    body: content.body,
+    data: {
+      type: "friend_request",
+      friendship_id: friendship.id,
+      sender_id: friendship.requester_id,
+      deep_link: content.deepLink,
+    },
+    collapseKey: "friend-requests",
+  });
+  return { delivered };
+}
+
+async function handleGroupMemberAdded(
+  config: PushConfig,
+  rest: RestClient,
+  event: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const conversationId = asText(event.conversation_id);
+  const memberId = asText(event.member_id);
+  const actorId = asText(event.actor_id);
+  if (!conversationId || !memberId) return { ignored: "missing_ids" };
+  // Nobody is told about joining a group they created themselves.
+  if (actorId === memberId) return { ignored: "self" };
+
+  const participants = await rest.select<ParticipantRow>("conversation_participants", {
+    conversation_id: `eq.${conversationId}`,
+    user_id: `eq.${memberId}`,
+    select: "user_id,muted_until",
+  });
+  const participant = participants[0];
+  if (!participant) return { ignored: "not_a_member" };
+  if (isMuted(participant.muted_until, Date.now())) return { delivered: 0, reason: "muted" };
+
+  const preferences = await rest.select<{ groups_enabled: boolean }>("notification_preferences", {
+    user_id: `eq.${memberId}`,
+    select: "groups_enabled",
+  });
+  if (preferences[0] && !preferences[0].groups_enabled) {
+    return { delivered: 0, reason: "disabled_by_preference" };
+  }
+
+  const [conversations, actors, devices] = await Promise.all([
+    rest.select<ConversationRow>("conversations", {
+      id: `eq.${conversationId}`,
+      select: "id,kind,title",
+      limit: "1",
+    }),
+    actorId
+      ? rest.select<ProfileRow>("profiles", { id: `eq.${actorId}`, select: "id,username,display_name", limit: "1" })
+      : Promise.resolve([] as ProfileRow[]),
+    loadDevices(rest, [memberId]),
+  ]);
+
+  const conversation = conversations[0] ?? null;
+  if (conversation?.kind !== "group") return { ignored: "not_a_group" };
+
+  const content = groupMemberAddedNotification({ conversation, actor: actors[0] ?? null });
+  const delivered = await deliver(config, rest, memberId, devices, {
+    title: content.title,
+    body: content.body,
+    data: {
+      type: "group_member_added",
+      conversation_id: content.conversationId,
+      sender_id: actorId ?? "",
+      deep_link: content.deepLink,
+    },
+    collapseKey: `conversation:${content.conversationId}`,
+  });
+  return { delivered };
+}
+
+/** Sends the notification to every device of one account and retires the ones the provider rejects. */
+async function deliver(
+  config: PushConfig,
+  rest: RestClient,
+  userId: string,
+  devices: DeviceRow[],
+  notification: { title: string; body: string; data: Record<string, string>; collapseKey: string },
+): Promise<number> {
+  const targets = devices.filter((device) => device.user_id === userId);
+  if (targets.length === 0) return 0;
+
+  const badge = await unreadBadge(rest, userId);
+  const results = await Promise.all(targets.map(async (device) => {
+    const payload = { ...notification, badge };
+    try {
+      const result: PushResult = device.platform === "ios"
+        ? await sendWithApns(config, device, payload)
+        : await sendWithFcm(config, device, payload);
+      return { device, result };
+    } catch (error) {
+      // One unreachable device must not cancel the other devices of this account: delivery is best
+      // effort, and the reason stays in the log.
+      console.error(`Sending to the device ${device.id} failed: ${error}`);
+      return { device, result: "failed" as PushResult };
+    }
+  }));
+
+  await Promise.all(results.filter(({ result }) => result === "invalid").map(async ({ device }) => {
+    await rest.delete("device_tokens", { id: `eq.${device.id}` }).catch((error) =>
+      console.error(`Removing the retired device ${device.id} failed: ${error}`)
+    );
+  }));
+
+  return results.filter(({ result }) => result === "sent").length;
+}
+
+async function sendWithFcm(
+  config: PushConfig,
+  device: DeviceRow,
+  notification: { title: string; body: string; data: Record<string, string>; collapseKey: string; badge: number },
+): Promise<PushResult> {
+  if (!config.fcm) {
+    warnMissingProvider("FCM", "FCM_SERVICE_ACCOUNT");
+    return "failed";
+  }
+  return await sendToInstallation(config.fcm, device.token, notification);
+}
+
+async function sendWithApns(
+  config: PushConfig,
+  device: DeviceRow,
+  notification: { title: string; body: string; data: Record<string, string>; collapseKey: string; badge: number },
+): Promise<PushResult> {
+  if (!config.apns) {
+    warnMissingProvider("APNs", "APNS_KEY_P8, APNS_KEY_ID, APNS_TEAM_ID and APNS_BUNDLE_ID");
+    return "failed";
+  }
+  return await sendToDevice(config.apns, device.token, notification);
+}
+
+/**
+ * Providers whose secrets are not set are skipped (a project may use one platform only). Saying so
+ * exactly once per instance keeps an unconfigured platform from looking like a broken one: without
+ * this, its devices would simply receive nothing, with no trace in the log.
+ */
+const warnedProviders = new Set<string>();
+
+function warnMissingProvider(provider: string, secrets: string): void {
+  if (warnedProviders.has(provider)) return;
+  warnedProviders.add(provider);
+  console.warn(`The ${provider} secrets are not set (${secrets}); its devices receive nothing.`);
+}
+
+async function loadDevices(rest: RestClient, userIds: string[]): Promise<DeviceRow[]> {
+  if (userIds.length === 0) return [];
+  const devices = await rest.select<DeviceRow>("device_tokens", {
+    user_id: inFilter(userIds),
+    select: "id,user_id,platform,token,updated_at",
+  });
+  // Skip (and forget) installations that stopped refreshing, plus platforms without a push channel.
+  const fresh = devices.filter((device) =>
+    device.platform !== "desktop" && Date.now() - Date.parse(device.updated_at) <= MAX_DEVICE_AGE_MS
+  );
+  const stale = devices.filter((device) => !fresh.includes(device));
+  await Promise.all(stale.map(async (device) => {
+    await rest.delete("device_tokens", { id: `eq.${device.id}` }).catch((error) =>
+      console.error(`Removing the stale device ${device.id} failed: ${error}`)
+    );
+  }));
+  return fresh;
+}
+
+/** Unread messages of one account, for the app icon badge (capped; `0` clears the badge). */
+async function unreadBadge(rest: RestClient, userId: string): Promise<number> {
+  try {
+    const badge = await rest.rpc<number | null>("get_unread_message_count", { p_user_id: userId });
+    return typeof badge === "number" ? badge : 0;
+  } catch (error) {
+    console.warn(`Reading the badge count failed: ${error}`);
+    return 0;
+  }
+}
+
+function isMuted(mutedUntil: string | null, now: number): boolean {
+  return mutedUntil !== null && Date.parse(mutedUntil) > now;
+}
+
+function asText(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
+}

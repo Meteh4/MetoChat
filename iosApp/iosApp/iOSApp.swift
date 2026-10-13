@@ -4,9 +4,17 @@ import SwiftUI
 
 @main
 struct iOSApp: App {
+    /// Receives the APNs device token; shared with `PushBridge`, which Kotlin holds (see `Push/`).
+    @UIApplicationDelegateAdaptor(PushAppDelegate.self) private var pushAppDelegate
+
     init() {
-        // Native Google / Apple sign-in and Core Location are implemented in Swift and injected into Kotlin.
-        IosKoinInitializerKt.doInitKoin(nativeSignIn: NativeSignInBridge(), location: LocationBridge())
+        // Native Google / Apple sign-in, Core Location and push notifications are implemented in
+        // Swift and injected into Kotlin.
+        IosKoinInitializerKt.doInitKoin(
+            nativeSignIn: NativeSignInBridge(),
+            location: LocationBridge(),
+            push: PushBridge.shared
+        )
     }
 
     var body: some Scene {

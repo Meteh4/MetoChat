@@ -88,6 +88,8 @@ public object MetoIcons {
     public val Mic: DrawableResource get() = Res.drawable.ic_mic
     public val MoreVert: DrawableResource get() = Res.drawable.ic_more_vert
     public val MyLocation: DrawableResource get() = Res.drawable.ic_my_location
+    public val Notifications: DrawableResource get() = Res.drawable.ic_notifications
+    public val NotificationsOff: DrawableResource get() = Res.drawable.ic_notifications_off
     public val OpenInNew: DrawableResource get() = Res.drawable.ic_open_in_new
     public val Pause: DrawableResource get() = Res.drawable.ic_pause
     public val Person: DrawableResource get() = Res.drawable.ic_person

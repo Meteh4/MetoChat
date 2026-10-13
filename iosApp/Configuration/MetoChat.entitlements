@@ -1,7 +1,15 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+    Apple capabilities of this build (one entitlements file is signed in, see Config.xcconfig):
+    - Sign in with Apple (com.apple.developer.applesignin)
+    - Push Notifications (aps-environment): required by APNs, see docs/adr/0013-notifications.md.
+    Both need a paid Apple Developer Program team; Xcode adds the matching capabilities to the App ID.
+-->
 <plist version="1.0">
 <dict>
+	<key>aps-environment</key>
+	<string>development</string>
 	<key>com.apple.developer.applesignin</key>
 	<array>
 		<string>Default</string>

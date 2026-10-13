@@ -25,6 +25,15 @@ Navigation 3, Koin and Supabase.
   - Chats, messages, friends and friend requests load page by page (keyset cursors) as you scroll
   - Everything loaded before is stored on the device (Room) and shown instantly, also offline
   - Messages written offline are queued and sent when the connection returns, even after a restart
+- **Notifications** ([ADR 0013](./docs/adr/0013-notifications.md))
+  - Push on Android (FCM) and iOS (APNs), sent by the `send-push` Edge Function that the database
+    triggers feed — the client never sends anything and never sees a secret
+  - In-app banner for messages that arrive while the app is on screen; on Desktop it is the only kind
+    of notification there is
+  - Notification settings: direct messages, groups, friend requests, whether the text is shown, and
+    a per-chat mute (1 hour, 8 hours, 1 week, or until switched back on)
+  - A tap opens the conversation itself (`metochat://chat/<id>`), with the app's own back stack
+    behind it
 
 ## Getting started
 
@@ -34,6 +43,14 @@ Navigation 3, Koin and Supabase.
 2. **Credentials:** copy `local.properties.example` to `local.properties` and set
    `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY`. `local.properties` is git-ignored.
    Never use the `service_role` key.
+   For **Android push notifications**, also set the `FIREBASE_*` values there (Firebase console >
+   Project settings > Your apps > the Android app, one-to-one with its `google-services.json`);
+   without them the app runs normally and reports that notifications are unavailable in this build.
+   iOS push additionally needs the `APNS_*` secrets and the entitlements described in
+   [supabase/README.md](./supabase/README.md) §5 — §5.1 lists where each value comes from; Desktop
+   needs nothing and shows notifications inside its window. Android asks for the notification
+   permission **in the app** (Profile → Notifications → "Allow notifications", R-PERM-1: no prompt
+   while the app opens) and registers the device once it is granted.
 3. **Run**
    - Android: `./gradlew :androidApp:assembleDebug` (or the run configuration in Android Studio)
    - Desktop: `./gradlew :desktopApp:run`
@@ -58,7 +75,7 @@ feature/
   auth/{api,impl}                  Routes / sign-in, sign-up, verify email, forgot + reset password
   conversations/{api,impl}         Routes / chats screen (placeholder)
 build-logic                        Gradle convention plugins (metochat.kmp.*)
-supabase                           config.toml, email templates, SQL migrations
+supabase                           config.toml, email templates, SQL migrations, Edge Functions
 docs/adr                           Architecture decision records
 ```
 
@@ -72,7 +89,9 @@ docs/adr                           Architecture decision records
 
 ## Deep links
 
-The app handles `metochat://auth-callback` (OAuth and email callbacks):
-- Android: intent filter on `MainActivity` (`singleTask`)
-- iOS: `CFBundleURLTypes` in `Info.plist` + `onOpenURL`
-- Desktop: a temporary localhost callback server (no URL scheme needed)
+The app handles three URLs of the `metochat` scheme:
+- `metochat://auth-callback` — OAuth and email callbacks (Android: intent filter on `MainActivity`
+  (`singleTask`); iOS: `CFBundleURLTypes` in `Info.plist` + `onOpenURL`; Desktop: a temporary
+  localhost callback server, no URL scheme needed)
+- `metochat://chat/<conversation_id>` and `metochat://friend-requests` — notification taps, turned
+  into a back stack by `DeepLinkRoutes` ([ADR 0013](./docs/adr/0013-notifications.md), R-NAV-13)

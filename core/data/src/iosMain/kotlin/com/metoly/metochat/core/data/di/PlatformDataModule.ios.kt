@@ -22,7 +22,7 @@ import org.koin.dsl.module
 
 // The NativeIdTokenSource and the DeviceLocationProvider wrap Swift code (AuthenticationServices,
 // GoogleSignIn SDK, Core Location delegates) and are therefore bound by the `:shared` framework
-// entry point (`initKoin(nativeSignIn:location:)`), not here.
+// entry point (`initKoin(nativeSignIn:location:push:)`), not here.
 internal actual val platformDataModule: Module = module {
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
     single<NetworkMonitor> { IosNetworkMonitor(scope = get(named(APPLICATION_SCOPE))) }

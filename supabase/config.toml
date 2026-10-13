@@ -38,6 +38,12 @@ content_path = "./supabase/templates/confirmation.html"
 subject = "Reset your MetoChat password"
 content_path = "./supabase/templates/recovery.html"
 
+# Notification pushes (ADR 0013). The SQL triggers post the event with a shared secret in a header
+# (`x-metochat-push-secret`), so the function must not require a JWT; the secret is what authorizes
+# the caller. `supabase/README.md` lists the secrets the function reads.
+[functions.send-push]
+verify_jwt = false
+
 # OAuth providers: set the env vars (e.g. in supabase/.env, git-ignored) and switch `enabled` to true.
 [auth.external.google]
 enabled = false

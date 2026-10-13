@@ -19,6 +19,8 @@ kotlin {
             implementation(projects.core.data)
             implementation(projects.core.designsystem)
             implementation(projects.core.navigation)
+            // The foreground notification banner lives here (`core.ui.notification`).
+            implementation(projects.core.ui)
 
             implementation(projects.feature.auth.api)
             implementation(projects.feature.auth.impl)

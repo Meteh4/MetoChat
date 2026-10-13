@@ -42,7 +42,17 @@ public class Navigator(private val backStack: NavBackStack<NavKey>) {
 
     /** Clears the stack and shows [key] as the only entry. The stack is never observed empty. */
     public fun replaceAll(key: NavKey) {
-        backStack.add(key)
-        while (backStack.size > 1) backStack.removeAt(0)
+        replaceAll(listOf(key))
+    }
+
+    /**
+     * Replaces the whole stack with [keys] (last one on top), e.g. the synthetic stack of a deep
+     * link (R-NAV-13): tapping a notification opens the chat with the app's own back stack behind
+     * it. An empty [keys] is ignored: the stack is never observed empty.
+     */
+    public fun replaceAll(keys: List<NavKey>) {
+        if (keys.isEmpty()) return
+        keys.forEach { key -> backStack.add(key) }
+        while (backStack.size > keys.size) backStack.removeAt(0)
     }
 }

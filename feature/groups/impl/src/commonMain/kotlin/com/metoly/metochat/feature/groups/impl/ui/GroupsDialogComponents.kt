@@ -46,6 +46,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -63,6 +64,7 @@ import com.metoly.metochat.core.ui.effect.OnTextEdited
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.core.ui.user.MetoUserSearch
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_add_members
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_add_selected
@@ -91,6 +93,10 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_search_clear
 import com.metoly.metochat.feature.groups.impl.resources.groups_search_no_results
 import com.metoly.metochat.feature.groups.impl.resources.groups_selected_count
 import com.metoly.metochat.feature.groups.impl.resources.groups_settings_title
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -111,16 +117,7 @@ internal fun CreateGroupSheet(dialog: GroupDialogUi.Create, onAction: (GroupsAct
         confirmValueChange = { target -> !isCreatingState.value || target != SheetValue.Hidden },
     )
     val searchState = rememberTextFieldState()
-    val query by remember(searchState) { derivedStateOf { searchState.text.toString().trim() } }
-    val visibleFriends = remember(dialog.friends, query) {
-        if (query.isBlank()) {
-            dialog.friends
-        } else {
-            dialog.friends.filter { friend ->
-                friend.title.contains(query, ignoreCase = true) || friend.handle.contains(query, ignoreCase = true)
-            }
-        }
-    }
+    FriendQueryEffect(state = searchState, onAction = onAction)
     val canCreate = dialog.title.isNotBlank() && dialog.selectedFriendIds.isNotEmpty() && !dialog.isCreating
 
     MetoGlassModalBottomSheet(
@@ -149,16 +146,13 @@ internal fun CreateGroupSheet(dialog: GroupDialogUi.Create, onAction: (GroupsAct
                 title = stringResource(Res.string.groups_choose_friends),
                 selectedCount = dialog.selectedFriendIds.size,
             )
-            if (dialog.friends.isNotEmpty() || dialog.isFriendsLoading) {
+            // The box stays put while a search runs: a query that matches nobody must not take away
+            // the very field that is being typed into.
+            if (dialog.hasFriends || dialog.isFriendsLoading) {
                 FriendSearchField(state = searchState, enabled = !dialog.isCreating)
             }
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                CreateGroupFriendPicker(
-                    dialog = dialog,
-                    visibleFriends = visibleFriends,
-                    query = query,
-                    onAction = onAction,
-                )
+                CreateGroupFriendPicker(dialog = dialog, onAction = onAction)
             }
             MetoPrimaryButton(
                 text = stringResource(Res.string.groups_create_group),
@@ -441,11 +435,19 @@ private fun ManageGroupAddMembersSection(dialog: GroupDialogUi.Manage, onAction:
     }
     if (!dialog.isAddingMembers) return
 
+    val searchState = rememberTextFieldState()
+    FriendQueryEffect(state = searchState, onAction = onAction)
     Surface(
         shape = MaterialTheme.shapes.large,
         color = MaterialTheme.colorScheme.surfaceContainerLow,
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(MetoSpacing.xs)) {
+            if (dialog.hasFriends) {
+                FriendSearchField(
+                    state = searchState,
+                    enabled = !dialog.isSavingMembers && !dialog.isSavingPhoto,
+                )
+            }
             ManageAddFriendPicker(dialog = dialog, onAction = onAction)
         }
     }
@@ -473,7 +475,10 @@ private fun ManageAddFriendPicker(dialog: GroupDialogUi.Manage, onAction: (Group
         }
 
         dialog.friends.isEmpty() -> Text(
-            text = stringResource(Res.string.groups_add_friends_empty),
+            text = stringResource(
+                if (dialog.friendQuery.isBlank()) Res.string.groups_add_friends_empty
+                else Res.string.groups_search_no_results,
+            ),
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.padding(MetoSpacing.md),
@@ -540,12 +545,7 @@ private fun GroupNameField(value: String, enabled: Boolean, onValueChange: (Stri
 }
 
 @Composable
-private fun CreateGroupFriendPicker(
-    dialog: GroupDialogUi.Create,
-    visibleFriends: List<GroupFriendUi>,
-    query: String,
-    onAction: (GroupsAction) -> Unit,
-) {
+private fun CreateGroupFriendPicker(dialog: GroupDialogUi.Create, onAction: (GroupsAction) -> Unit) {
     when {
         dialog.isFriendsLoading && dialog.friends.isEmpty() -> Box(
             modifier = Modifier.fillMaxSize(),
@@ -554,27 +554,18 @@ private fun CreateGroupFriendPicker(
             CircularProgressIndicator(Modifier.size(MetoSpacing.xl), strokeWidth = MetoSpacing.xxs)
         }
 
+        // Nothing to list: with a query running it means the search found nobody, without one it
+        // means there are no friends yet.
         dialog.friends.isEmpty() -> Column(
             modifier = Modifier.fillMaxSize().padding(horizontal = MetoSpacing.lg),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.CenterVertically),
         ) {
             Text(
-                text = stringResource(Res.string.groups_friends_empty),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            FriendLoadMore(dialog.canLoadMoreFriends, dialog.friendLoadMoreStatus, onAction)
-        }
-
-        visibleFriends.isEmpty() -> Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = MetoSpacing.lg),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.CenterVertically),
-        ) {
-            Text(
-                text = stringResource(Res.string.groups_search_no_results),
+                text = stringResource(
+                    if (dialog.friendQuery.isBlank()) Res.string.groups_friends_empty
+                    else Res.string.groups_search_no_results,
+                ),
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 textAlign = TextAlign.Center,
@@ -586,7 +577,7 @@ private fun CreateGroupFriendPicker(
             val listState = rememberLazyListState()
             LoadMoreNearEnd(
                 listState = listState,
-                canLoadMore = query.isBlank() && dialog.canLoadMoreFriends,
+                canLoadMore = dialog.canLoadMoreFriends,
                 status = dialog.friendLoadMoreStatus,
                 onLoadMore = { onAction(GroupsAction.LoadMoreFriends) },
             )
@@ -596,7 +587,7 @@ private fun CreateGroupFriendPicker(
                 verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
             ) {
                 items(
-                    items = visibleFriends,
+                    items = dialog.friends,
                     key = GroupFriendUi::id,
                     contentType = { CONTENT_TYPE_FRIEND },
                 ) { friend ->
@@ -607,22 +598,36 @@ private fun CreateGroupFriendPicker(
                         onClick = { onAction(GroupsAction.ToggleCreateFriend(friend.id)) },
                     )
                 }
-                if (query.isBlank() && dialog.friendLoadMoreStatus != LoadMoreStatus.Idle) {
+                if (dialog.friendLoadMoreStatus != LoadMoreStatus.Idle) {
                     item(key = KEY_LOAD_MORE, contentType = { CONTENT_TYPE_LOAD_MORE }) {
                         LoadMoreFooter(
                             status = dialog.friendLoadMoreStatus,
                             onRetry = { onAction(GroupsAction.RetryLoadMoreFriends) },
                         )
                     }
-                } else if (query.isNotBlank() &&
-                    (dialog.canLoadMoreFriends || dialog.friendLoadMoreStatus != LoadMoreStatus.Idle)
-                ) {
+                } else if (dialog.canLoadMoreFriends) {
                     item(key = KEY_LOAD_MORE, contentType = { CONTENT_TYPE_LOAD_MORE }) {
                         FriendLoadMore(dialog.canLoadMoreFriends, dialog.friendLoadMoreStatus, onAction)
                     }
                 }
             }
         }
+    }
+}
+
+/**
+ * Reports what a friend search box settled on; the keystrokes stay in the field (R-PERF-10) and the
+ * ViewModel hears one query per pause — that query is what the server searches for.
+ */
+@OptIn(FlowPreview::class)
+@Composable
+private fun FriendQueryEffect(state: TextFieldState, onAction: (GroupsAction) -> Unit) {
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }
+            .map(MetoUserSearch::normalize)
+            .distinctUntilChanged()
+            .debounce(MetoUserSearch.DEBOUNCE_MILLIS)
+            .collect { query -> onAction(GroupsAction.FriendQueryChanged(query)) }
     }
 }
 

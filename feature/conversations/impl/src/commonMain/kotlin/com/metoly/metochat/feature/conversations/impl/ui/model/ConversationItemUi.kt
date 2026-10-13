@@ -26,6 +26,8 @@ internal data class ConversationItemUi(
     val isLastMessageMine: Boolean = false,
     val timestamp: DateLabel? = null,
     val unreadBadge: String? = null,
+    /** Notifications of this chat are silenced right now (ADR 0013). */
+    val isMuted: Boolean = false,
 )
 
 /**

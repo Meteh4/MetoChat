@@ -7,7 +7,8 @@ changing the schema through the dashboard is forbidden (see `PROJECT_RULES.md` �
 supabase/
 ├── config.toml                # Auth settings (redirect URLs, OTP length, password policy, providers)
 ├── templates/                 # Email templates (verification + password reset codes)
-└── migrations/                # SQL migrations, applied in file-name order
+├── migrations/                # SQL migrations, applied in file-name order
+└── functions/                 # Edge Functions (send-push, for push notifications)
 ```
 
 ## 1. Connect the app
@@ -168,11 +169,13 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 | `profiles` | Public profile per user (`username`, `display_name`, `avatar_url`). Created by the `on_auth_user_created` trigger from the sign-up metadata (`display_name`, or `full_name` / `name` from OAuth), which also generates a unique `username` (`^[a-z0-9_]{3,20}$`). | Select: signed-in users. Update: own row only. No client inserts/deletes. |
 | `friendships` | One row per pair: `requester_id`, `addressee_id`, `status` (`pending` / `accepted` / `declined`). | Select: own rows only. No direct writes. |
 | `conversations` | A chat (`kind` direct / group, `created_at`, `last_message_at`). | Select: participants only. No direct writes. |
-| `conversation_participants` | Members of each conversation, with group role (`admin` / `member`) and each member's read cursor `last_read_at` (every message up to it has been seen). | Select: members of your conversations. No direct writes. |
+| `conversation_participants` | Members of each conversation, with group role (`admin` / `member`), each member's read cursor `last_read_at` (every message up to it has been seen) and that member's notification mute `muted_until` (`null` = not muted, far future = until switched back on). | Select: members of your conversations. No direct writes. |
 | `messages` | One row per message: `sender_id`, `client_id`, `kind` (`text`, `image`, `multi_image`, `video`, `audio`, `document`, `location`, `system`), `body` (text, event JSON, or optional media caption, up to 4000 characters), `latitude` / `longitude` / `location_label` for locations, `created_at`. `(sender_id, client_id)` is unique, so a retried send is stored once. System membership events are written only by group RPCs and cannot be edited, replied to, reacted to, starred, deleted, or hidden through message actions. | Select: participants only. No direct writes. |
 | `message_attachments` | One row per file of a message, ordered by `position`: Storage path, MIME type and size (taken from Storage, not from the app), original file name, width / height, duration, video thumbnail path, voice waveform. | Select: participants only. No direct writes. |
 | `sticker_packs` | Account-owned pack names and timestamps, with deletion tombstones for offline conflict resolution. | Select/insert/update: own `user_id` only. |
 | `sticker_pack_items` | Account-owned sticker metadata and private Storage path; deleted stickers remain as tombstones. | Select/insert/update: own `user_id`; composite foreign key keeps every item in the same user's pack. |
+| `device_tokens` | Push registrations: one row per app installation (`platform` `android`/`ios`/`desktop`, `token` = Firebase Installation ID or APNs device token, `updated_at` refreshed by every registration). Unique on `(platform, token)`, so re-registering moves a device to the account that just signed in. | Select/insert/update/delete: own rows only (writes go through the RPCs below). |
+| `notification_preferences` | One row per account: `messages_enabled`, `groups_enabled`, `friend_requests_enabled`, `preview_enabled` (defaults, materialized on first read by `get_notification_preferences`). | Select/update: own row only (writes go through the RPC below). |
 
 Social-graph and chat writes go through `security definer` RPCs that enforce the rules atomically (no self-friendship, chats only between friends, one direct chat per pair). Sticker backups use authenticated table upserts protected by the RLS policies below:
 
@@ -194,7 +197,14 @@ Social-graph and chat writes go through `security definer` RPCs that enforce the
 | `get_my_conversations(p_conversation_id?, p_before_activity_at?, p_before_id?, p_limit = 50)` | Chats tab (keyset pagination, latest activity first) and chat header: peer, last message (with kind, attachment count, file name, duration), unread count (capped at 100), peer's read cursor |
 | `send_message(p_conversation_id, p_client_id, p_kind, p_body?, p_attachments = '[]', p_location?)` | Chat screen and location picker. Idempotent per client id. Verifies that every attachment was uploaded into the message's own folder. |
 | `get_messages(p_conversation_id, p_before_created_at?, p_before_id?, p_limit = 50)` | Chat screen, keyset pagination (newest first) |
+| `search_messages(p_conversation_id, p_query, p_before_created_at?, p_before_id?, p_limit = 30)` | Chat search bar: the messages of one conversation whose text contains `p_query`, newest first, with the same visibility rules and the same keyset as `get_messages` (R-PAGE-8) |
 | `mark_conversation_read(p_conversation_id, p_last_message_id)` | Chat screen, while visible. Never moves the cursor back. |
+| `register_device_token(p_platform, p_token)` | Notification settings and startup: registers (or moves) this installation's push target for the signed-in account. `MC020` when the platform or the token is malformed. |
+| `unregister_device_token(p_token)` | Sign-out, a revoked permission, or a target the platform retired. Unknown tokens are ignored. |
+| `get_notification_preferences()` | Notification settings. Materializes the default row on first read. |
+| `set_notification_preferences(p_messages, p_groups, p_friend_requests, p_preview)` | Notification settings. Returns the stored row. |
+| `set_conversation_muted(p_conversation_id, p_muted_until)` | Chat menu ("Mute notifications"): `null` switches a conversation's notifications back on. |
+| `get_unread_message_count(p_user_id)` | `send-push` only (app icon badge). Service role; not callable by the app. |
 
 Every list RPC clamps `p_limit` to 1–100 and returns the first page when called without a cursor (`20261010120000_pagination.sql`, [ADR 0004](../docs/adr/0004-offline-first-pagination.md)). The app stores these pages in its device database, so it also works offline.
 
@@ -231,7 +241,194 @@ public.
 
 Broadcast payloads are only refresh signals; the app re-reads through the RPCs above. `friendships` stays in the `supabase_realtime` publication (Postgres Changes as refresh signals). See [ADR 0002](../docs/adr/0002-messaging-architecture.md) for the design.
 
-## 5. Auth flows implemented in the app
+## 5. Push notifications (Android and iOS)
+
+Notifications are decided by the **server**, not by the client: Postgres triggers forward the
+identifiers of a new message, friend request or group membership to the `send-push` Edge Function
+(`pg_net`), and the function resolves participants, mutes, preferences and devices from there. See
+[ADR 0013](../docs/adr/0013-notifications.md) for the design; the steps below make it work.
+
+```
+send_message / send_friend_request / add_group_members
+        └── trigger → public.dispatch_notification_push(jsonb)      (20261016120000_notifications.sql)
+                        └── net.http_post (x-metochat-push-secret)  →  send-push (Edge Function)
+                                └── FCM (Android, by installation id) / APNs (iOS, by device token)
+```
+
+Everything is optional: `send-push` skips a provider whose secrets are missing, and without the Vault
+secrets the triggers return immediately. Push also needs the app to be built with the platform values
+below — the app reports "notifications are unavailable in this build" instead of failing.
+
+**One platform is enough.** A project that only ships Android skips every `APNS_*` secret (and the
+other way around): the function then sends through the configured provider only, and the log names the
+missing one the first time a device of that platform needs it. What a platform still needs is its own
+provider secret, the `PUSH_WEBHOOK_SECRET`/Vault pair, the deployed function and its app build values —
+none of which are shared between Android and iOS.
+
+1. **Apply the migration** (`supabase db push`): `20261016120000_notifications.sql` creates
+   `device_tokens`, `notification_preferences`, `conversation_participants.muted_until`, the RPCs,
+   the triggers and the dispatch hook.
+2. **Deploy the function:**
+   ```bash
+   supabase functions deploy send-push
+   ```
+   `supabase/config.toml` already sets `[functions.send-push] verify_jwt = false` (the caller is the
+   database and authenticates with the shared secret; `pg_net` has no user session to send).
+   `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by the platform inside the function.
+3. **Function secrets** (`supabase secrets set NAME=value`, never in this repository — §5.1 says
+   where each value comes from):
+   ```bash
+   supabase secrets set PUSH_WEBHOOK_SECRET="$(openssl rand -hex 32)"                # invent it here
+   supabase secrets set FCM_SERVICE_ACCOUNT="$(cat ~/Downloads/*-firebase-adminsdk-*.json)"  # Android
+   supabase secrets set APNS_KEY_P8="$(cat ~/Downloads/AuthKey_XXXXXXXXXX.p8)" APNS_KEY_ID=XXXXXXXXXX \
+                        APNS_TEAM_ID=YYYYYYYYYY APNS_BUNDLE_ID=<the built bundle identifier>       # iOS
+   supabase secrets set APNS_ENVIRONMENT=sandbox   # Xcode debug builds (see §5.1); production is the default
+   ```
+   `FCM_SERVICE_ACCOUNT` is the **whole JSON** of a Firebase service account key. A project that only
+   uses one platform sets only that provider's secrets.
+4. **Vault secrets** (SQL Editor), so the triggers know where to post and with which secret — use the
+   same value as `PUSH_WEBHOOK_SECRET`:
+   ```sql
+   select vault.create_secret('https://<project-ref>.supabase.co/functions/v1/send-push', 'notification_push_url');
+   select vault.create_secret('<the same long random value>', 'notification_push_secret');
+   -- Verify; without **both** rows the triggers dispatch nothing (they warn in the logs instead):
+   select name from vault.decrypted_secrets where name like 'notification_push%';
+   ```
+   A name exists once, so creating it a second time fails; change the value of an existing one with
+   `select vault.update_secret((select id from vault.secrets where name = 'notification_push_url'), 'https://…');`
+5. **Android app** (Firebase console > Project settings > **Your apps** > *Add app* > Android,
+   package name `com.metoly.metochat`; the SHA-1 fingerprint is only needed for Google sign-in, not
+   for push): copy the four values out of the app's `google-services.json` into `local.properties` —
+   `FIREBASE_ANDROID_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_SENDER_ID` — and
+   rebuild. Make sure **Cloud Messaging API (V1)** is enabled in the Firebase project. No
+   `google-services.json` and no Google Services Gradle plugin are needed: the app initializes
+   Firebase itself from these values.
+6. **iOS app:** create an **APNs key** (Apple Developer > Certificates, Identifiers & Profiles >
+   **Keys** > +, "Apple Push Notifications service (APNs)") and note its Key ID; set
+   `METO_APPLE_CAPABILITIES=YES` in `iosApp/Configuration/Local.xcconfig` (it signs the
+   `aps-environment` entitlement; needs a paid Apple Developer Program team) and rebuild in Xcode.
+
+### 5.1 Where each value comes from
+
+| Value | Where it comes from |
+|---|---|
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Injected by the platform into every Edge Function, nothing to set. Manually: Dashboard > Project Settings > API (project URL) and API keys (the `service_role` / secret key — server side only, it must never reach the app). |
+| `PUSH_WEBHOOK_SECRET` | Invented here; nobody issues it: `openssl rand -hex 32`. The database trigger sends it as `x-metochat-push-secret`, so the same value goes into the Vault secret `notification_push_secret`, otherwise the function answers `401` to the triggers. |
+| Vault `notification_push_url` | `https://<project-ref>.supabase.co/functions/v1/send-push`; `<project-ref>` is the one in the dashboard URL (`supabase projects list`). Local stack: `http://kong:8000/functions/v1/send-push`. |
+| `FCM_SERVICE_ACCOUNT` | Firebase console > ⚙ Project settings > **Service accounts** > "Firebase Admin SDK" > **Generate new private key** → a `*-firebase-adminsdk-*.json` download. The whole file is the secret; the function reads `project_id`, `private_key` and `client_email` from it. |
+| `APNS_KEY_P8`, `APNS_KEY_ID` | Apple Developer > Certificates, Identifiers & Profiles > **Keys** > + > tick "Apple Push Notifications service (APNs)" > Register > Download. The file `AuthKey_<KEY_ID>.p8` can be downloaded **once** — keep it safe, and read the key id out of its name. One key serves both APNs environments. |
+| `APNS_TEAM_ID` | Apple Developer > Account > **Membership details** (10 characters); the same value as `TEAM_ID` in `iosApp/Configuration/Local.xcconfig`, which the project embeds into `DEVELOPMENT_TEAM`. |
+| `APNS_BUNDLE_ID` | The bundle identifier the app is actually built with: Xcode > target *iosApp* (it builds `MetoChat.app`) > General > Bundle Identifier (i.e. `PRODUCT_BUNDLE_IDENTIFIER` from `Configuration/Config.xcconfig`, which is **suffixed with the team id** when `TEAM_ID` is set). APNs uses it as the `apns-topic`, so it has to match exactly. |
+| `APNS_ENVIRONMENT` | `sandbox` for Xcode debug runs, `production` for TestFlight/App Store builds — it has to match the signed `aps-environment` entitlement in `Configuration/MetoChat.entitlements` (which says `development` for the development gateway). Unset means `production`, so an Xcode build without this secret gets its device token rejected by APNs and the app's device row is then removed. |
+| `FIREBASE_ANDROID_APP_ID`, `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_SENDER_ID` | The Android app's `google-services.json` (Firebase console > Project settings > Your apps > the Android app): `client.client_info.mobilesdk_app_id`, `project_info.project_id`, `client.api_key[0].current_key`, `project_info.project_number`. These are app build values (`local.properties`), not function secrets. |
+
+### 5.2 macOS: the whole setup as commands
+
+Prerequisites, once: Xcode (App Store, or `xcode-select --install`), Docker Desktop only if you run the
+local stack, and
+
+```bash
+brew install supabase/tap/supabase
+brew install deno                 # only for the function's own tests
+brew install --cask temurin@21    # JDK for the Android build (Android Studio brings one too)
+```
+
+```bash
+cd <repository>
+supabase login                                # opens the browser
+supabase link --project-ref <PROJECT-REF>     # the ref of your project (it is in the dashboard URL)
+supabase db push                              # applies every migration in supabase/migrations
+supabase functions deploy send-push
+
+# A random value nobody issues; it goes into the function **and** into Vault (below).
+export PUSH_SECRET="$(openssl rand -hex 32)"
+supabase secrets set PUSH_WEBHOOK_SECRET="$PUSH_SECRET"
+
+# Keep the two downloaded keys outside the repository, readable only by you.
+mkdir -p ~/.config/metochat && chmod 700 ~/.config/metochat
+mv ~/Downloads/*-firebase-adminsdk-*.json ~/.config/metochat/fcm-service-account.json   # Firebase
+mv ~/Downloads/AuthKey_*.p8 ~/.config/metochat/                                         # Apple
+chmod 600 ~/.config/metochat/*
+
+supabase secrets set FCM_SERVICE_ACCOUNT="$(cat ~/.config/metochat/fcm-service-account.json)"
+supabase secrets set APNS_KEY_P8="$(cat ~/.config/metochat/AuthKey_<KEY_ID>.p8)" \
+                     APNS_KEY_ID=<KEY_ID> APNS_TEAM_ID=<TEAM_ID> \
+                     APNS_BUNDLE_ID="$(xcodebuild -project iosApp/iosApp.xcodeproj -target iosApp -showBuildSettings 2>/dev/null | awk -F' = ' '/PRODUCT_BUNDLE_IDENTIFIER/{print $2; exit}')"
+supabase secrets set APNS_ENVIRONMENT=sandbox   # Xcode debug builds; `production` when archiving
+supabase secrets list
+```
+
+The bundle identifier is read out of the project, so set `TEAM_ID` in
+`iosApp/Configuration/Local.xcconfig` first (it is part of the built id). `security find-identity -v -p
+codesigning` prints the team id in parentheses after each identity, and Xcode > target *iosApp* >
+General shows the same bundle identifier.
+
+Vault — no `psql` needed, the linked project runs it through the Management API:
+
+```bash
+cat > /tmp/vault-push.sql <<SQL
+select vault.create_secret('https://<PROJECT-REF>.supabase.co/functions/v1/send-push', 'notification_push_url');
+select vault.create_secret('$PUSH_SECRET', 'notification_push_secret');
+SQL
+supabase db query --linked -f /tmp/vault-push.sql
+
+# Both names have to come back; without them the triggers dispatch nothing.
+echo "select name from vault.decrypted_secrets where name like 'notification_push%';" > /tmp/check-vault.sql
+supabase db query --linked -f /tmp/check-vault.sql
+```
+
+The four Android build values, straight out of `google-services.json`:
+
+```bash
+python3 - ~/Downloads/google-services.json <<'PY' >> local.properties
+import json, sys
+d = json.load(open(sys.argv[1]))
+c = d["client"][0]
+print("FIREBASE_ANDROID_APP_ID=" + c["client_info"]["mobilesdk_app_id"])
+print("FIREBASE_PROJECT_ID=" + d["project_info"]["project_id"])
+print("FIREBASE_API_KEY=" + c["api_key"][0]["current_key"])
+print("FIREBASE_SENDER_ID=" + d["project_info"]["project_number"])
+PY
+```
+
+(`local.properties` also needs `sdk.dir=$HOME/Library/Android/sdk` when the build runs outside Android
+Studio.) iOS: write the git-ignored `iosApp/Configuration/Local.xcconfig` and open the project:
+
+```bash
+cat > iosApp/Configuration/Local.xcconfig <<'EOF'
+TEAM_ID=<TEAM_ID>
+GOOGLE_IOS_CLIENT_ID_PREFIX=<the part before .apps.googleusercontent.com>
+METO_NATIVE_APPLE_SIGN_IN=NO
+METO_APPLE_CAPABILITIES=YES
+EOF
+open iosApp/iosApp.xcodeproj
+```
+
+Run it: `./gradlew :androidApp:installDebug` (Android), ⌘R in Xcode on a real device (iOS — a Simulator
+never receives a real push), `./gradlew :desktopApp:run` (desktop, in-app banners only). The suites:
+`./gradlew allTests` and `deno test supabase/functions`.
+
+Check the state with SQL from the terminal, and read the log in the dashboard — the CLI no longer ships
+a `functions logs` command:
+
+```bash
+cat > /tmp/check-push.sql <<'SQL'
+select * from net._http_response order by created desc limit 5;
+select * from public.device_tokens;
+SQL
+supabase db query --linked -f /tmp/check-push.sql
+```
+
+Verify: send a message from a second account to a backgrounded app; a notification should appear and
+open the chat. Nothing showing up? Check the function log (Dashboard > Edge Functions > `send-push` >
+Logs) and
+
+```sql
+select * from net._http_response order by created desc limit 5;   -- what the triggers posted
+select * from public.device_tokens where user_id = '<user>';      -- what is registered
+```
+
+## 6. Auth flows implemented in the app
 
 | Flow | Supabase calls |
 |---|---|
@@ -242,18 +439,31 @@ Broadcast payloads are only refresh signals; the app re-reads through the RPCs a
 | Google / Apple (browser fallback) | `signInWith(Google/Apple)`, callback handled by `exchangeCodeForSession` |
 | Sign out | `signOut()`, falling back to clearing the local session when offline; also clears native provider state |
 
-## 6. Troubleshooting
+## 7. Troubleshooting
 
 | Symptom | Cause | Fix |
 |---|---|---|
 | Chats / friends never load; Logcat shows `PGRST202 Could not find the function public.get_…` or "Database schema is out of date" | The `20261008120000_social_graph_and_conversations.sql` migration has not been applied | Run `supabase db push`, or open Dashboard > SQL Editor > New query, paste the **whole** file and click Run. If it still fails right after applying, run `notify pgrst, 'reload schema';` once. |
 | After updating the app, Chats / friends / friend requests stop loading; Logcat shows `PGRST202 … get_my_conversations`, `get_friends` or `get_incoming_friend_requests` with `p_limit` | The `20261010120000_pagination.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
+| After updating the app, the friend list is empty everywhere and searching finds nobody; Logcat shows `PGRST202 Could not find the function public.get_friends(text, text, uuid, integer)` (or `PGRST203` "could not choose the best candidate function") | The client now always sends `p_query`, so it needs the `20261018120000_friend_search.sql` migration: without it the old three-argument `get_friends` rejects the call, and the search box has nothing to answer it | Run `supabase db push`. Client and migration belong to the same commit — the migration alone is harmless, the client alone breaks friend fetching (R-PAGE-8). The search field itself degrades to matching the stored friends while the server refuses. |
 | Opening a chat shows *Something went wrong* / Logcat shows `PGRST202 … public.send_message` or `get_messages` | The `20261008200000_messaging.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
+| The chat search bar answers *The search could not be completed.*; Logcat shows `PGRST202 Could not find the function public.search_messages` | The `20261018130000_message_search.sql` migration has not been applied | Run `supabase db push`. The chat itself keeps working: a search is a question to the server, so only it waits for the migration (R-PAGE-8). |
 | Messages only appear after reopening the chat; typing is never shown | Realtime Authorization for the `conversation:` / `inbox:` topics is missing, or private channels are not allowed | Apply the messaging migration (it creates the policies). Realtime > Settings: private channels must be allowed. Database broadcasts are private, so a public channel would receive nothing. |
+| Putting the app in the background logs *"Error while listening for messages. Trying again in 7s"* with a `java.net.SocketException: Software caused connection abort` | supabase-kt's Realtime client, not the app: Android suspends or aborts a background app's sockets, the read fails, and the library closes the socket and reconnects after its 7 s delay (`RealtimeImpl.reconnect`). Nothing is lost — every rejoined channel refetches | Nothing to fix, and nothing to do with push: notifications do not travel over this socket. They arrive through FCM, which starts the app process even when it was frozen or swiped away (ADR 0013); the socket only carries the in-app updates of an app that is on screen. Once Android freezes the cached process the retry loop stops by itself. |
 | Sending a photo, video, voice message, document or location fails; Logcat shows `PGRST202 … public.send_message` with `p_kind`, or `Bucket not found` | The `20261009120000_media_messages.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
 | Sticker packs do not appear on another signed-in device, or sticker backup fails with `Bucket not found` / RLS errors | The `20261015120300_sticker_library_backup.sql` migration has not been applied | Run `supabase db push`. Confirm the private `sticker-library` bucket and its `storage.objects` policies exist. |
 | Groups fail to refresh with `PGRST202` for `get_my_group_conversations` even though `20261015120400_group_conversations.sql` is listed as applied | The group RPCs may be missing from the database or PostgREST's schema cache | Run `supabase db push` to apply `20261015120600_restore_group_conversations.sql`, which idempotently restores the group SQL objects and refreshes the schema cache. |
 | Group photos cannot be saved or membership activity is not shown in chat | The `20261015120700_group_photos_and_membership_events.sql` or `20261015120800_group_photos_and_membership_events.sql` migration has not been applied | Run `supabase db push` and confirm both migrations are applied in order. |
+| The in-app banner announces messages, but the notification panel stays empty — with the app in the background or closed | Either FCM delivered nothing (no registered device, the permission denied, wrong project/key, the app was force-stopped, an emulator without Google Play services), or it delivered and the notification was not shown (the user hides notifications / silenced the "Messages" channel). While the app is **on screen** the panel stays empty by design: the banner replaces the OS notification (ADR 0013) | Read the device log first: `adb logcat -s PushService` says *"registered this installation"* once FCM handed over an installation id — but only `PushRegistration` *"Registered this installation for android push."* proves the row was written; *"Removed this installation's push registration: notifications are not allowed (Denied)"* makes the permission the culprit, and only *"FCM delivered a …"* proves the message itself arrived. Then `adb shell cmd appops get com.metoly.metochat POST_NOTIFICATION` (Android 13+; `deny` means blocked) and `select * from public.device_tokens;` (no `android` row ⇒ nothing to send to), the function log (Dashboard > Edge Functions > `send-push` > Logs) for `FCM_SERVICE_ACCOUNT`/`SENDER_ID_MISMATCH`, and `select * from net._http_response order by created desc limit 5;` for the webhook. |
+| The Gradle console warns *Android push is half configured … empty* | Some of the four `FIREBASE_*` values are missing, so the build registers no Android device at all (the app then reports that notifications are unavailable) | Fill in all four from the same app's `google-services.json` (§5.1) and run Build > Sync Project with Gradle Files: values are read from `local.properties` in the **repository root** or from environment variables of the Gradle process (Android Studio launched from the Dock does not see shell exports). |
+| `device_tokens` holds the device, but the Edge Function log stays empty, FCM shows nothing and `net._http_response` has no row | The chain broke **before** the function: the message trigger, `pg_net` or the Vault secrets. A dispatch without `notification_push_url` / `notification_push_secret` returns immediately (by design, so the write never fails) and only warns — which the database now writes, see the log | Walk the links: `select tgname from pg_trigger where tgrelid = 'public.messages'::regclass and not tgisinternal;` (trigger), `select extname from pg_extension where extname = 'pg_net';`, `select name from vault.decrypted_secrets where name like 'notification_push%';` (both, step 4), then `select * from net._http_response order by created desc limit 5;` (the answer of the function). Dashboard > Logs also prints *"push: notification_push_url / notification_push_secret are missing in Vault"* for every event since `20261017120000_push_configuration_warning.sql`. |
+| No push notification arrives, though the app says notifications are on | Nothing was posted, or `send-push` could not send | Check `select * from net._http_response order by created desc limit 5;` (nothing → the Vault secrets are missing, step 4), then the function log (Dashboard > Edge Functions > `send-push` > Logs) and `select * from public.device_tokens` (no row → the app never registered; `adb logcat -s PushRegistration` names the reason: the permission, or `FIREBASE_*` empty in the build). |
+| Every start logs *"Default FirebaseApp failed to initialize because no default options were found … google-services was not applied"* | A build from before `AndroidFirebaseApp`: the SDK's startup provider reads the `google_app_id` resource, which only the Google Services plugin generates, so it left the process without a default app until the app built one | Pull and rebuild. The provider is removed from the merged manifest and the app shell initializes Firebase before any component of the process can run — the process a push starts, which has no screen and no registration sync, is the one that needed it. The message alone never blocked FCM (the app initialized Firebase when it first registered); it only made a process without a default app look normal. |
+| Push works on Android but not on iOS (or the other way around) | The other provider's secrets are missing; `send-push` skips a provider without configuration | Set the `FCM_SERVICE_ACCOUNT` or the `APNS_*` secrets (step 3). APNs `BadDeviceToken` for a simulator build is expected: an iOS Simulator cannot receive real pushes. |
+| Xcode says *"Personal development teams, including …, do not support the Push Notifications capability"* | The build is signed by a free (personal) Apple ID; only a paid Apple Developer Program team can sign the push entitlement (`aps-environment`) and create APNs keys, so a free team can never receive a real push | Either enroll in the Apple Developer Program, or — to keep working without it — set `METO_APPLE_CAPABILITIES=NO` in `iosApp/Configuration/Local.xcconfig`: the build then signs without the entitlement, runs on a device, and simply registers no device for push (banners, deep links and everything else keep working). A Simulator build needs no account at all and can be fed a simulated notification (`xcrun simctl push`), which exercises the app-side path — the system notification opens its `deep_link` — but never the APNs/device-token chain. |
+| iOS pushes arrive in a debug build but not in TestFlight / the App Store build (or the other way around) | `APNS_ENVIRONMENT` does not match the signing: Xcode debug builds use the **sandbox** (`api.sandbox.push.apple.com`), TestFlight and App Store builds the production gateway — and the signed `aps-environment` entitlement has to say the same (`Configuration/MetoChat.entitlements` ships `development`) | `APNS_ENVIRONMENT=sandbox` while developing with Xcode; for TestFlight/App Store set `APNS_ENVIRONMENT=production` **and** change the entitlement value to `production` before archiving. |
+| A device registered once and then silently stopped receiving push, with an APNs `BadDeviceToken`/`410` or FCM `UNREGISTERED` in the log | The token was rejected for this environment or installation, so the function deleted the device row (by design) | Fix the cause (APNs environment, Firebase project), then bring the app to the foreground: the registration sync runs again and re-registers the device. |
+| The function log says `Unauthorized` and `net._http_response` shows `401` | `PUSH_WEBHOOK_SECRET` and the Vault secret `notification_push_secret` differ (or one is missing) | Set both to the same value: `supabase secrets set PUSH_WEBHOOK_SECRET=…` and `select vault.update_secret((select id from vault.secrets where name = 'notification_push_secret'), '<same value>');` |
 | Uploads fail with `new row violates row-level security policy` | The Storage policies of `chat-media` are missing, or the user is not a participant of the chat | Apply the media migration. Storage > Policies must list the three `chat-media` policies on `storage.objects`. |
 | Uploading a large video fails with `Payload too large` / 413 | The file is larger than 50 MB (bucket and free-plan limit) | Expected. The app rejects files over 50 MB before uploading; send a shorter video. |
 | Maps stay grey / place names never load | No internet access, or OpenStreetMap blocked the request (policy violation or rate limit) | Check the connection. The app sends an identifying User-Agent and at most one geocoding request per second; do not change `AppHttpIdentity` to a generic value. |

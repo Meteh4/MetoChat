@@ -6,11 +6,14 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.conversation.usecase.CreateDirectConversationUseCase
 import com.metoly.metochat.core.domain.friend.usecase.LoadMoreFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
+import com.metoly.metochat.core.domain.friend.usecase.SearchFriendsUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.core.ui.paging.FriendSearchController
 import com.metoly.metochat.core.ui.paging.LoadMoreController
+import com.metoly.metochat.core.ui.user.MetoUserSearch
 import com.metoly.metochat.feature.contacts.impl.ui.model.toContactUi
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.channels.Channel
@@ -28,11 +31,17 @@ import kotlinx.coroutines.launch
 /**
  * Lists friends (stored on the device, live, paged, with presence) and starts or reopens a direct
  * chat with the chosen one.
+ *
+ * The search box asks the **server** (`SearchFriendsUseCase`): the device only stores the pages it
+ * has shown, so filtering what is stored would silently miss friends that were never loaded. While
+ * the server cannot be reached, the stored friends are matched instead, so a search offline still
+ * finds what the device knows.
  */
 internal class CreateChatViewModel(
     observeFriends: ObserveFriendsUseCase,
     observeOnlineUsers: ObserveOnlineUsersUseCase,
     loadMoreFriends: LoadMoreFriendsUseCase,
+    searchFriends: SearchFriendsUseCase,
     private val createDirectConversation: CreateDirectConversationUseCase,
 ) : ViewModel() {
 
@@ -42,6 +51,12 @@ internal class CreateChatViewModel(
     private val loadMore = LoadMoreController(
         scope = viewModelScope,
         load = { loadMoreFriends() },
+        onFailure = { error -> _effects.send(CreateChatEffect.ShowFriendsError(error)) },
+    )
+
+    private val search = FriendSearchController(
+        scope = viewModelScope,
+        search = { query, cursor -> searchFriends(query, cursor) },
         onFailure = { error -> _effects.send(CreateChatEffect.ShowFriendsError(error)) },
     )
 
@@ -66,22 +81,48 @@ internal class CreateChatViewModel(
         }
     }
 
+    /**
+     * What the sheet lists. A search replaces the stored friends with its matches; when nothing came
+     * back from the server yet but a search is running, the list is *not* known ([PagedList.isLoaded]
+     * stays `false`, so the sheet shows placeholders instead of "no results").
+     */
+    private val shownFriends: Flow<ShownFriends> = combine(friends, search.state) { page, searchState ->
+        ShownFriends(
+            friends = when {
+                !searchState.isActive -> page
+                searchState.friends.isNotEmpty() -> PagedList(searchState.friends, searchState.hasMore, true)
+                !searchState.isLoaded -> PagedList()
+                // Nothing from the server (and nothing on its way): the device's own matches.
+                else -> PagedList(MetoUserSearch.filter(page.items, searchState.query), isLoaded = true)
+            },
+            hasFriends = page.items.isNotEmpty(),
+            query = searchState.query,
+        )
+    }
+
+    /** The pager's status, unless a search is showing: then the search's own status applies. */
+    private val loadMoreStatus = combine(loadMore.status, search.state) { pagerStatus, searchState ->
+        if (searchState.isActive) searchState.status else pagerStatus
+    }
+
     val state: StateFlow<CreateChatUiState> = combine(
-        friends,
+        shownFriends,
         observeOnlineUsers(),
         selectedFriendId,
         isCreating,
-        loadMore.status,
-    ) { friends, online, selectedId, creating, loadMoreStatus ->
-        val options = friends.items.map { FriendOptionUi(contact = it.toContactUi(), isOnline = it.id in online) }
+        loadMoreStatus,
+    ) { shown, online, selectedId, creating, loadStatus ->
+        val options = shown.friends.items.map { FriendOptionUi(contact = it.toContactUi(), isOnline = it.id in online) }
         CreateChatUiState(
-            isLoading = !friends.isLoaded,
+            isLoading = !shown.friends.isLoaded,
             friends = options.toImmutableList(),
             // A friend removed meanwhile can no longer be selected.
             selectedFriendId = selectedId?.takeIf { id -> options.any { it.contact.id == id } },
             isCreating = creating,
-            canLoadMore = friends.hasMore,
-            loadMoreStatus = loadMoreStatus,
+            canLoadMore = shown.friends.hasMore,
+            loadMoreStatus = loadStatus,
+            hasFriends = shown.hasFriends,
+            searchQuery = shown.query,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), CreateChatUiState())
 
@@ -90,9 +131,10 @@ internal class CreateChatViewModel(
             is CreateChatAction.FriendClicked -> selectedFriendId.update { current ->
                 if (current == action.friendId) null else action.friendId
             }
+            is CreateChatAction.SearchQueryChanged -> search.search(action.query)
             CreateChatAction.CreateClicked -> create()
-            CreateChatAction.LoadMore -> loadMore.loadMore()
-            CreateChatAction.RetryLoadMore -> loadMore.retry()
+            CreateChatAction.LoadMore -> if (search.state.value.isActive) search.loadMore() else loadMore.loadMore()
+            CreateChatAction.RetryLoadMore -> if (search.state.value.isActive) search.retry() else loadMore.retry()
         }
     }
 
@@ -113,6 +155,13 @@ internal class CreateChatViewModel(
             }
         }
     }
+
+    /** The list the sheet shows, and what is known about the friends behind it. */
+    private data class ShownFriends(
+        val friends: PagedList<UserProfile>,
+        val hasFriends: Boolean,
+        val query: String,
+    )
 
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L

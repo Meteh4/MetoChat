@@ -31,11 +31,16 @@ internal class SupabaseFriendRemoteDataSource(
             )
             .decodeList<FriendRequestDto>()
 
-    override suspend fun fetchFriends(after: FriendCursorDto?, limit: Int): List<FriendDto> =
+    override suspend fun fetchFriends(
+        after: FriendCursorDto?,
+        limit: Int,
+        query: String?,
+    ): List<FriendDto> =
         supabase.postgrest
             .rpc(
                 "get_friends",
                 buildJsonObject {
+                    put("p_query", query)
                     put("p_after_sort_key", after?.sortKey)
                     put("p_after_id", after?.userId)
                     put("p_limit", limit)

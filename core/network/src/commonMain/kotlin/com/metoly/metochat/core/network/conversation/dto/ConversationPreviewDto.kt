@@ -35,4 +35,6 @@ public data class ConversationPreviewDto(
     @SerialName("current_user_role") val currentUserRole: String? = null,
     @SerialName("group_photo_path") val groupPhotoPath: String? = null,
     @SerialName("participants") val participants: List<ConversationParticipantDto> = emptyList(),
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("muted_until") val mutedUntil: Instant? = null,
 )

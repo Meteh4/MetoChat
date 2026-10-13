@@ -26,11 +26,13 @@ import com.metoly.metochat.core.model.media.RecordedAudio
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -122,6 +124,25 @@ class FakeMessageRepository : MessageRepository {
 
     override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> =
         AppResult.Success(emptyList())
+
+    /** What every search asked for, in order. */
+    val searches = mutableListOf<Pair<String, MessageCursor?>>()
+
+    /** Answers owed to those requests, in order; the last one answers any further request. */
+    var searchPages: MutableList<AppResult<SearchPage<Message, MessageCursor>, MessageError>> = mutableListOf()
+
+    override suspend fun searchMessages(
+        conversationId: ConversationId,
+        query: String,
+        after: MessageCursor?,
+    ): AppResult<SearchPage<Message, MessageCursor>, MessageError> {
+        searches += query to after
+        return when {
+            searchPages.size > 1 -> searchPages.removeAt(0)
+            searchPages.isNotEmpty() -> searchPages.first()
+            else -> AppResult.Success(SearchPage(items = emptyList()))
+        }
+    }
 
     override suspend fun setReaction(conversationId: ConversationId, messageId: MessageId, emoji: String?): EmptyResult<MessageError> {
         reactions += messageId to emoji

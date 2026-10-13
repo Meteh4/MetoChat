@@ -13,10 +13,12 @@ import com.metoly.metochat.core.data.media.NoVideoInspector
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.library.UnsupportedDeviceMediaLibrary
 import com.metoly.metochat.core.data.media.recording.JvmVoiceRecorder
+import com.metoly.metochat.core.data.notification.UnsupportedPushMessaging
 import com.metoly.metochat.core.data.sticker.JvmStickerBackgroundRemover
-import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
+import com.metoly.metochat.core.domain.notification.PushMessaging
+import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import org.koin.core.module.Module
@@ -39,4 +41,6 @@ internal actual val platformDataModule: Module = module {
     // No shared photo library on desktop: the attachment panel shows no recent photos.
     single<DeviceMediaLibrary> { UnsupportedDeviceMediaLibrary }
     single<StickerBackgroundRemover> { JvmStickerBackgroundRemover }
+    // Desktop has no OS push channel: messages are announced inside the window (ADR 0013).
+    single<PushMessaging> { UnsupportedPushMessaging }
 }

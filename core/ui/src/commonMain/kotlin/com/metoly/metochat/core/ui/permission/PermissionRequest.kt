@@ -21,6 +21,13 @@ public enum class AppPermission {
      * older (storage permission) and iOS (add-only photo access) ask; elsewhere it is granted.
      */
     SaveMedia,
+
+    /**
+     * Showing notifications: Android 13+ (`POST_NOTIFICATIONS`) and iOS (alert, badge, sound).
+     * Asked from the notification settings, or right after a notification could not be shown.
+     * Desktop has no OS notifications: the app announces messages inside its window instead.
+     */
+    Notifications,
 }
 
 /**

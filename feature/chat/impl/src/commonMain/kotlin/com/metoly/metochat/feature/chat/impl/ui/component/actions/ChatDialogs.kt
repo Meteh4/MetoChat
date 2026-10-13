@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ButtonDefaults
@@ -20,6 +21,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat_body
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat_confirm
@@ -33,7 +35,13 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_delete_selected_body
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_selected_body_one
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_selected_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_dialog_cancel
+import com.metoly.metochat.feature.chat.impl.resources.chat_mute_always
+import com.metoly.metochat.feature.chat.impl.resources.chat_mute_dialog_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_mute_eight_hours
+import com.metoly.metochat.feature.chat.impl.resources.chat_mute_one_hour
+import com.metoly.metochat.feature.chat.impl.resources.chat_mute_one_week
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -131,6 +139,44 @@ internal fun SelectedMessagesDeletionDialog(
             }
         },
     )
+}
+
+/**
+ * Asks how long notifications of this chat stay off. The choices are the mutes the server
+ * understands: a duration, or "until I switch them back on" (a far-future instant).
+ */
+@Composable
+internal fun MuteConversationDialog(
+    onSelect: (MuteDuration) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(painter = painterResource(MetoIcons.NotificationsOff), contentDescription = null) },
+        title = { Text(stringResource(Res.string.chat_mute_dialog_title)) },
+        text = {
+            Column {
+                MuteDuration.entries.forEach { duration ->
+                    TextButton(onClick = { onSelect(duration) }, modifier = Modifier.fillMaxWidth()) {
+                        Text(text = stringResource(duration.label()), modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(stringResource(Res.string.chat_dialog_cancel))
+            }
+        },
+    )
+}
+
+private fun MuteDuration.label(): StringResource = when (this) {
+    MuteDuration.OneHour -> Res.string.chat_mute_one_hour
+    MuteDuration.EightHours -> Res.string.chat_mute_eight_hours
+    MuteDuration.OneWeek -> Res.string.chat_mute_one_week
+    MuteDuration.Always -> Res.string.chat_mute_always
 }
 
 /** Confirms deleting the whole chat with [peerName]; the buttons are disabled while it runs. */

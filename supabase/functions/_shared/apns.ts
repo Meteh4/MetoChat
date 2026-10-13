@@ -1,0 +1,86 @@
+// Apple Push Notification service, HTTP/2 with the team's `.p8` key.
+//
+// iOS installations are targeted by their APNs device token (hex, as the app receives it in
+// `didRegisterForRemoteNotificationsWithDeviceToken`). Unlike Android, the payload carries the
+// visible alert: iOS shows it without waking the app, which is exactly what a backgrounded app
+// needs. Foreground delivery is suppressed by the app's notification delegate, where the in-app
+// banner takes over.
+
+import type { ApnsConfig } from "./config.ts";
+import { signJwt } from "./jwt.ts";
+import type { PushNotification, PushResult } from "./push.ts";
+
+/** Apple rejects provider tokens older than an hour and asks for a refresh every 20–60 minutes. */
+const TOKEN_LIFETIME_SECONDS = 50 * 60;
+
+interface ProviderToken {
+  value: string;
+  createdAt: number;
+}
+
+let cachedToken: ProviderToken | null = null;
+
+export async function sendToDevice(
+  config: ApnsConfig,
+  deviceToken: string,
+  notification: PushNotification,
+): Promise<PushResult> {
+  let providerToken: string;
+  try {
+    providerToken = await providerTokenFor(config);
+  } catch (error) {
+    console.error(`APNs authorization failed: ${error}`);
+    return "failed";
+  }
+
+  const host = config.environment === "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com";
+  const response = await fetch(`https://${host}/3/device/${deviceToken}`, {
+    method: "POST",
+    headers: {
+      authorization: `bearer ${providerToken}`,
+      "apns-topic": config.bundleId,
+      "apns-push-type": "alert",
+      "apns-priority": "10",
+      // A stale message is worse than no message; Apple may drop it after this window.
+      "apns-expiration": `${Math.floor(Date.now() / 1000) + 600}`,
+      "apns-collapse-id": notification.collapseKey,
+    },
+    body: JSON.stringify({
+      aps: {
+        alert: { title: notification.title, body: notification.body },
+        sound: "default",
+        badge: notification.badge,
+        // The chat is the conversation: iOS groups notifications of one chat together.
+        "thread-id": notification.collapseKey,
+      },
+      ...notification.data,
+    }),
+  });
+
+  if (response.ok) return "sent";
+
+  const detail = await response.text();
+  if (response.status === 410 || detail.includes("BadDeviceToken") || detail.includes("Unregistered")) {
+    console.warn(`APNs rejected device ${deviceToken}: ${response.status} ${detail}`);
+    return "invalid";
+  }
+
+  console.error(`APNs send failed with ${response.status}: ${detail}`);
+  return "failed";
+}
+
+async function providerTokenFor(config: ApnsConfig): Promise<string> {
+  const now = Date.now();
+  if (cachedToken && now - cachedToken.createdAt < TOKEN_LIFETIME_SECONDS * 1000) return cachedToken.value;
+
+  const value = await signJwt({
+    algorithm: "ES256",
+    privateKeyPem: config.keyP8,
+    keyId: config.keyId,
+    claims: { iss: config.teamId },
+    // Apple's provider token has no `exp`; rotating it on time is the sender's job.
+    lifetimeSeconds: null,
+  });
+  cachedToken = { value, createdAt: now };
+  return value;
+}

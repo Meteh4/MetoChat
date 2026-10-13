@@ -67,6 +67,10 @@ internal sealed interface GroupDialogUi {
         val canLoadMoreFriends: Boolean,
         val friendLoadMoreStatus: LoadMoreStatus,
         val isCreating: Boolean,
+        /** The normalized term [friends] are the matches of; blank lists everybody. */
+        val friendQuery: String = "",
+        /** The device knows friends at all — without them there is nothing to search. */
+        val hasFriends: Boolean = false,
     ) : GroupDialogUi
 
     @Serializable
@@ -87,6 +91,10 @@ internal sealed interface GroupDialogUi {
         val isSavingTitle: Boolean,
         val isSavingMembers: Boolean,
         val isSavingPhoto: Boolean = false,
+        /** The normalized term [friends] are the matches of; blank lists everybody. */
+        val friendQuery: String = "",
+        /** The device knows friends at all — without them there is nothing to add. */
+        val hasFriends: Boolean = false,
     ) : GroupDialogUi
 
     @Serializable
@@ -153,6 +161,10 @@ internal sealed interface GroupsAction {
 
     @Serializable
     data object RetryLoadMoreGroups : GroupsAction
+
+    /** A friend search box settled on this query (`MetoUserSearch.DEBOUNCE_MILLIS` after the edit). */
+    @Serializable
+    data class FriendQueryChanged(val query: String) : GroupsAction
 
     @Serializable
     data object LoadMoreFriends : GroupsAction

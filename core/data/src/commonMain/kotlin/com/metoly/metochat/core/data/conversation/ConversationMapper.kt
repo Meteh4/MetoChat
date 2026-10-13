@@ -49,6 +49,7 @@ internal fun ConversationPreviewDto.toDomain(): ConversationPreview {
         },
         currentUserRole = currentUserRole?.let { ConversationRole.fromValue(it) },
         groupPhotoPath = groupPhotoPath,
+        mutedUntil = mutedUntil,
     )
 }
 

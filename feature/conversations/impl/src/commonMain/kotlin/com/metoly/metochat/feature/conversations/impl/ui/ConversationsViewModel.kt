@@ -83,11 +83,12 @@ internal class ConversationsViewModel(
         deletion,
     ) { paged, onlineUserIds, isOnline, loadMoreStatus, deletionState ->
         val zone = timeZone()
-        val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
+        val now = clock.now()
+        val today = MetoDateTimeFormatter.localDate(now, zone)
         ConversationsUiState(
             // Offline with nothing stored: the empty state with the offline banner, not placeholders.
             isLoading = !paged.isLoaded && isOnline,
-            conversations = paged.items.map { it.toItemUi(onlineUserIds, zone, today) }.toImmutableList(),
+            conversations = paged.items.map { it.toItemUi(onlineUserIds, zone, today, now) }.toImmutableList(),
             canLoadMore = paged.hasMore,
             loadMoreStatus = loadMoreStatus,
             isOffline = !isOnline,

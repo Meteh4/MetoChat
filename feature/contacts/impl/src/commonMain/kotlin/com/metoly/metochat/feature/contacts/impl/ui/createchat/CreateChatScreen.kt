@@ -42,6 +42,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -63,6 +64,7 @@ import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.core.ui.user.MetoUserSearch
 import com.metoly.metochat.core.ui.user.UserListItemPlaceholder
 import com.metoly.metochat.feature.contacts.impl.resources.Res
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_action_add_friend
@@ -85,6 +87,10 @@ import com.metoly.metochat.feature.contacts.impl.resources.create_chat_title
 import com.metoly.metochat.feature.contacts.impl.ui.component.ContactsSheetLayout
 import com.metoly.metochat.feature.contacts.impl.ui.createchat.component.FriendOptionItem
 import com.metoly.metochat.feature.contacts.impl.ui.message.message
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
@@ -127,6 +133,7 @@ internal fun CreateChatDestination(
 }
 
 /** Bottom sheet: find a friend, then start or reopen a direct chat. */
+@OptIn(FlowPreview::class)
 @Composable
 internal fun CreateChatScreen(
     state: CreateChatUiState,
@@ -136,23 +143,28 @@ internal fun CreateChatScreen(
     modifier: Modifier = Modifier,
 ) {
     val searchState = rememberTextFieldState()
-    val searchQuery by remember(searchState) {
-        derivedStateOf { normalizeFriendSearchQuery(searchState.text.toString()) }
-    }
-    val visibleFriends = remember(state.friends, searchQuery) {
-        filterFriends(state.friends, searchQuery)
-    }
+    val searchQuery = state.searchQuery
     val selectedFriend = state.friends.firstOrNull { it.contact.id == state.selectedFriendId }
-    val isEmpty = !state.isLoading && state.friends.isEmpty()
+    val isEmpty = !state.isLoading && !state.hasFriends
     val contentMode = when {
         state.isLoading -> CreateChatContentMode.Loading
         isEmpty -> CreateChatContentMode.NoFriends
-        visibleFriends.isEmpty() -> CreateChatContentMode.NoResults
+        state.friends.isEmpty() -> CreateChatContentMode.NoResults
         else -> CreateChatContentMode.Friends
     }
     val listState = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
     val motion = MaterialTheme.motionScheme
+
+    // The keystrokes stay in the text field (R-PERF-10): the ViewModel hears one query per pause,
+    // and that query is what the server searches for.
+    LaunchedEffect(searchState) {
+        snapshotFlow { searchState.text.toString() }
+            .map(MetoUserSearch::normalize)
+            .distinctUntilChanged()
+            .debounce(MetoUserSearch.DEBOUNCE_MILLIS)
+            .collect { query -> onAction(CreateChatAction.SearchQueryChanged(query)) }
+    }
 
     LaunchedEffect(searchQuery) {
         listState.scrollToItem(0)
@@ -165,7 +177,9 @@ internal fun CreateChatScreen(
         modifier = modifier,
     ) {
         Spacer(Modifier.height(MetoSpacing.lg))
-        if (state.isLoading || state.friends.isNotEmpty()) {
+        // The device knowing friends is what keeps the search box: a search without matches must not
+        // take away the way to change or clear the query.
+        if (state.isLoading || state.hasFriends) {
             CreateChatSearchField(
                 state = searchState,
                 onSearch = { keyboardController?.hide() },
@@ -173,7 +187,7 @@ internal fun CreateChatScreen(
             Spacer(Modifier.height(MetoSpacing.lg))
             FriendsSectionHeader(
                 query = searchQuery,
-                count = visibleFriends.size,
+                count = state.friends.size,
                 isLoading = state.isLoading,
             )
             Spacer(Modifier.height(MetoSpacing.sm))
@@ -182,7 +196,7 @@ internal fun CreateChatScreen(
         CreateChatContentArea(
             state = state,
             contentMode = contentMode,
-            friends = visibleFriends,
+            friends = state.friends,
             listState = listState,
             searchQuery = searchQuery,
             onAction = onAction,

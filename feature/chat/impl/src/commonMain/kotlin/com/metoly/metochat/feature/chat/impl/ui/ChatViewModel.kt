@@ -13,6 +13,7 @@ import com.metoly.metochat.core.domain.message.TypingTimings
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.DeviceMedia
 import com.metoly.metochat.core.model.media.LocalFile
@@ -24,6 +25,7 @@ import com.metoly.metochat.core.model.sticker.StickerPack
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
@@ -90,6 +92,8 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Instant
+import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
@@ -114,6 +118,9 @@ private sealed interface ConversationState {
  * @property replyTo what the next message quotes; set together with [ComposerModeUi.Replying].
  * @property recentMedia the recent photos of the attachment panel.
  * @property importingRecentMedia recent photos being prepared before they are staged.
+ * @property search what the user is searching for in this chat, and what that found.
+ * @property pendingJumpMessageId the message the timeline must scroll to after a search result was
+ *   picked; `null` while there is nothing to jump to.
  */
 @Serializable
 private data class LocalState(
@@ -125,11 +132,40 @@ private data class LocalState(
     val messageDeletion: MessageDeletionUi? = null,
     val isDeleteChatDialogVisible: Boolean = false,
     val isDeletingChat: Boolean = false,
+    val isMuteDialogVisible: Boolean = false,
     val recentMedia: RecentMediaUi = RecentMediaUi.Hidden,
     val importingRecentMedia: ImmutableList<String> = persistentListOf(),
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
     val activeStickerPackId: String? = null,
     val stickerEditor: StickerEditorUi? = null,
+    val search: SearchState = SearchState(),
+    val pendingJumpMessageId: String? = null,
+)
+
+/**
+ * The search of this chat: what the user asked for, what came back, and where the next page of
+ * matches continues.
+ *
+ * @property isActive the search bar is open in place of the top bar.
+ * @property query the term the results belong to; it follows the search box after the typing pause
+ *   (R-PERF-10), and an empty one means the box is empty.
+ * @property results the matches found so far, newest first.
+ * @property cursor where the page after [results] continues; `null` before the first page arrived.
+ * @property hasMore the server has more matches for [query].
+ * @property isLoaded a page of [query] arrived (or failed): until then the term has no answer yet.
+ * @property status the "next page" state; [LoadMoreStatus.Idle] while nothing is running.
+ * @property failure why the last page failed, `null` when it did not.
+ */
+@Serializable
+private data class SearchState(
+    val isActive: Boolean = false,
+    val query: String = "",
+    val results: ImmutableList<Message> = persistentListOf(),
+    val cursor: MessageCursor? = null,
+    val hasMore: Boolean = false,
+    val isLoaded: Boolean = false,
+    val status: LoadMoreStatus = LoadMoreStatus.Idle,
+    val failure: MessageError? = null,
 )
 
 /** [LocalState] with the paging status and connectivity. */
@@ -142,12 +178,17 @@ private data class ScreenState(
     val isScreenVisible: Boolean,
 )
 
-/** The message list part of [ChatUiState]. */
+/**
+ * The message list part of [ChatUiState].
+ *
+ * @property viewerId the signed-in user, which tells an own message from someone else's.
+ */
 @Serializable
 private data class MessagesState(
     val isLoaded: Boolean = false,
     val items: ImmutableList<ChatItemUi> = persistentListOf(),
     val canLoadOlder: Boolean = false,
+    val viewerId: String? = null,
 )
 
 /**
@@ -192,6 +233,8 @@ internal class ChatViewModel(
     )
     private val _recording = MutableStateFlow<RecordingUi?>(null)
     private var recordingJob: Job? = null
+    /** The page of chat search results on its way, `null` when nothing is being searched. */
+    private var searchJob: Job? = null
 
     /** The voice recording in progress, `null` when not recording. */
     val recording: StateFlow<RecordingUi?> = _recording.asStateFlow()
@@ -282,6 +325,7 @@ internal class ChatViewModel(
                 senderNames = senderNames,
             ),
             canLoadOlder = timeline.hasOlderMessages,
+            viewerId = timeline.viewerId.value,
         )
     }
         .flowOn(mappingDispatcher)
@@ -332,6 +376,8 @@ internal class ChatViewModel(
             messageDeletion = local.messageDeletion,
             isDeleteChatDialogVisible = local.isDeleteChatDialogVisible,
             isDeletingChat = local.isDeletingChat,
+            isMuted = loaded?.preview?.mutedUntil?.let { mutedUntil -> mutedUntil > clock.now() } ?: false,
+            isMuteDialogVisible = local.isMuteDialogVisible,
             recentMedia = local.recentMedia,
             selectedRecentMedia = local.attachments.mapNotNull { it.libraryId }.toImmutableList(),
             importingRecentMedia = local.importingRecentMedia,
@@ -340,6 +386,8 @@ internal class ChatViewModel(
             isScreenVisible = screen.isScreenVisible,
             activeStickerPackId = local.activeStickerPackId,
             stickerEditor = local.stickerEditor,
+            search = searchUi(search = local.search, preview = loaded?.preview, viewerId = messages.viewerId),
+            pendingJumpMessageId = local.pendingJumpMessageId,
         )
     }.stateIn(
         viewModelScope,
@@ -350,6 +398,13 @@ internal class ChatViewModel(
     init {
         markAsReadWhileVisible()
         publishTypingSignals()
+        trackActiveConversation()
+    }
+
+    override fun onCleared() {
+        // The user is no longer reading this conversation: it may be announced again.
+        useCases.setActiveConversation(null)
+        super.onCleared()
     }
 
     fun onAction(action: ChatAction) {
@@ -393,6 +448,10 @@ internal class ChatViewModel(
             is ChatAction.RequestMessageDeletion -> requestMessageDeletion(action.key)
             is ChatAction.ConfirmMessageDeletion -> deleteMessage(forEveryone = action.forEveryone)
             ChatAction.DismissMessageDeletion -> localState.update { it.copy(messageDeletion = null) }
+            ChatAction.OpenMuteDialog -> localState.update { it.copy(isMuteDialogVisible = true) }
+            ChatAction.DismissMuteDialog -> localState.update { it.copy(isMuteDialogVisible = false) }
+            is ChatAction.MuteConversation -> setMuted(action.duration.endsAt(clock.now()))
+            ChatAction.UnmuteConversation -> setMuted(null)
             ChatAction.RequestChatDeletion -> localState.update { it.copy(isDeleteChatDialogVisible = true) }
             ChatAction.ConfirmChatDeletion -> deleteChat()
             ChatAction.DismissChatDeletion -> localState.update { local ->
@@ -401,6 +460,13 @@ internal class ChatViewModel(
             ChatAction.LoadRecentMedia -> loadRecentMedia()
             ChatAction.PhotoAccessDenied -> localState.update { it.copy(recentMedia = RecentMediaUi.NeedsAccess(isDenied = true)) }
             is ChatAction.ToggleRecentMedia -> toggleRecentMedia(action.id)
+            ChatAction.OpenSearch -> openSearch()
+            ChatAction.CloseSearch -> closeSearch()
+            is ChatAction.SearchQueryChanged -> searchMessages(action.query)
+            ChatAction.LoadMoreSearchResults -> loadMoreSearchResults()
+            ChatAction.RetrySearch -> retrySearch()
+            is ChatAction.OpenSearchResult -> openSearchResult(action.messageId)
+            ChatAction.SearchJumpHandled -> localState.update { it.copy(pendingJumpMessageId = null) }
             is ChatAction.VisibilityChanged -> {
                 isVisible.value = action.isVisible
                 // Back from the system settings or another app: the access or the photos may have changed.
@@ -848,6 +914,28 @@ internal class ChatViewModel(
         }
     }
 
+    /**
+     * Silences notifications of this chat until [mutedUntil] (or switches them back on with `null`).
+     * The server stores the mute per participant, so the state comes back through the conversation
+     * stream and the chat list shows the muted chat as well.
+     */
+    private fun setMuted(mutedUntil: Instant?) {
+        localState.update { it.copy(isMuteDialogVisible = false) }
+        viewModelScope.launch {
+            when (val result = useCases.setConversationMuted(conversationId, mutedUntil)) {
+                is AppResult.Success -> emit(ChatEffect.ConversationMuteChanged(isMuted = mutedUntil != null))
+                is AppResult.Failure -> emit(ChatEffect.ShowConversationError(result.error))
+            }
+        }
+    }
+
+    /** Reports the open chat, so its own new messages are not announced as notifications (ADR 0013). */
+    private fun trackActiveConversation() {
+        viewModelScope.launch {
+            isVisible.collect { visible -> useCases.setActiveConversation(conversationId.takeIf { visible }) }
+        }
+    }
+
     private fun storedMessage(id: MessageId): Message? = timeline.replayCache.lastOrNull()?.messages?.firstOrNull { it.id == id }
 
     /** Stages picked files, leaving out duplicates, files over the size limit and any beyond the count limit. */
@@ -998,6 +1086,167 @@ internal class ChatViewModel(
         }
     }
 
+    /** Opens the search bar in place of the top bar, over a fresh (empty) search. */
+    private fun openSearch() {
+        cancelSearch()
+        localState.update { it.copy(search = SearchState(isActive = true), pendingJumpMessageId = null) }
+    }
+
+    /** Closes the search and drops what it found: the chat comes back as it was. */
+    private fun closeSearch() {
+        cancelSearch()
+        localState.update { it.copy(search = SearchState()) }
+    }
+
+    /**
+     * Searches the newest matches of [query]; an empty term drops the results (there is nothing to
+     * search for), a new one starts over. The answer to the previous term is dropped when it
+     * arrives late: the results shown always belong to the term in the box.
+     */
+    private fun searchMessages(query: String) {
+        val term = query.trim().take(SEARCH_QUERY_MAX_LENGTH)
+        val current = localState.value.search
+        if (current.query == term) return
+        cancelSearch()
+        localState.update { local ->
+            local.copy(
+                search = local.search.copy(
+                    query = term,
+                    results = persistentListOf(),
+                    cursor = null,
+                    hasMore = false,
+                    isLoaded = false,
+                    status = LoadMoreStatus.Idle,
+                    failure = null,
+                ),
+            )
+        }
+        if (term.isNotEmpty()) loadSearchPage(term, after = null)
+    }
+
+    /** The next page of matches, unless one is already running or the last one failed (R-PAGE-6). */
+    private fun loadMoreSearchResults() {
+        val search = localState.value.search
+        if (search.status != LoadMoreStatus.Idle || !search.hasMore) return
+        loadSearchPage(search.query, after = search.cursor)
+    }
+
+    /** Asks again for the page that failed: the first one when nothing arrived, else the next. */
+    private fun retrySearch() {
+        val search = localState.value.search
+        if (search.query.isEmpty() || search.status == LoadMoreStatus.Loading) return
+        loadSearchPage(search.query, after = search.cursor)
+    }
+
+    private fun loadSearchPage(query: String, after: MessageCursor?) {
+        localState.update { it.copy(search = it.search.copy(status = LoadMoreStatus.Loading, failure = null)) }
+        searchJob = viewModelScope.launch {
+            when (val result = useCases.searchMessages(conversationId, query, after)) {
+                is AppResult.Success -> localState.update { local ->
+                    // The term (or the whole search) changed while this page was on its way.
+                    if (local.search.query != query) local else local.copy(
+                        search = local.search.copy(
+                            results = (if (after == null) {
+                                result.data.items
+                            } else {
+                                local.search.results + result.data.items
+                            }).toImmutableList(),
+                            cursor = result.data.nextCursor,
+                            hasMore = result.data.hasMore,
+                            isLoaded = true,
+                            status = LoadMoreStatus.Idle,
+                        ),
+                    )
+                }
+                is AppResult.Failure -> localState.update { local ->
+                    if (local.search.query != query) local else local.copy(
+                        search = local.search.copy(
+                            isLoaded = true,
+                            status = LoadMoreStatus.Failed,
+                            failure = result.error,
+                        ),
+                    )
+                }
+            }
+            searchJob = null
+        }
+    }
+
+    /**
+     * Opens a match: the search closes and the timeline is asked to scroll to that message, which
+     * loads older pages until it is there ([ChatUiState.pendingJumpMessageId]).
+     */
+    private fun openSearchResult(messageId: String) {
+        cancelSearch()
+        localState.update { it.copy(search = SearchState(), pendingJumpMessageId = messageId) }
+    }
+
+    private fun cancelSearch() {
+        searchJob?.cancel()
+        searchJob = null
+    }
+
+    /**
+     * The search as the screen shows it: every row carries the sender (in a group) with the day and
+     * the clock time of its message, resolved here rather than while drawing (R-PERF-8).
+     */
+    private fun searchUi(
+        search: SearchState,
+        preview: ConversationPreview?,
+        viewerId: String?,
+    ): ChatSearchUi {
+        val zone = timeZone()
+        val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
+        val senderNames = if (preview?.kind == ConversationKind.Group) preview.toGroupMemberNames() else emptyMap()
+        return ChatSearchUi(
+            isActive = search.isActive,
+            query = search.query,
+            results = search.results.map { message ->
+                message.toSearchResultUi(
+                    senderNames = senderNames,
+                    viewerId = viewerId,
+                    zone = zone,
+                    today = today,
+                )
+            }.toImmutableList(),
+            isSearching = search.status == LoadMoreStatus.Loading,
+            isLoaded = search.isLoaded,
+            hasMore = search.hasMore,
+            loadMoreStatus = search.status,
+            failure = search.failure,
+        )
+    }
+
+    /** One match as a row: who wrote it (in a group), what it says, the day and the time. */
+    private fun Message.toSearchResultUi(
+        senderNames: Map<String, String>,
+        viewerId: String?,
+        zone: TimeZone,
+        today: LocalDate,
+    ): ChatSearchResultUi = ChatSearchResultUi(
+        messageId = id.value,
+        senderName = senderNames[senderId.value]?.takeIf { senderId.value != viewerId },
+        text = searchSnippet(),
+        day = MetoDateTimeFormatter.messageDay(MetoDateTimeFormatter.localDate(sentAt, zone), today),
+        time = MetoDateTimeFormatter.time(sentAt, zone),
+    )
+
+    /**
+     * The text of a match the way the chat shows it: the body of a text message, the caption of an
+     * attachment, the question of a poll. `null` for a kind that carries no text (a system note).
+     */
+    private fun Message.searchSnippet(): String? = when (val content = content) {
+        is MessageContent.Text -> content.body
+        is MessageContent.Image -> content.caption
+        is MessageContent.MultiImage -> content.caption
+        is MessageContent.Video -> content.caption
+        is MessageContent.AudioFile -> content.caption
+        is MessageContent.Document -> content.caption
+        is MessageContent.Location -> content.label
+        is MessageContent.Poll -> content.poll.question
+        else -> null
+    }
+
     private fun emit(effect: ChatEffect) {
         _effects.trySend(effect)
     }
@@ -1046,6 +1295,9 @@ internal class ChatViewModel(
 
         val QuickReactions: ImmutableList<String> = MessageActionPolicy.QUICK_REACTIONS.toImmutableList()
         const val MARK_READ_DEBOUNCE_MILLIS = 300L
+
+        /** The server searches at most this much of a term; the box is capped the same way. */
+        private const val SEARCH_QUERY_MAX_LENGTH = 64
 
         /** Level bars of the live recording meter. */
         const val RECORDING_LEVELS = 32

@@ -15,6 +15,18 @@ public interface MessageRemoteDataSource {
     public suspend fun fetchMessages(conversationId: String, before: MessageCursorDto?, limit: Int): List<MessageDto>
 
     /**
+     * Up to [limit] messages of [conversationId] whose text contains [query], newest first: the
+     * newest matches, or — with [before] — the page right before them. The server matches
+     * (case-insensitively, anywhere in the text), the device only holds the pages it has shown.
+     */
+    public suspend fun searchMessages(
+        conversationId: String,
+        query: String,
+        before: MessageCursorDto?,
+        limit: Int,
+    ): List<MessageDto>
+
+    /**
      * Stores the message (idempotent per [clientId]) and returns the stored row. Files referenced
      * by [request] must have been uploaded with [com.metoly.metochat.core.network.media.MediaRemoteDataSource].
      */
