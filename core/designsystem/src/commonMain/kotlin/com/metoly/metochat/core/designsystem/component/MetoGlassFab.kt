@@ -47,7 +47,8 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
  *
  * Like the selection controls, the button is ringed with a 2dp light-grey border
  * (`outlineVariant`, `MetoSpacing.xxs`) in every rendering mode — liquid, frosted and
- * opaque alike — drawn over the glass and the light wash.
+ * opaque alike — drawn over the glass and the light wash. That border is the button's
+ * only outline: the glass draws no rim of its own (`withRim = false`).
  *
  * @param size The button diameter; defaults to a compact touch target.
  * @param shape A rounded square by default; liquid glass follows it when it is a
@@ -78,7 +79,8 @@ public fun MetoGlassFab(
         containerColor = containerColor,
         tint = if (containerColor == Color.Transparent) null else containerColor.copy(alpha = GLASS_TINT_ALPHA),
         interactionSource = interactionSource,
-        withRim = true,
+        // No glass rim: the 2dp light-grey border below is the only outline.
+        withRim = false,
     )
     val pressScale = glassPressScale(interactionSource, pressedScale = FAB_PRESSED_SCALE)
 
