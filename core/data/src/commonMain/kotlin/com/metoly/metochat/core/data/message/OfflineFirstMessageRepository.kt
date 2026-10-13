@@ -29,6 +29,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
@@ -37,6 +38,7 @@ import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
@@ -330,6 +332,36 @@ internal class OfflineFirstMessageRepository(
             onSuccess = { AppResult.Success(it) },
             onFailure = { error ->
                 log.w(error) { "Loading starred messages failed" }
+                AppResult.Failure(error.toMessageError())
+            },
+        )
+    }
+
+    override suspend fun searchMessages(
+        conversationId: ConversationId,
+        query: String,
+        after: MessageCursor?,
+    ): AppResult<SearchPage<Message, MessageCursor>, MessageError> {
+        val term = query.trim()
+        if (term.isEmpty()) return AppResult.Success(SearchPage(items = emptyList()))
+
+        if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
+
+        // One row more than a page: getting it means there is another page (R-PAGE-1). Nothing is
+        // stored — a search is a question about the whole conversation, not a list of its own.
+        return suspendRunCatching {
+            val rows = remote.searchMessages(conversationId.value, term, after?.toCursorDto(), SEARCH_PAGE_SIZE + 1)
+            val page = rows.take(SEARCH_PAGE_SIZE)
+            SearchPage(
+                items = page.map { it.toDomain() },
+                nextCursor = page.lastOrNull()?.let { MessageCursor(sentAt = it.createdAt, messageId = MessageId(it.id)) },
+                hasMore = rows.size > page.size,
+            )
+        }.fold(
+            onSuccess = { AppResult.Success(it) },
+            onFailure = { error ->
+                log.w(error) { "Searching messages failed" }
                 AppResult.Failure(error.toMessageError())
             },
         )
@@ -661,6 +693,9 @@ internal class OfflineFirstMessageRepository(
         /** `delete_messages_for_me` takes at most this many ids per call. */
         private const val MAX_IDS_PER_DELETE = 100
         private const val STARRED_PAGE_SIZE = 30
+
+        /** A search shows the first matches quickly; more of them come page by page. */
+        private const val SEARCH_PAGE_SIZE = 30
 
         /** SQLite limits the number of bound parameters per statement. */
         private const val MAX_IDS_PER_STATEMENT = 500

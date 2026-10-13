@@ -10,6 +10,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.ReplyPreview
@@ -72,3 +73,6 @@ private inline fun <T> decodeOrNull(decode: () -> T): T? = try {
 internal fun MessageEntity.timeKey(): TimeKey = TimeKey(sentAtMicros, id)
 
 internal fun TimeKey.toMessageCursor(): MessageCursorDto = MessageCursorDto(createdAt = instantOfEpochMicros(micros), id = id)
+
+/** The keyset position of a message search, as the server reads it. */
+internal fun MessageCursor.toCursorDto(): MessageCursorDto = MessageCursorDto(createdAt = sentAt, id = messageId.value)

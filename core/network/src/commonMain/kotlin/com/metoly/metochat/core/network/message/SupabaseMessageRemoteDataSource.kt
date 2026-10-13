@@ -47,6 +47,25 @@ internal class SupabaseMessageRemoteDataSource(
             )
             .decodeList<MessageDto>()
 
+    override suspend fun searchMessages(
+        conversationId: String,
+        query: String,
+        before: MessageCursorDto?,
+        limit: Int,
+    ): List<MessageDto> =
+        supabase.postgrest
+            .rpc(
+                "search_messages",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_query", query)
+                    put("p_before_created_at", before?.createdAt?.toString())
+                    put("p_before_id", before?.id)
+                    put("p_limit", limit)
+                },
+            )
+            .decodeList<MessageDto>()
+
     override suspend fun sendMessage(conversationId: String, clientId: String, request: SendMessageRequestDto): MessageDto {
         val response = supabase.postgrest
             .rpc(
