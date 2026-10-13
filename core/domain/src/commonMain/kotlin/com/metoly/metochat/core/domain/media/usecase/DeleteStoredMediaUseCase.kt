@@ -12,5 +12,5 @@ import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 public class DeleteStoredMediaUseCase(private val mediaFiles: MediaFileRepository) {
 
     /** @param path the file's object path, which identifies it across messages. */
-    public suspend operator fun invoke(path: String) = mediaFiles.delete(path)
+    public suspend operator fun invoke(path: String): Unit = mediaFiles.delete(path)
 }

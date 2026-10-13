@@ -11,5 +11,5 @@ import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
  */
 public class DeleteAllStoredMediaUseCase(private val mediaFiles: MediaFileRepository) {
 
-    public suspend operator fun invoke() = mediaFiles.deleteAll()
+    public suspend operator fun invoke(): Unit = mediaFiles.deleteAll()
 }
