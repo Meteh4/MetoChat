@@ -1,5 +1,6 @@
 package com.metoly.metochat.core.designsystem.component
 
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -14,7 +15,10 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
  * This is light, not glass: there is no blur, no backdrop, no translucency in the fill
  * and no specular highlight — the disc is opaque, and only the halo around it fades.
  * Both are pure drawing; the animated progress is read by the caller in its draw phase,
- * so a frame costs a redraw, never a recomposition (R-MOT-4, R-PERF-5).
+ * so a frame costs a redraw, never a recomposition (R-MOT-4, R-PERF-5). The same radial
+ * falloff is reused as a light wash over the glass floating action button
+ * ([drawRadialLight] in `MetoGlassFab`): one shared lighting language for the selection
+ * controls and the prominent floating actions.
  */
 
 /**
@@ -24,16 +28,36 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 internal fun DrawScope.drawAmbientLight(color: Color, radius: Float, progress: Float) {
     val haloRadius = radius * HALO_RADIUS_FRACTION
     drawCircle(
-        brush = Brush.radialGradient(
-            0f to color.copy(alpha = HALO_CORE_ALPHA * progress),
-            HALO_MID_STOP to color.copy(alpha = HALO_MID_ALPHA * progress),
-            HALO_FAR_STOP to color.copy(alpha = HALO_FAR_ALPHA * progress),
-            1f to Color.Transparent,
-            center = center,
-            radius = haloRadius,
-        ),
+        brush = ambientLightBrush(color = color, center = center, radius = haloRadius, progress = progress),
         radius = haloRadius,
         center = center,
+    )
+}
+
+/**
+ * The radial falloff of the ambient light as a brush, shared by the backlit halo behind
+ * the selection controls and the light wash over the glass floating action button.
+ */
+internal fun ambientLightBrush(color: Color, center: Offset, radius: Float, progress: Float): Brush =
+    Brush.radialGradient(
+        0f to color.copy(alpha = HALO_CORE_ALPHA * progress),
+        HALO_MID_STOP to color.copy(alpha = HALO_MID_ALPHA * progress),
+        HALO_FAR_STOP to color.copy(alpha = HALO_FAR_ALPHA * progress),
+        1f to Color.Transparent,
+        center = center,
+        radius = radius,
+    )
+
+/**
+ * A radial wash of light over a surface (the glass FAB): brightest in the middle, fading
+ * to nothing at [radius]. Uses the ambient falloff at miniature scale; the caller clips
+ * it to its own shape.
+ */
+internal fun DrawScope.drawRadialLight(color: Color, radius: Float, intensity: Float, lightCenter: Offset = center) {
+    drawCircle(
+        brush = ambientLightBrush(color = color, center = lightCenter, radius = radius, progress = intensity),
+        radius = radius,
+        center = lightCenter,
     )
 }
 
