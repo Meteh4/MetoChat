@@ -162,25 +162,6 @@ internal fun GroupsScreen(
                 OfflineBanner(isOffline = state.isOffline)
             }
         },
-        floatingActionButton = {
-            CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
-                MetoGlassFab(
-                    onClick = { onAction(GroupsAction.CreateClicked) },
-                    modifier = Modifier.padding(bottom = bottomBarInset),
-                    shape = CircleShape,
-                    size = MetoSpacing.floatingActionButtonSize,
-                    // The message field's glass: untinted surface glass, fully blurred.
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                    fullyBlurred = true,
-                ) {
-                    Icon(
-                        painter = painterResource(MetoIcons.Add),
-                        contentDescription = stringResource(Res.string.groups_create_group),
-                    )
-                }
-            }
-        },
         // Home's navigation bar covers the bottom inset.
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(
             WindowInsetsSides.Horizontal + WindowInsetsSides.Top,
@@ -209,6 +190,29 @@ internal fun GroupsScreen(
                     .padding(bottom = bottomBarInset + MetoSpacing.md)
                     .padding(horizontal = MetoSpacing.lg),
             )
+
+            // Glass blurs what is drawn behind it, so the button sits here beside the list, as
+            // ChatScreen draws its glass, instead of in the Scaffold's FAB slot: that slot is a
+            // separate subcomposition outside the backdrop source's subtree.
+            CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
+                MetoGlassFab(
+                    onClick = { onAction(GroupsAction.CreateClicked) },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = MetoSpacing.lg, bottom = bottomBarInset + MetoSpacing.lg),
+                    shape = CircleShape,
+                    size = MetoSpacing.floatingActionButtonSize,
+                    // The message field's glass: untinted surface glass, fully blurred.
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    contentColor = MaterialTheme.colorScheme.primary,
+                    fullyBlurred = true,
+                ) {
+                    Icon(
+                        painter = painterResource(MetoIcons.Add),
+                        contentDescription = stringResource(Res.string.groups_create_group),
+                    )
+                }
+            }
         }
     }
 
