@@ -37,10 +37,11 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
  * it shows through, blurred. It blurs the nearest [LocalMetoBackdropState]; without one it uses the
  * container color as a flat fill.
  *
- * Over the glass sits the same radial light as the selection controls' backlight
- * (`MetoAmbientGlow.kt`, shared, not re-drawn here): a soft halo behind the button and a
- * radial wash of light over the glass, both fed by the shared `ambientLightBrush`, and
- * both swelling with the press. The light colour is [containerColor], or [contentColor]
+ * Over the glass sits the same radial light as the selection controls' light
+ * (`MetoAmbientGlow.kt`, shared, not re-drawn here): a radial wash of light over the
+ * glass, clipped to the button's shape — the light stays inside the button and never
+ * spills onto the content around it. It is fed by the shared `ambientLightBrush` and
+ * strengthens under the finger. The light colour is [containerColor], or [contentColor]
  * for a transparent lens, lifted towards white so it reads as light on every tint.
  *
  * @param size The button diameter; defaults to a compact touch target.
@@ -84,9 +85,6 @@ public fun MetoGlassFab(
         Box(
             modifier = modifier
                 .size(size)
-                // The backlight halo behind the glass; not clipped, so it spills onto the
-                // content around the button like the selection controls' ambient light.
-                .drawBehind { drawAmbientLight(color = lightColor, radius = this.size.minDimension / 2f, progress = glowStrength) }
                 .graphicsLayer {
                     scaleX = pressScale.value
                     scaleY = pressScale.value
@@ -115,7 +113,7 @@ private const val GLASS_TINT_ALPHA = 0.6f
 /** How far the light colour is lifted towards white, so the wash reads as light, not tint. */
 private const val LIGHT_TINT_FRACTION = 0.55f
 
-/** Strength of the radial light at rest and under the finger (halo + wash together). */
+/** Strength of the radial light wash at rest and under the finger. */
 private const val GLOW_IDLE_STRENGTH = 0.55f
 private const val GLOW_PRESSED_STRENGTH = 1f
 

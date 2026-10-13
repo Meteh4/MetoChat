@@ -8,7 +8,7 @@ import androidx.compose.ui.graphics.lerp
 
 /**
  * The colours of a [MetoCheckbox] in every state: [checkedColor] is the ambient light colour
- * (the backlit halo and the lit disc) of a checked, enabled checkbox, [uncheckedBorderColor] the
+ * (the lit disc and its rim) of a checked, enabled checkbox, [uncheckedBorderColor] the
  * light-grey ring, [checkedBorderColor] the ring once the glow has filled the circle, and
  * [checkmarkColor] the drawn mark; the `disabled…` colours are their muted counterparts.
  * Create instances through [MetoCheckboxDefaults.colors] so theme changes stay in one place.
@@ -42,7 +42,7 @@ public object MetoCheckboxDefaults {
     /**
      * The themed [MetoCheckboxColors]: a primary ambient light, a light-grey unchecked
      * ring (`outlineVariant`) and a check mark in `onPrimary`. The checked ring defaults to
-     * the light colour lifted towards white — the rim the backlight catches. Every colour can be overridden for
+     * the light colour lifted towards white — the lit rim of the ring. Every colour can be overridden for
      * a call site that genuinely needs its own set; the disabled colours then derive from
      * the overridden ones unless they are given too.
      */
@@ -67,6 +67,6 @@ public object MetoCheckboxDefaults {
 
     private const val DISABLED_ALPHA = 0.38f
 
-    /** How far the checked ring is lifted towards white: the rim light of the backlight. */
+    /** How far the checked ring is lifted towards white: its lit rim. */
     private const val RIM_LIGHT_FRACTION = 0.3f
 }

@@ -29,12 +29,11 @@ import kotlinx.coroutines.launch
  * `COMPONENT_RULES.md`, R-COMP-*). The two share the ambient light, the press language and
  * the API shape; they differ only in what forms inside the ring.
  *
- * Unselected, it is an empty circle with a 2dp light-grey ring. When [selected], it lights
- * up like the checkbox, as if a spotlight switched on behind it: ambient light spills out
- * from behind the disc while the disc fills with solid, lit colour — light, not glass
- * (no blur, no translucency, no specular highlight) — and a core dot grows into the
- * middle of the lit disc while the light settles. Deselecting runs the same choreography
- * in reverse.
+ * Unselected, it is an empty circle with a 2dp light-grey ring. When [selected], it
+ * lights up like the checkbox: the disc fills with solid, lit colour, and the light
+ * stays inside the ring — it never spills onto the surrounding content. Light, not glass
+ * (no blur, no translucency, no specular highlight). A core dot grows into the middle of
+ * the lit disc while the light settles; deselecting runs the choreography in reverse.
  *
  * There is deliberately no Material ripple (no default Material 3 indication): the press
  * feedback is the circle itself. Under the finger the disc shrinks and a soft circular wash
@@ -151,13 +150,12 @@ public fun MetoRadioButton(
 internal fun radioDotProgress(selectedProgress: Float): Float =
     ((selectedProgress - DOT_START) / (1f - DOT_START)).coerceIn(0f, 1f)
 
-/** Draws the ambient light, the lit disc, the ring and the core dot for one frame. */
+/** Draws the lit disc, the ring and the core dot for one animation frame. */
 private fun DrawScope.drawMetoRadioButton(progress: Float, pressedProgress: Float, colors: MetoRadioButtonColors, enabled: Boolean) {
     val settled = progress.coerceIn(0f, 1f)
     val radius = size.minDimension / 2f
     val selectedColor = colors.selectedColorFor(enabled)
     if (settled > 0f) {
-        drawAmbientLight(color = selectedColor, radius = radius, progress = settled)
         drawLitDisc(color = selectedColor, radius = radius, progress = settled)
     }
     val borderWidth = MetoSpacing.xxs.toPx()
