@@ -100,7 +100,7 @@ public fun MetoGlassFab(
                 // The radial light wash over the glass itself, clipped to the shape.
                 .drawBehind { drawRadialLight(color = lightColor, radius = this.size.minDimension, intensity = glowStrength) }
                 // The 2dp light-grey border, as on the selection controls.
-                .border(width = MetoSpacing.xxs, color = MaterialTheme.colorScheme.outlineVariant, shape = shape)
+                .border(width = MetoSpacing.xxs, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = BORDER_ALPHA), shape = shape)
                 .clickable(
                     interactionSource = interactionSource,
                     // Liquid glass answers a press itself: light under the finger, and it swells.
@@ -116,6 +116,9 @@ public fun MetoGlassFab(
 }
 
 private const val GLASS_TINT_ALPHA = 0.6f
+
+/** Alpha of the 2dp light-grey border, so it sits on busy content instead of stamping over it. */
+private const val BORDER_ALPHA = 0.8f
 
 /** How far the light colour is lifted towards white, so the wash reads as light, not tint. */
 private const val LIGHT_TINT_FRACTION = 0.55f

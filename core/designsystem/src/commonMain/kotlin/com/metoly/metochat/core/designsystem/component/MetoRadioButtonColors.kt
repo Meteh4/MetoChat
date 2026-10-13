@@ -51,7 +51,7 @@ public object MetoRadioButtonDefaults {
     @Composable
     public fun colors(
         selectedColor: Color = MaterialTheme.colorScheme.primary,
-        unselectedBorderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+        unselectedBorderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = BORDER_ALPHA),
         selectedBorderColor: Color = lerp(selectedColor, Color.White, RIM_LIGHT_FRACTION),
         dotColor: Color = MaterialTheme.colorScheme.onPrimary,
         disabledSelectedColor: Color = selectedColor.copy(alpha = DISABLED_ALPHA),
@@ -68,6 +68,9 @@ public object MetoRadioButtonDefaults {
     )
 
     private const val DISABLED_ALPHA = 0.38f
+
+    /** Alpha of the 2dp light-grey unselected ring, so it blends with what is behind it. */
+    private const val BORDER_ALPHA = 0.8f
 
     /** How far the selected ring is lifted towards white: its lit rim. */
     private const val RIM_LIGHT_FRACTION = 0.3f

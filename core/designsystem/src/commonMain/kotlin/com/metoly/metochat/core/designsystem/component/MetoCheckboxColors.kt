@@ -49,7 +49,7 @@ public object MetoCheckboxDefaults {
     @Composable
     public fun colors(
         checkedColor: Color = MaterialTheme.colorScheme.primary,
-        uncheckedBorderColor: Color = MaterialTheme.colorScheme.outlineVariant,
+        uncheckedBorderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = BORDER_ALPHA),
         checkedBorderColor: Color = lerp(checkedColor, Color.White, RIM_LIGHT_FRACTION),
         checkmarkColor: Color = MaterialTheme.colorScheme.onPrimary,
         disabledCheckedColor: Color = checkedColor.copy(alpha = DISABLED_ALPHA),
@@ -66,6 +66,9 @@ public object MetoCheckboxDefaults {
     )
 
     private const val DISABLED_ALPHA = 0.38f
+
+    /** Alpha of the 2dp light-grey unchecked ring, so it blends with what is behind it. */
+    private const val BORDER_ALPHA = 0.8f
 
     /** How far the checked ring is lifted towards white: its lit rim. */
     private const val RIM_LIGHT_FRACTION = 0.3f
