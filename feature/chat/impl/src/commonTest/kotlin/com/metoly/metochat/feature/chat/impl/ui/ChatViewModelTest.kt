@@ -22,6 +22,7 @@ import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
@@ -55,6 +56,7 @@ import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
@@ -63,10 +65,12 @@ import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.toReplyPreview
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConnectivityRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeDeviceMediaLibrary
@@ -175,6 +179,7 @@ class ChatViewModelTest {
                 observeTypingUsers = ObserveTypingUsersUseCase(typing),
                 observeOnlineUsers = ObserveOnlineUsersUseCase(presence),
                 loadOlderMessages = LoadOlderMessagesUseCase(messages),
+                searchMessages = SearchMessagesUseCase(messages),
                 sendMessage = SendMessageUseCase(messages),
                 retryMessage = RetryMessageUseCase(messages),
                 discardMessage = DiscardMessageUseCase(messages),
@@ -982,5 +987,115 @@ class ChatViewModelTest {
             listOf<ChatEffect>(ChatEffect.ShowConversationError(ConversationError.Network)),
             effects,
         )
+    }
+
+    @Test
+    fun searchingTheChatAsksTheServerAndListsTheMatches() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        val match = message(1)
+        val cursor = MessageCursor(sentAt = match.sentAt, messageId = match.id)
+        messages.searchPages = mutableListOf(
+            AppResult.Success(SearchPage(items = listOf(match), nextCursor = cursor, hasMore = true)),
+        )
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenSearch)
+        viewModel.onAction(ChatAction.SearchQueryChanged("  Message 1  "))
+        advanceUntilIdle()
+
+        val search = viewModel.state.value.search
+        assertTrue(search.isActive)
+        assertEquals("Message 1", search.query)
+        // The term travels to the server, not through the pages the device happens to store.
+        assertEquals(listOf("Message 1" to null), messages.searches)
+        assertEquals(listOf(match.id.value), search.results.map { it.messageId })
+        assertEquals(DateLabel.Today, search.results.single().day)
+        assertNull(search.results.single().senderName, "A direct chat needs no sender")
+        assertTrue(search.isLoaded)
+        assertTrue(search.hasMore)
+
+        // The page after the matches continues where the last one ended (R-PAGE-1).
+        val older = message(2)
+        messages.searchPages = mutableListOf(
+            AppResult.Success(SearchPage(items = listOf(older), hasMore = false)),
+        )
+        viewModel.onAction(ChatAction.LoadMoreSearchResults)
+        advanceUntilIdle()
+
+        assertEquals(listOf("Message 1" to null, "Message 1" to cursor), messages.searches)
+        assertEquals(listOf(match.id.value, older.id.value), viewModel.state.value.search.results.map { it.messageId })
+        assertFalse(viewModel.state.value.search.hasMore)
+    }
+
+    @Test
+    fun anEmptySearchBoxDropsTheMatchesWithoutAskingAgain() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.searchPages = mutableListOf(AppResult.Success(SearchPage(items = listOf(message(1)))))
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.OpenSearch)
+        viewModel.onAction(ChatAction.SearchQueryChanged("Message"))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.search.results.isNotEmpty())
+
+        viewModel.onAction(ChatAction.SearchQueryChanged("   "))
+        advanceUntilIdle()
+
+        val search = viewModel.state.value.search
+        assertEquals("", search.query)
+        assertTrue(search.results.isEmpty())
+        assertFalse(search.isLoaded)
+        assertEquals(1, messages.searches.size, "An empty box is not a query")
+    }
+
+    @Test
+    fun aFailedSearchWaitsForTheRetryInsteadOfAskingAgain() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.searchPages = mutableListOf(AppResult.Failure(MessageError.Network))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenSearch)
+        viewModel.onAction(ChatAction.SearchQueryChanged("Message"))
+        advanceUntilIdle()
+
+        val search = viewModel.state.value.search
+        assertEquals(MessageError.Network, search.failure)
+        assertEquals(LoadMoreStatus.Failed, search.loadMoreStatus)
+
+        // Nothing asks again on its own, so a search never spins while the server is unreachable (R-PAGE-6).
+        viewModel.onAction(ChatAction.LoadMoreSearchResults)
+        advanceUntilIdle()
+        assertEquals(1, messages.searches.size)
+
+        messages.searchPages = mutableListOf(AppResult.Success(SearchPage(items = listOf(message(1)))))
+        viewModel.onAction(ChatAction.RetrySearch)
+        advanceUntilIdle()
+        assertEquals(2, messages.searches.size)
+        assertEquals(listOf(message(1).id.value), viewModel.state.value.search.results.map { it.messageId })
+    }
+
+    @Test
+    fun pickingAMatchClosesTheSearchAndAsksTheTimelineToJumpToIt() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.searchPages = mutableListOf(AppResult.Success(SearchPage(items = listOf(message(1)))))
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.OpenSearch)
+        viewModel.onAction(ChatAction.SearchQueryChanged("Message"))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenSearchResult(message(1).id.value))
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertFalse(state.search.isActive, "The chat comes back in full")
+        assertTrue(state.search.results.isEmpty())
+        assertEquals(message(1).id.value, state.pendingJumpMessageId)
+
+        viewModel.onAction(ChatAction.SearchJumpHandled)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.pendingJumpMessageId)
     }
 }

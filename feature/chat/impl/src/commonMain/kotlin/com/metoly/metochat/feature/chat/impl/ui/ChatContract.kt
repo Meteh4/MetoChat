@@ -14,6 +14,7 @@ import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
@@ -41,6 +42,55 @@ internal data class StickerEditorUi(
 )
 
 /**
+ * One match of the chat search, ready for the results list.
+ *
+ * @property messageId the server id of the message, which is also the key of its timeline row: the
+ *   result can be found in [ChatUiState.items] once it is loaded.
+ * @property senderName who wrote it, for the results of a group chat; `null` for own messages and
+ *   in a direct chat, where the row needs no name.
+ * @property text the matched text, `null` when this kind of message has none to show.
+ * @property day the day it was sent (Today, Yesterday, "3 October"), as the timeline labels it.
+ * @property time the clock time ("14:05") it was sent at.
+ */
+@Immutable
+@Serializable
+internal data class ChatSearchResultUi(
+    val messageId: String,
+    val senderName: String? = null,
+    val text: String? = null,
+    val day: DateLabel,
+    val time: String,
+)
+
+/**
+ * The search of this chat: the bar over the messages and the results it found.
+ *
+ * @property isActive the search bar is showing in place of the top bar and the results in place of
+ *   the messages.
+ * @property query the term the results belong to; it follows the box after the typing pause
+ *   (R-PERF-10).
+ * @property results the matches the server returned for [query], newest first.
+ * @property isSearching a page of results is on its way.
+ * @property isLoaded a page arrived (or its request failed): until then the results are not known
+ *   and the bar shows a spinner instead of "no results".
+ * @property hasMore more matches are waiting on the server.
+ * @property loadMoreStatus the "next page of results" state: a spinner or a retry under the list.
+ * @property failure why the last page failed, `null` when it did not.
+ */
+@Immutable
+@Serializable
+internal data class ChatSearchUi(
+    val isActive: Boolean = false,
+    val query: String = "",
+    val results: ImmutableList<ChatSearchResultUi> = persistentListOf(),
+    val isSearching: Boolean = false,
+    val isLoaded: Boolean = false,
+    val hasMore: Boolean = false,
+    val loadMoreStatus: LoadMoreStatus = LoadMoreStatus.Idle,
+    val failure: MessageError? = null,
+)
+
+/**
  * @property peer `null` until the conversation is loaded; group chats carry a group title and member count.
  * @property isUnavailable the conversation does not exist or the user left it.
  * @property isLoading no messages to show yet (first load).
@@ -62,6 +112,9 @@ internal data class StickerEditorUi(
  *   number in the panel).
  * @property importingRecentMedia recent photos being prepared for staging (e.g. downloaded from
  *   iCloud).
+ * @property search the chat search, and the bar it shows while it is active.
+ * @property pendingJumpMessageId the message the timeline must scroll to after a search result was
+ *   picked; `null` when there is nothing to jump to.
  */
 @Immutable
 @Serializable
@@ -93,6 +146,8 @@ internal data class ChatUiState(
     val isScreenVisible: Boolean = false,
     val activeStickerPackId: String? = null,
     val stickerEditor: StickerEditorUi? = null,
+    val search: ChatSearchUi = ChatSearchUi(),
+    val pendingJumpMessageId: String? = null,
 )
 
 @Serializable
@@ -290,6 +345,37 @@ internal sealed interface ChatAction {
     /** The screen is resumed (`true`) or paused; messages are marked as read only while visible. */
     @Serializable
     data class VisibilityChanged(val isVisible: Boolean) : ChatAction
+
+    /** "Search messages" in the overflow menu: the glass search bar replaces the top bar. */
+    @Serializable
+    data object OpenSearch : ChatAction
+
+    /** The X of the search bar: the search closes and the messages come back. */
+    @Serializable
+    data object CloseSearch : ChatAction
+
+    /**
+     * The search box text settled on [query] (the keystrokes stay in the field, R-PERF-10): an
+     * empty one clears the results, a new one restarts from the newest matches.
+     */
+    @Serializable
+    data class SearchQueryChanged(val query: String) : ChatAction
+
+    /** The results list reached its end: asks for the next page of matches. */
+    @Serializable
+    data object LoadMoreSearchResults : ChatAction
+
+    /** Asks again for the page of results that failed. */
+    @Serializable
+    data object RetrySearch : ChatAction
+
+    /** The user picked the result [messageId]: the search closes and the chat jumps to it. */
+    @Serializable
+    data class OpenSearchResult(val messageId: String) : ChatAction
+
+    /** The timeline reached the message the search jumped to (or the user was told it is gone). */
+    @Serializable
+    data object SearchJumpHandled : ChatAction
 }
 
 @Serializable

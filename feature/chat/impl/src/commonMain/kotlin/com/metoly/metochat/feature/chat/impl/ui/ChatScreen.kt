@@ -100,6 +100,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_storag
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_sticker_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_unsupported_file
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
+import com.metoly.metochat.feature.chat.impl.resources.chat_search_result_missing
 import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.attachment.PhotoLibraryAccess
@@ -107,6 +108,8 @@ import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberAttachmentPic
 import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberPhotoLibraryAccess
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.audio.rememberAudioPlayback
+import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchBar
+import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchResults
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageCallbacks
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageList
@@ -288,6 +291,9 @@ internal fun ChatScreen(
     var isStickerSheetOpen by rememberSaveable { mutableStateOf(false) }
     var isPollSheetOpen by rememberSaveable { mutableStateOf(false) }
     var highlightedKey by remember { mutableStateOf<String?>(null) }
+    val searchFieldState = rememberTextFieldState()
+    val searchFocus = remember { FocusRequester() }
+    val searchListState = rememberLazyListState()
     val currentItems by rememberUpdatedState(state.items)
     val currentStickerAssets by rememberUpdatedState(state.stickerAssets)
     val currentScreenVisible by rememberUpdatedState(state.isScreenVisible)
@@ -313,6 +319,47 @@ internal fun ChatScreen(
     }
     val isSelectionMode = selectedMessageKeys.isNotEmpty()
     var isSelectedDeletionDialogVisible by remember { mutableStateOf(false) }
+    // Opening the search sends the keyboard into an empty box; closing it puts both away.
+    LaunchedEffect(state.search.isActive) {
+        searchFieldState.clearText()
+        if (state.search.isActive) {
+            attachPanel = AttachPanelState.Closed
+            searchFocus.requestFocus()
+        } else {
+            keyboard?.hide()
+        }
+    }
+    // The tint of a message the chat jumped to goes away by itself; a new jump restarts it.
+    LaunchedEffect(highlightedKey) {
+        val jumped = highlightedKey ?: return@LaunchedEffect
+        delay(HIGHLIGHT_MILLIS)
+        if (highlightedKey == jumped) highlightedKey = null
+    }
+    // A picked search result: scroll the timeline to that message, paging back until it is there.
+    LaunchedEffect(
+        state.pendingJumpMessageId,
+        state.items,
+        state.canLoadOlder,
+        state.loadOlderStatus,
+    ) {
+        val messageId = state.pendingJumpMessageId ?: return@LaunchedEffect
+        val index = currentItems.indexOfFirst { (it as? MessageItemUi)?.messageId == messageId }
+        when {
+            index >= 0 -> {
+                listState.animateScrollToItem(index)
+                highlightedKey = currentItems.getOrNull(index)?.key
+                onAction(ChatAction.SearchJumpHandled)
+            }
+            // Not loaded yet: page back until it is (automatic loading stops after a failure).
+            state.canLoadOlder && state.loadOlderStatus != LoadMoreStatus.Failed -> {
+                onAction(ChatAction.LoadOlderMessages)
+            }
+            else -> {
+                toastState.show(getString(Res.string.chat_search_result_missing))
+                onAction(ChatAction.SearchJumpHandled)
+            }
+        }
+    }
     val clipboard = LocalClipboard.current
 
     // Stable callbacks: created once per onAction (R-PERF-9), so list rows can skip.
@@ -519,6 +566,15 @@ internal fun ChatScreen(
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 Box(modifier = Modifier.fillMaxSize().metoBackdropSource(chatBackdrop)) {
                     when {
+                        // Searching shows the matches in place of the conversation.
+                        state.search.isActive -> ChatSearchResults(
+                            state = state.search,
+                            listState = searchListState,
+                            onOpenResult = { messageId -> onAction(ChatAction.OpenSearchResult(messageId)) },
+                            onLoadMore = { onAction(ChatAction.LoadMoreSearchResults) },
+                            onRetry = { onAction(ChatAction.RetrySearch) },
+                            topInset = topBarInset,
+                        )
                         state.isUnavailable -> CenteredMessage(stringResource(Res.string.chat_unavailable))
                         state.isLoading -> MessageListPlaceholder()
                         else -> {
@@ -551,7 +607,19 @@ internal fun ChatScreen(
                     val topBarModifier = Modifier
                         .align(Alignment.TopCenter)
                         .onSizeChanged { size -> topBarHeight = size.height }
-                    if (isSelectionMode) {
+                    if (state.search.isActive) {
+                        ChatSearchBar(
+                            resultCount = state.search.results.size.takeIf {
+                                state.search.isLoaded && state.search.results.isNotEmpty()
+                            },
+                            isSearching = state.search.isSearching,
+                            fieldState = searchFieldState,
+                            focusRequester = searchFocus,
+                            onQueryChange = { query -> onAction(ChatAction.SearchQueryChanged(query)) },
+                            onClose = { onAction(ChatAction.CloseSearch) },
+                            modifier = topBarModifier,
+                        )
+                    } else if (isSelectionMode) {
                         MessageSelectionTopBar(
                             selectedCount = selectedMessages.size,
                             canCopy = selectedCopyText.isNotEmpty(),
@@ -573,6 +641,7 @@ internal fun ChatScreen(
                             isPeerTyping = state.isPeerTyping,
                             isMuted = state.isMuted,
                             onBack = navigation.onBack,
+                            onOpenSearch = { onAction(ChatAction.OpenSearch) },
                             onOpenStarred = navigation.onOpenStarred,
                             onOpenMuteDialog = { onAction(ChatAction.OpenMuteDialog) },
                             onUnmute = { onAction(ChatAction.UnmuteConversation) },
@@ -588,11 +657,11 @@ internal fun ChatScreen(
                                     .align(Alignment.BottomCenter)
                                     .padding(MetoSpacing.md),
                             )
-                            if (!state.isUnavailable && !state.isLoading) {
+                            if (!state.isUnavailable && !state.isLoading && !state.search.isActive) {
                                 ScrollToBottomButton(listState = listState, modifier = Modifier.align(Alignment.BottomEnd))
                             }
                         }
-                        if (!state.isUnavailable) {
+                        if (!state.isUnavailable && !state.search.isActive) {
                             ChatComposer(
                                 state = composerState,
                                 attachments = state.attachments,
@@ -612,7 +681,7 @@ internal fun ChatScreen(
                     }
                 }
             }
-            if (!state.isUnavailable) {
+            if (!state.isUnavailable && !state.search.isActive) {
                 AttachPanel(
                     state = attachPanel,
                     pickers = pickers,

@@ -51,6 +51,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_selection_count
 import com.metoly.metochat.feature.chat.impl.resources.chat_selection_delete
 import com.metoly.metochat.feature.chat.impl.resources.chat_selection_exit
 import com.metoly.metochat.feature.chat.impl.resources.chat_selection_more
+import com.metoly.metochat.feature.chat.impl.resources.chat_search_menu
 import com.metoly.metochat.feature.chat.impl.resources.chat_selection_star
 import com.metoly.metochat.feature.chat.impl.resources.chat_selection_unstar
 import com.metoly.metochat.feature.chat.impl.resources.chat_status_online
@@ -73,7 +74,7 @@ private enum class PeerStatus { Typing, Online, Offline }
 /**
  * Floating glass top bar, like iOS: a round back button, the peer in a glass pill (avatar, name
  * and a live status line: "typing…", "Online" or the handle) and a round button for the overflow
- * menu, which deletes the chat. All of it is tinted glass ([MetoGlassDefaults.chromeTint]) that
+ * menu (search the chat, the starred messages, mute or delete). All of it is tinted glass ([MetoGlassDefaults.chromeTint]) that
  * blurs the messages scrolling under it (the nearest `LocalMetoBackdropState`); the bar has no
  * background of its own.
  */
@@ -84,6 +85,7 @@ internal fun ChatTopBar(
     isPeerTyping: Boolean,
     isMuted: Boolean,
     onBack: () -> Unit,
+    onOpenSearch: () -> Unit,
     onOpenStarred: () -> Unit,
     onOpenMuteDialog: () -> Unit,
     onUnmute: () -> Unit,
@@ -113,6 +115,7 @@ internal fun ChatTopBar(
             ChatOptionsMenu(
                 isMuted = isMuted,
                 canDeleteChat = !peer.isGroup,
+                onOpenSearch = onOpenSearch,
                 onOpenStarred = onOpenStarred,
                 onOpenMuteDialog = onOpenMuteDialog,
                 onUnmute = onUnmute,
@@ -297,6 +300,7 @@ private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boo
 private fun ChatOptionsMenu(
     isMuted: Boolean,
     canDeleteChat: Boolean,
+    onOpenSearch: () -> Unit,
     onOpenStarred: () -> Unit,
     onOpenMuteDialog: () -> Unit,
     onUnmute: () -> Unit,
@@ -311,6 +315,7 @@ private fun ChatOptionsMenu(
             )
         }
         MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
+            item(Res.string.chat_search_menu, icon = MetoIcons.Search, onClick = onOpenSearch)
             item(Res.string.chat_menu_starred, icon = MetoIcons.Star, onClick = onOpenStarred)
             if (isMuted) {
                 item(Res.string.chat_menu_unmute, icon = MetoIcons.Notifications, onClick = onUnmute)

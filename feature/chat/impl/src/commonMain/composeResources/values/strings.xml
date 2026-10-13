@@ -262,4 +262,21 @@
         <item quantity="one">%1$d vote</item>
         <item quantity="other">%1$d votes</item>
     </plurals>
+    <!-- Searching this chat: the glass bar in place of the top bar, and the matches it lists. -->
+    <string name="chat_search_menu">Search messages</string>
+    <string name="chat_search_placeholder">Search messages</string>
+    <string name="chat_search_close">Close the search</string>
+    <string name="chat_search_clear">Clear the search</string>
+    <string name="chat_search_hint">Type to search in this chat.</string>
+    <string name="chat_search_empty">No messages found.</string>
+    <string name="chat_search_count_capped">%1$d+</string>
+    <string name="chat_search_no_text">Tap to open</string>
+    <string name="chat_search_failed">The search could not be completed.</string>
+    <string name="chat_search_offline">Searching needs a connection.</string>
+    <string name="chat_search_retry">Try again</string>
+    <string name="chat_search_result_missing">That message is no longer available.</string>
+    <plurals name="chat_search_count">
+        <item quantity="one">%1$d match</item>
+        <item quantity="other">%1$d matches</item>
+    </plurals>
 </resources>
