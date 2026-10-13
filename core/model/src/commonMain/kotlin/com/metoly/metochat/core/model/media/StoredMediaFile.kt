@@ -1,5 +1,7 @@
 package com.metoly.metochat.core.model.media
 
+import kotlin.time.Instant
+
 /** What a downloaded file of a message is, so the storage list can name and group it. */
 public enum class MediaFileKind {
     Image,
@@ -34,3 +36,16 @@ public data class StoredMediaFile(
     val downloadedAtMicros: Long,
     val savedToDevice: Boolean,
 )
+
+/**
+ * When the download finished. The record keeps microseconds — the precision every other timestamp
+ * in the app has — and a screen wants an instant.
+ */
+public val StoredMediaFile.downloadedAt: Instant
+    get() = Instant.fromEpochSeconds(
+        epochSeconds = downloadedAtMicros.floorDiv(MICROS_PER_SECOND),
+        nanosecondAdjustment = downloadedAtMicros.mod(MICROS_PER_SECOND) * NANOS_PER_MICRO,
+    )
+
+private const val MICROS_PER_SECOND = 1_000_000L
+private const val NANOS_PER_MICRO = 1_000L
