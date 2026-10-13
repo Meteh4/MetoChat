@@ -30,6 +30,7 @@ import com.metoly.metochat.core.designsystem.decoration.GlassKind
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.decoration.glassPressScale
+import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 /**
@@ -77,7 +78,7 @@ public fun MetoGlassFab(
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val glowStrength by animateFloatAsState(
-        targetValue = if (isPressed) GLOW_PRESSED_STRENGTH else GLOW_IDLE_STRENGTH,
+        targetValue = if (isPressed) LIGHT_PRESSED_INTENSITY else LIGHT_IDLE_INTENSITY,
         animationSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>(),
         label = "metoGlassFabGlow",
     )
@@ -119,7 +120,7 @@ public fun MetoGlassFab(
                 .then(fill.modifier)
                 .then(if (isOpaque) radialLight else Modifier)
                 // The 2dp light-grey border, as on the selection controls.
-                .border(width = MetoSpacing.xxs, color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = BORDER_ALPHA), shape = shape)
+                .border(width = MetoBorder.width, color = MetoBorder.color, shape = shape)
                 .clickable(
                     interactionSource = interactionSource,
                     // Liquid glass answers a press itself: light under the finger, and it swells.
@@ -134,15 +135,8 @@ public fun MetoGlassFab(
     }
 }
 
-/** Alpha of the 2dp light-grey border, so it sits on busy content instead of stamping over it. */
-private const val BORDER_ALPHA = 0.31f
-
 /** How far the light colour is lifted towards white, so the wash reads as light, not tint. */
 private const val LIGHT_TINT_FRACTION = 0.55f
-
-/** Strength of the radial light wash at rest and under the finger. */
-private const val GLOW_IDLE_STRENGTH = 0.55f
-private const val GLOW_PRESSED_STRENGTH = 1f
 
 /** Small controls swell more, as on iOS. */
 private const val FAB_PRESSED_SCALE = 1.12f

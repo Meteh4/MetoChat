@@ -78,6 +78,14 @@ internal fun DrawScope.drawLitDisc(color: Color, radius: Float, progress: Float)
 /** How far the lit disc's reflection reaches, as a multiple of the disc radius. */
 private const val REFLECTION_RADIUS_FRACTION = 1.5f
 
+/**
+ * Strength of the shared radial wash ([drawRadialLight]) at rest and under the finger. Worn by
+ * every surface the wash lights — the glass floating action button and the labelled icon button —
+ * so a press brightens the light by the same amount everywhere.
+ */
+internal const val LIGHT_IDLE_INTENSITY = 0.55f
+internal const val LIGHT_PRESSED_INTENSITY = 1f
+
 private const val LIGHT_CORE_ALPHA = 0.5f
 private const val LIGHT_MID_ALPHA = 0.22f
 private const val LIGHT_FAR_ALPHA = 0.06f

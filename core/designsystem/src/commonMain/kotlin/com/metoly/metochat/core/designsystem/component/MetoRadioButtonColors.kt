@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import com.metoly.metochat.core.designsystem.theme.MetoBorder
 
 /**
  * The colours of a [MetoRadioButton] in every state: [selectedColor] is the ambient light
@@ -41,8 +42,8 @@ public class MetoRadioButtonColors internal constructor(
 public object MetoRadioButtonDefaults {
 
     /**
-     * The themed [MetoRadioButtonColors]: a primary ambient light, a light-grey
-     * unselected ring (`outlineVariant`) and a core dot in `onPrimary`, mirroring
+     * The themed [MetoRadioButtonColors]: a primary ambient light, the shared light-grey
+     * unselected ring (`MetoBorder`) and a core dot in `onPrimary`, mirroring
      * [MetoCheckboxDefaults.colors]. The selected ring defaults to the light colour lifted
      * towards white — the lit rim of the ring. Every colour can be overridden for a call site that
      * genuinely needs its own set; the disabled colours then derive from the overridden
@@ -51,7 +52,7 @@ public object MetoRadioButtonDefaults {
     @Composable
     public fun colors(
         selectedColor: Color = MaterialTheme.colorScheme.primary,
-        unselectedBorderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = BORDER_ALPHA),
+        unselectedBorderColor: Color = MetoBorder.color,
         selectedBorderColor: Color = lerp(selectedColor, Color.White, RIM_LIGHT_FRACTION),
         dotColor: Color = MaterialTheme.colorScheme.onPrimary,
         disabledSelectedColor: Color = selectedColor.copy(alpha = DISABLED_ALPHA),
@@ -68,9 +69,6 @@ public object MetoRadioButtonDefaults {
     )
 
     private const val DISABLED_ALPHA = 0.38f
-
-    /** Alpha of the 2dp light-grey unselected ring, so it blends with what is behind it. */
-    private const val BORDER_ALPHA = 0.31f
 
     /** How far the selected ring is lifted towards white: its lit rim. */
     private const val RIM_LIGHT_FRACTION = 0.3f

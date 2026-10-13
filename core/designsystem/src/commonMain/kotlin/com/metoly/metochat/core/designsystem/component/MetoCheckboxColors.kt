@@ -5,6 +5,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
+import com.metoly.metochat.core.designsystem.theme.MetoBorder
 
 /**
  * The colours of a [MetoCheckbox] in every state: [checkedColor] is the ambient light colour
@@ -40,8 +41,8 @@ public class MetoCheckboxColors internal constructor(
 public object MetoCheckboxDefaults {
 
     /**
-     * The themed [MetoCheckboxColors]: a primary ambient light, a light-grey unchecked
-     * ring (`outlineVariant`) and a check mark in `onPrimary`. The checked ring defaults to
+     * The themed [MetoCheckboxColors]: a primary ambient light, the shared light-grey unchecked
+     * ring (`MetoBorder`) and a check mark in `onPrimary`. The checked ring defaults to
      * the light colour lifted towards white — the lit rim of the ring. Every colour can be overridden for
      * a call site that genuinely needs its own set; the disabled colours then derive from
      * the overridden ones unless they are given too.
@@ -49,7 +50,7 @@ public object MetoCheckboxDefaults {
     @Composable
     public fun colors(
         checkedColor: Color = MaterialTheme.colorScheme.primary,
-        uncheckedBorderColor: Color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = BORDER_ALPHA),
+        uncheckedBorderColor: Color = MetoBorder.color,
         checkedBorderColor: Color = lerp(checkedColor, Color.White, RIM_LIGHT_FRACTION),
         checkmarkColor: Color = MaterialTheme.colorScheme.onPrimary,
         disabledCheckedColor: Color = checkedColor.copy(alpha = DISABLED_ALPHA),
@@ -66,9 +67,6 @@ public object MetoCheckboxDefaults {
     )
 
     private const val DISABLED_ALPHA = 0.38f
-
-    /** Alpha of the 2dp light-grey unchecked ring, so it blends with what is behind it. */
-    private const val BORDER_ALPHA = 0.31f
 
     /** How far the checked ring is lifted towards white: its lit rim. */
     private const val RIM_LIGHT_FRACTION = 0.3f
