@@ -23,6 +23,9 @@ public object MetoSpacing {
     /** Visual diameter of the circular checkbox; its interactive target stays [touchTarget]. */
     public val checkboxSize: Dp = 24.dp
 
+    /** Visual diameter of the circular radio button; its interactive target stays [touchTarget]. */
+    public val radioButtonSize: Dp = 24.dp
+
     /** Shared width for media, audio-file and poll message content; parent constraints may reduce it. */
     public val messageMediaWidth: Dp = 280.dp
 

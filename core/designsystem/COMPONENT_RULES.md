@@ -7,9 +7,12 @@
 > interpreted as in RFC 2119 (see PROJECT_RULES.md §0 for the language policy:
 > everything in this file, and in every component, is English).
 >
-> **Reference implementation:** `component/MetoCheckbox.kt` (with
-> `component/MetoCheckboxPreviews.kt` and `component/MetoCheckboxProgressTest.kt`).
-> When in doubt, copy its shape, not its pixels.
+> **Reference implementations:** `component/MetoCheckbox.kt` and
+> `component/MetoRadioButton.kt` (with their `…Previews.kt` files and the
+> `MetoCheckboxProgressTest` / `MetoRadioButtonProgressTest` unit tests). The two
+> circular selection controls share the acrylic glow (`component/MetoAcrylicGlow.kt`),
+> the circular press feedback and the API shape; they differ only in what forms inside
+> the ring. When in doubt, copy their shape, not their pixels.
 
 ---
 
