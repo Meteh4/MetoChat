@@ -1,5 +1,6 @@
 package com.metoly.metochat.core.designsystem.component
 
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
@@ -15,8 +16,8 @@ import kotlin.math.sin
 
 /**
  * The indicator of a [MetoGlassToggle] at one travel. It is two things that cross-fade along the
- * travel: a **disc** — a solid, crisp oval drawn over the glass, so an unchecked toggle shows no
- * glass effect at all — and a **lamp** — a torch held at the track's end and shone along it, drawn
+ * travel: a **disc** — a solid, crisp little pill drawn over the glass, so an unchecked toggle shows
+ * no glass effect at all — and a **lamp** — a torch held at the track's end and shone along it, drawn
  * behind the glass, so the glass refracts and diffuses it. At the unchecked rest only the disc is
  * there; as the indicator travels the disc brightens, takes the lamp's colour and dissolves while
  * the lamp comes on behind the glass — ahead of the travel ([litAt]), so the change reads as light
@@ -84,7 +85,7 @@ internal class ToggleLight(
     val beamRadius: Float = trackHeight * BEAM_RADIUS_FRACTION
     val beamAspect: Float = restingAspect(DISC_ASPECT, BEAM_REST_ASPECT)
 
-    /** The disc: an oval, [DISC_ASPECT] times as wide as it is tall, as the gathered beam is. */
+    /** The disc: a pill, [DISC_ASPECT] times as wide as it is tall, as the gathered beam is. */
     val discSize: Size = Size(
         width = 2f * trackHeight * DISC_RADIUS_FRACTION * DISC_ASPECT,
         height = 2f * trackHeight * DISC_RADIUS_FRACTION,
@@ -162,18 +163,20 @@ internal fun DrawScope.drawToggleLamp(light: ToggleLight, breath: Float) {
 }
 
 /**
- * One frame of the disc, over the glass: one flat colour to a crisp oval edge, squashed along the
- * travel like the lamp, at the opacity the travel has left it. Nothing is drawn once the lamp is
- * fully on. The caller clips it to the track (R-COMP-21).
+ * One frame of the disc, over the glass: one flat colour to a crisp edge — a small pill, the track's
+ * own shape, lying along it — squashed along the travel like the lamp, at the opacity the travel
+ * has left it. Nothing is drawn once the lamp is fully on. The caller clips it to the track
+ * (R-COMP-21).
  */
 internal fun DrawScope.drawToggleDisc(light: ToggleLight) {
     if (!light.hasDisc) return
     translate(left = light.center.x, top = light.center.y) {
         scale(scaleX = 1f + light.stretch, scaleY = 1f - light.stretch * TRAVEL_SQUASH, pivot = Offset.Zero) {
-            drawOval(
+            drawRoundRect(
                 color = light.discColor,
                 topLeft = Offset(-light.discSize.width / 2f, -light.discSize.height / 2f),
                 size = light.discSize,
+                cornerRadius = CornerRadius(light.discSize.height / 2f),
                 alpha = light.discAlpha,
             )
         }
@@ -270,15 +273,16 @@ private const val BEAM_RADIUS_FRACTION = 0.36f
 internal const val DISC_RADIUS_FRACTION = 0.33f
 
 /**
- * Width over height of the disc, and of the beam while it travels: an oval lying along the track,
- * so the disc dissolves into a light of its own shape.
+ * Width over height of the disc, and of the beam while it travels: a short pill lying along the
+ * track — the track's own shape in small — that dissolves into a light of its own proportions.
  */
-internal const val DISC_ASPECT = 1.3f
+internal const val DISC_ASPECT = 1.45f
 
 /**
- * The margin between the resting disc and the pill, as a fraction of the track height: the same
- * above and below the disc as between its tip and the start end, so the oval sits in the end cap
- * with an even margin, as a switch's thumb does.
+ * The margin between the resting disc and the track, as a fraction of the track height: the same
+ * above and below the disc as between its end and the start end of the track, so the disc's end
+ * cap is concentric with the track's and the margin runs evenly round it, as a switch's thumb's
+ * does.
  */
 private const val DISC_MARGIN_FRACTION = 0.17f
 
