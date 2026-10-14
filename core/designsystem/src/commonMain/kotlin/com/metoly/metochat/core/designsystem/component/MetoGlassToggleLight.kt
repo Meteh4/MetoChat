@@ -16,13 +16,13 @@ import kotlin.math.sin
 
 /**
  * The indicator of a [MetoGlassToggle] at one travel. It is two things that cross-fade along the
- * travel: a **disc** — a solid, crisp little pill drawn over the glass, so an unchecked toggle shows
+ * travel: a **disc** — a small, solid, crisp oval drawn over the glass, so an unchecked toggle shows
  * no glass effect at all — and a **lamp** — a torch held at the track's end and shone along it, drawn
  * behind the glass, so the glass refracts and diffuses it. At the unchecked rest only the disc is
  * there; as the indicator travels the disc brightens, takes the lamp's colour and dissolves while
  * the lamp comes on behind the glass — ahead of the travel ([litAt]), so the change reads as light
  * early — until at the checked rest only the lamp is left: its source sits at the very rim of the
- * pill's end, its beam — a soft light in a pill of the disc's proportions grown long — reaches
+ * pill's end, its beam — a soft light held in a pill of the disc's proportions grown long — reaches
  * along the track and fades into the glow colour towards the middle, and its outer edge *is* the
  * track's edge (the track clips it). This is the same however the indicator got where it is —
  * carried by the settle animation or held by a finger.
@@ -87,7 +87,7 @@ internal class ToggleLight(
     val beamAspect: Float = restingAspect(DISC_ASPECT, BEAM_REST_ASPECT)
 
 
-    /** The disc: a pill, [DISC_ASPECT] times as wide as it is tall, as the gathered beam is. */
+    /** The disc: an oval, [DISC_ASPECT] times as wide as it is tall, as the gathered beam is. */
     val discSize: Size = Size(
         width = 2f * trackHeight * DISC_RADIUS_FRACTION * DISC_ASPECT,
         height = 2f * trackHeight * DISC_RADIUS_FRACTION,
@@ -168,20 +168,18 @@ internal fun DrawScope.drawToggleLamp(light: ToggleLight, breath: Float) {
 }
 
 /**
- * One frame of the disc, over the glass: one flat colour to a crisp edge — a small pill, the track's
- * own shape, lying along it — squashed along the travel like the lamp, at the opacity the travel
- * has left it. Nothing is drawn once the lamp is fully on. The caller clips it to the track
- * (R-COMP-21).
+ * One frame of the disc, over the glass: one flat colour to a crisp oval edge, squashed along the
+ * travel like the lamp, at the opacity the travel has left it. Nothing is drawn once the lamp is
+ * fully on. The caller clips it to the track (R-COMP-21).
  */
 internal fun DrawScope.drawToggleDisc(light: ToggleLight) {
     if (!light.hasDisc) return
     translate(left = light.center.x, top = light.center.y) {
         scale(scaleX = 1f + light.stretch, scaleY = 1f - light.stretch * TRAVEL_SQUASH, pivot = Offset.Zero) {
-            drawRoundRect(
+            drawOval(
                 color = light.discColor,
                 topLeft = Offset(-light.discSize.width / 2f, -light.discSize.height / 2f),
                 size = light.discSize,
-                cornerRadius = CornerRadius(light.discSize.height / 2f),
                 alpha = light.discAlpha,
             )
         }
@@ -288,25 +286,27 @@ private const val LAMP_REST_CENTER_FRACTION = 0.3f
 private const val GLOW_LEAN = 0.4f
 private const val HALO_LEAN_SHARE = 0.5f
 
-/** Radii of the wash, the halo, the beam and the disc as fractions of the track height: half heights. */
+/**
+ * Radii of the wash, the halo, the beam and the disc as fractions of the track height: half heights.
+ * The unlit disc is smaller than the lit beam, as a switch's thumb is smaller off than on.
+ */
 private const val WASH_RADIUS_FRACTION = 0.6f
 private const val HALO_RADIUS_FRACTION = 0.48f
 private const val BEAM_RADIUS_FRACTION = 0.36f
-internal const val DISC_RADIUS_FRACTION = 0.33f
+internal const val DISC_RADIUS_FRACTION = 0.29f
 
 /**
- * Width over height of the disc, and of the beam while it travels: a short pill lying along the
- * track — the track's own shape in small — that dissolves into a light of its own proportions.
+ * Width over height of the disc, and of the beam's pill while it travels: an oval lying along the
+ * track, which dissolves into a light of its own proportions.
  */
-internal const val DISC_ASPECT = 1.45f
+internal const val DISC_ASPECT = 1.3f
 
 /**
  * The margin between the resting disc and the track, as a fraction of the track height: the same
- * above and below the disc as between its end and the start end of the track, so the disc's end
- * cap is concentric with the track's and the margin runs evenly round it, as a switch's thumb's
- * does.
+ * above and below the disc as between its tip and the start end of the track, so the margin runs
+ * evenly round it, as a switch's thumb's does. Derived, so it follows the disc's size.
  */
-private const val DISC_MARGIN_FRACTION = 0.17f
+private const val DISC_MARGIN_FRACTION = 0.5f - DISC_RADIUS_FRACTION
 
 /** The resting disc's centre, as a fraction of the track height in from the start. */
 internal const val DISC_REST_CENTER_FRACTION = DISC_MARGIN_FRACTION + DISC_RADIUS_FRACTION * DISC_ASPECT

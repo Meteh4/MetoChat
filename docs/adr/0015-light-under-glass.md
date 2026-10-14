@@ -73,12 +73,13 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
    follows the travel fraction — ahead of it: a quadratic ease-out (`litAt`), so a toggle dragged
    half way is three quarters lit and the change reads as light early instead of a warm disc that
    only lights up on arrival; the indicator's *place* still follows the travel exactly. The
-   indicator is two layers that cross-fade along that light. The disc — a solid, crisp little
-   pill 1.45× as wide as it is tall (the track's own shape in small, lying along it; a plain
-   ellipse was tried and read as a wrong shape; the gathered beam has the same aspect, so the disc
-   dissolves into a light of its own proportions), in the theme's `outline` (Material's colour for
-   an unchecked switch's thumb), its end cap concentric with the start's so the margin runs evenly
-   round it like a thumb's —
+   indicator is two layers that cross-fade along that light. The disc — a small, solid, crisp
+   oval 1.3× as wide as it is tall and 0.58 track heights tall (smaller than the lit beam, as a
+   switch's thumb is smaller off than on; a pill-shaped thumb was tried against the pill-held beam
+   and the oval preferred; the gathered beam has the same aspect, so the disc dissolves into a
+   light of its own proportions), in the theme's `outline` (Material's colour for an unchecked
+   switch's thumb), resting in the start's end cap with the same margin at its tip as above and
+   below it, like a thumb —
    is drawn **over** the glass as its content at opacity `1 − lit`, so an unchecked toggle shows no
    glass effect at all (the glass over an empty backdrop is a flat surface). The lamp is drawn
    **behind** the glass at opacity `lit`. As the light grows the disc brightens and then takes the
@@ -90,7 +91,7 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
    frame — the breath is read only by a lit lamp. The green "off" lamp and the ON / OFF captions
    of the first version are gone, and with them the caption string resources;
    `MetoGlassToggleColors` is now `core`, `glow`, `thumb` and their disabled counterparts. The
-   disc's rest (0.65 heights from the start) and the lamp's (0.3 from the end) make the travel
+   disc's rest (0.59 heights from the start) and the lamp's (0.3 from the end) make the travel
    asymmetric; a drag still moves the indicator 1:1 over that range.
 6. **The lamp is the theme's primary.** The first versions lit an amber signal colour, independent
    of the theme; review asked for the primary instead, so "on" is the same colour as every other
