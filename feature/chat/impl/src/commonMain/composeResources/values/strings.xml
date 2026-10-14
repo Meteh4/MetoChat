@@ -253,17 +253,34 @@
     <string name="chat_attach_poll">Poll</string>
     <string name="chat_reply_poll">Poll</string>
     <string name="chat_error_invalid_poll">A poll needs a question and two to ten different options.</string>
-    <string name="chat_poll_title">Poll</string>
+    <!-- Composing a poll: the glass sheet with the question, the answers and the choice mode. -->
+    <string name="chat_poll_create_title">New poll</string>
+    <string name="chat_poll_create_subtitle">Ask a question and offer two to ten answers for everyone in the chat to vote on.</string>
+    <string name="chat_poll_section_question">Question</string>
+    <string name="chat_poll_section_options">Answers</string>
+    <string name="chat_poll_section_settings">Settings</string>
+    <!-- A count against its limit: characters typed, answers added. -->
+    <string name="chat_poll_counter">%1$d/%2$d</string>
     <string name="chat_poll_question_hint">Ask a question</string>
-    <string name="chat_poll_option_hint">Option %1$d</string>
-    <string name="chat_poll_add_option">Add option</string>
-    <string name="chat_poll_remove_option">Remove option</string>
+    <string name="chat_poll_option_hint">Answer %1$d</string>
+    <string name="chat_poll_option_duplicate">This answer is already listed</string>
+    <string name="chat_poll_add_option">Add answer</string>
+    <string name="chat_poll_add_option_hint">Up to %1$d answers</string>
+    <string name="chat_poll_remove_option">Remove answer</string>
     <string name="chat_poll_multiple">Several answers</string>
-    <string name="chat_poll_multiple_description">Voters can choose more than one option.</string>
+    <string name="chat_poll_multiple_description">Voters can choose more than one answer.</string>
     <string name="chat_poll_send">Send poll</string>
+    <string name="chat_poll_discard_title">Discard this poll?</string>
+    <string name="chat_poll_discard_body">The question and answers you typed will be lost.</string>
+    <string name="chat_poll_discard_confirm">Discard</string>
+    <string name="chat_poll_discard_keep">Keep editing</string>
+    <!-- The poll in the chat: the card, its answers and the vote. -->
+    <string name="chat_poll_title">Poll</string>
     <string name="chat_poll_single_hint">Choose one answer</string>
     <string name="chat_poll_multiple_hint">Choose one or more answers</string>
     <string name="chat_poll_percentage">%1$d%</string>
+    <string name="chat_poll_withdraw">Withdraw vote</string>
+    <string name="chat_poll_voting">Sending your vote</string>
     <plurals name="chat_poll_votes">
         <item quantity="one">%1$d vote</item>
         <item quantity="other">%1$d votes</item>

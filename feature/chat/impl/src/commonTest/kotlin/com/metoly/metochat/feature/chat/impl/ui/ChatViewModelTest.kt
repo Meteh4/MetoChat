@@ -109,6 +109,7 @@ import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -484,6 +485,56 @@ class ChatViewModelTest {
 
         assertEquals(listOf(ClientMessageId("client-1")), messages.retried)
         assertEquals(listOf(ClientMessageId("client-2")), messages.discarded)
+    }
+
+    @Test
+    fun aChoiceMadeWhileTheEarlierVoteIsOnItsWayIsSentAfterItLatestOnly() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline(message(1)))
+        val gate = CompletableDeferred<Unit>()
+        messages.voteGate = gate
+        val poll = MessageId("poll")
+
+        viewModel.onAction(ChatAction.VoteOnPoll(poll.value, listOf("a")))
+        runCurrent()
+        viewModel.onAction(ChatAction.VoteOnPoll(poll.value, listOf("b")))
+        viewModel.onAction(ChatAction.VoteOnPoll(poll.value, listOf("a", "b")))
+        advanceUntilIdle()
+
+        assertEquals(listOf(poll.value), viewModel.state.value.votingPollIds)
+        assertTrue(messages.votes.isEmpty())
+
+        messages.voteGate = null
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf(poll to listOf("a"), poll to listOf("a", "b")), messages.votes)
+        assertTrue(viewModel.state.value.votingPollIds.isEmpty())
+    }
+
+    @Test
+    fun aRefusedVoteIsReportedAndDropsWhatWaitedBehindIt() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline(message(1)))
+        val gate = CompletableDeferred<Unit>()
+        messages.voteGate = gate
+        messages.actionResult = AppResult.Failure(MessageError.Network)
+
+        viewModel.onAction(ChatAction.VoteOnPoll("poll", listOf("a")))
+        runCurrent()
+        viewModel.onAction(ChatAction.VoteOnPoll("poll", listOf("b")))
+        messages.voteGate = null
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf(MessageId("poll") to listOf("a")), messages.votes)
+        assertEquals(
+            listOf(ChatEffect.ShowMessageError(MessageError.Network)),
+            effects.filterIsInstance<ChatEffect.ShowMessageError>(),
+        )
+        assertTrue(viewModel.state.value.votingPollIds.isEmpty())
     }
 
     private fun photo(n: Int) = LocalFile(uri = "/picked/$n.jpg", name = "$n.jpg", sizeBytes = 1_000, mimeType = "image/jpeg")

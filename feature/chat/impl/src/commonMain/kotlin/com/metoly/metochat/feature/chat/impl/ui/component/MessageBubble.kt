@@ -512,6 +512,7 @@ private fun BubbleBody(
             poll = body.poll,
             contentColor = contentColor,
             interactive = interactive,
+            isVoting = message.messageId?.let(callbacks.isVotingOnPoll) ?: false,
             onVote = { optionIds -> message.messageId?.let { callbacks.onVotePoll(it, optionIds) } },
         )
         is MessageBodyUi.System -> Unit

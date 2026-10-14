@@ -25,6 +25,7 @@ import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.entity.MessageEntity
 import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
+import com.metoly.metochat.core.domain.message.withVotes
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
@@ -312,16 +313,41 @@ internal class OfflineFirstMessageRepository(
             transactions.write { messages.setStarred(messageId.value, starred) }
         }
 
+    /**
+     * The answer shows at once: the stored poll is counted as if the vote were in, the server's
+     * counts replace that right after, and the earlier copy comes back if the server refuses.
+     */
     override suspend fun voteOnPoll(
         conversationId: ConversationId,
         messageId: MessageId,
         optionIds: List<String>,
-    ): EmptyResult<MessageError> =
-        runAction("Voting on a poll") {
-            remote.votePoll(messageId.value, optionIds)
-            // The counts changed on the server: pull the change now rather than at the next sync.
-            syncChanges(conversationId.value)
+    ): EmptyResult<MessageError> {
+        if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
+        val before = messages.get(messageId.value)
+        val previewed = before?.toDomain()?.withVotes(optionIds)?.toEntity()
+        if (previewed != null) messages.upsert(listOf(previewed))
+        suspendRunCatching { remote.votePoll(messageId.value, optionIds) }.onFailure { error ->
+            log.w(error) { "Voting on a poll failed" }
+            if (before != null && previewed != null) restoreUnlessChanged(previewed, before)
+            return AppResult.Failure(error.toMessageError())
         }
+        // The counts changed on the server: pull them now rather than at the next sync.
+        suspendRunCatching { syncChanges(conversationId.value) }
+            .onFailure { log.w(it) { "Refreshing a voted poll failed; the next sync catches up" } }
+        return AppResult.Success(Unit)
+    }
+
+    /** This message with the user's poll choices set to [optionIds]; `null` for anything but a poll. */
+    private fun Message.withVotes(optionIds: List<String>): Message? {
+        val poll = (content as? MessageContent.Poll)?.poll ?: return null
+        return copy(content = MessageContent.Poll(poll.withVotes(optionIds)))
+    }
+
+    /** Puts [original] back unless something newer than [preview] was stored meanwhile. */
+    private suspend fun restoreUnlessChanged(preview: MessageEntity, original: MessageEntity) {
+        transactions.write { if (messages.get(original.id) == preview) messages.upsert(listOf(original)) }
+    }
 
     override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> {
         if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)

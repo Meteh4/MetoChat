@@ -17,9 +17,11 @@ import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.MessagePollOption
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
@@ -589,6 +591,40 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(AppResult.Failure(MessageError.Unknown), result)
         assertEquals(listOf("Hello"), latest.texts())
     }
+
+    @Test
+    fun voteShowsAtOnceAndGoesToTheServer() = runTest {
+        remote.storePollFromPeer("Lunch?", "Pizza", "Sushi")
+        val repository = repository()
+        observe(repository)
+        val poll = latest.messages.single()
+        val pizza = poll.pollOptions().first().id
+
+        repository.voteOnPoll(conversationId, poll.id, listOf(pizza))
+        runCurrent()
+
+        assertEquals(listOf(poll.id.value to listOf(pizza)), remote.votes)
+        val options = latest.messages.single().pollOptions()
+        assertEquals(listOf(1, 0), options.map { it.votes })
+        assertEquals(listOf(true, false), options.map { it.selected })
+    }
+
+    @Test
+    fun aRefusedVoteBringsTheStoredPollBack() = runTest {
+        remote.storePollFromPeer("Lunch?", "Pizza", "Sushi")
+        val repository = repository()
+        observe(repository)
+        val poll = latest.messages.single()
+        remote.actionError = rejected
+
+        val result = repository.voteOnPoll(conversationId, poll.id, listOf(poll.pollOptions().first().id))
+        runCurrent()
+
+        assertEquals(AppResult.Failure(MessageError.Unknown), result)
+        assertEquals(poll, latest.messages.single())
+    }
+
+    private fun Message.pollOptions(): List<MessagePollOption> = (content as MessageContent.Poll).poll.options
 
     @Test
     fun changesOfStoredMessagesAreSyncedAfterARefresh() = runTest {

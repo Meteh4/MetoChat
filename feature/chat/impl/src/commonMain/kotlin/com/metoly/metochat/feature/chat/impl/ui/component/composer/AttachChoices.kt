@@ -129,7 +129,7 @@ internal fun AttachChoices(
             onClick = onPickSticker,
         )
         AttachChoice(
-            icon = MetoIcons.CheckCircle,
+            icon = MetoIcons.Poll,
             label = Res.string.chat_attach_poll,
             iconTint = MetoAttachmentColors.Poll,
             appearance = appearance[index],

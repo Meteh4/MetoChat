@@ -32,6 +32,8 @@ internal class MessageCallbacks(
     val onToggleReaction: (messageId: String, emoji: String) -> Unit,
     /** Votes on a poll: the chosen option ids replace the earlier choices (empty withdraws the vote). */
     val onVotePoll: (messageId: String, optionIds: List<String>) -> Unit,
+    /** Whether a vote on poll [messageId] is still on its way to the server (its answer already shows). */
+    val isVotingOnPoll: (messageId: String) -> Boolean,
     /** The loaded original bytes for [messageKey], if its sticker is visible. */
     val stickerAssetForMessage: (messageKey: String) -> StickerAssetUi?,
     /** Whether the chat destination is currently resumed. */

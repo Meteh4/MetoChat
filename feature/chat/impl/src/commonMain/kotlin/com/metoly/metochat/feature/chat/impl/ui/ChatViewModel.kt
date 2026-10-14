@@ -128,6 +128,7 @@ private sealed interface ConversationState {
  * @property search what the user is searching for in this chat, and what that found.
  * @property pendingJumpMessageId the message the timeline must scroll to after a search result was
  *   picked; `null` while there is nothing to jump to.
+ * @property votingPollIds polls whose vote is on its way to the server.
  */
 @Serializable
 private data class LocalState(
@@ -147,6 +148,7 @@ private data class LocalState(
     val stickerEditor: StickerEditorUi? = null,
     val search: SearchState = SearchState(),
     val pendingJumpMessageId: String? = null,
+    val votingPollIds: ImmutableList<String> = persistentListOf(),
 )
 
 /**
@@ -235,6 +237,8 @@ internal class ChatViewModel(
     private val isVisible = MutableStateFlow(false)
     private val localState = MutableStateFlow(LocalState())
     private val stickerAssetJobs = mutableMapOf<String, Job>()
+    // The latest choice made on a poll while its earlier vote is still on its way (see votePoll).
+    private val waitingVotes = mutableMapOf<String, List<String>>()
     // Lazy list rows are disposed while scrolling; keep a small byte cache so revisiting a sticker
     // does not reread its full file on every pass. It is cleared as soon as the chat is hidden.
     private val cachedStickerBytes = BoundedLruCache<MediaSource, ByteArray>(
@@ -402,6 +406,7 @@ internal class ChatViewModel(
             stickerEditor = local.stickerEditor,
             search = searchUi(search = local.search, preview = loaded?.preview, viewerId = messages.viewerId),
             pendingJumpMessageId = local.pendingJumpMessageId,
+            votingPollIds = local.votingPollIds,
         )
     }.stateIn(
         viewModelScope,
@@ -758,10 +763,27 @@ internal class ChatViewModel(
         }
     }
 
+    /**
+     * One vote at a time per poll: a choice made while the earlier one is still on its way waits
+     * and only the latest waiting choice is sent, so quick re-taps cannot overtake each other on
+     * the server. The answer shows at once either way (the repository stores it before asking).
+     */
     private fun votePoll(messageId: String, optionIds: List<String>) {
+        if (messageId in localState.value.votingPollIds) {
+            waitingVotes[messageId] = optionIds
+            return
+        }
+        localState.update { it.copy(votingPollIds = (it.votingPollIds + messageId).toImmutableList()) }
         viewModelScope.launch {
-            useCases.voteOnPoll(conversationId, MessageId(messageId), optionIds)
-                .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+            var choice: List<String>? = optionIds
+            while (choice != null) {
+                useCases.voteOnPoll(conversationId, MessageId(messageId), choice).onFailure { error ->
+                    waitingVotes.remove(messageId)
+                    emit(ChatEffect.ShowMessageError(error))
+                }
+                choice = waitingVotes.remove(messageId)
+            }
+            localState.update { it.copy(votingPollIds = (it.votingPollIds - messageId).toImmutableList()) }
         }
     }
 

@@ -304,6 +304,7 @@ internal fun ChatScreen(
     val currentItems by rememberUpdatedState(state.items)
     val currentStickerAssets by rememberUpdatedState(state.stickerAssets)
     val currentScreenVisible by rememberUpdatedState(state.isScreenVisible)
+    val currentVotingPollIds by rememberUpdatedState(state.votingPollIds)
     val peerName = state.peer?.title.orEmpty()
     val selectedMessageKeysState = remember { mutableStateOf<Set<String>>(emptySet()) }
     val onToggleMessageSelection = remember {
@@ -411,6 +412,7 @@ internal fun ChatScreen(
             },
             onToggleReaction = { messageId, emoji -> onAction(ChatAction.ToggleReaction(messageId, emoji)) },
             onVotePoll = { messageId, optionIds -> onAction(ChatAction.VoteOnPoll(messageId, optionIds)) },
+            isVotingOnPoll = { messageId -> messageId in currentVotingPollIds },
             stickerAssetForMessage = { key -> currentStickerAssets.firstOrNull { it.messageKey == key } },
             isScreenVisible = { currentScreenVisible },
             onLoadStickerAsset = { key, source -> onAction(ChatAction.LoadStickerAsset(key, source)) },

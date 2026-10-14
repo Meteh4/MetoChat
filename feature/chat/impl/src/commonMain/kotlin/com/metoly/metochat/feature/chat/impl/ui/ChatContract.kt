@@ -116,6 +116,7 @@ internal data class ChatSearchUi(
  * @property search the chat search, and the bar it shows while it is active.
  * @property pendingJumpMessageId the message the timeline must scroll to after a search result was
  *   picked; `null` when there is nothing to jump to.
+ * @property votingPollIds polls whose vote is on its way to the server (the answer already shows).
  */
 @Immutable
 @Serializable
@@ -149,6 +150,7 @@ internal data class ChatUiState(
     val stickerEditor: StickerEditorUi? = null,
     val search: ChatSearchUi = ChatSearchUi(),
     val pendingJumpMessageId: String? = null,
+    val votingPollIds: ImmutableList<String> = persistentListOf(),
 )
 
 @Serializable

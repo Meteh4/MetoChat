@@ -34,6 +34,7 @@ import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -116,11 +117,19 @@ class FakeMessageRepository : MessageRepository {
         return actionResult
     }
 
+    /** Every vote in order; a vote waits for [voteGate] first while one is set. */
+    val votes = mutableListOf<Pair<MessageId, List<String>>>()
+    var voteGate: CompletableDeferred<Unit>? = null
+
     override suspend fun voteOnPoll(
         conversationId: ConversationId,
         messageId: MessageId,
         optionIds: List<String>,
-    ): EmptyResult<MessageError> = actionResult
+    ): EmptyResult<MessageError> {
+        voteGate?.await()
+        votes += messageId to optionIds
+        return actionResult
+    }
 
     override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> =
         AppResult.Success(emptyList())
