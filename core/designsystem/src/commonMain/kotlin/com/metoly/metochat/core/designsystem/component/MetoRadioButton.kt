@@ -26,15 +26,16 @@ import kotlinx.coroutines.launch
 
 /**
  * MetoChat's circular radio button, the single-choice sibling of [MetoCheckbox] (see
- * `COMPONENT_RULES.md`, R-COMP-*). The two share the ambient light, the press language and
- * the API shape; they differ only in what forms inside the ring.
+ * `COMPONENT_RULES.md`, R-COMP-*). The two share the lit glass ([LitGlassDisc]), the press
+ * language and the API shape; they differ only in what forms over the glass.
  *
- * Unselected, it is an empty circle with a 2dp light-grey ring. When [selected], it
- * lights up like the checkbox: the disc fills with solid, lit colour inside the ring
- * and casts only a short reflection onto the surface hugging the ring (half a radius
- * out) — the rest of the light never leaves the component. Light, not glass (no blur,
- * no translucency, no specular highlight). A core dot grows into the middle of the lit
- * disc while the light settles; deselecting runs the choreography in reverse.
+ * Unselected, it is an empty circle with a 2dp light-grey ring — nothing else, no glass. When
+ * [selected], it lights up like the checkbox: a lamp comes on inside the ring **behind** a disc
+ * of clear glass — the glass toggle's lamp, a hot centre in the selected colour falling off into
+ * its glow colour, refracted and diffused by the glass over it — and the glass, having no body of
+ * its own, arrives with the light. The light never leaves the ring. A core dot grows into the
+ * middle of the lit disc, over the glass, while the light settles; deselecting runs the
+ * choreography in reverse, and the glass goes out with the lamp.
  *
  * There is deliberately no Material ripple (no default Material 3 indication): the press
  * feedback is the circle itself. Under the finger the disc shrinks and a soft circular wash
@@ -42,7 +43,7 @@ import kotlinx.coroutines.launch
  * a pop and is felt with `MetoHaptics.selectionChanged` (R-FB-2). Re-tapping the already
  * selected button does nothing perceivable, as a radio selection does not change.
  *
- * One animated progress value drives the glow, the ring colour and the dot, and it is read
+ * One animated progress value drives the lamp, the ring colour and the dot, and it is read
  * only in the draw / layer phases, so animating never recomposes (R-MOT-4, R-PERF-5). The
  * first composition never animates: a radio button that is already selected when it scrolls
  * into view is simply shown selected (R-MOT-3).
@@ -54,7 +55,7 @@ import kotlinx.coroutines.launch
  * Choosing between the options of one group stays the caller's state; a group of rows
  * should additionally be wrapped in `selectableGroup` by the caller.
  *
- * @param selected Whether this option shows the glow and the core dot.
+ * @param selected Whether this option shows the light and the core dot.
  * @param onClick Called when the button is tapped, or `null` for a display-only indicator
  *   driven by a parent that owns the click and the semantics.
  * @param enabled Disabled radio buttons do not respond and are drawn muted.
@@ -129,37 +130,46 @@ public fun MetoRadioButton(
                 .size(MetoSpacing.radioButtonSize)
                 .graphicsLayer {
                     // Animated values are read in the layer phase only (R-PERF-5): the disc
-                    // grows into its glow and answers a press, without recomposing.
+                    // grows into its light and answers a press, without recomposing.
                     val settled = progress.coerceIn(0f, 1f)
                     val scale = pressScale * clickPop.value * (UNSELECTED_SCALE + (1f - UNSELECTED_SCALE) * settled)
                     scaleX = scale
                     scaleY = scale
-                }
-                .drawBehind {
-                    drawMetoRadioButton(progress = progress, pressedProgress = pressedWash, colors = colors, enabled = enabled)
                 },
-        )
+        ) {
+            // 1–2. The lamp behind the glass and the glass over it (nothing while unselected).
+            LitGlassDisc(
+                lit = { progress },
+                coreColor = colors.selectedColorFor(enabled),
+                glowColor = colors.glowColorFor(enabled),
+                interactionSource = source,
+            )
+            // 3. The ring, the pressed wash and the dot: the glass's content, over it.
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .drawBehind {
+                        drawMetoRadioButton(progress = progress, pressedProgress = pressedWash, colors = colors, enabled = enabled)
+                    },
+            )
+        }
     }
 }
 
 /**
- * How far the core dot has grown for a glow [selectedProgress] of 0..1. The glow blooms
- * first and the dot follows it, so the dot only appears once the disc is visibly filled;
+ * How far the core dot has grown for a light [selectedProgress] of 0..1. The lamp comes on
+ * first and the dot follows it, so the dot only appears once the disc is visibly lit;
  * deselecting reverses the mapping. Pure and clamped, so it can be unit-tested without a
  * composition.
  */
 internal fun radioDotProgress(selectedProgress: Float): Float =
     ((selectedProgress - DOT_START) / (1f - DOT_START)).coerceIn(0f, 1f)
 
-/** Draws the short reflection, the lit disc, the ring and the core dot for one frame. */
+/** Draws the pressed wash, the ring and the core dot — the glass's content — for one frame. */
 private fun DrawScope.drawMetoRadioButton(progress: Float, pressedProgress: Float, colors: MetoRadioButtonColors, enabled: Boolean) {
     val settled = progress.coerceIn(0f, 1f)
     val radius = size.minDimension / 2f
     val selectedColor = colors.selectedColorFor(enabled)
-    if (settled > 0f) {
-        drawLightReflection(color = selectedColor, radius = radius, progress = settled)
-        drawLitDisc(color = selectedColor, radius = radius, progress = settled)
-    }
     val borderWidth = MetoSpacing.xxs.toPx()
     if (pressedProgress > 0f) {
         // Circular pressed wash, flush with the inside of the ring (never a boxed ripple).
@@ -169,7 +179,7 @@ private fun DrawScope.drawMetoRadioButton(progress: Float, pressedProgress: Floa
             center = center,
         )
     }
-    // The 2dp ring: its colour follows the glow from light grey to the selected colour.
+    // The 2dp ring: its colour follows the light from light grey to the selected colour.
     drawCircle(
         color = colors.borderColorFor(enabled = enabled, progress = settled),
         radius = radius - borderWidth / 2f,
@@ -191,7 +201,7 @@ private fun DrawScope.drawRadioDot(progress: Float, color: Color, radius: Float)
     )
 }
 
-/** The glow reaches this fraction of the animation before the core dot starts growing. */
+/** The light reaches this fraction of the animation before the core dot starts growing. */
 private const val DOT_START = 0.3f
 
 private const val PRESSED_SCALE = 0.84f

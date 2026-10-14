@@ -19,6 +19,7 @@ import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeSourceSelection
+import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.materials.HazeMaterials
 import dev.chrisbanes.haze.glass.GlassDefaults
@@ -62,7 +63,9 @@ internal class GlassFill(val modifier: Modifier, val kind: GlassKind)
  *
  * @param shape The surface outline, so refraction follows it. Clip with the same
  *   shape for the content.
- * @param containerColor The glass color (Material 3 container color; the frosted tint).
+ * @param containerColor The glass color (Material 3 container color; the frosted tint). Transparent
+ *   makes clear glass with no body of its own — nothing but what it refracts — for a control whose
+ *   glass must vanish with its light (the selection controls, R-COMP-45).
  * @param tint An extra tint laid over the glass (frosted glass is tinted with it composited over
  *   [containerColor]).
  * @param fullyBlurred Liquid glass keeps part of the backdrop sharp on small surfaces (Regular
@@ -102,10 +105,12 @@ internal fun glassFill(
             HazeInput.Sources(backdrop.hazeState, selection = sourceSelection)
         }
         val frostedColor = tint?.compositeOver(containerColor) ?: containerColor
-        val material = if (litContent) {
-            HazeMaterials.ultraThin(containerColor = frostedColor)
-        } else {
-            HazeMaterials.thin(containerColor = frostedColor)
+        val material = when {
+            // Clear glass has no body: nothing to tint the light under it with (the materials
+            // would tint it with black at the dark alpha).
+            containerColor.alpha == 0f -> HazeBlurStyle { backgroundColor(frostedColor) }
+            litContent -> HazeMaterials.ultraThin(containerColor = frostedColor)
+            else -> HazeMaterials.thin(containerColor = frostedColor)
         }
         val style = remember(material) { material.then { blurRadius(FrostedBlurRadius) } }
         GlassFill(modifier = Modifier.hazeBlur(input = input, style = style), kind = GlassKind.Frosted)
