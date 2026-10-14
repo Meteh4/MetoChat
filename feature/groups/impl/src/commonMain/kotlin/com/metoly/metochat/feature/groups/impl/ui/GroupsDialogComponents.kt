@@ -3,7 +3,6 @@ package com.metoly.metochat.feature.groups.impl.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,6 +24,7 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.component.MetoToastState
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.effect.OnTextEdited
 import com.metoly.metochat.feature.groups.impl.resources.Res
@@ -35,13 +35,14 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_create_subtitle
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_title
 import com.metoly.metochat.feature.groups.impl.resources.groups_friends_empty
 import com.metoly.metochat.feature.groups.impl.resources.groups_group_name
+import com.metoly.metochat.feature.groups.impl.resources.groups_group_name_hint
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The sheet that makes a group: the photo and the name side by side at the top (the photo is
- * optional and waits on the device until the group exists), then the friends — the ones already
- * picked as a strip of avatars, a search box, and the list of check-box tiles — and the primary
- * button at the bottom. It cannot be swiped away while the group is being created.
+ * The sheet that makes a group: the photo over the name at the top, as the group's settings show
+ * them (the photo is optional and waits on the device until the group exists), then the friends —
+ * the ones already picked as a strip of avatars, a search box, and the list of check-box tiles —
+ * and the primary button at the bottom. It cannot be swiped away while the group is being created.
  *
  * @param toastState The feedback of this sheet (a photo that cannot be read, a group that cannot
  * be created); it is drawn inside the sheet, where it can be seen.
@@ -141,8 +142,8 @@ private fun CreateGroupContent(
 }
 
 /**
- * What the group will be known by: its (optional) photo and its name, in one row. The field has no
- * hint line here so the photo and the field centre on the same line.
+ * What the group will be known by: its (optional) photo over its name, laid out as the group's
+ * settings sheet lays them out, with the photo at the size the profile uses.
  */
 @Composable
 private fun CreateGroupIdentity(
@@ -150,16 +151,14 @@ private fun CreateGroupIdentity(
     onAction: (GroupsAction) -> Unit,
     onPickGroupPhoto: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.lg),
-        verticalAlignment = Alignment.CenterVertically,
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.xs),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.lg),
     ) {
         MetoEditableAvatar(
             onEditClick = onPickGroupPhoto,
             editContentDescription = stringResource(Res.string.groups_create_photo_description),
-            size = MetoSpacing.compactEditableAvatarSize,
-            editButtonSize = MetoSpacing.compactAvatarEditButtonSize,
             enabled = !dialog.isCreating,
         ) { avatarSize ->
             GroupPhotoAvatar(photoPath = null, size = avatarSize, localUri = dialog.photoUri)
@@ -168,7 +167,7 @@ private fun CreateGroupIdentity(
             value = dialog.title,
             enabled = !dialog.isCreating,
             onValueChange = { onAction(GroupsAction.CreateTitleChanged(it)) },
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.fillMaxWidth(),
         )
     }
 }
@@ -190,7 +189,9 @@ private fun GroupNameField(
         state = state,
         label = stringResource(Res.string.groups_group_name),
         modifier = modifier,
+        supportingText = stringResource(Res.string.groups_group_name_hint),
         enabled = enabled,
+        leadingIcon = MetoIcons.Groups,
         keyboardOptions = GroupNameKeyboardOptions,
         onKeyboardAction = { keyboard?.hide() },
         inputTransformation = GroupNameInputTransformation,

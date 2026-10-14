@@ -52,12 +52,6 @@ public object MetoSpacing {
     /** Visual diameter of the glass edit button on the editable avatar; its target stays [touchTarget]. */
     public val avatarEditButtonSize: Dp = 40.dp
 
-    /** Diameter of an editable photo that shares a row with a text field (a new group's photo). */
-    public val compactEditableAvatarSize: Dp = 72.dp
-
-    /** Visual diameter of the edit button on a compact editable avatar; its target stays [touchTarget]. */
-    public val compactAvatarEditButtonSize: Dp = 32.dp
-
     /** Max content width for forms on tablets / desktop. */
     public val formMaxWidth: Dp = 480.dp
 

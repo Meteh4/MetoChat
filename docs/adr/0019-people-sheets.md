@@ -46,8 +46,10 @@ next search replaces the list, so the sheet can show the picks as a strip of ava
 when the create dialog is open (and still saves straight away for an open group). `create()` makes
 the group, then uploads the photo with the existing `UpdateGroupPhotoUseCase`; a failed upload is
 reported (`ShowGroupError`) and the chat opens all the same — the photo can be set again from the
-group's settings. No new RPC, no new migration. The sheet shows the photo in a compact
-`MetoEditableAvatar` (`compactEditableAvatarSize` / `compactAvatarEditButtonSize`) beside the name.
+group's settings. No new RPC, no new migration. The sheet shows the photo in the same
+`MetoEditableAvatar`, at the same size, as the profile and the group's settings, with the name
+field under it: a compact variant beside the name was tried first and dropped — a 32dp glass
+button on a 72dp photo read as a different control, and its 48dp touch target had nowhere to go.
 
 ### 5. Add friend starts with your own username
 

@@ -57,10 +57,9 @@ private const val SQRT_2 = 1.4142135f
  * @param onEditClick The user asked to change the photo (the caller opens its choices).
  * @param editContentDescription What the button does, for screen readers ("Change profile photo").
  * @param size The avatar's diameter; the default is 1.5 × the 96dp profile header avatar.
- * @param editButtonSize The button's visual diameter (its pencil scales with it); pass the compact
- * token along with [MetoSpacing.compactEditableAvatarSize] so the button does not swallow a small
- * photo. Whatever the two sizes, the button's centre sits on the photo's rim at the bottom-end
- * diagonal, a hair inside it.
+ * @param editButtonSize The button's visual diameter (its pencil scales with it). Whatever the two
+ * sizes, the button's centre sits on the photo's rim at the bottom-end diagonal, a hair inside it.
+ * Every editable photo in the app uses the defaults, so they all read as the same control.
  * @param isBusy A change is in flight; see above.
  * @param avatar The avatar to show, drawn at the given diameter (e.g. `MetoAvatar(size = it)`).
  */
