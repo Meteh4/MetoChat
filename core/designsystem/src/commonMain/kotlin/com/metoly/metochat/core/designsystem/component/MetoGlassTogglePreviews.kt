@@ -1,0 +1,58 @@
+package com.metoly.metochat.core.designsystem.component
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material3.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
+import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+
+/**
+ * The toggle in both live states and both disabled states. The first two hold their state with
+ * `remember`, so tapping them in an interactive preview exercises the whole travel — the indicator's
+ * slide, stretch, colour cross-fade and captions — exactly as a screen would drive it. Without a
+ * backdrop behind them the track falls back to its opaque fill, which is the state a preview can
+ * always show (R-COMP-35).
+ */
+@Preview(name = "MetoGlassToggle light", showBackground = true)
+@Composable
+private fun MetoGlassToggleLightPreview() {
+    MetoChatTheme(darkTheme = false) {
+        MetoGlassTogglePreviewContent()
+    }
+}
+
+@Preview(name = "MetoGlassToggle dark", showBackground = true)
+@Composable
+private fun MetoGlassToggleDarkPreview() {
+    MetoChatTheme(darkTheme = true) {
+        MetoGlassTogglePreviewContent()
+    }
+}
+
+@Composable
+private fun MetoGlassTogglePreviewContent(modifier: Modifier = Modifier) {
+    Surface(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.padding(MetoSpacing.xl),
+            verticalArrangement = Arrangement.spacedBy(MetoSpacing.lg),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            var lit by remember { mutableStateOf(true) }
+            var idle by remember { mutableStateOf(false) }
+            MetoGlassToggle(checked = lit, onCheckedChange = { lit = it })
+            MetoGlassToggle(checked = idle, onCheckedChange = { idle = it })
+            MetoGlassToggle(checked = true, onCheckedChange = {}, enabled = false)
+            MetoGlassToggle(checked = false, onCheckedChange = {}, enabled = false)
+        }
+    }
+}

@@ -29,6 +29,10 @@ public object MetoSpacing {
     /** The box the loading indicator morphs inside; a shallow shape breathes smaller within it. */
     public val loadingIndicatorSize: Dp = 96.dp
 
+    /** Visual size of the glass toggle's pill track; its interactive target stays [touchTarget]. */
+    public val glassToggleTrackWidth: Dp = 76.dp
+    public val glassToggleTrackHeight: Dp = 36.dp
+
     /** Shared width for media, audio-file and poll message content; parent constraints may reduce it. */
     public val messageMediaWidth: Dp = 280.dp
 

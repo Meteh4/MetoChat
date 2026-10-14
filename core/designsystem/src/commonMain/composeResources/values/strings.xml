@@ -4,4 +4,6 @@
     <string name="designsystem_navigate_back">Navigate back</string>
     <string name="designsystem_dismiss">Dismiss</string>
     <string name="designsystem_loading">Loading</string>
+    <string name="designsystem_toggle_on">ON</string>
+    <string name="designsystem_toggle_off">OFF</string>
 </resources>
