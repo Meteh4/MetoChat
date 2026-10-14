@@ -124,11 +124,12 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
    so a transparent one leaves the glass nothing but what it refracts. That gives the toggle's
    "no glass when off" for free: an unselected control is only its ring, and the glass arrives
    with the light as the lamp fades in. Two details carry the pattern to a 24dp disc:
-   - The lit-content glass bends the rim over 12dp and displaces it by up to 15dp — on a 24dp
-     control that is the whole radius — so a lamp clipped to the disc would let the glass sample
-     the page through its rim. The lamp is therefore drawn 12dp *past* the disc under a clip:
-     the captured layer keeps the bleed (Haze records a source's own draw, not its ancestors'
-     clip), the screen shows only the disc, and the refracted rim finds the lamp's falloff.
+   - The lamp is a light at the centre, not a fill. A first version filled the disc edge to edge
+     (bleeding past it so the refracted rim would find light), and on the device the glass did
+     not show: a uniform fill gives it nothing to soften or bend. The lamp now reaches 80% of the
+     radius — solid over the middle half of the diameter, a quarter of the disc, where the mark or
+     dot sits, and faded out before the ring — so the page stays visible through the glass around
+     it, and the glass shows in the falloff it softens and the page it bends in at the rim.
    - The frosted fallback (`HazeMaterials`) tints with the container colour at a luminance alpha,
      which for a transparent container is black at 55%; `glassFill` gives a transparent
      container an untinted blur instead.
@@ -147,8 +148,8 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
   that never had a backdrop. Each toggle costs one captured layer and one glass effect of 64×36dp,
   redrawn every frame by the breath; measure a settings list on a low-end Android 13 device
   (PROJECT_RULES §12.3).
-- Each *selected* checkbox or radio button costs one captured layer (48×48dp, with the bleed) and
-  one glass effect of 24dp; unselected ones cost nothing. A multi-select list with many rows
+- Each *selected* checkbox or radio button costs one captured layer and one glass effect of 24dp;
+  unselected ones cost nothing. A multi-select list with many rows
   selected (the contact picker) is the case to measure; if it does not hold, the fallback is a
   per-screen switch to the opaque lit disc, not a change to the language.
 - The light's geometry and the lit-content optics were tuned against a simulation of the blur and

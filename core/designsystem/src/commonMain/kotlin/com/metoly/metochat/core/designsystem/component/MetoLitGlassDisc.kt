@@ -14,10 +14,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.center
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.unit.Constraints
-import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
@@ -29,9 +25,11 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
  *
  * 1. **The lamp**, behind the glass: the shared [lampBrush] — a hot source in the core colour,
  *    falling off into the glow colour — at the opacity [lit] gives, captured as the control's own
- *    backdrop. It is drawn [LampBleed] *past* the disc on purpose: the clip hides that bleed on
- *    screen, but the captured layer keeps it, so when the glass bends the rim inwards it finds
- *    light there, not the page, and the lit disc reaches its ring without a see-through seam.
+ *    backdrop. It is a light at the **centre** of the disc, not a fill: solid over about the
+ *    middle half of the diameter (a quarter of the disc, where the mark or dot sits) and fading
+ *    out before the ring ([LAMP_RADIUS_FRACTION]), so the page stays visible through the glass
+ *    around it. A disc filled edge to edge gave the glass nothing to work on; the glass shows in
+ *    the falloff it softens and in the page it bends in at the rim.
  * 2. **The glass**, over the lamp: lit-content glass (`glassFill(litContent = true)`) with a
  *    **transparent** container, so it is nothing but what it refracts — over the lamp a lens of
  *    light, over nothing at all nothing at all.
@@ -47,7 +45,7 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
  *
  * @param lit How lit the control is, 0..1, read in the draw phase only: the selection progress.
  * @param coreColor The lamp's hot body — the control's selected colour.
- * @param glowColor The colour the lamp falls off into towards and past the disc's edge.
+ * @param glowColor The colour the lamp falls off into as it fades out towards the ring.
  * @param interactionSource The control's press source, so the glass lights under the finger.
  */
 @Composable
@@ -69,45 +67,31 @@ internal fun BoxScope.LitGlassDisc(
         interactionSource = interactionSource,
         litContent = true,
     )
-    // 1. The lamp, captured as the glass's backdrop, bleeding past the disc under the clip.
-    Box(modifier = Modifier.matchParentSize().clip(CircleShape)) {
-        Box(
-            modifier = Modifier
-                .bleed(LampBleed)
-                .metoBackdropSource(backdrop)
-                .drawWithCache {
-                    // The brush depends on colour and size only; the light's strength is read in
-                    // the draw below, so a frame of the selection animation redraws a cached brush.
-                    val radius = size.minDimension / 2f
-                    val lampCenter = size.center
-                    val brush = lampBrush(coreColor = coreColor, glowColor = glowColor, radius = radius, center = lampCenter)
-                    onDrawBehind {
-                        drawCircle(brush = brush, radius = radius, center = lampCenter, alpha = lit().coerceIn(0f, 1f))
-                    }
-                },
-        )
-    }
+    // 1. The lamp at the centre of the disc, captured as the glass's backdrop (R-COMP-21: clipped).
+    Box(
+        modifier = Modifier
+            .matchParentSize()
+            .metoBackdropSource(backdrop)
+            .clip(CircleShape)
+            .drawWithCache {
+                // The brush depends on colour and size only; the light's strength is read in the
+                // draw below, so a frame of the selection animation redraws a cached brush.
+                val radius = size.minDimension / 2f * LAMP_RADIUS_FRACTION
+                val lampCenter = size.center
+                val brush = lampBrush(coreColor = coreColor, glowColor = glowColor, radius = radius, center = lampCenter)
+                onDrawBehind {
+                    drawCircle(brush = brush, radius = radius, center = lampCenter, alpha = lit().coerceIn(0f, 1f))
+                }
+            },
+    )
     // 2. The glass over the lamp, clipped to the disc as the lamp is.
     Box(modifier = Modifier.matchParentSize().clip(CircleShape).then(fill.modifier))
 }
 
 /**
- * Lays the content out [amount] larger than the incoming bounds on every side, centred, so it
- * overflows them evenly; the parent's clip decides what of the overflow is seen.
+ * The lamp's reach as a fraction of the disc radius: the shared lamp is solid to 65% of its
+ * reach and fades out over the rest, so at 0.8 the light is solid over the middle half of the
+ * diameter — a quarter of the disc, under the mark or dot — and gone a little before the ring,
+ * leaving a clear margin of glass the page shows through.
  */
-private fun Modifier.bleed(amount: Dp): Modifier = layout { measurable, constraints ->
-    val bleed = amount.roundToPx()
-    val placeable = measurable.measure(
-        Constraints.fixed(width = constraints.maxWidth + 2 * bleed, height = constraints.maxHeight + 2 * bleed),
-    )
-    layout(constraints.maxWidth, constraints.maxHeight) {
-        placeable.place(x = -bleed, y = -bleed)
-    }
-}
-
-/**
- * How far the lamp runs on past the disc, on every side: the lit-content glass bends the rim over
- * 12dp and displaces it by up to 15dp, so it needs about this much light beyond the disc to
- * refract; on a 24dp control the lamp's falloff then ends half way out, at the glow colour.
- */
-private val LampBleed: Dp = 12.dp
+private const val LAMP_RADIUS_FRACTION = 0.8f
