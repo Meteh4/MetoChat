@@ -5,28 +5,72 @@ import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
- * The toggle's motion is one travel fraction — 0 unchecked, 1 checked — so the mappings that read it
- * are pure and clamped and can be reasoned about without rendering anything (R-COMP-39).
+ * The toggle's motion is one travel fraction — 0 unchecked, 1 checked — so the mappings that read it,
+ * and the rule that decides where a drag lands, are pure and clamped and can be reasoned about
+ * without rendering anything or moving a pointer (R-COMP-39).
  */
 class MetoGlassToggleTest {
 
     @Test
-    fun `the indicator stretches only while it travels, most at mid-travel`() {
-        assertEquals(0f, travelStretch(0f))
-        assertEquals(0f, travelStretch(1f), absoluteTolerance = 0.000001f)
-        val mid = travelStretch(0.5f)
-        assertTrue(mid > 0.1f, "mid-travel must stretch visibly, was $mid")
-        assertTrue(mid <= 0.12f, "the stretch must keep the lens' cap, was $mid")
-        // Symmetric: leaving and arriving read the same.
-        assertEquals(travelStretch(0.25f), travelStretch(0.75f), absoluteTolerance = 0.000001f)
+    fun `the indicator stretches with its speed, up to the lens' cap`() {
+        assertEquals(0f, velocityStretch(0f))
+        val slow = velocityStretch(1f)
+        val fast = velocityStretch(3f)
+        assertTrue(slow > 0f, "any motion must stretch a little, was $slow")
+        assertTrue(fast > slow, "faster must stretch more: $fast vs $slow")
+        assertEquals(0.12f, velocityStretch(4f), absoluteTolerance = 0.000001f)
+        assertEquals(0.12f, velocityStretch(40f), absoluteTolerance = 0.000001f)
     }
 
     @Test
-    fun `a stray travel value cannot stretch the indicator past its cap`() {
-        val cap = 0.12f + 0.000001f
-        listOf(-4f, -0.5f, 1.5f, 9f).forEach { travel ->
-            assertTrue(travelStretch(travel) in 0f..cap, "stretch escaped at travel $travel")
+    fun `the stretch is the same in both directions and never negative`() {
+        assertEquals(velocityStretch(2f), velocityStretch(-2f), absoluteTolerance = 0.000001f)
+        listOf(-50f, -0.1f, 0f, 0.1f, 50f).forEach { velocity ->
+            assertTrue(velocityStretch(velocity) in 0f..0.12f, "stretch escaped at velocity $velocity")
         }
+    }
+
+    @Test
+    fun `the states rest at the two ends of the travel`() {
+        assertEquals(0f, false.travelEnd())
+        assertEquals(1f, true.travelEnd())
+    }
+
+    @Test
+    fun `a slow release settles on the nearer rest`() {
+        val threshold = 4f
+        assertEquals(false, settleTarget(travel = 0.2f, velocity = 0f, flingThreshold = threshold))
+        assertEquals(true, settleTarget(travel = 0.8f, velocity = 0f, flingThreshold = threshold))
+        // Exactly half way counts as checked: the finger got it there.
+        assertEquals(true, settleTarget(travel = 0.5f, velocity = 0f, flingThreshold = threshold))
+        // A slow movement the other way does not override the place.
+        assertEquals(true, settleTarget(travel = 0.8f, velocity = -1f, flingThreshold = threshold))
+        assertEquals(false, settleTarget(travel = 0.2f, velocity = 1f, flingThreshold = threshold))
+    }
+
+    @Test
+    fun `a flick goes the way it was thrown wherever it lets go`() {
+        val threshold = 4f
+        assertEquals(true, settleTarget(travel = 0.1f, velocity = 6f, flingThreshold = threshold))
+        assertEquals(false, settleTarget(travel = 0.9f, velocity = -6f, flingThreshold = threshold))
+        // The threshold itself is a flick.
+        assertEquals(true, settleTarget(travel = 0.1f, velocity = threshold, flingThreshold = threshold))
+        assertEquals(false, settleTarget(travel = 0.9f, velocity = -threshold, flingThreshold = threshold))
+    }
+
+    @Test
+    fun `the travel range is the track minus both rest insets`() {
+        val width = 76f
+        val height = 36f
+        val range = indicatorTravelRange(width, height)
+        assertEquals(
+            indicatorCenterFromStart(1f, width, height) - indicatorCenterFromStart(0f, width, height),
+            range,
+            absoluteTolerance = 0.0001f,
+        )
+        assertTrue(range > 0f && range < width)
+        // A track too short for its own insets has no travel, never a negative one.
+        assertEquals(0f, indicatorTravelRange(10f, 36f))
     }
 
     @Test
