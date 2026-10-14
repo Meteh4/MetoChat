@@ -55,19 +55,20 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
    start, and at the start when unchecked with OFF captioning the end, mirrored in right-to-left
    layouts. `MetoGlassToggleColors` lerps from the off pair to the on pair accordingly.
 4. **A torch at the rim.** The lamp is three layers: a shared ambient wash and a halo — soft
-   ovals, longer than they are tall — and the beam, a **pill** of the unlit disc's proportions
-   (an elliptical beam was tried and read as a wrong shape against the pill track). At the checked
-   rest the beam's source sits 0.3 track heights in from the end, inside the track's end cap but
-   past its centre, and the beam lies 2× as wide as it is tall, so the track's rounded end cuts its
-   outer half and the beam appears to be shone from the edge of the track along it. Its fill is a
-   linear gradient along the track: hot (the core whitened) up to where the rim cuts it, the core
-   colour, then the glow colour fading to nothing at the inner end; the wash and halo are carried
-   the same way (40% and 20% of the distance to the middle). On the move the light gathers into a
-   short pill of the disc's aspect (`travelSpread`), lit evenly like the disc it dissolves out of
-   (the gradient's taper follows the spread), and stretches with its speed as the lens does
-   (`velocityStretch`, whether a spring or a finger moves it). Brushes are centred on the origin
-   and translated to the source, so `drawWithCache` rebuilds them only while the indicator moves
-   and the resting breath redraws cached brushes.
+   ovals, longer than they are tall — and the beam, a soft radial light held in a **pill** of the
+   unlit disc's proportions. At the checked rest the beam's source — the hot centre of its radial
+   gradient — sits 0.3 track heights in from the end, inside the track's end cap but past its
+   centre, and the pill lies 2× as wide as it is tall, so the track's rounded end cuts its outer
+   half and the beam appears to be shone from the edge of the track along it, fading from the hot
+   source through the core colour into the glow colour towards the middle; the wash and halo are
+   carried the same way (40% and 20% of the distance to the middle). The light's radial falloff
+   reaches 1.3× further than the pill it is drawn in (`BEAM_REACH`), so the pill's edge still
+   carries some light: a bare oval glow (reach 1) read as a wrong shape against the pill track, a
+   pill filled edge to edge read as a flat shape, and this sits between the two. On the move the
+   light gathers into a short pill of the disc's aspect (`travelSpread`) and stretches with its
+   speed as the lens does (`velocityStretch`, whether a spring or a finger moves it). Brushes are
+   centred on the origin and translated to the source, so `drawWithCache` rebuilds them only while
+   the indicator moves and the resting breath redraws cached brushes.
 5. **A disc over the glass when unchecked, dissolving into the lamp.** How lit the indicator is
    follows the travel fraction — ahead of it: a quadratic ease-out (`litAt`), so a toggle dragged
    half way is three quarters lit and the change reads as light early instead of a warm disc that
