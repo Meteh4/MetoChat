@@ -90,7 +90,7 @@ public fun MetoGlassToggle(
     // colour, its stretch and both captions, so they can never disagree. ON_END is the checked
     // rest, OFF_END the unchecked one.
     val travel by transition.animateFloat(
-        transitionSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        transitionSpec = { MaterialTheme.motionScheme.defaultSpatialSpec<Float>() },
         label = "metoGlassToggleTravel",
     ) { if (it) ON_END else OFF_END }
     // The resting light breathes: an ambient loop, not a state change, so it runs on an explicit
