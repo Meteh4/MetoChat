@@ -250,16 +250,6 @@ private const val GLOW_IDLE_INTENSITY = 0.8f
 private const val GLOW_TRAVEL_LIFT = 0.4f
 
 /**
- * The margin between the resting disc and the pill, as a fraction of the track height: the same
- * above and below the disc as between its tip and the start end, so the oval sits in the end cap
- * with an even margin, as a switch's thumb does.
- */
-private const val DISC_MARGIN_FRACTION = 0.17f
-
-/** The resting disc's centre, as a fraction of the track height in from the start. */
-internal const val DISC_REST_CENTER_FRACTION = DISC_MARGIN_FRACTION + DISC_RADIUS_FRACTION * DISC_ASPECT
-
-/**
  * The resting lamp's source, as a fraction of the track height in from the end: inside the pill's
  * end cap but well past its centre, at the rim, so the beam is shone from the end of the track
  * along it and the pill's edge cuts the beam's outer half.
@@ -284,6 +274,16 @@ internal const val DISC_RADIUS_FRACTION = 0.33f
  * so the disc dissolves into a light of its own shape.
  */
 internal const val DISC_ASPECT = 1.3f
+
+/**
+ * The margin between the resting disc and the pill, as a fraction of the track height: the same
+ * above and below the disc as between its tip and the start end, so the oval sits in the end cap
+ * with an even margin, as a switch's thumb does.
+ */
+private const val DISC_MARGIN_FRACTION = 0.17f
+
+/** The resting disc's centre, as a fraction of the track height in from the start. */
+internal const val DISC_REST_CENTER_FRACTION = DISC_MARGIN_FRACTION + DISC_RADIUS_FRACTION * DISC_ASPECT
 
 /**
  * Width over height of each lamp layer: long when the lit beam rests along the track's end; the
