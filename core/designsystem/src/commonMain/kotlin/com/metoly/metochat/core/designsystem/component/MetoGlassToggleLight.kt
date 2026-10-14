@@ -22,15 +22,16 @@ import kotlin.math.sin
  * there; as the indicator travels the disc brightens, takes the lamp's colour and dissolves while
  * the lamp comes on behind the glass — ahead of the travel ([litAt]), so the change reads as light
  * early — until at the checked rest only the lamp is left: its source sits at the very rim of the
- * pill's end, its beam reaches along the track and fades into the glow colour towards the middle,
- * and its outer edge *is* the pill's edge (the pill clips it). This is the same however the
- * indicator got where it is — carried by the settle animation or held by a finger.
+ * pill's end, its beam — a pill of the disc's proportions grown long — reaches along the track and
+ * fades into the glow colour towards the middle, and its outer edge *is* the track's edge (the
+ * track clips it). This is the same however the indicator got where it is — carried by the settle
+ * animation or held by a finger.
  *
  * Everything that follows the travel is resolved once per travel step: where the indicator sits,
  * how long the beam lies, how far its glow leans, how lit it is, and the brushes. The brushes are
- * centred on the origin and drawn translated to [center], so they depend on colour and size only
- * and survive the breath unchanged. The toggle builds one inside each `drawWithCache` and draws it
- * with [drawToggleLamp] (behind the glass) and [drawToggleDisc] (over it).
+ * centred on the origin and drawn translated to [center], so they survive the breath unchanged.
+ * The toggle builds one inside each `drawWithCache` and draws it with [drawToggleLamp] (behind the
+ * glass) and [drawToggleDisc] (over it).
  *
  * @param travel The toggle's travel fraction: 0 at the unchecked rest, 1 at the checked one.
  * @param velocity How fast the indicator is moving, in travel fractions per second; it stretches
@@ -85,6 +86,18 @@ internal class ToggleLight(
     val beamRadius: Float = trackHeight * BEAM_RADIUS_FRACTION
     val beamAspect: Float = restingAspect(DISC_ASPECT, BEAM_REST_ASPECT)
 
+    /** The beam: a pill, [beamAspect] times as wide as it is tall, centred on the source. */
+    val beamSize: Size = Size(width = 2f * beamRadius * beamAspect, height = 2f * beamRadius)
+
+    /** Which way along the track leads from the source towards the middle: +1 or −1 in x. */
+    private val inward: Float = if (trackWidth / 2f - center.x < 0f) -1f else 1f
+
+    /**
+     * How far the beam is shaped as a torch's — hot at the rim, fading inwards — rather than lit
+     * evenly like the disc: fully at the checked rest, not at all while it travels gathered.
+     */
+    private val taper: Float = spread * lit
+
     /** The disc: a pill, [DISC_ASPECT] times as wide as it is tall, as the gathered beam is. */
     val discSize: Size = Size(
         width = 2f * trackHeight * DISC_RADIUS_FRACTION * DISC_ASPECT,
@@ -119,25 +132,34 @@ internal class ToggleLight(
     )
 
     /**
-     * The beam: a hot source, the solid core colour, then the glow colour as it reaches along the
-     * track, melting into the halo. The pill clips the half behind the source at the rim.
+     * The beam's fill, along the track from the pill's outer end to its inner one: at the checked
+     * rest a hot source up to where the track's rim cuts the pill ([BEAM_RIM_STOP]), the solid core
+     * colour, then the glow colour as it reaches along the track, melting into the halo; gathered
+     * mid-travel, the core colour evenly, as the disc it is dissolving out of ([taper]).
      */
-    val beamBrush: Brush = Brush.radialGradient(
-        0f to lerp(coreColor, Color.White, BEAM_HOT_FRACTION),
-        BEAM_HOT_STOP to coreColor,
-        BEAM_WARM_STOP to lerp(coreColor, glowColor, BEAM_WARM_FRACTION),
-        1f to glowColor.copy(alpha = 0f),
-        center = Offset.Zero,
-        radius = beamRadius,
-    )
+    val beamBrush: Brush = run {
+        val hot = lerp(coreColor, lerp(coreColor, Color.White, BEAM_HOT_FRACTION), taper)
+        val warm = lerp(coreColor, lerp(coreColor, glowColor, BEAM_WARM_FRACTION), taper)
+        val faded = lerp(coreColor, glowColor.copy(alpha = 0f), taper)
+        val halfLength = beamSize.width / 2f
+        Brush.linearGradient(
+            0f to hot,
+            BEAM_RIM_STOP to hot,
+            BEAM_CORE_STOP to coreColor,
+            BEAM_WARM_STOP to warm,
+            1f to faded,
+            start = Offset(-inward * halfLength, 0f),
+            end = Offset(inward * halfLength, 0f),
+        )
+    }
 }
 
 /**
  * One frame of the lamp, behind the glass, from its source outwards: the wash leaning towards the
- * middle of the track, the halo, then the beam — every layer an oval, squashed together along the
- * travel while the indicator moves — at the strength the travel has lit it. Nothing is drawn while
- * the lamp is out. The caller clips it to the track, so the light never leaves the pill and the
- * pill's end cuts the beam's outer edge (R-COMP-21).
+ * middle of the track and the halo — soft ovals — then the beam, a pill like the disc, all squashed
+ * together along the travel while the indicator moves, at the strength the travel has lit it.
+ * Nothing is drawn while the lamp is out. The caller clips it to the track, so the light never
+ * leaves the track and the track's end cuts the beam's outer half (R-COMP-21).
  *
  * @param breath The resting lamp's breath, 0 at its lowest and 1 at its fullest; it lives in the
  *   glow around the beam.
@@ -156,8 +178,14 @@ internal fun DrawScope.drawToggleLamp(light: ToggleLight, breath: Float) {
                 val haloAlpha = (HALO_ALPHA * glow).coerceAtMost(1f)
                 drawOvalLight(light.haloBrush, light.haloRadius, light.haloAspect, alpha = haloAlpha)
             }
-            // 3. The beam itself, as far on as the travel has lit it.
-            drawOvalLight(light.beamBrush, light.beamRadius, light.beamAspect, alpha = light.lit)
+            // 3. The beam itself — the disc's pill, lit and grown long — as far on as the travel has lit it.
+            drawRoundRect(
+                brush = light.beamBrush,
+                topLeft = Offset(-light.beamSize.width / 2f, -light.beamSize.height / 2f),
+                size = light.beamSize,
+                cornerRadius = CornerRadius(light.beamRadius),
+                alpha = light.lit,
+            )
         }
     }
 }
@@ -183,7 +211,7 @@ internal fun DrawScope.drawToggleDisc(light: ToggleLight) {
     }
 }
 
-/** A radial brush pulled into an oval: a disc of [radius] about the origin, [aspect] times as wide as it is tall. */
+/** A radial brush pulled into an oval: a glow of [radius] about the origin, [aspect] times as wide as it is tall. */
 private fun DrawScope.drawOvalLight(brush: Brush, radius: Float, aspect: Float, alpha: Float) {
     scale(scaleX = aspect, scaleY = 1f, pivot = Offset.Zero) {
         drawCircle(brush = brush, radius = radius, center = Offset.Zero, alpha = alpha)
@@ -300,9 +328,19 @@ private const val WASH_REST_ASPECT = 1.9f
 private const val MOVING_ASPECT = 1f
 private const val WASH_MOVING_ASPECT = 1.2f
 
-/** The halo's strength at its centre, and the beam's hot source, its solid core and where it warms. */
+/** The halo's strength at its centre, and how far the beam's source whitens and its far end warms. */
 private const val HALO_ALPHA = 0.55f
 private const val BEAM_HOT_FRACTION = 0.35f
-private const val BEAM_HOT_STOP = 0.3f
-private const val BEAM_WARM_STOP = 0.65f
 private const val BEAM_WARM_FRACTION = 0.5f
+
+/**
+ * Stops of the beam's fill, as fractions of the resting pill from its outer end: the track's rim
+ * cuts the pill at [BEAM_RIM_STOP] (the source sits [LAMP_REST_CENTER_FRACTION] in from the rim,
+ * half the pill's length is its radius times its resting aspect), so the fill is hot up to there,
+ * the core colour at [BEAM_CORE_STOP] and warming from [BEAM_WARM_STOP] to the faded inner end.
+ * Declared after the constants they are derived from: file-level initialisers run in order.
+ */
+private const val BEAM_RIM_STOP =
+    (BEAM_RADIUS_FRACTION * BEAM_REST_ASPECT - LAMP_REST_CENTER_FRACTION) / (2f * BEAM_RADIUS_FRACTION * BEAM_REST_ASPECT)
+private const val BEAM_CORE_STOP = 0.5f
+private const val BEAM_WARM_STOP = 0.75f
