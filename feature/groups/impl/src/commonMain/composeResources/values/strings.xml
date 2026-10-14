@@ -40,7 +40,7 @@
     <string name="groups_error_invalid_title">Enter a group name from 1 to 64 characters.</string>
     <string name="groups_error_invalid_photo">Choose a photo that can be opened.</string>
     <string name="groups_error_photo_too_large">This photo is too large to use as a group photo.</string>
-    <string name="groups_error_create_photo">The group is ready, but its photo could not be uploaded. You can add one from the group\'s settings.</string>
+    <string name="groups_error_create_photo">The group is ready, but its photo could not be uploaded. You can add one from the group's settings.</string>
     <string name="groups_photo_title">Group photo</string>
     <string name="groups_photo_change_description">Change the group photo</string>
     <string name="groups_error_not_friends">Group members must be your accepted friends.</string>
@@ -48,7 +48,7 @@
     <string name="groups_error_too_many_members">A group can have up to 100 members.</string>
     <string name="groups_error_session">Your session has expired. Please sign in again.</string>
     <string name="groups_error_network">Connect to the internet to manage this group.</string>
-    <string name="groups_error_friends">Couldn\'t load your friends. Please try again.</string>
+    <string name="groups_error_friends">Couldn't load your friends. Please try again.</string>
     <string name="groups_error_unknown">Something went wrong while managing the group.</string>
     <string name="groups_settings_summary">%1$s · %2$s</string>
     <string name="groups_admin_count_one">1 administrator</string>
@@ -83,7 +83,7 @@
     <string name="groups_remove_member_body">They will no longer see new messages in %1$s. You can add them again later.</string>
     <string name="groups_action_remove_confirm">Remove</string>
     <string name="groups_error_mute_network">Connect to the internet to change notifications.</string>
-    <string name="groups_error_mute_unknown">Couldn\'t change the notifications of this group.</string>
+    <string name="groups_error_mute_unknown">Couldn't change the notifications of this group.</string>
     <string name="groups_create_photo_description">Add a group photo</string>
     <string name="groups_selected_remove">Remove %1$s</string>
 </resources>

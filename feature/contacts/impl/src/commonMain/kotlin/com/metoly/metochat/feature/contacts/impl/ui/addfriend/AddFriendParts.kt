@@ -43,7 +43,6 @@ import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.user.UserTile
 import com.metoly.metochat.feature.contacts.impl.resources.Res
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_action_clear
-import com.metoly.metochat.feature.contacts.impl.resources.add_friend_action_copy_username
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_action_load_more
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_error_nickname_blank
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_error_nickname_invalid
@@ -63,7 +62,9 @@ private val NicknameInputTransformation: InputTransformation =
 
 /**
  * The signed-in user as a tile titled with their username — the thing friends find them by — that
- * copies it to the clipboard when tapped, or when the copy glyph at its end is.
+ * copies it to the clipboard when tapped. The copy glyph at its end only says so: the whole tile is
+ * the button (a button inside it would take the width the hint needs and answer presses on its
+ * own, unlike the tile).
  */
 @Composable
 internal fun MyUsernameTile(me: ContactUi, onCopy: () -> Unit, modifier: Modifier = Modifier) {
@@ -74,13 +75,12 @@ internal fun MyUsernameTile(me: ContactUi, onCopy: () -> Unit, modifier: Modifie
         supportingText = stringResource(Res.string.add_friend_me_hint),
         onClick = onCopy,
         trailing = {
-            IconButton(onClick = onCopy) {
-                Icon(
-                    painter = painterResource(MetoIcons.ContentCopy),
-                    contentDescription = stringResource(Res.string.add_friend_action_copy_username),
-                    tint = MaterialTheme.colorScheme.primary,
-                )
-            }
+            Icon(
+                painter = painterResource(MetoIcons.ContentCopy),
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(horizontal = MetoSpacing.xs),
+            )
         },
     )
 }

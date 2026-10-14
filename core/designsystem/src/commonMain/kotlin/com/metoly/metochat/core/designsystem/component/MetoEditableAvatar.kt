@@ -8,6 +8,7 @@ import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.matchParentSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -31,6 +32,11 @@ private const val PENCIL_FRACTION = 0.5f
 /** The busy ring's share of the button's diameter (16dp on the 40dp button). */
 private const val BUSY_RING_FRACTION = 0.4f
 
+/** How far inside the photo's rim the button's centre sits, as a share of the button's diameter. */
+private const val BUTTON_RIM_INSET = 0.1f
+
+private const val SQRT_2 = 1.4142135f
+
 /**
  * The signed-in user's profile photo with the control that changes it: the [avatar] at [size]
  * and, sitting over the photo's bottom-end rim, a round glass button with a pencil. The glass
@@ -53,7 +59,8 @@ private const val BUSY_RING_FRACTION = 0.4f
  * @param size The avatar's diameter; the default is 1.5 × the 96dp profile header avatar.
  * @param editButtonSize The button's visual diameter (its pencil scales with it); pass the compact
  * token along with [MetoSpacing.compactEditableAvatarSize] so the button does not swallow a small
- * photo.
+ * photo. Whatever the two sizes, the button's centre sits on the photo's rim at the bottom-end
+ * diagonal, a hair inside it.
  * @param isBusy A change is in flight; see above.
  * @param avatar The avatar to show, drawn at the given diameter (e.g. `MetoAvatar(size = it)`).
  */
@@ -76,10 +83,14 @@ public fun MetoEditableAvatar(
         Box(modifier = Modifier.matchParentSize().metoBackdropSource(backdrop)) {
             avatar(size)
         }
+        // The button is placed by its centre, from the photo's centre out along the diagonal: its
+        // box is padded out to the touch target, so aligning the box to the corner would push a
+        // small button well inside a small photo.
+        val buttonOffset = (size / 2 - editButtonSize * BUTTON_RIM_INSET) / SQRT_2
         CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
             MetoGlassIconButton(
                 onClick = onEditClick,
-                modifier = Modifier.align(Alignment.BottomEnd),
+                modifier = Modifier.align(Alignment.Center).offset(x = buttonOffset, y = buttonOffset),
                 tint = MetoGlassDefaults.chromeTint,
                 enabled = enabled && !isBusy,
                 size = editButtonSize,
@@ -87,8 +98,9 @@ public fun MetoEditableAvatar(
                 AnimatedContent(
                     targetState = isBusy,
                     transitionSpec = {
-                        (fadeIn(motion.fastEffectsSpec<Float>()) + scaleIn(motion.fastSpatialSpec<Float>())) togetherWith
-                            (fadeOut(motion.fastEffectsSpec<Float>()) + scaleOut(motion.fastSpatialSpec<Float>()))
+                        val enter = fadeIn(motion.fastEffectsSpec<Float>()) + scaleIn(motion.fastSpatialSpec<Float>())
+                        val exit = fadeOut(motion.fastEffectsSpec<Float>()) + scaleOut(motion.fastSpatialSpec<Float>())
+                        enter togetherWith exit
                     },
                     label = "metoEditableAvatarBadge",
                 ) { busy ->

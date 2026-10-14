@@ -4,8 +4,7 @@
     <string name="add_friend_title">Add friend</string>
     <string name="add_friend_subtitle">Find people by username and manage incoming friend requests.</string>
     <string name="add_friend_me_section_title">Your username</string>
-    <string name="add_friend_me_hint">Share it so friends can find you. Tap to copy.</string>
-    <string name="add_friend_action_copy_username">Copy username</string>
+    <string name="add_friend_me_hint">Tap to copy and share</string>
     <string name="add_friend_username_copied">Username copied</string>
     <string name="add_friend_search_section_title">Find someone</string>
     <string name="add_friend_field_nickname">Username</string>
@@ -15,7 +14,7 @@
     <string name="add_friend_action_send_request">Send friend request</string>
     <string name="add_friend_request_sent">Request sent</string>
     <string name="add_friend_incoming_title">Incoming requests</string>
-    <string name="add_friend_incoming_empty">You\'re all caught up</string>
+    <string name="add_friend_incoming_empty">You're all caught up</string>
     <string name="add_friend_incoming_empty_hint">New friend requests will appear here.</string>
     <string name="add_friend_action_load_more">Load more requests</string>
     <string name="add_friend_action_accept">Accept</string>
@@ -47,9 +46,9 @@
 
     <!-- Errors -->
     <string name="contacts_error_user_not_found">User not found</string>
-    <string name="contacts_error_cannot_add_yourself">You can\'t add yourself</string>
-    <string name="contacts_error_already_friends">You\'re already friends</string>
-    <string name="contacts_error_request_already_sent">You\'ve already sent a request to this user</string>
+    <string name="contacts_error_cannot_add_yourself">You can't add yourself</string>
+    <string name="contacts_error_already_friends">You're already friends</string>
+    <string name="contacts_error_request_already_sent">You've already sent a request to this user</string>
     <string name="contacts_error_request_not_found">This request is no longer available</string>
     <string name="contacts_error_session_expired">Your session has expired. Please sign in again.</string>
     <string name="contacts_error_network">No internet connection. Please try again.</string>

@@ -24,10 +24,10 @@
     <string name="chat_message_delete">Delete</string>
     <string name="chat_empty">No messages yet. Say hello!</string>
     <string name="chat_unavailable">This chat is not available.</string>
-    <string name="chat_error_network">Couldn\'t reach the server. Check your connection.</string>
+    <string name="chat_error_network">Couldn't reach the server. Check your connection.</string>
     <string name="chat_error_session_expired">Your session has expired. Please sign in again.</string>
     <string name="chat_error_conversation_not_found">This chat is not available.</string>
-    <string name="chat_error_blank">A message can\'t be empty.</string>
+    <string name="chat_error_blank">A message can't be empty.</string>
     <string name="chat_error_too_long">A message can have at most %1$d characters.</string>
     <string name="chat_error_unknown">Something went wrong. Please try again.</string>
     <string name="chat_action_attach">Attach</string>
@@ -64,14 +64,14 @@
     <string name="chat_message_unsupported">This message needs a newer version of MetoChat.</string>
     <string name="chat_error_too_many_files">You can attach up to %1$d files at once.</string>
     <string name="chat_error_file_too_large">Files can be at most %1$s.</string>
-    <string name="chat_error_unsupported_file">This file type can\'t be sent.</string>
-    <string name="chat_error_file_unreadable">A file couldn\'t be read.</string>
+    <string name="chat_error_unsupported_file">This file type can't be sent.</string>
+    <string name="chat_error_file_unreadable">A file couldn't be read.</string>
     <string name="chat_error_invalid_location">This location is not valid.</string>
     <string name="chat_error_media_not_found">This file is no longer available.</string>
     <string name="chat_error_recording_permission">Allow microphone access in Settings to record voice messages.</string>
-    <string name="chat_error_recording_unsupported">Voice messages can\'t be recorded on this device.</string>
+    <string name="chat_error_recording_unsupported">Voice messages can't be recorded on this device.</string>
     <string name="chat_error_recording_too_short">Too short to send. Record for at least a second.</string>
-    <string name="chat_error_recording_failed">The recording couldn\'t be saved.</string>
+    <string name="chat_error_recording_failed">The recording couldn't be saved.</string>
     <string name="chat_error_no_app_for_file">No app on this device can open this file.</string>
     <string name="chat_message_edited">Edited</string>
     <string name="chat_message_deleted_mine">You deleted this message</string>
@@ -124,7 +124,7 @@
     <string name="chat_delete_chat_confirm">Delete</string>
     <string name="chat_attach_close">Close attachments</string>
     <string name="chat_attach_keyboard">Show keyboard</string>
-    <string name="chat_error_action_not_allowed">This can\'t be done any more.</string>
+    <string name="chat_error_action_not_allowed">This can't be done any more.</string>
     <string name="chat_error_message_not_found">This message no longer exists.</string>
     <string name="media_viewer_back">Back</string>
     <string name="media_viewer_more">More options</string>
@@ -136,9 +136,9 @@
     <string name="media_viewer_delete">Delete</string>
     <string name="media_viewer_saved">Saved to your device.</string>
     <string name="media_viewer_already_saved">Saved on this device</string>
-    <string name="media_viewer_save_failed">Couldn\'t save this file.</string>
+    <string name="media_viewer_save_failed">Couldn't save this file.</string>
     <string name="media_viewer_save_access">Allow access to your photos in Settings to save files.</string>
-    <string name="media_viewer_share_failed">Couldn\'t share this file.</string>
+    <string name="media_viewer_share_failed">Couldn't share this file.</string>
     <string name="media_viewer_delete_album">The whole message is deleted, with all %1$d items in it.</string>
     <string name="media_viewer_reply_placeholder">Reply</string>
     <string name="media_viewer_reply_send">Send reply</string>
@@ -146,7 +146,7 @@
     <string name="media_viewer_pause">Pause</string>
     <string name="media_viewer_voice">Voice message</string>
     <string name="media_viewer_audio_error">This audio can’t be played.</string>
-    <string name="media_viewer_video_error">This video can\'t be played.</string>
+    <string name="media_viewer_video_error">This video can't be played.</string>
     <string name="location_picker_title">Send location</string>
     <string name="location_picker_search_placeholder">Search for a place</string>
     <string name="location_picker_clear_search">Clear search</string>
@@ -162,8 +162,8 @@
     <string name="location_viewer_open_in_maps">Open in maps</string>
     <string name="location_error_permission">Allow location access to share where you are.</string>
     <string name="location_error_disabled">Turn on location services to share where you are.</string>
-    <string name="location_error_unavailable">Your location couldn\'t be determined.</string>
-    <string name="location_error_network">Couldn\'t reach the map service. Check your connection.</string>
+    <string name="location_error_unavailable">Your location couldn't be determined.</string>
+    <string name="location_error_network">Couldn't reach the map service. Check your connection.</string>
     <string name="location_error_unknown">Something went wrong. Please try again.</string>
     <!-- Recent photos in the attachment panel -->
     <string name="chat_recent_access_title">Your recent photos</string>
@@ -263,7 +263,7 @@
     <string name="chat_poll_send">Send poll</string>
     <string name="chat_poll_single_hint">Choose one answer</string>
     <string name="chat_poll_multiple_hint">Choose one or more answers</string>
-    <string name="chat_poll_percentage">%1$d%%</string>
+    <string name="chat_poll_percentage">%1$d%</string>
     <plurals name="chat_poll_votes">
         <item quantity="one">%1$d vote</item>
         <item quantity="other">%1$d votes</item>

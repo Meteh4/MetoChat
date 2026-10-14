@@ -763,6 +763,7 @@ val dataModule = module {
 - Only **JetBrains multiplatform artifacts** are used: `org.jetbrains.compose.*`, `org.jetbrains.androidx.lifecycle.*`, `org.jetbrains.androidx.navigation3.*`, `org.jetbrains.compose.material3.*`.
 - Resources (strings, images, fonts) are managed through **Compose Resources** (`composeResources/`); Android `res/` is used only for the launcher icon and manifest.
 - No user-facing text is hard-coded; use `stringResource(Res.string.xxx)`. All strings are English (see [R-LANG-3](#0-language-policy-english-only)).
+- Compose Resources strings are **not Android strings**: the converter only unescapes `\n`, `\t`, `\uXXXX` and `\\`, and only positional `%1$s` / `%1$d` placeholders are replaced. Write apostrophes plainly (`can't`, never `can\'t`), a literal percent sign as `%` (never `%%`), and no `%s` / `%d` without a position — anything else shows up verbatim in the UI.
 - Every `…Content` composable has `@Preview`s (light + dark theme).
 
 ### 11.2 Material 3 (latest version)
