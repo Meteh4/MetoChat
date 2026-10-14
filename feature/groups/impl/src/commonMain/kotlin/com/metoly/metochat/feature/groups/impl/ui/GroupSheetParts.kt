@@ -1,6 +1,7 @@
 package com.metoly.metochat.feature.groups.impl.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +28,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.metoly.metochat.core.designsystem.component.MetoTextField
+import com.metoly.metochat.core.designsystem.component.MetoToastHost
+import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.user.MetoUserSearch
@@ -41,7 +44,7 @@ import kotlinx.coroutines.flow.map
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** The parts the group sheets share: headers, the friend search box and the group-name rules. */
+/** The parts the group sheets share: headers, feedback, the friend search box and the name rules. */
 
 /** How much of the screen a sheet with a list takes: nearly all, leaving the page visible above. */
 internal const val SHEET_CONTENT_HEIGHT = 0.88f
@@ -55,6 +58,22 @@ internal val GroupNameKeyboardOptions: KeyboardOptions = KeyboardOptions(
     capitalization = KeyboardCapitalization.Words,
     imeAction = ImeAction.Done,
 )
+
+/**
+ * A sheet's feedback, inside the sheet. A modal sheet covers the screen's toast host, so an error
+ * while a sheet is open (a photo that cannot be uploaded, a name that cannot be saved) is drawn over
+ * the bottom edge of the sheet it belongs to. Only the sheet on top hosts [state], so the haptic
+ * tick of a toast plays once.
+ */
+@Composable
+internal fun BoxScope.GroupSheetToast(state: MetoToastState) {
+    MetoToastHost(
+        state = state,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xl),
+    )
+}
 
 /**
  * Reports what a friend search box settled on; the keystrokes stay in the field (R-PERF-10) and the

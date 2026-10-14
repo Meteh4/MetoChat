@@ -261,4 +261,11 @@ internal sealed interface GroupsEffect {
     /** Silencing the group, or switching its notifications back on, was refused. */
     @Serializable
     data class ShowMuteError(val error: ConversationError) : GroupsEffect
+
+    /**
+     * The group exists and opens, but the photo picked for it could not be uploaded; it can be
+     * added from the group's settings. Sent after [OpenChat], so it is shown over the chat.
+     */
+    @Serializable
+    data object ShowGroupPhotoNotUploaded : GroupsEffect
 }

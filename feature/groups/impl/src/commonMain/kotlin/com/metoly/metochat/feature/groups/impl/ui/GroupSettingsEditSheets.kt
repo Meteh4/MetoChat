@@ -1,6 +1,7 @@
 package com.metoly.metochat.feature.groups.impl.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -27,6 +28,7 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.MetoTextField
+import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -103,7 +105,11 @@ internal fun GroupPhotoSheet(
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun GroupNameSheet(dialog: GroupDialogUi.Manage, onAction: (GroupsAction) -> Unit) {
+internal fun GroupNameSheet(
+    dialog: GroupDialogUi.Manage,
+    toastState: MetoToastState,
+    onAction: (GroupsAction) -> Unit,
+) {
     val isSavingState = rememberUpdatedState(dialog.isSavingTitle)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
@@ -127,37 +133,43 @@ internal fun GroupNameSheet(dialog: GroupDialogUi.Manage, onAction: (GroupsActio
         onDismissRequest = { if (!isSavingState.value) onAction(GroupsAction.CloseSettingsPage) },
         sheetState = sheetState,
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
                 .widthIn(max = MetoSpacing.formMaxWidth)
                 .fillMaxWidth()
-                .imePadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = MetoSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+                .imePadding(),
         ) {
-            GroupSheetHeader(
-                title = stringResource(Res.string.groups_tile_name),
-                subtitle = stringResource(Res.string.groups_name_subtitle),
-            )
-            MetoTextField(
-                state = nameState,
-                label = stringResource(Res.string.groups_group_name),
-                supportingText = stringResource(Res.string.groups_group_name_hint),
-                enabled = !dialog.isSavingTitle,
-                leadingIcon = MetoIcons.Groups,
-                keyboardOptions = GroupNameKeyboardOptions,
-                onKeyboardAction = { if (canSave) save() else keyboard?.hide() },
-                inputTransformation = GroupNameInputTransformation,
-            )
-            MetoPrimaryButton(
-                text = stringResource(Res.string.groups_action_save),
-                onClick = save,
-                enabled = canSave,
-                loading = dialog.isSavingTitle,
-                modifier = Modifier.padding(top = MetoSpacing.sm, bottom = MetoSpacing.lg),
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = MetoSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+            ) {
+                GroupSheetHeader(
+                    title = stringResource(Res.string.groups_tile_name),
+                    subtitle = stringResource(Res.string.groups_name_subtitle),
+                )
+                MetoTextField(
+                    state = nameState,
+                    label = stringResource(Res.string.groups_group_name),
+                    supportingText = stringResource(Res.string.groups_group_name_hint),
+                    enabled = !dialog.isSavingTitle,
+                    leadingIcon = MetoIcons.Groups,
+                    keyboardOptions = GroupNameKeyboardOptions,
+                    onKeyboardAction = { if (canSave) save() else keyboard?.hide() },
+                    inputTransformation = GroupNameInputTransformation,
+                )
+                MetoPrimaryButton(
+                    text = stringResource(Res.string.groups_action_save),
+                    onClick = save,
+                    enabled = canSave,
+                    loading = dialog.isSavingTitle,
+                    modifier = Modifier.padding(top = MetoSpacing.sm, bottom = MetoSpacing.lg),
+                )
+            }
+            GroupSheetToast(toastState)
         }
     }
 }

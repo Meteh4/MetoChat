@@ -1,9 +1,11 @@
 package com.metoly.metochat.feature.groups.impl.ui
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -22,6 +24,7 @@ import com.metoly.metochat.core.designsystem.component.MetoEditableAvatar
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
+import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.effect.OnTextEdited
 import com.metoly.metochat.feature.groups.impl.resources.Res
@@ -40,6 +43,8 @@ import org.jetbrains.compose.resources.stringResource
  * picked as a strip of avatars, a search box, and the list of check-box tiles — and the primary
  * button at the bottom. It cannot be swiped away while the group is being created.
  *
+ * @param toastState The feedback of this sheet (a photo that cannot be read, a group that cannot
+ * be created); it is drawn inside the sheet, where it can be seen.
  * @param onPickGroupPhoto Opens the device's photo picker; the result arrives as
  * [GroupsAction.GroupPhotoSelected].
  */
@@ -47,6 +52,7 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun CreateGroupSheet(
     dialog: GroupDialogUi.Create,
+    toastState: MetoToastState,
     onAction: (GroupsAction) -> Unit,
     onPickGroupPhoto: () -> Unit,
 ) {
@@ -60,17 +66,21 @@ internal fun CreateGroupSheet(
         onDismissRequest = { if (!isCreatingState.value) onAction(GroupsAction.DismissDialog) },
         sheetState = sheetState,
     ) {
-        CreateGroupContent(
-            dialog = dialog,
-            onAction = onAction,
-            onPickGroupPhoto = onPickGroupPhoto,
+        Box(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
                 .fillMaxHeight(SHEET_CONTENT_HEIGHT)
                 .widthIn(max = MetoSpacing.formMaxWidth)
-                .fillMaxWidth()
-                .padding(horizontal = MetoSpacing.lg),
-        )
+                .fillMaxWidth(),
+        ) {
+            CreateGroupContent(
+                dialog = dialog,
+                onAction = onAction,
+                onPickGroupPhoto = onPickGroupPhoto,
+                modifier = Modifier.fillMaxSize().padding(horizontal = MetoSpacing.lg),
+            )
+            GroupSheetToast(toastState)
+        }
     }
 }
 

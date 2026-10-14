@@ -27,8 +27,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.designsystem.component.LocalMetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
-import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
@@ -44,6 +44,7 @@ import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_group
+import com.metoly.metochat.feature.groups.impl.resources.groups_error_create_photo
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_invalid_photo
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_photo_too_large
 import com.metoly.metochat.feature.groups.impl.resources.groups_title
@@ -69,6 +70,7 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -80,33 +82,26 @@ internal fun GroupsDestination(
     viewModel: GroupsViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val toastState = rememberMetoToastState()
+    val sheetToastState = rememberMetoToastState()
+    val toaster = LocalMetoToaster.current
     val scope = rememberCoroutineScope()
+    // A modal sheet hides the screen beneath it, so feedback that concerns an open sheet is shown
+    // inside it. The rest (the list that cannot load; a new group that opened, but whose photo
+    // did not make it) goes to the app-wide toaster, over whatever is on screen.
+    fun reportError(message: StringResource, inSheet: Boolean = viewModel.state.value.dialog != null) {
+        scope.launch {
+            val text = getString(message)
+            if (inSheet) sheetToastState.show(text, MetoToastKind.Error) else toaster.show(text, MetoToastKind.Error)
+        }
+    }
     val groupPhotoPicker = rememberFilePickerLauncher(
         type = FileKitType.Image,
         mode = FileKitMode.Single,
     ) { selected ->
         selected?.let { platformFile ->
             scope.launch {
-                val sourceSize = runCatching { platformFile.size() }.getOrDefault(-1L)
-                if (sourceSize > MAX_GROUP_PHOTO_SOURCE_BYTES) {
-                    toastState.show(getString(Res.string.groups_error_photo_too_large), MetoToastKind.Error)
-                    return@launch
-                }
-                try {
-                    val photo = platformFile.toGroupPhotoFile()
-                    viewModel.onAction(GroupsAction.GroupPhotoSelected(photo))
-                } catch (exception: CancellationException) {
-                    throw exception
-                } catch (exception: Exception) {
-                    val message = if (exception is GroupPhotoTooLargeException) {
-                        Res.string.groups_error_photo_too_large
-                    } else {
-                        Logger.withTag("GroupsScreen").w(exception) { "Copying a selected group photo failed" }
-                        Res.string.groups_error_invalid_photo
-                    }
-                    toastState.show(getString(message), MetoToastKind.Error)
-                }
+                platformFile.toGroupPhotoFileOrNull(onError = { reportError(it) })
+                    ?.let { photo -> viewModel.onAction(GroupsAction.GroupPhotoSelected(photo)) }
             }
         }
     }
@@ -114,28 +109,29 @@ internal fun GroupsDestination(
     ObserveAsEvents(viewModel.effects) { effect ->
         when (effect) {
             is GroupsEffect.OpenChat -> onOpenChat(effect.conversationId)
-            is GroupsEffect.ShowGroupError -> scope.launch {
-                toastState.show(getString(effect.error.message()), MetoToastKind.Error)
-            }
-            is GroupsEffect.ShowFriendError -> scope.launch {
-                toastState.show(getString(effect.error.groupsMessage()), MetoToastKind.Error)
-            }
-            is GroupsEffect.ShowMuteError -> scope.launch {
-                toastState.show(getString(effect.error.muteMessage()), MetoToastKind.Error)
-            }
+            is GroupsEffect.ShowGroupError -> reportError(effect.error.message())
+            is GroupsEffect.ShowFriendError -> reportError(effect.error.groupsMessage())
+            is GroupsEffect.ShowMuteError -> reportError(effect.error.muteMessage())
+            GroupsEffect.ShowGroupPhotoNotUploaded ->
+                reportError(Res.string.groups_error_create_photo, inSheet = false)
         }
     }
 
     GroupsScreen(
         state = state,
-        toastState = toastState,
+        toastState = sheetToastState,
         onOpenChat = onOpenChat,
         onAction = viewModel::onAction,
         onPickGroupPhoto = { groupPhotoPicker.launch() },
     )
 }
 
-/** The Groups tab: offline-first group list and entry points for chat and group management. */
+/**
+ * The Groups tab: offline-first group list and entry points for chat and group management.
+ *
+ * @param toastState The feedback of the open sheet, drawn inside it (a modal sheet covers the
+ * screen; a toast drawn here would not be seen).
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun GroupsScreen(
@@ -198,22 +194,35 @@ internal fun GroupsScreen(
                     )
                 }
             }
-
-            // Feedback on the whole screen, so it is drawn last: nothing covers a toast.
-            MetoToastHost(
-                state = toastState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottomBarInset + MetoSpacing.md)
-                    .padding(horizontal = MetoSpacing.lg),
-            )
         }
     }
 
     when (val dialog = state.dialog) {
-        is GroupDialogUi.Create -> CreateGroupSheet(dialog, onAction, onPickGroupPhoto)
-        is GroupDialogUi.Manage -> GroupSettingsSheet(dialog, onAction, onPickGroupPhoto)
+        is GroupDialogUi.Create -> CreateGroupSheet(dialog, toastState, onAction, onPickGroupPhoto)
+        is GroupDialogUi.Manage -> GroupSettingsSheet(dialog, toastState, onAction, onPickGroupPhoto)
         null -> Unit
+    }
+}
+
+/** The picked photo, copied for upload; or `null` after [onError] has been told why it cannot be used. */
+private suspend fun PlatformFile.toGroupPhotoFileOrNull(onError: (StringResource) -> Unit): LocalFile? {
+    val sourceSize = runCatching { size() }.getOrDefault(-1L)
+    if (sourceSize > MAX_GROUP_PHOTO_SOURCE_BYTES) {
+        onError(Res.string.groups_error_photo_too_large)
+        return null
+    }
+    return try {
+        toGroupPhotoFile()
+    } catch (exception: CancellationException) {
+        throw exception
+    } catch (exception: Exception) {
+        if (exception is GroupPhotoTooLargeException) {
+            onError(Res.string.groups_error_photo_too_large)
+        } else {
+            Logger.withTag("GroupsScreen").w(exception) { "Copying a selected group photo failed" }
+            onError(Res.string.groups_error_invalid_photo)
+        }
+        null
     }
 }
 

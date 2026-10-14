@@ -98,6 +98,21 @@ page motion) with a back arrow, rather than unfolding inside it.
   RPC call fails and the sheet reports it.
 - Stacked modal sheets are two windows; the page sheet's scrim dims the overview, as the profile's
   sheets dim the tab. System back closes the topmost sheet only.
+- Feedback belongs to the sheet it concerns. A modal sheet covers the screen's toast host, so each
+  group sheet hosts the shared `MetoToastState` itself (`GroupSheetToast`), only the sheet on top at
+  a time; the one message that arrives after the sheets are gone — a new group whose photo did not
+  upload — goes to the app-wide `LocalMetoToaster`, over the chat that just opened.
+
+## Addendum: the photo that was never shown (migration `20261021120000`)
+
+`20261016120000_notifications.sql` recreated `get_my_group_conversations` to add `muted_until`
+from an older copy of the function, without the `group_photo_path` column that
+`20261015120800` had added. Uploads and `set_group_photo` succeeded, but every refreshed row came
+back without the path, so no client ever showed a group photo and changing one looked like a
+no-op (its error, when there was one, was hidden behind the sheet — see the consequence above).
+The migration restores the column; the chat's top bar now shows the photo too
+(`ChatPeerUi.groupPhotoPath`). Lesson for later return-type changes: recreate a function from its
+*latest* definition in the migrations, not from the version that introduced it.
 
 ## Not done (candidates for later ADRs)
 

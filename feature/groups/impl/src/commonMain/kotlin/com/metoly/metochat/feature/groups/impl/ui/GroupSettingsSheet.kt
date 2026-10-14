@@ -31,6 +31,7 @@ import com.metoly.metochat.core.designsystem.component.MetoEditableAvatar
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoGlassToggle
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
+import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -62,11 +63,15 @@ import org.jetbrains.compose.resources.stringResource
  *
  * Confirmations (removing a member, leaving) are dialogs over the sheet, so the sheet is still
  * there when the answer is "no". While a request runs nothing can be dismissed (R-FB-6).
+ *
+ * @param toastState The feedback of these sheets (a photo or name that cannot be saved, a member
+ * that cannot be added); the sheet on top hosts it, since the screen's host is hidden behind.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun GroupSettingsSheet(
     dialog: GroupDialogUi.Manage,
+    toastState: MetoToastState,
     onAction: (GroupsAction) -> Unit,
     onPickGroupPhoto: () -> Unit,
 ) {
@@ -75,69 +80,21 @@ internal fun GroupSettingsSheet(
         skipPartiallyExpanded = true,
         confirmValueChange = { target -> !isBusyState.value || target != SheetValue.Hidden },
     )
-    val colors = MaterialTheme.colorScheme
 
     MetoGlassModalBottomSheet(
         onDismissRequest = { if (!isBusyState.value) onAction(GroupsAction.DismissDialog) },
         sheetState = sheetState,
     ) {
-        Column(
+        Box(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
                 .widthIn(max = MetoSpacing.formMaxWidth)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = MetoSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+                .fillMaxWidth(),
         ) {
-            GroupSettingsHeader(
-                dialog = dialog,
-                onEditPhoto = {
-                    // Without a photo there is nothing to remove: straight to the library.
-                    if (dialog.photoPath == null) {
-                        onPickGroupPhoto()
-                    } else {
-                        onAction(GroupsAction.OpenSettingsPage(GroupSettingsPage.Photo))
-                    }
-                },
-            )
-            Spacer(Modifier.height(MetoSpacing.md))
-            GroupSectionCaption(stringResource(Res.string.groups_section_group))
-            if (dialog.canManage) {
-                MetoDisclosureRow(
-                    title = stringResource(Res.string.groups_tile_name),
-                    onClick = { onAction(GroupsAction.OpenSettingsPage(GroupSettingsPage.Name)) },
-                    icon = MetoIcons.Badge,
-                    tint = MetoSettingColors.Profile,
-                    supportingText = dialog.title.ifBlank { stringResource(Res.string.groups_group_untitled) },
-                    enabled = !dialog.isBusy,
-                )
-            }
-            MetoDisclosureRow(
-                title = stringResource(Res.string.groups_tile_members),
-                onClick = { onAction(GroupsAction.OpenSettingsPage(GroupSettingsPage.Members)) },
-                icon = MetoIcons.Groups,
-                tint = MetoSettingColors.Members,
-                supportingText = membersPreview(dialog),
-                enabled = !dialog.isBusy,
-            )
-            Spacer(Modifier.height(MetoSpacing.sm))
-            GroupSectionCaption(stringResource(Res.string.groups_section_you))
-            GroupNotificationsTile(
-                notifications = dialog.notifications,
-                enabled = !dialog.isBusy,
-                onAction = onAction,
-            )
-            Spacer(Modifier.height(MetoSpacing.md))
-            MetoSettingTile(
-                title = stringResource(Res.string.groups_action_leave),
-                onClick = { onAction(GroupsAction.RequestLeave) },
-                icon = MetoIcons.Logout,
-                tint = colors.error,
-                titleColor = colors.error,
-                enabled = !dialog.isBusy,
-            )
-            Spacer(Modifier.height(MetoSpacing.lg))
+            GroupSettingsOverview(dialog = dialog, onAction = onAction, onPickGroupPhoto = onPickGroupPhoto)
+            // A page sheet on top hosts the feedback while it is open; the photo page's actions
+            // come straight back here, so a message about them is shown here.
+            if (dialog.page == GroupSettingsPage.Overview) GroupSheetToast(toastState)
         }
     }
 
@@ -148,14 +105,80 @@ internal fun GroupSettingsSheet(
             onAction = onAction,
             onPickGroupPhoto = onPickGroupPhoto,
         )
-        GroupSettingsPage.Name -> GroupNameSheet(dialog = dialog, onAction = onAction)
-        GroupSettingsPage.Members -> GroupMembersSheet(dialog = dialog, onAction = onAction)
+        GroupSettingsPage.Name -> GroupNameSheet(dialog = dialog, toastState = toastState, onAction = onAction)
+        GroupSettingsPage.Members -> GroupMembersSheet(dialog = dialog, toastState = toastState, onAction = onAction)
     }
     dialog.pendingRemoval?.let { member ->
         RemoveMemberDialog(member = member, dialog = dialog, onAction = onAction)
     }
     if (dialog.isLeaveConfirmationVisible) {
         LeaveGroupDialog(dialog = dialog, onAction = onAction)
+    }
+}
+
+/** The overview page: the group's photo and name, then its tiles, then the way out. */
+@Composable
+private fun GroupSettingsOverview(
+    dialog: GroupDialogUi.Manage,
+    onAction: (GroupsAction) -> Unit,
+    onPickGroupPhoto: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = MetoSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+    ) {
+        GroupSettingsHeader(
+            dialog = dialog,
+            onEditPhoto = {
+                // Without a photo there is nothing to remove: straight to the library.
+                if (dialog.photoPath == null) {
+                    onPickGroupPhoto()
+                } else {
+                    onAction(GroupsAction.OpenSettingsPage(GroupSettingsPage.Photo))
+                }
+            },
+        )
+        Spacer(Modifier.height(MetoSpacing.md))
+        GroupSectionCaption(stringResource(Res.string.groups_section_group))
+        if (dialog.canManage) {
+            MetoDisclosureRow(
+                title = stringResource(Res.string.groups_tile_name),
+                onClick = { onAction(GroupsAction.OpenSettingsPage(GroupSettingsPage.Name)) },
+                icon = MetoIcons.Badge,
+                tint = MetoSettingColors.Profile,
+                supportingText = dialog.title.ifBlank { stringResource(Res.string.groups_group_untitled) },
+                enabled = !dialog.isBusy,
+            )
+        }
+        MetoDisclosureRow(
+            title = stringResource(Res.string.groups_tile_members),
+            onClick = { onAction(GroupsAction.OpenSettingsPage(GroupSettingsPage.Members)) },
+            icon = MetoIcons.Groups,
+            tint = MetoSettingColors.Members,
+            supportingText = membersPreview(dialog),
+            enabled = !dialog.isBusy,
+        )
+        Spacer(Modifier.height(MetoSpacing.sm))
+        GroupSectionCaption(stringResource(Res.string.groups_section_you))
+        GroupNotificationsTile(
+            notifications = dialog.notifications,
+            enabled = !dialog.isBusy,
+            onAction = onAction,
+        )
+        Spacer(Modifier.height(MetoSpacing.md))
+        MetoSettingTile(
+            title = stringResource(Res.string.groups_action_leave),
+            onClick = { onAction(GroupsAction.RequestLeave) },
+            icon = MetoIcons.Logout,
+            tint = colors.error,
+            titleColor = colors.error,
+            enabled = !dialog.isBusy,
+        )
+        Spacer(Modifier.height(MetoSpacing.lg))
     }
 }
 

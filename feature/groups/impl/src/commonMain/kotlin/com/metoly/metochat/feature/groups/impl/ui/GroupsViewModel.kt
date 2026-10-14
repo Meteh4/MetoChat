@@ -285,10 +285,13 @@ internal class GroupsViewModel(
         viewModelScope.launch {
             when (val result = createGroup(title, active.selectedFriends.keys.map(::UserId))) {
                 is AppResult.Success -> {
+                    // The group is there whatever happens to its photo: the chat opens either way,
+                    // and a photo that did not make it is reported over the chat, not in a sheet
+                    // that is closing.
                     val photoResult = active.photo?.let { photo -> updateGroupPhoto(result.data, photo) }
-                    if (photoResult is AppResult.Failure) _effects.send(GroupsEffect.ShowGroupError(photoResult.error))
                     local.update { it.copy(dialog = null) }
                     _effects.send(GroupsEffect.OpenChat(result.data.value))
+                    if (photoResult is AppResult.Failure) _effects.send(GroupsEffect.ShowGroupPhotoNotUploaded)
                 }
                 is AppResult.Failure -> {
                     local.update { current ->

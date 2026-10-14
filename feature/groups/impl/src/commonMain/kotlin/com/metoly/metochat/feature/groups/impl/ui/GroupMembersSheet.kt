@@ -7,6 +7,7 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.IntOffset
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
+import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -65,41 +67,56 @@ private const val KEY_ADD = "add_members"
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun GroupMembersSheet(dialog: GroupDialogUi.Manage, onAction: (GroupsAction) -> Unit) {
+internal fun GroupMembersSheet(
+    dialog: GroupDialogUi.Manage,
+    toastState: MetoToastState,
+    onAction: (GroupsAction) -> Unit,
+) {
     val isBusyState = rememberUpdatedState(dialog.isSavingMembers)
     val sheetState = rememberModalBottomSheetState(
         skipPartiallyExpanded = true,
         confirmValueChange = { target -> !isBusyState.value || target != SheetValue.Hidden },
     )
-    val motion = MaterialTheme.motionScheme
 
     MetoGlassModalBottomSheet(
         onDismissRequest = { if (!isBusyState.value) onAction(GroupsAction.CloseSettingsPage) },
         sheetState = sheetState,
     ) {
-        AnimatedContent(
-            targetState = dialog.isAddingMembers,
+        Box(
             modifier = Modifier
                 .align(Alignment.CenterHorizontally)
                 .fillMaxHeight(SHEET_CONTENT_HEIGHT)
                 .widthIn(max = MetoSpacing.formMaxWidth)
                 .fillMaxWidth(),
-            transitionSpec = {
-                // Forward pushes the picker in from the end; back slides it out again.
-                val direction = if (targetState) 1 else -1
-                val slideSpec = motion.defaultSpatialSpec<IntOffset>()
-                val fadeSpec = motion.defaultEffectsSpec<Float>()
-                val enter = slideInHorizontally(slideSpec) { width -> width / PUSH_DISTANCE_FRACTION * direction }
-                val exit = slideOutHorizontally(slideSpec) { width -> -width / PUSH_DISTANCE_FRACTION * direction }
-                (enter + fadeIn(fadeSpec)) togetherWith (exit + fadeOut(fadeSpec))
-            },
-            label = "groupMembersPage",
-        ) { isAddingMembers ->
-            if (isAddingMembers) {
-                AddMembersPage(dialog = dialog, onAction = onAction)
-            } else {
-                MembersPage(dialog = dialog, onAction = onAction)
-            }
+        ) {
+            MembersPages(dialog = dialog, onAction = onAction)
+            GroupSheetToast(toastState)
+        }
+    }
+}
+
+/** The members list, or the friend picker pushed in over it. */
+@Composable
+private fun MembersPages(dialog: GroupDialogUi.Manage, onAction: (GroupsAction) -> Unit) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedContent(
+        targetState = dialog.isAddingMembers,
+        modifier = Modifier.fillMaxSize(),
+        transitionSpec = {
+            // Forward pushes the picker in from the end; back slides it out again.
+            val direction = if (targetState) 1 else -1
+            val slideSpec = motion.defaultSpatialSpec<IntOffset>()
+            val fadeSpec = motion.defaultEffectsSpec<Float>()
+            val enter = slideInHorizontally(slideSpec) { width -> width / PUSH_DISTANCE_FRACTION * direction }
+            val exit = slideOutHorizontally(slideSpec) { width -> -width / PUSH_DISTANCE_FRACTION * direction }
+            (enter + fadeIn(fadeSpec)) togetherWith (exit + fadeOut(fadeSpec))
+        },
+        label = "groupMembersPage",
+    ) { isAddingMembers ->
+        if (isAddingMembers) {
+            AddMembersPage(dialog = dialog, onAction = onAction)
+        } else {
+            MembersPage(dialog = dialog, onAction = onAction)
         }
     }
 }
