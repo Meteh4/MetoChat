@@ -25,11 +25,11 @@ public enum class MuteDuration(public val duration: Duration?) {
      */
     public fun endsAt(now: Instant): Instant = duration?.let { now + it } ?: Forever
 
-    /** Whether a stored [mutedUntil] means [Always] rather than a mute that ends on its own. */
-    public fun isForever(mutedUntil: Instant): Boolean = mutedUntil >= Forever
-
     public companion object {
         /** Stored for [Always]; anything later than a device clock can realistically reach. */
         public val Forever: Instant = Instant.parse("9999-12-31T23:59:59Z")
+
+        /** Whether a stored [mutedUntil] means [Always] rather than a mute that ends on its own. */
+        public fun isForever(mutedUntil: Instant): Boolean = mutedUntil >= Forever
     }
 }
