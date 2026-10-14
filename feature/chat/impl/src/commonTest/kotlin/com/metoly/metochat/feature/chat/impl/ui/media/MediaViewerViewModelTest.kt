@@ -2,8 +2,10 @@ package com.metoly.metochat.feature.chat.impl.ui.media
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
+import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
+import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.SaveMediaToDeviceUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
@@ -13,8 +15,10 @@ import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.media.MediaSaveError
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.media.StoredMediaFile
 import com.metoly.metochat.core.model.message.AudioAttachment
 import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
@@ -34,6 +38,7 @@ import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeDeviceMediaSaver
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaFileRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMessageRepository
 import kotlin.test.AfterTest
@@ -70,6 +75,8 @@ class MediaViewerViewModelTest {
     private val conversations = FakeConversationRepository()
     private val messages = FakeMessageRepository()
     private val media = FakeMediaRepository()
+    private val mediaFiles = FakeMediaFileRepository()
+    private val downloadMedia = DownloadMediaUseCase(mediaFiles)
     private val saver = FakeDeviceMediaSaver()
 
     private val photo = ImageAttachment(MediaSource.Remote("c/jane/single.jpg"), width = 1200, height = 800)
@@ -141,10 +148,11 @@ class MediaViewerViewModelTest {
             useCases = MediaViewerUseCases(
                 observeConversationMedia = ObserveConversationMediaUseCase(messages),
                 observeConversation = ObserveConversationUseCase(conversations),
+                observeStoredMedia = ObserveStoredMediaUseCase(mediaFiles),
                 loadOlderMessages = LoadOlderMessagesUseCase(messages),
-                getPlayableUrl = GetPlayableUrlUseCase(media),
-                getOpenableFile = GetOpenableFileUseCase(media),
-                saveMediaToDevice = SaveMediaToDeviceUseCase(media, saver),
+                getPlayableUrl = GetPlayableUrlUseCase(media, mediaFiles),
+                getOpenableFile = GetOpenableFileUseCase(downloadMedia),
+                saveMediaToDevice = SaveMediaToDeviceUseCase(downloadMedia, mediaFiles, saver),
                 sendMessage = SendMessageUseCase(messages),
                 deleteMessageForEveryone = DeleteMessageForEveryoneUseCase(messages),
                 deleteMessagesForMe = DeleteMessagesForMeUseCase(messages),
@@ -285,7 +293,7 @@ class MediaViewerViewModelTest {
 
     @Test
     fun soundIsSavedThroughTheSaveDialogNotTheGallery() = runTest(dispatcher) {
-        media.downloadResult = AppResult.Success("/cache/downloads/song/Karadeniz.mp3")
+        mediaFiles.downloadResult = AppResult.Success("/files/media/song/Karadeniz.mp3")
         val (viewModel, effects) = createViewModel(clientId = "song")
         messages.timeline.emit(timeline(voiceMessage, songMessage))
         advanceUntilIdle()
@@ -294,10 +302,10 @@ class MediaViewerViewModelTest {
         advanceUntilIdle()
 
         assertTrue(saver.saved.isEmpty())
-        assertEquals(listOf("c/jane/song.mp3"), media.downloads)
+        assertEquals(listOf("c/jane/song.mp3"), mediaFiles.downloads)
         // An audio file keeps the name it was sent with.
         assertEquals(
-            listOf<MediaViewerEffect>(MediaViewerEffect.SaveFileAs("/cache/downloads/song/Karadeniz.mp3", "Karadeniz.mp3")),
+            listOf<MediaViewerEffect>(MediaViewerEffect.SaveFileAs("/files/media/song/Karadeniz.mp3", "Karadeniz.mp3")),
             effects,
         )
         assertTrue(viewModel.state.value.busyKeys.isEmpty())
@@ -306,12 +314,12 @@ class MediaViewerViewModelTest {
         advanceUntilIdle()
 
         // A voice message is named after when it was sent.
-        assertEquals("MetoChat-20261009-090000.m4a", media.downloadNames.last())
+        assertEquals("MetoChat-20261009-090000.m4a", mediaFiles.downloadNames.last())
     }
 
     @Test
     fun aFailedSoundDownloadIsReported() = runTest(dispatcher) {
-        media.downloadResult = AppResult.Failure(MediaError.NotFound)
+        mediaFiles.downloadResult = AppResult.Failure(MediaError.NotFound)
         val (viewModel, effects) = createViewModel(clientId = "song")
         messages.timeline.emit(timeline(songMessage))
         advanceUntilIdle()
@@ -324,7 +332,7 @@ class MediaViewerViewModelTest {
 
     @Test
     fun savingDownloadsThePhotoAndAddsItToTheGallery() = runTest(dispatcher) {
-        media.downloadResult = AppResult.Success("/cache/downloads/MetoChat-20261003-135700.mp4")
+        mediaFiles.downloadResult = AppResult.Success("/files/media/video/MetoChat-20261003-135700.mp4")
         val (viewModel, effects) = createViewModel(clientId = "video")
         messages.timeline.emit(timeline(videoMessage))
         advanceUntilIdle()
@@ -332,18 +340,45 @@ class MediaViewerViewModelTest {
         viewModel.onAction(MediaViewerAction.Save("video:0"))
         advanceUntilIdle()
 
-        assertEquals(listOf("c/jane/clip.mp4"), media.downloads)
+        assertEquals(listOf("c/jane/clip.mp4"), mediaFiles.downloads)
         assertEquals(
-            listOf(Triple("/cache/downloads/MetoChat-20261003-135700.mp4", "MetoChat-20261003-135700.mp4", true)),
+            listOf(Triple("/files/media/video/MetoChat-20261003-135700.mp4", "MetoChat-20261003-135700.mp4", true)),
             saver.saved,
         )
+        // The gallery save is remembered next to the file, so it is not offered again as new.
+        assertEquals(listOf("c/jane/clip.mp4"), mediaFiles.savedToDevice)
+        advanceUntilIdle()
+        assertTrue(viewModel.page("video:0").isSavedToDevice)
         assertEquals(listOf<MediaViewerEffect>(MediaViewerEffect.Saved), effects)
         assertTrue(viewModel.state.value.busyKeys.isEmpty())
     }
 
     @Test
+    fun aFileAlreadySavedOnThisDeviceSaysSo() = runTest(dispatcher) {
+        mediaFiles.stored.value = listOf(
+            StoredMediaFile(
+                path = "c/jane/single.jpg",
+                localPath = "/files/media/c_jane_single.jpg/MetoChat-20261009-110000.jpg",
+                fileName = "MetoChat-20261009-110000.jpg",
+                kind = MediaFileKind.Image,
+                mimeType = "image/jpeg",
+                sizeBytes = 486_000,
+                downloadedAtMicros = now.epochSeconds * 1_000_000,
+                savedToDevice = true,
+            ),
+        )
+        val (viewModel, _) = createViewModel(clientId = "photo")
+        messages.timeline.emit(timeline(photoMessage, albumMessage))
+        advanceUntilIdle()
+
+        // The photo that is in the gallery says so; the album's, which nobody saved, still offers to be.
+        assertTrue(viewModel.page("photo:0").isSavedToDevice)
+        assertFalse(viewModel.page("album:0").isSavedToDevice)
+    }
+
+    @Test
     fun aFailedDownloadIsReportedAndNothingIsSaved() = runTest(dispatcher) {
-        media.downloadResult = AppResult.Failure(MediaError.Network)
+        mediaFiles.downloadResult = AppResult.Failure(MediaError.Network)
         val (viewModel, effects) = createViewModel(clientId = "photo")
         messages.timeline.emit(timeline(photoMessage))
         advanceUntilIdle()
@@ -376,7 +411,7 @@ class MediaViewerViewModelTest {
         viewModel.onAction(MediaViewerAction.Share("photo:0"))
         advanceUntilIdle()
 
-        assertEquals(listOf<MediaViewerEffect>(MediaViewerEffect.ShareFile("/cache/downloads/file.pdf")), effects)
+        assertEquals(listOf<MediaViewerEffect>(MediaViewerEffect.ShareFile("/files/media/c_u_1_0.pdf/file.pdf")), effects)
     }
 
     @Test

@@ -61,6 +61,8 @@ internal class FakeLocalFileStore : LocalFileStore {
 
     override fun downloadsDirectory(): String = "cache/downloads"
 
+    override fun mediaDirectory(): String = "files/media"
+
     override fun recordingsDirectory(): String = "cache/recordings"
 
     override fun stickerLibraryDirectory(): String = "files/sticker_library"
@@ -77,6 +79,9 @@ internal class FakeMediaRemoteDataSource : MediaRemoteDataSource {
 
     /** When set, uploads report half of their bytes and then wait for it. */
     var uploadGate: CompletableDeferred<Unit>? = null
+
+    /** Writes downloads in pieces of this many bytes, so progress can be watched moving. */
+    var downloadChunkSize: Int = 0
 
     override fun authenticatedUrl(path: String): String = "https://storage.test/$path"
 
@@ -98,7 +103,15 @@ internal class FakeMediaRemoteDataSource : MediaRemoteDataSource {
 
     override suspend fun download(path: String, destination: RawSink) {
         val bytes = objects[path] ?: throw StorageRejectedException(StorageRejectedException.Reason.NotFound, path)
-        destination.use { it.write(Buffer().apply { write(bytes) }, bytes.size.toLong()) }
+        destination.use { sink ->
+            if (downloadChunkSize <= 0) {
+                sink.write(Buffer().apply { write(bytes) }, bytes.size.toLong())
+                return@use
+            }
+            bytes.toList().chunked(downloadChunkSize).forEach { piece ->
+                sink.write(Buffer().apply { write(piece.toByteArray()) }, piece.size.toLong())
+            }
+        }
     }
 
     override suspend fun delete(paths: List<String>) {

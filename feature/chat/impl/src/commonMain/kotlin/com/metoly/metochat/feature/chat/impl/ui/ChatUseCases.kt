@@ -5,10 +5,12 @@ import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUs
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
 import com.metoly.metochat.core.domain.media.usecase.ImportDeviceMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.LoadRecentDeviceMediaUseCase
+import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
@@ -56,11 +58,16 @@ internal class ChatUseCases(
     val stickers: ChatStickerUseCases,
 )
 
-/** Voice messages, received files and the device photo library. */
+/**
+ * Voice messages, the files of messages — downloading what this device does not hold and watching
+ * what it does — and the device photo library.
+ */
 internal class ChatMediaUseCases(
     val startVoiceRecording: StartVoiceRecordingUseCase,
     val sendVoiceRecording: SendVoiceRecordingUseCase,
     val cancelVoiceRecording: CancelVoiceRecordingUseCase,
+    val downloadMedia: DownloadMediaUseCase,
+    val observeStoredMedia: ObserveStoredMediaUseCase,
     val getPlayableUrl: GetPlayableUrlUseCase,
     val getOpenableFile: GetOpenableFileUseCase,
     val loadRecentDeviceMedia: LoadRecentDeviceMediaUseCase,

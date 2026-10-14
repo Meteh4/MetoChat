@@ -3,26 +3,18 @@ package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,39 +23,44 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.style.TextOverflow
-import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_voice_download
 import com.metoly.metochat.feature.chat.impl.resources.chat_voice_pause
 import com.metoly.metochat.feature.chat.impl.resources.chat_voice_play
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.audio.VoiceWaveform
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
-import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private val VoiceWidth = MetoSpacing.messageMediaWidth - MetoSpacing.xxl
 private val WaveformHeight = MetoSpacing.touchTarget
-private val ButtonSize = MetoSpacing.touchTarget
-private val ProgressStroke = MetoSpacing.xxs
-private const val ICON_ENTER_SCALE = 0.7f
-private const val TRACK_ALPHA = 0.18f
 
 /**
- * A voice message with a prominent play control, live waveform and elapsed / total time. Only the
- * bubble that plays redraws during playback. Playback and seeking are disabled when [enabled] is false.
+ * A voice message with its control, live waveform and elapsed / total time. The control is a
+ * download until the recording is on this device, a ring that fills while it arrives, and the play
+ * button once it is there ([AudioControlButton]) — playback then runs from the copy on the device,
+ * so a recording somebody sent can be heard with no connection at all. A recording of the user's
+ * own ([isOwn]) plays straight away, as it always did.
+ *
+ * Only the bubble that plays redraws during playback; playback and seeking stop when [enabled] is
+ * false.
  */
 @Composable
 internal fun VoiceMessage(
     messageKey: String,
     audio: MessageBodyUi.Audio,
+    downloads: MediaDownloads,
     playback: AudioPlayback,
     isSending: Boolean,
-    enabled: Boolean = true,
+    onDownload: () -> Unit,
     onPrepare: () -> Unit,
+    isOwn: Boolean,
     shape: RoundedCornerShape,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     val isActive = playback.activeKey == messageKey
     val isPreparing = playback.preparingKey == messageKey
@@ -82,43 +79,20 @@ internal fun VoiceMessage(
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(modifier = Modifier.size(ButtonSize), contentAlignment = Alignment.Center) {
-            if (isPreparing || isSending) {
-                CircularProgressIndicator(
-                    color = colors.primary,
-                    trackColor = colors.primary.copy(alpha = TRACK_ALPHA),
-                    strokeWidth = ProgressStroke,
-                    modifier = Modifier.size(ButtonSize / 2),
-                )
-            } else {
-                FilledIconButton(
-                    onClick = { playback.toggle(messageKey, audio.durationMillis, onPrepare) },
-                    enabled = enabled,
-                    modifier = Modifier.size(ButtonSize),
-                    shape = CircleShape,
-                    colors = IconButtonDefaults.filledIconButtonColors(
-                        containerColor = colors.primary,
-                        contentColor = colors.onPrimary,
-                    ),
-                ) {
-                    AnimatedContent(
-                        targetState = isPlaying,
-                        transitionSpec = {
-                            (scaleIn(motion.fastSpatialSpec(), initialScale = ICON_ENTER_SCALE) + fadeIn(motion.fastEffectsSpec()))
-                                .togetherWith(fadeOut(motion.fastEffectsSpec()))
-                        },
-                        label = "voicePlaybackIcon",
-                    ) { playing ->
-                        Icon(
-                            painter = painterResource(if (playing) MetoIcons.Pause else MetoIcons.PlayArrow),
-                            contentDescription = stringResource(
-                                if (playing) Res.string.chat_voice_pause else Res.string.chat_voice_play,
-                            ),
-                        )
-                    }
-                }
-            }
-        }
+        AudioControlButton(
+            download = downloads.stateOf(audio.source),
+            isPlaying = isPlaying,
+            enabled = enabled,
+            words = AudioControlWords(
+                download = stringResource(Res.string.chat_voice_download),
+                play = stringResource(Res.string.chat_voice_play),
+                pause = stringResource(Res.string.chat_voice_pause),
+            ),
+            onDownload = onDownload,
+            isOwn = isOwn,
+            onPlay = { playback.toggle(messageKey, audio.durationMillis, onPrepare) },
+            isBusy = isSending || isPreparing,
+        )
 
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs)) {
             VoiceWaveform(

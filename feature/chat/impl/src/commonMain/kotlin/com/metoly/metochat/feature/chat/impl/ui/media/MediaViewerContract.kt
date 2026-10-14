@@ -46,6 +46,8 @@ internal data class MediaViewerUiState(
  * @property sentDay with [sentTime], the subtitle: "Today, 16:57", "3 October, 16:57".
  * @property canReply the message is stored and active, so the reply field is shown.
  * @property canDelete the message is stored, so "Delete" is offered.
+ * @property isSavedToDevice this file was already saved to the device's gallery, so the menu says
+ *   so instead of offering to save it a second time (ADR 0014).
  */
 @Immutable
 @Serializable
@@ -58,6 +60,7 @@ internal data class MediaPageUi(
     val content: MediaContentUi,
     val canReply: Boolean,
     val canDelete: Boolean,
+    val isSavedToDevice: Boolean = false,
 )
 
 @Immutable

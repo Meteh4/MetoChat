@@ -147,6 +147,29 @@ internal object MetoDatabaseMigrations {
         connection.execSQL("ALTER TABLE `conversations` ADD COLUMN `muted_until_micros` INTEGER")
     }
 
+    /**
+     * 8 → 9, the record of the message files this device downloaded and kept: media plays offline
+     * and a storage list can account for what the app holds. A new table, so nothing cached is
+     * touched; the files themselves were never recorded before and are downloaded again on demand.
+     */
+    val MIGRATION_8_9: Migration = Migration(8, 9) { connection ->
+        connection.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `media_files` (
+                `path` TEXT NOT NULL,
+                `local_path` TEXT NOT NULL,
+                `file_name` TEXT NOT NULL,
+                `kind` TEXT NOT NULL,
+                `mime_type` TEXT,
+                `size_bytes` INTEGER NOT NULL,
+                `downloaded_at_micros` INTEGER NOT NULL,
+                `saved_to_device` INTEGER NOT NULL,
+                PRIMARY KEY(`path`)
+            )
+            """.trimIndent(),
+        )
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -155,6 +178,7 @@ internal object MetoDatabaseMigrations {
         MIGRATION_5_6,
         MIGRATION_6_7,
         MIGRATION_7_8,
+        MIGRATION_8_9,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

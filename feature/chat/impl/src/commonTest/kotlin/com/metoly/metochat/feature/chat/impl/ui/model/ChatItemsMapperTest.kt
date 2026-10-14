@@ -34,6 +34,9 @@ class ChatItemsMapperTest {
     private val conversation = ConversationId("conversation")
     private val today = LocalDate(2026, 10, 8)
 
+    /** When a file was sent: the name its copy on this device gets. */
+    private val sentAt = Instant.parse("2026-10-08T10:09:00Z")
+
     private fun message(n: Int, sender: String, at: String) = Message(
         id = MessageId("id-$n"),
         clientId = ClientMessageId("client-$n"),
@@ -229,7 +232,7 @@ class ChatItemsMapperTest {
             caption = "Trip",
         )
 
-        val body = content.toBodyUi() as MessageBodyUi.Images
+        val body = content.toBodyUi(sentAt, TimeZone.UTC) as MessageBodyUi.Images
 
         assertEquals(listOf(2f, null), body.images.map { it.aspectRatio })
         assertEquals("Trip", body.caption)
@@ -241,7 +244,7 @@ class ChatItemsMapperTest {
             VideoAttachment(MediaSource.Remote("v.mp4"), width = 1080, height = 1920, durationMillis = 65_000),
         )
 
-        val body = content.toBodyUi() as MessageBodyUi.Video
+        val body = content.toBodyUi(sentAt, TimeZone.UTC) as MessageBodyUi.Video
 
         assertEquals("1:05", body.durationLabel)
         assertEquals(1080f / 1920f, body.aspectRatio)
@@ -251,9 +254,9 @@ class ChatItemsMapperTest {
     fun locationAndUnknownKindsAreMapped() {
         assertEquals(
             MessageBodyUi.Location(41.2867, 36.33, "Samsun"),
-            MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun").toBodyUi(),
+            MessageContent.Location(GeoPoint(41.2867, 36.33), "Samsun").toBodyUi(sentAt, TimeZone.UTC),
         )
-        assertEquals(MessageBodyUi.Unsupported, MessageContent.Unsupported.toBodyUi())
+        assertEquals(MessageBodyUi.Unsupported, MessageContent.Unsupported.toBodyUi(sentAt, TimeZone.UTC))
     }
 
     @Test

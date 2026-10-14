@@ -3,12 +3,12 @@ package com.metoly.metochat.feature.contacts.impl.ui.createchat.component
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
+import com.metoly.metochat.core.designsystem.component.MetoRadioButton
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.ui.user.UserListItem
 import com.metoly.metochat.feature.contacts.impl.ui.createchat.FriendOptionUi
@@ -47,7 +47,7 @@ internal fun FriendOptionItem(
             isOnline = friend.isOnline,
         ) {
             // The row owns selection semantics and click handling; this only reflects its state.
-            RadioButton(selected = selected, onClick = null)
+            MetoRadioButton(selected = selected, onClick = null)
         }
     }
 }

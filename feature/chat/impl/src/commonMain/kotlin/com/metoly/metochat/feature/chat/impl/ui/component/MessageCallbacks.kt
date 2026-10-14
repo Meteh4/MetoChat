@@ -2,6 +2,7 @@ package com.metoly.metochat.feature.chat.impl.ui.component
 
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 
 /**
@@ -17,6 +18,11 @@ internal class MessageCallbacks(
     val onOpenDocument: (key: String, source: MediaSource, fileName: String) -> Unit,
     val onOpenLocation: (latitude: Double, longitude: Double, label: String?) -> Unit,
     val onPrepareAudio: (key: String, source: MediaSource) -> Unit,
+    /**
+     * Fetches a message's file onto this device; [isAutomatic] marks a photo asking for itself
+     * because it is on screen. Its progress is read from `MediaDownloads`, not returned here.
+     */
+    val onDownloadMedia: (source: MediaSource, file: MediaFileUi, isAutomatic: Boolean) -> Unit,
     /** Long press, or tap while selecting: toggles message [key] in the selection. */
     val onToggleSelection: (key: String) -> Unit,
     /** Swipe to reply. */

@@ -3,7 +3,6 @@ package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -11,12 +10,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -27,7 +24,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.component.MetoCheckbox
+import com.metoly.metochat.core.designsystem.component.MetoRadioButton
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_multiple_hint
@@ -39,16 +37,13 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.PollOptionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.PollUi
 import kotlin.math.roundToInt
-import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 private val PollWidth = MetoSpacing.messageMediaWidth
 private val PollCardShape = RoundedCornerShape(MetoSpacing.xl)
 private val PollOptionShape = RoundedCornerShape(MetoSpacing.lg)
-private val PollCheckboxShape = RoundedCornerShape(MetoSpacing.xxs)
 private val PollCardPadding = MetoSpacing.md + MetoSpacing.xxs
-private val PollIndicatorSize = MetoSpacing.lg + MetoSpacing.xs
 private val PollBorderWidth = MetoSpacing.xxs / 2f
 private const val POLL_CARD_OUTLINE_ALPHA = 0.3f
 private const val POLL_OPTION_OUTLINE_ALPHA = 0.42f
@@ -183,7 +178,7 @@ private fun PollOptionRow(
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            PollChoiceIndicator(selected = option.selected, multiple = multiple)
+            PollChoiceIndicator(selected = option.selected, multiple = multiple, enabled = enabled)
             Text(
                 text = option.text,
                 style = MaterialTheme.typography.bodyMedium,
@@ -212,7 +207,7 @@ private fun PollOptionRow(
                 progress = { share },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = PollIndicatorSize + MetoSpacing.xs)
+                    .padding(start = (if (multiple) MetoSpacing.checkboxSize else MetoSpacing.radioButtonSize) + MetoSpacing.xs)
                     .height(MetoSpacing.xxs),
                 color = if (option.selected) colors.primary else colors.primary.copy(alpha = 0.72f),
                 trackColor = colors.outlineVariant.copy(alpha = POLL_TRACK_ALPHA),
@@ -221,49 +216,17 @@ private fun PollOptionRow(
     }
 }
 
+/**
+ * The choice marker of one option: the shared [MetoCheckbox] for multiple-choice polls and
+ * the shared [MetoRadioButton] for single-choice ones, both display-only — this row owns
+ * the toggle/selection semantics.
+ */
 @Composable
-private fun PollChoiceIndicator(selected: Boolean, multiple: Boolean) {
-    val colors = MaterialTheme.colorScheme
+private fun PollChoiceIndicator(selected: Boolean, multiple: Boolean, enabled: Boolean) {
     if (multiple) {
-        Box(
-            modifier = Modifier
-                .size(PollIndicatorSize)
-                .clip(PollCheckboxShape)
-                .background(if (selected) colors.primary else Color.Transparent)
-                .border(
-                    width = MetoSpacing.xxs,
-                    color = if (selected) colors.primary else colors.outline,
-                    shape = PollCheckboxShape,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (selected) {
-                Icon(
-                    painter = painterResource(MetoIcons.Check),
-                    contentDescription = null,
-                    tint = colors.onPrimary,
-                    modifier = Modifier.size(MetoSpacing.md),
-                )
-            }
-        }
+        MetoCheckbox(checked = selected, onCheckedChange = null, enabled = enabled)
     } else {
-        Box(
-            modifier = Modifier.size(PollIndicatorSize).border(
-                width = MetoSpacing.xxs,
-                color = if (selected) colors.primary else colors.outline,
-                shape = CircleShape,
-            ),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (selected) {
-                Box(
-                    modifier = Modifier
-                        .size(MetoSpacing.sm)
-                        .clip(CircleShape)
-                        .background(colors.primary),
-                )
-            }
-        }
+        MetoRadioButton(selected = selected, onClick = null, enabled = enabled)
     }
 }
 

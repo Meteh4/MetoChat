@@ -8,6 +8,9 @@ import com.metoly.metochat.core.model.media.MediaSource
 /**
  * Access to files stored for messages (private Storage bucket). Stored files never change, so
  * everything derived from a path may be cached for as long as the app likes.
+ *
+ * Reading a file the user asked for — playing it, opening it, keeping it — goes through
+ * [MediaFileRepository], which holds the copies this device downloaded.
  */
 public interface MediaRepository {
 
@@ -25,10 +28,4 @@ public interface MediaRepository {
 
     /** Reads a small image from the local device or the private message-media bucket. */
     public suspend fun loadImageBytes(source: MediaSource): AppResult<ByteArray, MediaError>
-
-    /**
-     * Downloads the file at [path] into the app's cache (once) so other apps can open it, and
-     * returns the local path. [fileName] names the local copy, so the opening app shows it.
-     */
-    public suspend fun downloadToCache(path: String, fileName: String): AppResult<String, MediaError>
 }

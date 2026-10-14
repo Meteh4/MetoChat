@@ -39,7 +39,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -145,23 +144,6 @@ internal fun ConversationsScreen(
                 OfflineBanner(isOffline = state.isOffline)
             }
         },
-        floatingActionButton = {
-            CompositionLocalProvider(LocalMetoBackdropState provides conversationsBackdrop) {
-                MetoGlassFab(
-                    onClick = onCreateChatClick,
-                    modifier = Modifier.padding(bottom = bottomBarInset),
-                    shape = CircleShape,
-                    size = MetoSpacing.floatingActionButtonSize,
-                    containerColor = Color.Transparent,
-                    contentColor = MaterialTheme.colorScheme.primary,
-                ) {
-                    Icon(
-                        painter = painterResource(MetoIcons.AddComment),
-                        contentDescription = stringResource(Res.string.conversations_action_create_chat),
-                    )
-                }
-            }
-        },
         // The bottom inset is covered by Home's navigation bar (LocalMetoBottomBarInset).
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
     ) { innerPadding ->
@@ -192,6 +174,29 @@ internal fun ConversationsScreen(
                     )
                 }
             }
+            // Glass blurs what is drawn behind it, so the button sits here beside the list, as
+            // ChatScreen draws its glass, instead of in the Scaffold's FAB slot: that slot is a
+            // separate subcomposition outside the backdrop source's subtree.
+            CompositionLocalProvider(LocalMetoBackdropState provides conversationsBackdrop) {
+                MetoGlassFab(
+                    onClick = onCreateChatClick,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .padding(end = MetoSpacing.lg, bottom = bottomBarInset + MetoSpacing.lg),
+                    shape = CircleShape,
+                    size = MetoSpacing.floatingActionButtonSize,
+                    // MetoGlassFab's glass is the message field's by default; only the icon
+                    // colour is the brand accent here.
+                    contentColor = MaterialTheme.colorScheme.primary,
+                ) {
+                    Icon(
+                        painter = painterResource(MetoIcons.AddComment),
+                        contentDescription = stringResource(Res.string.conversations_action_create_chat),
+                    )
+                }
+            }
+
+            // Feedback on the whole screen, so it is drawn last: nothing covers a toast.
             MetoToastHost(
                 state = toastState,
                 modifier = Modifier

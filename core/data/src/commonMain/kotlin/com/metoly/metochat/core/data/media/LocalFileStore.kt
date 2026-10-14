@@ -51,6 +51,13 @@ internal interface LocalFileStore {
     /** Directory of downloaded documents (cache). */
     fun downloadsDirectory(): String
 
+    /**
+     * Directory of the message files this device downloaded and kept. Persistent, unlike
+     * [downloadsDirectory]: what was downloaded on purpose has to survive the OS clearing caches,
+     * so media keeps playing, opening and showing offline.
+     */
+    fun mediaDirectory(): String
+
     /** Directory of voice recordings that are not sent yet (cache). */
     fun recordingsDirectory(): String
 

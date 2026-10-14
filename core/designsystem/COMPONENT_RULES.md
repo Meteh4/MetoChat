@@ -1,0 +1,160 @@
+# MetoChat — Component Authoring Rules
+
+> Binding rules for creating, changing and reviewing reusable Compose components.
+> They supplement [PROJECT_RULES.md](../../PROJECT_RULES.md); where the two disagree,
+> `PROJECT_RULES.md` wins and the conflict is fixed here, or justified in an ADR
+> under `docs/adr/`. The keywords **MUST**, **MUST NOT** and **SHOULD** are to be
+> interpreted as in RFC 2119 (see PROJECT_RULES.md §0 for the language policy:
+> everything in this file, and in every component, is English).
+>
+> **Reference implementations:** `component/MetoCheckbox.kt` and
+> `component/MetoRadioButton.kt` (with their `…Previews.kt` files and the
+> `MetoCheckboxProgressTest` / `MetoRadioButtonProgressTest` unit tests). The two
+> circular selection controls share the ambient light (`component/MetoAmbientGlow.kt`),
+> the circular press feedback and the API shape; they differ only in what forms inside
+> the ring. When in doubt, copy their shape, not their pixels.
+
+---
+
+## Table of Contents
+
+1. [Placement & ownership](#1-placement--ownership)
+2. [Naming & files](#2-naming--files)
+3. [API design](#3-api-design)
+4. [State & data flow](#4-state--data-flow)
+5. [Theming, tokens & visual construction](#5-theming-tokens--visual-construction)
+6. [Motion](#6-motion)
+7. [Accessibility](#7-accessibility)
+8. [Performance & stability](#8-performance--stability)
+9. [Previews](#9-previews)
+10. [Documentation](#10-documentation)
+11. [Testing](#11-testing)
+12. [Component Definition of Done](#12-component-definition-of-done)
+
+---
+
+## 1. Placement & ownership
+
+| Rule | Description |
+|---|---|
+| **R-COMP-1** | A component used (or intended to be used) by more than one feature lives in `core:designsystem` (`component/`), named with the `Meto` prefix. Feature modules MUST NOT copy it or re-implement it locally (PROJECT_RULES.md §11.2, R-IMG-8 is the same rule for avatars). |
+| **R-COMP-2** | A component used by exactly one screen lives in that feature's `component/` folder (PROJECT_RULES.md §4.2) with no `Meto` prefix obligation. When a second feature needs it, it is **promoted** to `core:designsystem` in the same PR that introduces the second use; the promoted version is the only one left. |
+| **R-COMP-3** | A design-system component MUST NOT depend on feature code, ViewModels, repositories, navigation, Coil models or Haze types leaking into its API. Platform/glass effects stay encapsulated behind the existing design-system wrappers (`MetoGlass*`, `glassFill()`, ADR 0010). |
+| **R-COMP-4** | Variants are parameters or state, not new components: one `MetoCheckbox`, not `MetoRoundCheckbox` + `MetoSquareCheckbox`. A genuinely different control (radio ring vs. checkbox) stays a different component. |
+
+## 2. Naming & files
+
+| Rule | Description |
+|---|---|
+| **R-COMP-5** | One file = one primary public component, and the file is named after it (`MetoCheckbox.kt` → `MetoCheckbox`). Supporting public types of that component (`MetoCheckboxColors`, `MetoCheckboxDefaults`) live in the same file, or in a sibling file named after the type when the component file would otherwise break R-COMP-8 (`MetoCheckboxColors.kt`). Private geometry/animation constants live at the bottom of the component file. |
+| **R-COMP-6** | Public components are `Meto`-prefixed nouns (`MetoCheckbox`, `MetoPrimaryButton`); state holders are `…State` with a `remember…()` factory (`MetoToastState` / `rememberMetoToastState`); colour/configuration sets are `…Colors` created only through a `…Defaults.colors()` factory. |
+| **R-COMP-7** | Visibility is explicit (`explicitApi()` in `core:designsystem`): public API is marked `public`, everything else is `private`/`internal`. No public type is added "just in case"; a type becomes public when a second call site needs it. |
+| **R-COMP-8** | Files stay within the project limits (PROJECT_RULES.md §4.2: SHOULD be ≤ 300 lines per file, ≤ 60 lines per composable). A component that outgrows them is split into private helper composables / draw functions in the same file, or into an internal file — never into feature code. |
+
+## 3. API design
+
+| Rule | Description |
+|---|---|
+| **R-COMP-9** | The **first optional parameter** of every public composable is `modifier: Modifier = Modifier`, applied only to the root element, exactly once (PROJECT_RULES.md §11.3). Callers must be able to size, pad and align the component from outside without the component fighting them. |
+| **R-COMP-10** | Parameters are ordered: required state first (`checked`), events next (`onCheckedChange`), then `modifier`, then optional behaviour (`enabled`), then appearance (`colors`, `interactionSource`). A trailing content lambda, if any, is last. Default values exist for everything optional so the common call site is one or two arguments. |
+| **R-COMP-11** | Event parameters mirror the Material 3 component being replaced (`checked` / `onCheckedChange`, `selected` / `onClick`) so migration is a rename. A nullable event (`onCheckedChange: ((Boolean) -> Unit)? = null`-style) is the supported way to ask for a **display-only** indicator whose parent owns the click and the semantics; a separate `ReadOnly` boolean for the same job is forbidden. |
+| **R-COMP-12** | Appearance is customized through an immutable `…Colors` value from a `…Defaults` factory themed from `MaterialTheme`, never through a loose list of `Color`/`Dp` parameters at every call site. New visual states (disabled, error, pressed) are colours in that set, not new parameters. |
+| **R-COMP-13** | Parameters are stable types only: primitives, `String`, `@Immutable` models, `ImmutableList`, lambdas (PROJECT_RULES.md §11.3, §12.1). `List`/`Map`/`Set`, `Flow`, `MutableState` and ViewModels MUST NOT appear in a component signature. Lambdas are non-composable unless the parameter is a documented content slot. |
+| **R-COMP-14** | No parameter exists without a real call site. Every parameter is exercised by at least one preview (§9) or one production call site; speculative parameters are removed instead of kept "for later". |
+
+## 4. State & data flow
+
+| Rule | Description |
+|---|---|
+| **R-COMP-15** | Components are **stateless**; state is hoisted to the caller (PROJECT_RULES.md §11.3). Internal state is allowed only for purely visual, self-contained concerns (interaction sources, in-flight animations, text-field state objects) and is created with `remember`; anything a caller could need to observe is a parameter. |
+| **R-COMP-16** | A component never mutates caller state, never launches side effects on tap beyond invoking its event lambda, and never reports results through anything but its parameters. Side effects inside the component use `LaunchedEffect`/`DisposableEffect` with correct keys (PROJECT_RULES.md §11.3). |
+| **R-COMP-17** | Interaction state comes from one `MutableInteractionSource` (created with `remember` when not hoisted) shared by the indication, the press animation and any glass/light effect, so every reaction describes the same touch (see `MetoGlassIconButton`). |
+| **R-COMP-18** | Feedback follows PROJECT_RULES.md §11.7: no haptics on plain taps, selection or navigation; a component adds a haptic only when its event is in the `MetoHaptics` vocabulary, and then through `rememberMetoHaptics()`, never `LocalHapticFeedback` directly. |
+
+## 5. Theming, tokens & visual construction
+
+| Rule | Description |
+|---|---|
+| **R-COMP-19** | Colours, dimensions, radii and durations MUST NOT be hard-coded (PROJECT_RULES.md §11.2). Colours come from `MaterialTheme.colorScheme` (or an existing token object such as `MetoPresenceColors` when a colour is intentionally theme-independent); sizes and spacing from `MetoSpacing`; typography from `MaterialTheme.typography`; corners from `MaterialTheme.shapes` or the component's documented shape. A value with no token yet gets a named token in `MetoSpacing`/the theme, or a clearly named private constant at the bottom of the file when it is meaningful only inside that component (geometry fractions, alphas). Raw numbers in drawing code are geometry (fractions of the component's own size), never dp/colour literals. |
+| **R-COMP-20** | Every state the user can be in has a designed appearance before merge: default, pressed/focused (where applicable), selected/checked, disabled for each of those, and error where the component can show one. Disabled never means "invisible": it is the enabled appearance at the theme's disabled alpha, and it still does not respond. |
+| **R-COMP-21** | Custom drawing (light, rings, marks) is done with `drawBehind`/`drawWithCache`/Canvas in the draw phase, clipped to the component's shape. Layers are ordered light/background → fill → border → content/icon, and nothing is painted over a fill except the border and the content — over a glass fill least of all (R-COMP-22). Light stays inside the shape, with one capped exception: the selection controls cast a short reflection hugging their ring (at most half a radius out, `REFLECTION_RADIUS_FRACTION` in `MetoAmbientGlow.kt`) — never a wide halo, so lists do not jump and neighbouring content is barely tinted when it appears. |
+| **R-COMP-22** | Glass looks live only in the design system's encapsulated glass (`glassFill()`, the `MetoGlass*` components). Other lighting is not glass — the selection controls' light, for example, is a **solid, opaque** lit fill inside the ring, drawn from theme colours through the shared helpers (`MetoAmbientGlow.kt`); no backdrop blur, no translucent fill, no specular highlight. **Light (almost) never leaves the component**: no wide halo behind or around a control and nothing washing over surrounding content — at most the selection controls' short, capped reflection around their ring; the glass floating action button (`MetoGlassFab`) wears the same radial falloff clipped to its own shape, but **behind** its glass — nothing is painted over a glass surface, or it stops reading as glass (the button's glass is the message field's: untinted `surface`, fully blurred) — and the labelled icon button (`MetoLabeledIconButton`) wears it inside its disc, in the icon's own colour. Every one of these controls is ringed by **one shared ring token**, `MetoBorder` (`outlineVariant` at 80/255, `MetoSpacing.xxs`): no component defines its own grey or its own border alpha. Lighting is drawn once, in the shared helpers, and reused — never re-implemented per component. A component MUST NOT add a Haze dependency or a backdrop requirement of its own. Any new third-party visual dependency needs an ADR. |
+| **R-COMP-23** | Icons come from `MetoIcons` (`painterResource(MetoIcons.X)`) and strings from `composeResources` (`Res.string.…`, English only). A component never embeds a raw vector path, a hard-coded user-facing string, or a platform asset. Decorative icons get `contentDescription = null` (§7). |
+| **R-COMP-42** | A design-system component never owns a backdrop (R-COMP-22): it reads `LocalMetoBackdropState` and falls back to its opaque fill when there is none. The screen that wants glass **over content it draws** — a control above a photo in a message bubble, chrome above the viewer's pager — owns one for that content: the content is drawn first and marked as the source (`metoBackdropSource`), the glass after it as a **sibling**, never as a layer painted over it, and the source exists only while the glass does. Inside a lazy list this stays per item, so one item's glass blurs its own photo and not the whole list — a screen-level backdrop does not reach into an item that draws its own. |
+| **R-COMP-44** | A state toggle (`MetoGlassToggle`) is a glass track with a travelling light, not a Material switch: the track is the encapsulated glass (`glassFill`, untinted surface, fully blurred, no rim) ringed by `MetoBorder`, and the indicator's light — hot core, coloured glow, shared ambient wash — is drawn **behind** that glass and clipped to the pill (R-COMP-22), over the flat fill only in the opaque fallback. **One** travel fraction from a single `updateTransition` drives the indicator's place, its core and glow colours, its lens-style stretch-and-squash and the caption cross-fade (R-COMP-25), on the motion scheme's spatial spring so rapid taps retarget one animation; the resting light's breath is an ambient loop on an explicit duration (R-COMP-26). Its two signal hues are intentionally theme-independent (`MetoPresenceColors` precedent) and live in `MetoGlassToggleDefaults`; captions are string resources, and the checked/unchecked rest places — indicator left with ON captioning right, and its mirror — are the reference's, documented in the KDoc. |
+| **R-COMP-43** | Transient feedback floats above what it reports: a toast is the **last** child of the layer that hosts it, so no sibling — a FAB, a scroll-to-bottom button, a banner — is ever composed over it, and an app-wide host gets its backdrop from the layer that owns it (R-COMP-42), captured from the content the toast floats over. Its glass reads the overlay backdrop (`useOverlayBackdrop = true`): the whole screen of the current graph, then the hosting layer's own backdrop, then an opaque pill where there is nothing to blur. The pill is one internal composable apart from the host, so a preview can show it still — a host draws one only while a message is queued, which a static preview never reaches. |
+
+## 6. Motion
+
+| Rule | Description |
+|---|---|
+| **R-COMP-24** | Every visible state change is animated (PROJECT_RULES.md §11.4): specs come from `MaterialTheme.motionScheme` (`fastSpatialSpec` for selection feedback per R-MOT-5, effects specs for colour/alpha), never from ad-hoc `tween()`/`spring()` unless the exception in R-MOT-1 is documented in a comment. Swapped icons/states use `AnimatedContent`, appearing content `AnimatedVisibility`, colour `animateColorAsState`. Press feedback belongs to the component, not to a Material ripple (R-COMP-28): a press shrinks the control (glass swells instead) and an activation pops it past its size and back, both from `motionScheme`, both read in the layer phase, and only the control itself scales — a caption or a neighbouring item never does. |
+| **R-COMP-25** | One state change = one choreography: a single animated progress value drives the coupled properties (glow, border colour, drawn mark) instead of several independently timed animations that can disagree. Sequencing inside the choreography (glow first, then the check mark) is a pure, clamped mapping of that progress, kept internal and unit-testable (§11). |
+| **R-COMP-26** | Animated values are read only in the layer/draw phases (`graphicsLayer {}`, `drawBehind {}`, `offset {}`), never during composition (R-MOT-4, R-PERF-5). The first composition does not animate (`animate*AsState`/`AnimatedVisibility` initial state is the target state), so an item scrolling into view in a lazy list never replays its entrance (R-MOT-3). An **ambient loop** — a loading indicator's morph — is not a state change: it runs on explicit durations (the documented R-MOT-1 exception, commented where it is declared), its values are read in the draw/layer phase like any other animation, and the geometry it animates is pure and unit-tested (§11) so the shapes can be reasoned about without rendering them. |
+
+## 7. Accessibility
+
+| Rule | Description |
+|---|---|
+| **R-COMP-27** | Every interactive component has a touch target of at least `MetoSpacing.touchTarget` (48dp) even when its visual is smaller (PROJECT_RULES.md §11.2); a display-only indicator adds no target of its own because its parent row owns the target. |
+| **R-COMP-28** | Semantics are declared, not inherited by accident: interactive controls use the foundation modifiers that carry them (`toggleable`/`selectable`/`clickable` with the correct `Role`), so checked/selected/disabled are announced by screen readers without extra code. Extra meaning a role cannot express is added with `semantics { stateDescription / contentDescription }` and an English string resource. A component whose parent owns the semantics (display-only mode, R-COMP-11) adds none, so the same control is never announced twice. |
+| **R-COMP-29** | Colour is never the only signal: state is also shape, icon, text or motion (a checked box has a check mark, not only a coloured fill), and text/icon contrast follows the theme's `on*` colours for the surface they sit on. |
+
+## 8. Performance & stability
+
+| Rule | Description |
+|---|---|
+| **R-COMP-30** | Public composables are `restartable skippable` and their parameters stable (R-PERF-1–4); this is checked in the Compose Compiler report (`-Pmetochat.composeReports=true`) when a public component is added or its signature changes. Configuration classes are `@Immutable`; lambdas the caller passes repeatedly are method references at the call site (R-PERF-9). |
+| **R-COMP-31** | No allocation-heavy work in composition or per draw frame beyond what the draw itself needs: brushes/paths that depend only on size or colour are built in `drawWithCache` or `remember`, expensive formatting/grouping is the caller's (ViewModel/mapper) job (R-PERF-8), and state is read as late as possible (R-PERF-5/6). Drawing geometry derived from the animated progress (a partially drawn stroke) may be rebuilt per frame — for the length of one short animation only. |
+| **R-COMP-32** | Components are safe in lazy lists: stable `key`/`contentType` remain the caller's duty, but a component MUST NOT keep per-instance state that replays, restarts or leaks when its item is recycled (R-MOT-3, PROJECT_RULES.md §12.3 recomposition targets). |
+
+## 9. Previews
+
+| Rule | Description |
+|---|---|
+| **R-COMP-33** | Every public design-system component has `@Preview`s — light **and** dark theme — in a sibling `…Previews.kt` file when the component file would otherwise exceed §2 limits (see `MetoGlassNavigationBarPreviews.kt`, `MetoCheckboxPreviews.kt`). Previews wrap content in `MetoChatTheme(darkTheme = …)` on a `Surface`. |
+| **R-COMP-34** | Previews show **every** state from R-COMP-20 that a reviewer needs to judge (checked/unchecked, disabled, display-only, loading) and include one interactive preview whose state is held with `remember`, so the animation can be exercised in Android Studio. Preview labels are the only strings allowed to be hard-coded, and they are still English. |
+| **R-COMP-35** | A preview must render without network, database, Koin or a ViewModel. A component that cannot be previewed this way is designed wrong (see R-COMP-3) and is fixed before merge. |
+
+## 10. Documentation
+
+| Rule | Description |
+|---|---|
+| **R-COMP-36** | Every public type and function has KDoc: what the component is, what each state looks like, and an `@param` entry for every parameter whose meaning is not obvious from its name (nullable events, hoisted interaction sources, display-only mode). Non-obvious drawing/animation constants say what they tune. Comments explain *why*, and are English (R-LANG-2). |
+| **R-COMP-37** | A new public component is listed where a developer would look for it: this file's reference section if it becomes a canonical example, the design-system tokens it adds (`MetoSpacing`, colours) in their own KDoc, and the PR description names the call sites migrated to it. Behaviour that deviates from the Material 3 component it replaces is called out in the KDoc. |
+| **R-COMP-38** | Material 3 Expressive / experimental APIs are opted into only inside `core:designsystem` and wrapped by the component (PROJECT_RULES.md §11.2); feature modules use the wrapper and never repeat the `@OptIn`. |
+
+## 11. Testing
+
+| Rule | Description |
+|---|---|
+| **R-COMP-39** | Pure logic a component depends on (progress mappings, geometry, formatting) is extracted into internal, side-effect-free functions and covered by `kotlin-test` unit tests in `commonTest` (state boundaries, clamping, both directions of a toggle). Test names are backticked English sentences (PROJECT_RULES.md §14). |
+| **R-COMP-40** | Interactive behaviour that a JVM test cannot see (semantics, toggling, animation) is verified through the previews in §9 until a Compose UI Test harness (`runComposeUiTest`) exists in the project; when that harness lands, the canonical components (starting with the reference implementation) gain semantics tests (`onNodeWithRole(Role.Checkbox).assertIsOn()` and friends) in the same PR. No mocking library is introduced for components (fakes over mocks, §14). |
+| **R-COMP-41** | Call sites migrated to a new component keep their existing tests green unchanged; a migration that needs test changes to behaviour (not just imports) is called out in the PR as a behaviour change, not a refactor. |
+
+## 12. Component Definition of Done
+
+A component (new or materially changed) is done when every applicable box is ticked in the PR:
+
+**Placement & API**
+- [ ] Lives in the right module (R-COMP-1/2), one public component per file (R-COMP-5), explicit visibility (R-COMP-7)
+- [ ] `modifier` first optional parameter, applied to the root only (R-COMP-9); parameter order and Material-mirroring names respected (R-COMP-10/11); appearance via `…Defaults.colors()` (R-COMP-12); no unused parameters (R-COMP-14)
+- [ ] Stateless / state hoisted; single shared `InteractionSource` (R-COMP-15/17)
+
+**Look & motion**
+- [ ] No hard-coded colour/dimension/radius; tokens added where missing (R-COMP-19)
+- [ ] Every state designed: default, pressed, checked/selected, disabled, error if applicable (R-COMP-20)
+- [ ] State changes animated with `MaterialTheme.motionScheme` specs from one choreography; animated values read in draw/layer phases; no replay on scroll (R-COMP-24–26)
+- [ ] Glass over content the caller draws owns a backdrop for it, drawn content-first and only while the glass is there (R-COMP-42)
+- [ ] A transient feedback layer is drawn last in its host, above every sibling it reports on (R-COMP-43)
+- [ ] A glass toggle's light sits behind its glass, and one travel fraction drives place, colours, stretch and captions (R-COMP-44)
+
+**Accessibility & performance**
+- [ ] ≥ 48dp touch target when interactive; correct `Role` and semantics, announced once (R-COMP-27/28); state not conveyed by colour alone (R-COMP-29)
+- [ ] Stable parameters; composable is restartable/skippable in the compiler report (R-COMP-30)
+
+**Proof**
+- [ ] Light + dark previews covering all states, one of them interactive (R-COMP-33/34)
+- [ ] KDoc on the public API; migrated call sites named in the PR (R-COMP-36/37)
+- [ ] Unit tests for extracted logic; existing call-site tests green (R-COMP-39/41)
+- [ ] `spotlessCheck` / `detekt` clean, builds on Android, iOS and Desktop (PROJECT_RULES.md §18)

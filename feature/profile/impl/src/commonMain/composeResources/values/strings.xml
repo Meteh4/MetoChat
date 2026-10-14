@@ -23,4 +23,29 @@
     <string name="profile_notifications_error_session_expired">Your session expired. Sign in again to change the notification settings.</string>
     <string name="profile_notifications_error_device">This device was refused. Please try again.</string>
     <string name="profile_notifications_error_unknown">Couldn\'t save the notification settings. Please try again.</string>
+
+    <!-- Storage: the files this device downloaded from its conversations (ADR 0014). -->
+    <string name="profile_storage_row">Storage and files</string>
+    <string name="profile_storage_row_description">What this device keeps of your chats, and the space it takes.</string>
+    <string name="storage_title">Storage</string>
+    <string name="storage_back">Back</string>
+    <string name="storage_select">Select files</string>
+    <string name="storage_close_selection">Clear the selection</string>
+    <string name="storage_select_all">Select all</string>
+    <string name="storage_selected_count">%1$d selected</string>
+    <string name="storage_delete_selected">Delete the selected files</string>
+    <string name="storage_delete_all">Delete every downloaded file</string>
+    <string name="storage_deleting">Freeing the space…</string>
+    <string name="storage_hint">Downloaded files stay on this device, so they play, open and show with no connection.</string>
+    <string name="storage_saved_to_device">Also saved to this device\'s gallery</string>
+    <string name="storage_empty_title">Nothing downloaded yet</string>
+    <string name="storage_empty_body">A photo, video, recording or document you download in a chat is kept here.</string>
+    <string name="storage_delete_all_title">Delete every downloaded file?</string>
+    <string name="storage_delete_all_body">They stay in your conversations, but this device needs a connection to show them again.</string>
+    <string name="storage_delete_action">Delete</string>
+    <string name="storage_cancel">Cancel</string>
+    <plurals name="storage_file_count">
+        <item quantity="one">%1$d file</item>
+        <item quantity="other">%1$d files</item>
+    </plurals>
 </resources>

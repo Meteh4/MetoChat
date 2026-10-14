@@ -7,6 +7,7 @@ import androidx.room3.RoomDatabaseConstructor
 import com.metoly.metochat.core.database.dao.ConversationDao
 import com.metoly.metochat.core.database.dao.FriendDao
 import com.metoly.metochat.core.database.dao.FriendRequestDao
+import com.metoly.metochat.core.database.dao.MediaFileDao
 import com.metoly.metochat.core.database.dao.MessageDao
 import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.database.dao.OutboxDao
@@ -17,6 +18,7 @@ import com.metoly.metochat.core.database.dao.ProfileDao
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.FriendEntity
 import com.metoly.metochat.core.database.entity.FriendRequestEntity
+import com.metoly.metochat.core.database.entity.MediaFileEntity
 import com.metoly.metochat.core.database.entity.MessageEntity
 import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.database.entity.OutboxEntity
@@ -47,6 +49,7 @@ import com.metoly.metochat.core.database.entity.StickerPackItemEntity
         MetadataEntity::class,
         StickerPackEntity::class,
         StickerPackItemEntity::class,
+        MediaFileEntity::class,
     ],
     version = MetoDatabase.VERSION,
     exportSchema = true,
@@ -74,8 +77,10 @@ public abstract class MetoDatabase : RoomDatabase() {
 
     public abstract fun stickerLibraryDao(): StickerLibraryDao
 
+    public abstract fun mediaFileDao(): MediaFileDao
+
     internal companion object {
-        const val VERSION: Int = 8
+        const val VERSION: Int = 9
         const val FILE_NAME: String = "metochat.db"
     }
 }

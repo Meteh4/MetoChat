@@ -37,9 +37,13 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
+import com.metoly.metochat.feature.chat.impl.ui.media.fileKey
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
@@ -62,6 +66,7 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.FlowPreview
@@ -92,6 +97,8 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -212,6 +219,10 @@ internal class ChatViewModel(
     private val conversationId: ConversationId,
     private val useCases: ChatUseCases,
     private val clock: Clock,
+    /** Where the files this conversation shows are for this device; the bubbles read it directly. */
+    val downloads: MediaDownloads,
+    /** Outlives this screen: a download the user asked for is not thrown away by a back press. */
+    private val downloadScope: CoroutineScope,
     private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
     mappingDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : ViewModel() {
@@ -242,6 +253,9 @@ internal class ChatViewModel(
     private var recentDeviceMedia: Map<String, DeviceMedia> = emptyMap()
     private var recentMediaJob: Job? = null
     private val composerEdits = MutableSharedFlow<Boolean>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /** How many photos may be fetched at once; the rest of an album waits its turn. */
+    private val automaticDownloads = Semaphore(AUTOMATIC_DOWNLOAD_CONCURRENCY)
 
     private val olderMessages = LoadMoreController(
         scope = viewModelScope,
@@ -399,6 +413,7 @@ internal class ChatViewModel(
         markAsReadWhileVisible()
         publishTypingSignals()
         trackActiveConversation()
+        publishDownloadedFiles()
     }
 
     override fun onCleared() {
@@ -429,6 +444,7 @@ internal class ChatViewModel(
             ChatAction.StartRecording -> startRecording()
             is ChatAction.StopRecording -> stopRecording(send = action.send)
             ChatAction.MicrophonePermissionDenied -> emit(ChatEffect.ShowRecordingError(RecordingError.PermissionDenied))
+            is ChatAction.DownloadMedia -> downloadMedia(action.source, action.file, action.isAutomatic)
             is ChatAction.PrepareAudio -> prepareAudio(action.key, action.source)
             is ChatAction.OpenDocument -> openDocument(action)
             ChatAction.DocumentNotOpenable -> emit(ChatEffect.ShowNoAppForDocument)
@@ -1062,6 +1078,57 @@ internal class ChatViewModel(
         }
     }
 
+    /** What this device already holds is ready to play: bubbles show it without asking again. */
+    private fun publishDownloadedFiles() {
+        viewModelScope.launch {
+            useCases.media.observeStoredMedia()
+                .catch { error -> log.w(error) { "Observing the downloaded files failed" } }
+                .collect { files -> downloads.publish(files) }
+        }
+    }
+
+    /**
+     * Fetches a message's file onto this device, so it plays, opens and shows offline. The work
+     * runs in [downloadScope] rather than this screen's: leaving the chat does not throw away a
+     * download the user asked for, and the state that outlives it lives in [downloads] with it.
+     *
+     * A file that is here, or already arriving, is ignored: a bubble recomposing, an album
+     * scrolling past twice and two messages sharing one file all ask for the same download once.
+     */
+    private fun downloadMedia(source: MediaSource, file: MediaFileUi, isAutomatic: Boolean) {
+        // A file the user picked is on the device already: there is nothing to fetch.
+        if (source !is MediaSource.Remote) return
+        val key = source.fileKey
+        if (downloads.isBusy(key) || downloads.stateOf(source) is MediaDownloadUi.Downloaded) return
+        downloads.begin(key)
+        downloadScope.launch {
+            val result = if (isAutomatic) automaticDownloads.withPermit { fetch(source, file) } else fetch(source, file)
+            when (result) {
+                is AppResult.Success -> downloads.complete(key, result.data)
+                is AppResult.Failure -> {
+                    downloads.fail(key)
+                    // A photo nobody asked for fails quietly: its bubble offers the download again.
+                    if (!isAutomatic) _effects.send(ChatEffect.ShowMediaError(result.error))
+                }
+            }
+        }
+    }
+
+    /**
+     * One download, reporting how far it is into [downloads]. The report is written from the
+     * download's own thread — snapshot state is safe to write anywhere — and a tick that would not
+     * move the ring is dropped there, so a fast download does not redraw its bubble hundreds of
+     * times (R-PERF-9).
+     */
+    private suspend fun fetch(source: MediaSource, file: MediaFileUi) = useCases.media.downloadMedia(
+        source = source,
+        fileName = file.fileName,
+        kind = file.kind,
+        mimeType = file.mimeType,
+        sizeBytes = file.sizeBytes,
+        onProgress = { fraction -> downloads.progress(source.fileKey, fraction) },
+    )
+
     private fun prepareAudio(key: String, source: MediaSource) {
         viewModelScope.launch {
             when (val result = useCases.media.getPlayableUrl(source)) {
@@ -1301,6 +1368,9 @@ internal class ChatViewModel(
 
         /** Level bars of the live recording meter. */
         const val RECORDING_LEVELS = 32
+
+        /** How many photos a scroll through an album may fetch at once; the rest wait their turn. */
+        private const val AUTOMATIC_DOWNLOAD_CONCURRENCY = 2
 
         /** Raw sticker image bytes retained across virtualized row recycling (bounded to 8 MiB). */
         private const val MAX_CACHED_STICKER_BYTES = 8L * 1024 * 1024

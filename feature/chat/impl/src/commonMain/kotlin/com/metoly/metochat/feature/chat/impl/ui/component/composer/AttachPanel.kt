@@ -1,17 +1,11 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.composer
 
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -24,11 +18,8 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyGridState
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -38,9 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
@@ -48,45 +37,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawOutline
 import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
-import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.feature.chat.impl.resources.Res
-import com.metoly.metochat.feature.chat.impl.resources.chat_attach_audio
-import com.metoly.metochat.feature.chat.impl.resources.chat_attach_camera
-import com.metoly.metochat.feature.chat.impl.resources.chat_attach_document
-import com.metoly.metochat.feature.chat.impl.resources.chat_attach_location
-import com.metoly.metochat.feature.chat.impl.resources.chat_attach_media
-import com.metoly.metochat.feature.chat.impl.resources.chat_attach_poll
-import com.metoly.metochat.feature.chat.impl.resources.chat_attach_sticker
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.attachment.PhotoLibraryAccess
 import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
 import kotlin.math.roundToInt
 import kotlinx.collections.immutable.ImmutableList
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
-import org.jetbrains.compose.resources.DrawableResource
-import org.jetbrains.compose.resources.StringResource
-import org.jetbrains.compose.resources.painterResource
-import org.jetbrains.compose.resources.stringResource
 
 /** Used until the keyboard has been open once (its height is not known before). */
 private val DefaultPanelHeight = 280.dp
 private val MinPanelHeight = 220.dp
-private val ChoiceIconSize = MetoSpacing.touchTarget
-private val ChoiceColumnWidth = ChoiceIconSize + MetoSpacing.xxs + MetoSpacing.xxs
-private val ChoiceOutlineWidth = MetoSpacing.xxs
 
 /** Space around the recent-media box, and between the box and its contents. */
 private val SectionMargin = MetoSpacing.sm
@@ -96,12 +62,6 @@ private val SectionPadding = MetoSpacing.sm
 private const val RECENT_SECTION_START = 0
 /** Close to the system keyboard's slide, which the panel replaces (an explicit spec, R-MOT-1). */
 private const val ANIMATION_MILLIS = 250
-
-/** Delay between the attachment choices popping in, one after another. */
-private const val CHOICE_STAGGER_MILLIS = 35L
-private const val MAX_CHOICES = 7
-private const val CHOICE_ENTER_SCALE = 0.6f
-private val ChoiceEnterOffset = 12.dp
 
 /** How long to wait for the keyboard to take over before the panel closes on its own. */
 private const val KEYBOARD_WAIT_MILLIS = 600L
@@ -227,149 +187,6 @@ internal fun AttachPanel(
                 )
             }
         }
-    }
-}
-
-@Composable
-internal fun AttachChoices(
-    pickers: AttachmentPickers,
-    onPickMedia: () -> Unit,
-    onTakePhoto: () -> Unit,
-    onPickDocuments: () -> Unit,
-    onPickAudio: () -> Unit,
-    onPickLocation: () -> Unit,
-    onPickSticker: () -> Unit,
-    onPickPoll: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val appearance = remember { List(MAX_CHOICES) { Animatable(0f) } }
-    val choiceSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>()
-    LaunchedEffect(Unit) {
-        appearance.forEachIndexed { index, item ->
-            launch {
-                delay(index * CHOICE_STAGGER_MILLIS)
-                item.animateTo(1f, choiceSpec)
-            }
-        }
-    }
-
-    FlowRow(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.xs),
-        maxItemsInEachRow = 5,
-        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.CenterHorizontally),
-        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-    ) {
-        var index = 0
-        val choice = Modifier.width(ChoiceColumnWidth)
-        AttachChoice(
-            icon = MetoIcons.Image,
-            label = Res.string.chat_attach_media,
-            iconTint = MetoAttachmentColors.Gallery,
-            appearance = appearance[index++],
-            onClick = onPickMedia,
-            modifier = choice,
-        )
-        if (pickers.takePhoto != null) {
-            AttachChoice(
-                icon = MetoIcons.PhotoCamera,
-                label = Res.string.chat_attach_camera,
-                iconTint = MetoAttachmentColors.Camera,
-                appearance = appearance[index++],
-                onClick = onTakePhoto,
-                modifier = choice,
-            )
-        }
-        AttachChoice(
-            icon = MetoIcons.Description,
-            label = Res.string.chat_attach_document,
-            iconTint = MetoAttachmentColors.Document,
-            appearance = appearance[index++],
-            onClick = onPickDocuments,
-            modifier = choice,
-        )
-        AttachChoice(
-            icon = MetoIcons.Audiotrack,
-            label = Res.string.chat_attach_audio,
-            iconTint = MetoAttachmentColors.Audio,
-            appearance = appearance[index++],
-            onClick = onPickAudio,
-            modifier = choice,
-        )
-        AttachChoice(
-            icon = MetoIcons.LocationOn,
-            label = Res.string.chat_attach_location,
-            iconTint = MetoAttachmentColors.Location,
-            appearance = appearance[index++],
-            onClick = onPickLocation,
-            modifier = choice,
-        )
-        AttachChoice(
-            icon = MetoIcons.Star,
-            label = Res.string.chat_attach_sticker,
-            iconTint = MetoAttachmentColors.Sticker,
-            appearance = appearance[index++],
-            onClick = onPickSticker,
-            modifier = choice,
-        )
-        AttachChoice(
-            icon = MetoIcons.CheckCircle,
-            label = Res.string.chat_attach_poll,
-            iconTint = MetoAttachmentColors.Poll,
-            appearance = appearance[index],
-            onClick = onPickPoll,
-            modifier = choice,
-        )
-    }
-}
-
-/** [appearance] goes from 0 to 1 as the choice pops in (read in the layer phase only). */
-@Composable
-private fun AttachChoice(
-    icon: DrawableResource,
-    label: StringResource,
-    iconTint: Color,
-    appearance: Animatable<Float, AnimationVector1D>,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .graphicsLayer {
-                val progress = appearance.value
-                alpha = progress.coerceIn(0f, 1f)
-                val scale = CHOICE_ENTER_SCALE + (1f - CHOICE_ENTER_SCALE) * progress
-                scaleX = scale
-                scaleY = scale
-                translationY = (1f - progress) * ChoiceEnterOffset.toPx()
-            }
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = MetoSpacing.xs),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(ChoiceIconSize)
-                .border(ChoiceOutlineWidth, MetoAttachmentColors.IconOutline, CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = painterResource(icon),
-                contentDescription = null,
-                tint = iconTint,
-            )
-        }
-        Text(
-            text = stringResource(label),
-            style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
     }
 }
 

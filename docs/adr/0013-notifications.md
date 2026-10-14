@@ -145,6 +145,22 @@ The announcement carries **data, not a sentence** (`InAppNotification`: sender, 
 text, attachment count) and the UI words it (R-LANG-3) — the same way the chat list words a
 `LastMessagePreview`. Desktop shows exactly this banner and no OS notification.
 
+**Amendment (2026-10-14): the banner is drawn on Desktop only, for now.** Android and iOS suspend it.
+Both already answer a message through a surface of their own, and two surfaces answering one message
+at once was judged worse than either alone, so `AppNotificationLayer` (`shared/App.kt`) draws the
+banner only when `PushMessaging.platform` is `PushPlatform.Desktop`. It is a suspension, not a
+removal: the notification centre, the decider, the state and the deep link are untouched, and nothing
+is collected while the banner is off — switching it back on is that one condition.
+
+The cost is accepted knowingly and is worth restating, because it is the opposite of what this
+decision originally promised: a foreground message is now **silent in the app** on a phone. Android
+posts no OS notification while the app is on screen (decision 3) and iOS returns no presentation
+options in `willPresent` (decision 4), so with the banner off a message that arrives while the user
+looks at another conversation announces itself only through the chat list's unread count and badge.
+If that silence turns out to be the wrong trade, the alternatives are to let the OS show foreground
+notifications (one condition in `MetoFirebaseMessagingService`, presentation options in
+`PushBridge.willPresent`) or to bring the banner back — not to add a third surface.
+
 ### 6. Mute is an instant, preferences are rows, and both belong to the server
 
 `conversation_participants.muted_until` (NULL = not muted, a far-future value = "until I switch it

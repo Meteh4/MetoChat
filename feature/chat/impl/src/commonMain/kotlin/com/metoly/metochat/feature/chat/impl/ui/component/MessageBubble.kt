@@ -79,6 +79,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.bubble.SECONDARY_CONTE
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.UploadOverlay
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.VideoPreview
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.VoiceMessage
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
@@ -129,6 +130,7 @@ internal fun MessageBubble(
     isSelectionMode: Boolean,
     callbacks: MessageCallbacks,
     playback: AudioPlayback,
+    downloads: MediaDownloads,
     listState: LazyListState,
     isOpeningDocument: Boolean,
     modifier: Modifier = Modifier,
@@ -271,6 +273,7 @@ internal fun MessageBubble(
                             message = message,
                             callbacks = callbacks,
                             playback = playback,
+                            downloads = downloads,
                             listState = listState,
                             isOpeningDocument = isOpeningDocument,
                             // A failed message only opens its menu.
@@ -381,6 +384,7 @@ private fun BubbleBody(
     message: MessageItemUi,
     callbacks: MessageCallbacks,
     playback: AudioPlayback,
+    downloads: MediaDownloads,
     listState: LazyListState,
     isOpeningDocument: Boolean,
     interactive: Boolean,
@@ -406,8 +410,12 @@ private fun BubbleBody(
             Box(contentAlignment = Alignment.Center) {
                 ImageAlbum(
                     images = body.images,
+                    downloads = downloads,
+                    // A photo of somebody else is fetched as soon as it is on screen; the user's own is on its way out.
+                    autoDownload = !message.isMine,
                     enabled = interactive,
                     onOpen = { index -> callbacks.onOpenMedia(message.clientId, index) },
+                    onDownload = { image, automatic -> callbacks.onDownloadMedia(image.source, image.file, automatic) },
                     modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
                 )
                 uploadOverlay?.invoke()
@@ -417,8 +425,11 @@ private fun BubbleBody(
         is MessageBodyUi.Video -> MediaColumn(message, body.caption, contentColor) {
             VideoPreview(
                 video = body,
+                download = downloads.stateOf(body.source),
                 enabled = interactive && !isSending,
                 onOpen = { callbacks.onOpenMedia(message.clientId, 0) },
+                onDownload = { callbacks.onDownloadMedia(body.source, body.file, /* isAutomatic = */ false) },
+                isOwn = message.isMine,
                 modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
                 overlay = uploadOverlay,
             )
@@ -428,11 +439,14 @@ private fun BubbleBody(
             VoiceMessage(
                 messageKey = message.key,
                 audio = body,
+                downloads = downloads,
                 playback = playback,
                 isSending = isSending,
-                enabled = interactive,
+                onDownload = { callbacks.onDownloadMedia(body.source, body.file, /* isAutomatic = */ false) },
                 onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
+                isOwn = message.isMine,
                 shape = BubbleShape,
+                enabled = interactive,
             )
             MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End), isStarred = message.isStarred)
         }
@@ -441,12 +455,15 @@ private fun BubbleBody(
             AudioFileMessage(
                 messageKey = message.key,
                 audio = body,
+                downloads = downloads,
                 playback = playback,
                 isSending = isSending,
                 uploadProgress = message.uploadProgress,
-                enabled = interactive,
+                onDownload = { callbacks.onDownloadMedia(body.source, body.file, /* isAutomatic = */ false) },
                 onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
+                isOwn = message.isMine,
                 shape = mediaShape,
+                enabled = interactive,
             )
             Caption(body.caption)
             MessageMeta(

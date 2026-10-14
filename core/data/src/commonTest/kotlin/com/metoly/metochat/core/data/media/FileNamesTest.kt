@@ -7,7 +7,7 @@ import kotlin.test.assertTrue
 
 class FileNamesTest {
 
-    private fun safeFileName(name: String) = SupabaseMediaRepository.safeFileName(name)
+    private fun safeFileName(name: String) = SafeMediaFileNames.of(name)
 
     @Test
     fun reportedTypeWinsOverTheExtension() {

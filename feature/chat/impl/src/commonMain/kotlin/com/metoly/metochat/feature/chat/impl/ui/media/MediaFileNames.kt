@@ -1,8 +1,10 @@
 package com.metoly.metochat.feature.chat.impl.ui.media
 
 import com.metoly.metochat.core.domain.message.mimeType
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ConversationMediaItem
 import com.metoly.metochat.core.model.message.MediaFile
+import kotlin.time.Instant
 import kotlinx.datetime.TimeZone
 import kotlinx.datetime.toLocalDateTime
 
@@ -13,10 +15,35 @@ import kotlinx.datetime.toLocalDateTime
  * reused.
  */
 internal fun ConversationMediaItem.localFileName(timeZone: TimeZone): String {
-    (file as? MediaFile.Audio)?.audio?.fileName
-        ?.replace('/', '_')?.replace('\\', '_')?.trim()
-        ?.takeIf { it.isNotEmpty() && it != "." && it != ".." }
-        ?.let { return it }
+    (file as? MediaFile.Audio)?.audio?.fileName?.sanitizedName()?.let { return it }
+    return copyName(sentAt = sentAt, timeZone = timeZone, position = position, fileCount = fileCount, extension = extension())
+}
+
+/**
+ * The name a downloaded copy of a message's file keeps — the same shape as [localFileName], so a
+ * file downloaded from a bubble and one saved from the viewer are one file with one name, and the
+ * device never holds two copies of it.
+ *
+ * Storage names a file per message ("0.jpg", "1.m4a"), which says nothing to a user reading the
+ * storage list, sharing the file, or opening it in another app.
+ *
+ * @param position the file's place in its message, and [param fileCount] how many the message has:
+ *   an album names its copies "…-1.jpg", "…-2.jpg".
+ * @param sentName the name the file was sent with, kept when it has one (an audio file, a document).
+ */
+internal fun mediaCopyName(
+    source: MediaSource,
+    sentAt: Instant,
+    timeZone: TimeZone,
+    position: Int = 0,
+    fileCount: Int = 1,
+    sentName: String? = null,
+): String {
+    sentName?.sanitizedName()?.let { return it }
+    return copyName(sentAt, timeZone, position, fileCount, storedNameOf(source).substringAfterLast('.', ""))
+}
+
+private fun copyName(sentAt: Instant, timeZone: TimeZone, position: Int, fileCount: Int, extension: String): String {
     val time = sentAt.toLocalDateTime(timeZone)
     val stamp = buildString {
         append(time.year.pad(YEAR_DIGITS))
@@ -28,8 +55,18 @@ internal fun ConversationMediaItem.localFileName(timeZone: TimeZone): String {
         append(time.second.pad(2))
     }
     val album = if (fileCount > 1) "-${position + 1}" else ""
-    return "MetoChat-$stamp$album.${extension()}"
+    val suffix = if (extension.isEmpty()) "" else ".$extension"
+    return "MetoChat-$stamp$album$suffix"
 }
+
+/** A name a file system accepts and a user can read; `null` when nothing is left of it. */
+private fun String.sanitizedName(): String? =
+    replace('/', '_').replace('\\', '_').trim().takeIf { it.isNotEmpty() && it != "." && it != ".." }
+
+private fun storedNameOf(source: MediaSource): String = when (source) {
+    is MediaSource.Remote -> source.path
+    is MediaSource.Local -> source.uri
+}.substringAfterLast('/')
 
 private const val YEAR_DIGITS = 4
 

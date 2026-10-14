@@ -1,0 +1,227 @@
+package com.metoly.metochat.core.data.media
+
+import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.local.toEpochMicros
+import com.metoly.metochat.core.database.dao.MediaFileDao
+import com.metoly.metochat.core.database.entity.MediaFileEntity
+import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
+import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaFileKind
+import com.metoly.metochat.core.model.media.StoredMediaFile
+import com.metoly.metochat.core.network.media.MediaRemoteDataSource
+import kotlin.time.Clock
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.updateAndGet
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.io.Buffer
+import kotlinx.io.RawSink
+
+/**
+ * [MediaFileRepository] on the device's file system with the `media_files` table as its index.
+ *
+ * Copies live in the app's private media directory, which the OS does not clear, one directory per
+ * Storage path so files of different messages never collide over a name. The table makes the
+ * storage list cheap to read; the file system stays the truth — a record whose file is gone is
+ * forgotten, and a copy that was never recorded (an interrupted earlier run) is adopted rather
+ * than downloaded twice.
+ */
+internal class PersistentMediaFileRepository(
+    private val remote: MediaRemoteDataSource,
+    private val files: LocalFileStore,
+    private val records: MediaFileDao,
+    private val clock: Clock,
+    private val ioDispatcher: CoroutineDispatcher,
+) : MediaFileRepository {
+
+    private val log = Logger.withTag("MediaFileRepository")
+    private val locks = MutableStateFlow<Map<String, Mutex>>(emptyMap())
+
+    override suspend fun localFileFor(path: String): String? = withContext(ioDispatcher) {
+        val record = readRecord(path) ?: return@withContext null
+        if (files.exists(record.localPath)) return@withContext record.localPath
+        // The copy is gone (deleted outside the app): forget it instead of going on promising it.
+        forget(path)
+        null
+    }
+
+    override fun storedFiles(): Flow<List<StoredMediaFile>> = records
+        .observeAll()
+        .map { rows -> rows.filter { files.exists(it.localPath) }.map { it.toStoredFile() } }
+        .flowOn(ioDispatcher)
+
+    override suspend fun ensureDownloaded(
+        path: String,
+        fileName: String,
+        kind: MediaFileKind,
+        mimeType: String?,
+        sizeBytes: Long?,
+        onProgress: (Float?) -> Unit,
+    ): AppResult<String, MediaError> = withContext(ioDispatcher) {
+        localFileFor(path)?.let { return@withContext AppResult.Success(it) }
+        // One download per file: a second caller waits for it and then finds the finished copy.
+        lockFor(path).withLock {
+            localFileFor(path)?.let { return@withLock AppResult.Success(it) }
+            download(path, fileName, kind, mimeType, sizeBytes, onProgress)
+        }
+    }
+
+    override suspend fun delete(path: String) {
+        withContext(ioDispatcher) {
+            lockFor(path).withLock {
+                // The file's whole directory: its copy and any partial download of it.
+                suspendRunCatching { files.delete(directoryFor(path)) }
+                    .onFailure { log.w(it) { "Deleting the copy of $path failed" } }
+                forget(path)
+            }
+        }
+    }
+
+    override suspend fun deleteAll() {
+        withContext(ioDispatcher) {
+            suspendRunCatching { files.delete(files.mediaDirectory()) }
+                .onFailure { log.w(it) { "Deleting the media directory failed" } }
+            suspendRunCatching { records.deleteAll() }
+                .onFailure { log.w(it) { "Forgetting every downloaded file failed" } }
+        }
+    }
+
+    override suspend fun markSavedToDevice(path: String) {
+        withContext(ioDispatcher) {
+            suspendRunCatching { records.markSavedToDevice(path) }
+                .onFailure { log.w(it) { "Recording a gallery save of $path failed" } }
+        }
+    }
+
+    /** Streams the file into a partial copy, then publishes it as the copy of [path]. */
+    private suspend fun download(
+        path: String,
+        fileName: String,
+        kind: MediaFileKind,
+        mimeType: String?,
+        sizeBytes: Long?,
+        onProgress: (Float?) -> Unit,
+    ): AppResult<String, MediaError> {
+        val target = files.child(directoryFor(path), SafeMediaFileNames.of(fileName))
+        if (files.exists(target)) {
+            // A complete copy whose record was lost: adopt it instead of downloading it again.
+            record(path, target, fileName, kind, mimeType)
+            onProgress(1f)
+            return AppResult.Success(target)
+        }
+        val partial = "$target$PARTIAL_SUFFIX"
+        return try {
+            onProgress(if (sizeBytes == null || sizeBytes <= 0) null else 0f)
+            remote.download(path, CountingSink(files.create(partial), sizeBytes, onProgress))
+            files.move(partial, target)
+            record(path, target, fileName, kind, mimeType)
+            onProgress(1f)
+            AppResult.Success(target)
+        } catch (cancelled: CancellationException) {
+            withContext(NonCancellable) { files.delete(partial) }
+            throw cancelled
+        } catch (error: Exception) {
+            log.w(error) { "Downloading $path failed" }
+            withContext(NonCancellable) { files.delete(partial) }
+            AppResult.Failure(error.toMediaError())
+        }
+    }
+
+    private suspend fun record(
+        path: String,
+        localPath: String,
+        fileName: String,
+        kind: MediaFileKind,
+        mimeType: String?,
+    ) {
+        val entity = MediaFileEntity(
+            path = path,
+            localPath = localPath,
+            fileName = fileName,
+            kind = kind.name,
+            mimeType = mimeType,
+            sizeBytes = runCatching { files.size(localPath) }.getOrDefault(0L),
+            downloadedAtMicros = clock.now().toEpochMicros(),
+            // Saving to the gallery is a separate act the user has to do again for a new copy.
+            savedToDevice = false,
+        )
+        suspendRunCatching { records.upsert(entity) }
+            .onFailure { log.e(it) { "Recording the download of $path failed" } }
+    }
+
+    private suspend fun readRecord(path: String): MediaFileEntity? =
+        suspendRunCatching { records.find(path) }
+            .onFailure { log.w(it) { "Looking up the record of $path failed" } }
+            .getOrNull()
+
+    private suspend fun forget(path: String) {
+        suspendRunCatching { records.delete(path) }
+            .onFailure { log.w(it) { "Forgetting $path failed" } }
+    }
+
+    private fun directoryFor(path: String): String =
+        files.child(files.mediaDirectory(), path.replace('/', '_'))
+
+    private fun lockFor(path: String): Mutex {
+        locks.value[path]?.let { return it }
+        return locks.updateAndGet { current -> if (path in current) current else current + (path to Mutex()) }.getValue(path)
+    }
+
+    private fun MediaFileEntity.toStoredFile(): StoredMediaFile {
+        val storedKind = MediaFileKind.entries.firstOrNull { it.name == kind } ?: MediaFileKind.Document
+        return StoredMediaFile(
+            path = path,
+            localPath = localPath,
+            fileName = fileName,
+            kind = storedKind,
+            mimeType = mimeType,
+            sizeBytes = sizeBytes,
+            downloadedAtMicros = downloadedAtMicros,
+            savedToDevice = savedToDevice,
+        )
+    }
+
+    private companion object {
+        const val PARTIAL_SUFFIX = ".part"
+    }
+}
+
+/**
+ * Writes through to [delegate] and reports how much of [totalBytes] arrived, so a download can
+ * show its progress. When the size is unknown (`null`, or 0 from a message that never measured it)
+ * the fraction cannot be known either and `null` is reported: the UI then waits indeterminately
+ * instead of showing a percentage it made up.
+ */
+private class CountingSink(
+    private val delegate: RawSink,
+    private val totalBytes: Long?,
+    private val onProgress: (Float?) -> Unit,
+) : RawSink {
+
+    private var written = 0L
+
+    override fun write(source: Buffer, byteCount: Long) {
+        delegate.write(source, byteCount)
+        written += byteCount
+        onProgress(fraction())
+    }
+
+    override fun flush() = delegate.flush()
+
+    override fun close() = delegate.close()
+
+    private fun fraction(): Float? {
+        val total = totalBytes ?: return null
+        if (total <= 0) return null
+        return (written.toFloat() / total).coerceIn(0f, 1f)
+    }
+}

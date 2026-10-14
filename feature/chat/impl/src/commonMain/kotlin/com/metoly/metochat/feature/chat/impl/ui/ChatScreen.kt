@@ -130,6 +130,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.composer.AttachPanelSt
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerActions
 import com.metoly.metochat.feature.chat.impl.ui.component.rememberMessageListFollowState
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
@@ -240,6 +241,7 @@ internal fun ChatDestination(
         recording = { recording.value },
         toastState = toastState,
         playback = playback,
+        downloads = viewModel.downloads,
         pickers = pickers,
         onImportStickers = { packId ->
             stickerImportTarget = packId
@@ -271,6 +273,7 @@ internal fun ChatScreen(
     recording: () -> RecordingUi?,
     toastState: MetoToastState,
     playback: AudioPlayback,
+    downloads: MediaDownloads,
     pickers: AttachmentPickers,
     onImportStickers: (packId: String) -> Unit,
     onCreateStickerFromPhoto: (packId: String) -> Unit,
@@ -385,6 +388,9 @@ internal fun ChatScreen(
                 navigation.onOpenLocation(LocationViewerRoute(latitude, longitude, label))
             },
             onPrepareAudio = { key, source -> onAction(ChatAction.PrepareAudio(key, source)) },
+            onDownloadMedia = { source, file, isAutomatic ->
+                onAction(ChatAction.DownloadMedia(source = source, file = file, isAutomatic = isAutomatic))
+            },
             onToggleSelection = onToggleMessageSelection,
             onReply = { key ->
                 onAction(ChatAction.StartReply(key))
@@ -593,6 +599,7 @@ internal fun ChatScreen(
                                 onRetryLoadOlder = onRetryLoadOlder,
                                 callbacks = callbacks,
                                 playback = playback,
+                                downloads = downloads,
                                 openingDocumentKey = state.openingDocumentKey,
                                 peerName = peerName,
                                 // The message whose overflow sheet is open stays tinted.
@@ -656,15 +663,16 @@ internal fun ChatScreen(
                     }
                     Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                         Box(modifier = Modifier.fillMaxWidth()) {
+                            if (!state.isUnavailable && !state.isLoading && !state.search.isActive) {
+                                ScrollToBottomButton(listState = listState, modifier = Modifier.align(Alignment.BottomEnd))
+                            }
+                            // Feedback on the whole screen, so it is drawn last: nothing covers a toast.
                             MetoToastHost(
                                 state = toastState,
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(MetoSpacing.md),
                             )
-                            if (!state.isUnavailable && !state.isLoading && !state.search.isActive) {
-                                ScrollToBottomButton(listState = listState, modifier = Modifier.align(Alignment.BottomEnd))
-                            }
                         }
                         if (!state.isUnavailable && !state.search.isActive) {
                             ChatComposer(

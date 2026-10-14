@@ -20,6 +20,19 @@ public object MetoSpacing {
     /** Diameter of a prominent floating action button. */
     public val floatingActionButtonSize: Dp = 56.dp
 
+    /** Visual diameter of the circular checkbox; its interactive target stays [touchTarget]. */
+    public val checkboxSize: Dp = 24.dp
+
+    /** Visual diameter of the circular radio button; its interactive target stays [touchTarget]. */
+    public val radioButtonSize: Dp = 24.dp
+
+    /** The box the loading indicator morphs inside; a shallow shape breathes smaller within it. */
+    public val loadingIndicatorSize: Dp = 96.dp
+
+    /** Visual size of the glass toggle's pill track; its interactive target stays [touchTarget]. */
+    public val glassToggleTrackWidth: Dp = 76.dp
+    public val glassToggleTrackHeight: Dp = 36.dp
+
     /** Shared width for media, audio-file and poll message content; parent constraints may reduce it. */
     public val messageMediaWidth: Dp = 280.dp
 

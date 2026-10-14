@@ -33,6 +33,7 @@ import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.GroupEventItemUi
@@ -146,6 +147,7 @@ internal fun MessageList(
     onRetryLoadOlder: () -> Unit,
     callbacks: MessageCallbacks,
     playback: AudioPlayback,
+    downloads: MediaDownloads,
     openingDocumentKey: String?,
     peerName: String,
     highlightedKey: String?,
@@ -185,6 +187,7 @@ internal fun MessageList(
                     isSelectionMode = selectedMessageKeys.isNotEmpty(),
                     callbacks = callbacks,
                     playback = playback,
+                    downloads = downloads,
                     listState = listState,
                     isOpeningDocument = item.key == openingDocumentKey,
                     modifier = rowAnimation(),

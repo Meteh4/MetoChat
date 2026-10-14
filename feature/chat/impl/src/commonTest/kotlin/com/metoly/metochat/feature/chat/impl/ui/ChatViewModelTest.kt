@@ -6,11 +6,13 @@ import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUs
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
 import com.metoly.metochat.core.domain.media.usecase.ImportDeviceMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.LoadRecentDeviceMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.LoadImageBytesUseCase
+import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
@@ -47,10 +49,12 @@ import com.metoly.metochat.core.model.media.DeviceMedia
 import com.metoly.metochat.core.model.media.DeviceMediaThumbnail
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.media.MediaLibraryAccess
 import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
+import com.metoly.metochat.core.model.media.StoredMediaFile
 import com.metoly.metochat.core.model.message.AudioAttachment
 import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
@@ -75,6 +79,7 @@ import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConnectivityRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeDeviceMediaLibrary
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeInAppNotificationCenter
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaFileRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMessageRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeNotificationRepository
@@ -82,8 +87,11 @@ import com.metoly.metochat.feature.chat.impl.ui.fake.FakePresenceRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeStickerLibraryRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeTypingRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeVoiceRecorder
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaItemUi
@@ -132,6 +140,8 @@ class ChatViewModelTest {
     private val typing = FakeTypingRepository()
     private val presence = FakePresenceRepository()
     private val media = FakeMediaRepository()
+    private val mediaFiles = FakeMediaFileRepository()
+    private val downloadMedia = DownloadMediaUseCase(mediaFiles)
     private val recorder = FakeVoiceRecorder()
     private val connectivity = FakeConnectivityRepository()
     private val library = FakeDeviceMediaLibrary()
@@ -170,6 +180,31 @@ class ChatViewModelTest {
         MessageTimeline(viewerId = UserId("me"), messages = items.toList(), hasOlderMessages = hasOlder, isLoaded = true),
     )
 
+    private fun videoFile() = MediaFileUi(
+        fileName = "clip.mp4",
+        kind = MediaFileKind.Video,
+        mimeType = "video/mp4",
+        sizeBytes = 8_412_660,
+    )
+
+    private fun photoFile() = MediaFileUi(
+        fileName = "photo.jpg",
+        kind = MediaFileKind.Image,
+        mimeType = "image/jpeg",
+        sizeBytes = 486_211,
+    )
+
+    private fun storedVideo(path: String) = StoredMediaFile(
+        path = path,
+        localPath = "/files/media/${path.replace('/', '_')}",
+        fileName = "clip.mp4",
+        kind = MediaFileKind.Video,
+        mimeType = "video/mp4",
+        sizeBytes = 8_412_660,
+        downloadedAtMicros = now.epochSeconds * 1_000_000,
+        savedToDevice = false,
+    )
+
     private fun TestScope.createViewModel(collectState: Boolean = true): Pair<ChatViewModel, List<ChatEffect>> {
         val viewModel = ChatViewModel(
             conversationId = conversationId,
@@ -199,8 +234,10 @@ class ChatViewModelTest {
                     startVoiceRecording = StartVoiceRecordingUseCase(recorder),
                     sendVoiceRecording = SendVoiceRecordingUseCase(recorder, SendMessageUseCase(messages)),
                     cancelVoiceRecording = CancelVoiceRecordingUseCase(recorder),
-                    getPlayableUrl = GetPlayableUrlUseCase(media),
-                    getOpenableFile = GetOpenableFileUseCase(media),
+                    downloadMedia = downloadMedia,
+                    observeStoredMedia = ObserveStoredMediaUseCase(mediaFiles),
+                    getPlayableUrl = GetPlayableUrlUseCase(media, mediaFiles),
+                    getOpenableFile = GetOpenableFileUseCase(downloadMedia),
                     loadRecentDeviceMedia = LoadRecentDeviceMediaUseCase(library),
                     importDeviceMedia = ImportDeviceMediaUseCase(library),
                 ),
@@ -219,6 +256,8 @@ class ChatViewModelTest {
             clock = object : Clock {
                 override fun now(): Instant = now
             },
+            downloads = MediaDownloads(),
+            downloadScope = backgroundScope,
             timeZone = { TimeZone.UTC },
             mappingDispatcher = dispatcher,
         )
@@ -612,8 +651,8 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.OpenDocument(key = "m1", source = source, fileName = "cv.pdf")) // Ignored: already opening.
         runCurrent()
 
-        assertEquals(listOf("c/u/1/0.pdf"), media.downloads)
-        assertEquals(listOf<ChatEffect>(ChatEffect.OpenFile("/cache/downloads/file.pdf")), effects)
+        assertEquals(listOf("c/u/1/0.pdf"), mediaFiles.downloads)
+        assertEquals(listOf<ChatEffect>(ChatEffect.OpenFile("/files/media/c_u_1_0.pdf/file.pdf")), effects)
         assertEquals(null, viewModel.state.value.openingDocumentKey)
     }
 
@@ -624,8 +663,81 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.OpenDocument(key = "m1", source = MediaSource.Local("/picked/cv.pdf"), fileName = "cv.pdf"))
         runCurrent()
 
-        assertTrue(media.downloads.isEmpty())
+        assertTrue(mediaFiles.downloads.isEmpty())
         assertEquals(listOf<ChatEffect>(ChatEffect.OpenFile("/picked/cv.pdf")), effects)
+    }
+
+    @Test
+    fun aMessageFileIsDownloadedIntoTheStateItsBubbleReads() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val source = MediaSource.Remote("c/u/1/0.mp4")
+        mediaFiles.downloadResult = AppResult.Success("/files/media/c_u_1_0.mp4")
+
+        viewModel.onAction(ChatAction.DownloadMedia(source = source, file = videoFile(), isAutomatic = false))
+        advanceUntilIdle()
+
+        assertEquals(listOf("c/u/1/0.mp4"), mediaFiles.downloads)
+        assertEquals(listOf("clip.mp4"), mediaFiles.downloadNames)
+        assertEquals(MediaDownloadUi.Downloaded("/files/media/c_u_1_0.mp4"), viewModel.downloads.stateOf(source))
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun twoBubblesOfOneFileDownloadItOnce() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val action = ChatAction.DownloadMedia(
+            source = MediaSource.Remote("c/u/1/0.mp4"),
+            file = videoFile(),
+            isAutomatic = false,
+        )
+
+        // The same file forwarded into this chat twice, or one bubble recomposing: one download.
+        viewModel.onAction(action)
+        viewModel.onAction(action)
+        advanceUntilIdle()
+
+        assertEquals(listOf("c/u/1/0.mp4"), mediaFiles.downloads)
+    }
+
+    @Test
+    fun aRefusedDownloadIsReportedAndOfferedAgain() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val source = MediaSource.Remote("c/u/1/0.mp4")
+        mediaFiles.downloadResult = AppResult.Failure(MediaError.Network)
+
+        viewModel.onAction(ChatAction.DownloadMedia(source = source, file = videoFile(), isAutomatic = false))
+        advanceUntilIdle()
+
+        assertEquals(MediaDownloadUi.Failed, viewModel.downloads.stateOf(source))
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMediaError(MediaError.Network)), effects)
+    }
+
+    @Test
+    fun aPhotoThatAskedForItselfFailsQuietly() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val source = MediaSource.Remote("c/u/1/0.jpg")
+        mediaFiles.downloadResult = AppResult.Failure(MediaError.Network)
+
+        viewModel.onAction(ChatAction.DownloadMedia(source = source, file = photoFile(), isAutomatic = true))
+        advanceUntilIdle()
+
+        // Its bubble offers the download again; nobody is told about a photo they never asked for.
+        assertEquals(MediaDownloadUi.Failed, viewModel.downloads.stateOf(source))
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun aFileTheDeviceAlreadyHoldsIsNotDownloadedAgain() = runTest(dispatcher) {
+        val source = MediaSource.Remote("c/u/1/0.mp4")
+        mediaFiles.stored.value = listOf(storedVideo("c/u/1/0.mp4"))
+        val (viewModel, _) = createViewModel()
+
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.DownloadMedia(source = source, file = videoFile(), isAutomatic = false))
+        advanceUntilIdle()
+
+        assertTrue(mediaFiles.downloads.isEmpty())
+        assertEquals(MediaDownloadUi.Downloaded("/files/media/c_u_1_0.mp4"), viewModel.downloads.stateOf(source))
     }
 
     private fun key(message: Message) = "${message.senderId.value}:${message.clientId.value}"

@@ -9,8 +9,13 @@ import kotlinx.serialization.modules.polymorphic
 @Serializable
 public data object ProfileRoute : NavKey
 
+/** The files this device downloaded from its conversations, and the space they take (ADR 0014). */
+@Serializable
+public data object StorageRoute : NavKey
+
 public val profileNavKeySerializers: SerializersModule = SerializersModule {
     polymorphic(NavKey::class) {
         subclass(ProfileRoute::class, ProfileRoute.serializer())
+        subclass(StorageRoute::class, StorageRoute.serializer())
     }
 }
