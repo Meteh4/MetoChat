@@ -30,17 +30,17 @@ public class MetoGlassToggleColors internal constructor(
     public val disabledOffGlowColor: Color,
     public val disabledLabelColor: Color,
 ) {
-    /** The indicator's core colour at [travel]: 0 is the checked (ON) end, 1 the unchecked one. */
+    /** The indicator's core colour at [travel]: 0 is the unchecked (OFF) rest, 1 the checked (ON) one. */
     internal fun coreColorFor(enabled: Boolean, travel: Float): Color = lerp(
-        start = if (enabled) onCoreColor else disabledOnCoreColor,
-        stop = if (enabled) offCoreColor else disabledOffCoreColor,
+        start = if (enabled) offCoreColor else disabledOffCoreColor,
+        stop = if (enabled) onCoreColor else disabledOnCoreColor,
         fraction = travel.coerceIn(0f, 1f),
     )
 
     /** The indicator's glow colour at [travel], crossing over with the core so one light moves. */
     internal fun glowColorFor(enabled: Boolean, travel: Float): Color = lerp(
-        start = if (enabled) onGlowColor else disabledOnGlowColor,
-        stop = if (enabled) offGlowColor else disabledOffGlowColor,
+        start = if (enabled) offGlowColor else disabledOffGlowColor,
+        stop = if (enabled) onGlowColor else disabledOnGlowColor,
         fraction = travel.coerceIn(0f, 1f),
     )
 

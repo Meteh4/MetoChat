@@ -19,9 +19,10 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 /**
  * The toggle in both live states and both disabled states. The first two hold their state with
  * `remember`, so tapping them in an interactive preview exercises the whole travel — the indicator's
- * slide, stretch, colour cross-fade and captions — exactly as a screen would drive it. Without a
- * backdrop behind them the track falls back to its opaque fill, which is the state a preview can
- * always show (R-COMP-35).
+ * slide, its gathering and stretch, the colour cross-fade and the captions — exactly as a screen
+ * would drive it. The light is the glass's own backdrop (R-COMP-44), so a preview shows the same
+ * glass a screen does wherever runtime shaders exist, and the frosted fallback where they do not;
+ * neither needs anything from outside the component (R-COMP-35).
  */
 @Preview(name = "MetoGlassToggle light", showBackground = true)
 @Composable

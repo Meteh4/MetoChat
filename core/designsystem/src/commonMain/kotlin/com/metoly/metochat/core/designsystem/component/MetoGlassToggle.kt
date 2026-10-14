@@ -25,48 +25,48 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.util.lerp
-import com.metoly.metochat.core.designsystem.decoration.GlassKind
-import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import androidx.compose.ui.unit.LayoutDirection
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.decoration.glassPressScale
+import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
+import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.resources.Res
 import com.metoly.metochat.core.designsystem.resources.designsystem_toggle_off
 import com.metoly.metochat.core.designsystem.resources.designsystem_toggle_on
 import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import kotlin.math.PI
-import kotlin.math.sin
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * A state toggle made of the app's glass: a translucent pill track, and inside it a luminous
- * indicator — a hot core with a soft falloff and a coloured outer glow — that travels from end to
- * end when the state changes, while the muted ON / OFF caption cross-fades at the opposite end.
+ * A state toggle made of the app's glass: a pill track of glass with a luminous indicator **behind**
+ * it — a long, soft-edged body of light with a coloured glow leaning towards the middle of the
+ * track — that travels from end to end when the state changes, while the muted ON / OFF caption
+ * cross-fades in at the end the indicator has left.
  *
- * Checked, the indicator rests at the **left** end lit amber with ON captioning the right; unchecked
- * it rests at the **right** end lit green with OFF captioning the left — the lit end and its caption
- * face each other across the track, as in the reference this component reproduces. Callers who need
- * the conventional layout can mirror the component; the state model itself is the ordinary one.
+ * The rest places are the conventional switch's: checked, the indicator rests at the **end** (the
+ * right in left-to-right layouts) lit amber, with ON captioning the start; unchecked it rests at the
+ * start lit green, with OFF captioning the end. Both mirror in right-to-left layouts.
  *
- * The track is the tab bar's family of glass (`glassFill`, untinted theme surface, fully blurred, no
- * rim of its own) ringed by the shared [MetoBorder], and the indicator's light sits **behind** that
- * glass and shows through it, clipped to the pill (R-COMP-22): only the opaque fallback, where there
- * is no backdrop to blur, paints the light over its flat fill. One travel fraction drives the whole
- * change — place, core and glow colour, the travel stretch and both captions (R-COMP-25) — on the
- * motion scheme's spatial spring, the same one the navigation lens settles with, so rapid taps
- * retarget one animation instead of fighting several. Mid-travel the indicator stretches along its
- * motion and squashes across it, exactly as the lens does, and at rest its light breathes.
+ * The indicator is what the glass refracts. It is painted first and captured as the backdrop of the
+ * track's glass, and the glass — the tab bar's family (`glassFill`, untinted theme surface, no rim
+ * of its own) ringed by the shared [MetoBorder] — is drawn over it as a sibling (R-COMP-42), so the
+ * light bends along the pill's ends and diffuses through the surface instead of being painted on it
+ * or hidden under it. That backdrop is the toggle's own and holds nothing but its light: the track
+ * never blurs the page, needs no backdrop from its screen, and looks the same in a list, in a sheet
+ * and in a preview. The glass is lit-content glass (`glassFill(litContent = true)`, ADR 0015): a
+ * shallow blur that softens the light without taking its body, refraction at the rim only, and no
+ * white-point shift, so the light keeps its colour in both themes. The captions are the glass's
+ * content, so they stay crisp.
+ *
+ * One travel fraction drives the whole change — place, core and glow colour, the indicator's spread
+ * and stretch, and both captions (R-COMP-25) — on the motion scheme's spatial spring, the same one
+ * the navigation lens settles with, so rapid taps retarget one animation instead of fighting
+ * several. At rest the indicator lies long along the track's end; on the move it gathers into a
+ * rounder light and stretches along its motion as the lens does; at rest its light breathes. The
+ * light itself — its geometry and brushes — is [ToggleLight], in `MetoGlassToggleLight.kt`.
  *
  * @param checked Whether the toggle is on; the parent owns the state.
  * @param onCheckedChange Called with the new state; the toggle never changes its own appearance.
@@ -87,8 +87,8 @@ public fun MetoGlassToggle(
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val transition = updateTransition(targetState = checked, label = "metoGlassToggle")
     // One choreography (R-COMP-25): a single travel fraction drives the indicator's place, its
-    // colour, its stretch and both captions, so they can never disagree. ON_END is the checked
-    // rest, OFF_END the unchecked one.
+    // colour, its shape and both captions, so they can never disagree. OFF_END is the unchecked
+    // rest, ON_END the checked one.
     val travel by transition.animateFloat(
         transitionSpec = { MaterialTheme.motionScheme.defaultSpatialSpec<Float>() },
         label = "metoGlassToggleTravel",
@@ -105,21 +105,19 @@ public fun MetoGlassToggle(
     val pressScale = glassPressScale(source, pressedScale = TOGGLE_PRESSED_SCALE)
     val onLabel = stringResource(Res.string.designsystem_toggle_on)
     val offLabel = stringResource(Res.string.designsystem_toggle_off)
+    // The light's own backdrop: it captures the indicator and nothing else, so the glass over it
+    // refracts the light wherever the toggle is placed, with or without a backdrop of the screen's.
+    val lightBackdrop = rememberMetoBackdropState()
     val fill = glassFill(
-        backdrop = LocalMetoBackdropState.current,
-        shape = TrackShape as? RoundedCornerShape,
+        backdrop = lightBackdrop,
+        shape = TrackShape,
         opaqueColor = MaterialTheme.colorScheme.surfaceContainerLow,
         containerColor = MaterialTheme.colorScheme.surface,
-        fullyBlurred = true,
         interactionSource = source,
         // No glass rim: the shared light-grey border below is the track's only outline.
         withRim = false,
+        litContent = true,
     )
-    val isOpaque = fill.kind == GlassKind.Opaque
-    // The indicator's light, placed by the fill kind: behind glass, over a flat opaque fill.
-    val indicatorLight = Modifier.drawBehind {
-        drawToggleLight(travel = travel, breath = breath, colors = colors, enabled = enabled)
-    }
 
     Box(
         modifier = modifier
@@ -143,17 +141,44 @@ public fun MetoGlassToggle(
                     // Animated values are read in the layer phase only (R-MOT-4, R-PERF-5).
                     scaleX = pressScale.value
                     scaleY = pressScale.value
-                }
-                .clip(TrackShape)
-                .then(if (isOpaque) Modifier else indicatorLight)
-                .then(fill.modifier)
-                .then(if (isOpaque) indicatorLight else Modifier)
-                .border(width = MetoBorder.width, color = MetoBorder.color, shape = TrackShape),
+                },
         ) {
+            // 1. The indicator's light: drawn first and captured as the glass's backdrop, clipped
+            //    to the pill so the light never leaves it (R-COMP-21).
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .metoBackdropSource(lightBackdrop)
+                    .clip(TrackShape)
+                    .drawWithCache {
+                        // The light's place, shape and colours follow the travel, so they are
+                        // resolved here and rebuilt only while the indicator travels; the breath
+                        // is read in the draw below, so a resting light redraws cached brushes
+                        // (R-COMP-26, R-COMP-31).
+                        val light = ToggleLight(
+                            travel = travel,
+                            trackWidth = size.width,
+                            trackHeight = size.height,
+                            mirrored = layoutDirection == LayoutDirection.Rtl,
+                            colors = colors,
+                            enabled = enabled,
+                        )
+                        onDrawBehind { drawToggleLight(light, breath = breath) }
+                    },
+            )
+            // 2. The glass over the light, ringed by the shared border.
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(TrackShape)
+                    .then(fill.modifier)
+                    .border(width = MetoBorder.width, color = MetoBorder.color, shape = TrackShape),
+            )
+            // 3. The captions, each at the end the indicator leaves: the glass's content.
             Text(
                 text = onLabel,
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
+                    .align(Alignment.CenterStart)
                     .padding(horizontal = MetoSpacing.lg)
                     .graphicsLayer { alpha = toggleOnLabelAlpha(travel) },
                 color = colors.labelColorFor(enabled),
@@ -162,7 +187,7 @@ public fun MetoGlassToggle(
             Text(
                 text = offLabel,
                 modifier = Modifier
-                    .align(Alignment.CenterStart)
+                    .align(Alignment.CenterEnd)
                     .padding(horizontal = MetoSpacing.lg)
                     .graphicsLayer { alpha = toggleOffLabelAlpha(travel) },
                 color = colors.labelColorFor(enabled),
@@ -172,121 +197,21 @@ public fun MetoGlassToggle(
     }
 }
 
-/**
- * One frame of the indicator's light: the wide ambient wash, the coloured glow hugging the
- * indicator, and its hot core — all centred on the travelling indicator, all squashed together
- * along the travel while it moves. Drawn behind the glass (or over the opaque fallback), clipped to
- * the track by the caller, so the light never leaves the pill (R-COMP-21).
- */
-private fun DrawScope.drawToggleLight(
-    travel: Float,
-    breath: Float,
-    colors: MetoGlassToggleColors,
-    enabled: Boolean,
-) {
-    val travel01 = travel.coerceIn(ON_END, OFF_END)
-    val glowColor = colors.glowColorFor(enabled, travel01)
-    val coreColor = colors.coreColorFor(enabled, travel01)
-    val stretch = travelStretch(travel01)
-    val lightCenter = Offset(
-        x = lerp(size.height / 2f, size.width - size.height / 2f, travel01),
-        y = size.height / 2f,
-    )
-    // A moving lamp burns brighter: the light lifts with the stretch and settles as it arrives.
-    val intensity = (GLOW_IDLE_INTENSITY + GLOW_TRAVEL_LIFT * (stretch / MAX_TRAVEL_STRETCH)) *
-        lerp(BREATH_LOW_LIFT, 1f, breath)
-    val glowRadius = size.height * GLOW_RADIUS_FRACTION
-
-    scale(
-        scaleX = 1f + stretch,
-        scaleY = 1f - stretch * TRAVEL_SQUASH,
-        pivot = lightCenter,
-    ) {
-        // 1. The wide, soft wash: the shared ambient falloff at the glow's colour.
-        drawOval(
-            brush = ambientLightBrush(
-                color = glowColor,
-                center = lightCenter,
-                radius = glowRadius,
-                progress = intensity,
-            ),
-            topLeft = lightCenter - Offset(glowRadius, glowRadius),
-            size = Size(glowRadius * 2f, glowRadius * 2f),
-        )
-        // 2. The coloured outer glow hugging the indicator.
-        val haloRadius = glowRadius * HALO_RADIUS_FRACTION
-        drawOval(
-            brush = Brush.radialGradient(
-                0f to glowColor.copy(alpha = HALO_ALPHA * intensity),
-                1f to Color.Transparent,
-                center = lightCenter,
-                radius = haloRadius,
-            ),
-            topLeft = lightCenter - Offset(haloRadius, haloRadius),
-            size = Size(haloRadius * 2f, haloRadius * 2f),
-        )
-        // 3. The hot core: a bright centre, its own colour at mid, a soft edge melting into the glow.
-        val coreRadius = size.height * CORE_RADIUS_FRACTION
-        drawOval(
-            brush = Brush.radialGradient(
-                0f to lerp(coreColor, Color.White, CORE_HOT_FRACTION),
-                CORE_BODY_STOP to coreColor,
-                1f to coreColor.copy(alpha = 0f),
-                center = lightCenter,
-                radius = coreRadius,
-            ),
-            topLeft = lightCenter - Offset(coreRadius, coreRadius),
-            size = Size(coreRadius * 2f, coreRadius * 2f),
-        )
-    }
-}
-
-/**
- * How far the indicator stretches along its motion at [travel] of the way between the ends: none at
- * rest, most mid-travel, none again on arrival — the navigation lens' stretch, driven by place
- * instead of velocity so one fraction stays the single source of motion. Pure and clamped.
- */
-internal fun travelStretch(travel: Float): Float =
-    (sin(PI.toFloat() * travel.coerceIn(0f, 1f)) * MAX_TRAVEL_STRETCH).coerceAtLeast(0f)
-
 /** Opacity of the ON caption at [travel]: fully shown at the checked end, gone at the other. */
-internal fun toggleOnLabelAlpha(travel: Float): Float = 1f - travel.coerceIn(0f, 1f)
+internal fun toggleOnLabelAlpha(travel: Float): Float = travel.coerceIn(0f, 1f)
 
 /** Opacity of the OFF caption at [travel]: the ON caption's mirror. */
-internal fun toggleOffLabelAlpha(travel: Float): Float = travel.coerceIn(0f, 1f)
+internal fun toggleOffLabelAlpha(travel: Float): Float = 1f - travel.coerceIn(0f, 1f)
 
 /** The track: a pill, so liquid glass and the light both follow one round shape. */
-private val TrackShape = CircleShape
+private val TrackShape: RoundedCornerShape = CircleShape
 
-/** Travel ends: 0 is the checked rest (indicator left), 1 the unchecked one (indicator right). */
-private const val ON_END = 0f
-private const val OFF_END = 1f
-
-/** How far a travelling indicator stretches along its motion, at most — the lens' cap. */
-private const val MAX_TRAVEL_STRETCH = 0.12f
-
-/** Share of the stretch taken from the indicator's height — the lens' squash. */
-private const val TRAVEL_SQUASH = 0.5f
+/** Travel ends: 0 is the unchecked rest (indicator at the start), 1 the checked one (at the end). */
+private const val OFF_END = 0f
+private const val ON_END = 1f
 
 /** The glass swells a little under the finger, less than a FAB: the track is wide and low. */
 private const val TOGGLE_PRESSED_SCALE = 1.04f
 
 /** One breath of the resting light, in and out. */
 private const val BREATH_MILLIS = 2_400
-
-/** How far the breath dims the light at its lowest, against 1 at its fullest. */
-private const val BREATH_LOW_LIFT = 0.9f
-
-/** Strength of the indicator's wash at rest; travel lifts it by [GLOW_TRAVEL_LIFT] at most. */
-private const val GLOW_IDLE_INTENSITY = 0.8f
-private const val GLOW_TRAVEL_LIFT = 0.4f
-
-/** Reach of the wide wash, the coloured halo and the core, as fractions of the track height. */
-private const val GLOW_RADIUS_FRACTION = 0.95f
-private const val HALO_RADIUS_FRACTION = 0.72f
-private const val CORE_RADIUS_FRACTION = 0.36f
-
-/** The halo's strength at its centre, and the core's hot centre and solid body stops. */
-private const val HALO_ALPHA = 0.55f
-private const val CORE_HOT_FRACTION = 0.55f
-private const val CORE_BODY_STOP = 0.45f

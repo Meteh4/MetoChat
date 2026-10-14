@@ -74,6 +74,13 @@ internal class GlassFill(val modifier: Modifier, val kind: GlassKind)
  *   content layer, so its container never blurs the icons it holds.
  * @param withRim Keeps Glass's lit rim (a specular line over a dark edge). Only the bottom bar
  *   has one; frosted and opaque glass draw no rim either way.
+ * @param litContent The glass covers a light its component draws itself and nothing else (the
+ *   toggle's indicator, R-COMP-44), and must let it through as a light: Regular's deep blur would
+ *   spread it into a dim smear, so the optics keep a shallow one ([LitContentOptics]) that softens
+ *   the light without taking its body, and bend it only near the rim; Regular's white point, which
+ *   lifts a light theme's glass towards white and dims a dark theme's, is set to zero so the light
+ *   keeps its colour; frosted glass wears its thinnest tint for the same reason. [fullyBlurred]
+ *   wins over it, and the press response is unchanged.
  */
 @OptIn(ExperimentalHazeApi::class)
 @Composable
@@ -87,13 +94,19 @@ internal fun glassFill(
     interactionSource: InteractionSource? = null,
     withRim: Boolean = false,
     sourceSelection: HazeSourceSelection = HazeSourceSelection.Behind,
+    litContent: Boolean = false,
 ): GlassFill = when {
     backdrop == null -> GlassFill(Modifier.background(opaqueColor), GlassKind.Opaque)
     !isGlassRenderingSupported -> {
         val input = remember(backdrop, sourceSelection) {
             HazeInput.Sources(backdrop.hazeState, selection = sourceSelection)
         }
-        val material = HazeMaterials.thin(containerColor = tint?.compositeOver(containerColor) ?: containerColor)
+        val frostedColor = tint?.compositeOver(containerColor) ?: containerColor
+        val material = if (litContent) {
+            HazeMaterials.ultraThin(containerColor = frostedColor)
+        } else {
+            HazeMaterials.thin(containerColor = frostedColor)
+        }
         val style = remember(material) { material.then { blurRadius(FrostedBlurRadius) } }
         GlassFill(modifier = Modifier.hazeBlur(input = input, style = style), kind = GlassKind.Frosted)
     }
@@ -103,7 +116,7 @@ internal fun glassFill(
         }
         val material = GlassStyle.regular.material3(containerColor = containerColor, tint = tint)
         val isInteractive = interactionSource != null
-        val style = remember(material, shape, isInteractive, fullyBlurred, withRim) {
+        val style = remember(material, shape, isInteractive, fullyBlurred, withRim, litContent) {
             material.then {
                 if (!withRim) {
                     // No outline: Glass's rim is a specular line plus a dark edge along the shape.
@@ -111,7 +124,14 @@ internal fun glassFill(
                     edgeShadow(Color.Transparent)
                 }
                 if (shape != null) shape(shape)
-                if (fullyBlurred) optics(FullyBlurredOptics)
+                when {
+                    fullyBlurred -> optics(FullyBlurredOptics)
+                    // A light behind the glass keeps its body: a shallow blur, bent at the rim only.
+                    litContent -> optics(LitContentOptics)
+                }
+                // A light behind the glass keeps its colour: Regular's white point would lift it
+                // towards white in a light theme and dim it in a dark one.
+                if (litContent) whitePoint(LIT_CONTENT_WHITE_POINT)
                 if (isInteractive) {
                     // iOS interactive glass: light gathers under the finger and the lens deepens.
                     // The growth comes from glassPressScale (Glass only scales down).
@@ -195,6 +215,25 @@ private val FullyBlurredOptics: GlassOptics = GlassDefaults.optics.copy(
     blurRadius = OpticalSizeValue.Fixed(22.5.dp),
 )
 
+/** The lit-content optics' values, declared before the optics that read them. */
+private const val LIT_CONTENT_DEPTH = 0.6f
+private val LitContentBlurRadius = 8.dp
+private val LitContentRefractionEdge = 12.dp
+
+/**
+ * Regular's optics for glass over a component's own light (`litContent`). Regular's blur (20dp, 65%
+ * deep on a small surface) spreads a light the size of the toggle's into a dim smear; an 8dp blur at
+ * 60% depth softens its edge and casts its glow while the hot body stays where it is. Refraction
+ * decays over 12dp from the rim — a third of the toggle track's height, the proportion the tab bar's
+ * lens uses — so the light bends along the pill's ends and is left alone in the middle.
+ */
+@OptIn(ExperimentalHazeApi::class)
+private val LitContentOptics: GlassOptics = GlassDefaults.optics.copy(
+    depth = OpticalSizeValue.Fixed(LIT_CONTENT_DEPTH),
+    blurRadius = OpticalSizeValue.Fixed(LitContentBlurRadius),
+    refractionProfile = RefractionProfile.Edge(LitContentRefractionEdge),
+)
+
 /** Frosted glass (Android below 13): 10% under the 24dp of `HazeMaterials.thin`. */
 private val FrostedBlurRadius = 21.6.dp
 
@@ -217,3 +256,6 @@ private const val PRESSED_LIGHTING = 1f
 private const val PRESSED_REFRACTION = 1.08f
 private const val PRESSED_WHITE_POINT_DELTA = 0.04f
 private const val PRESSED_SCALE = 1.06f
+
+/** No white-point shift over a component's own light (`litContent`): the light's colour is the point. */
+private const val LIT_CONTENT_WHITE_POINT = 0f
