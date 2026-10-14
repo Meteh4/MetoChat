@@ -19,9 +19,11 @@ the glass. It did not:
 
 The intended look (a reference the toggle reproduces frame by frame) is a hot, long body of light
 inset into one end of a dark glass pill, its glow leaning towards the middle, bent by the glass at the
-pill's end; the ON / OFF caption sits at the other end. Review of the first version added two
-requirements: an unchecked toggle should not shine at all — a lamp that is off is a solid disc — and
-the indicator should follow a finger that drags it, lighting up on the way.
+pill's end. Review of the first versions added four requirements: an unchecked toggle should not
+shine at all — a lamp that is off is a solid disc — and should show no glass effect either, with the
+glass effect growing as the toggle comes on; the indicator should follow a finger that drags it,
+lighting up on the way; the lit light's source is not the centre of a thumb but the very edge of the
+track — a torch held at the end and shone along it; and there are no ON / OFF captions.
 
 ## Decisions
 
@@ -52,21 +54,34 @@ the indicator should follow a finger that drags it, lighting up on the way.
    rests at the **end** when checked (the right in left-to-right layouts) with ON captioning the
    start, and at the start when unchecked with OFF captioning the end, mirrored in right-to-left
    layouts. `MetoGlassToggleColors` lerps from the off pair to the on pair accordingly.
-4. **The indicator's shape.** The three layers (shared ambient wash, halo, body) are ovals, longer
-   than they are tall: at the checked rest the body lies 1.45× as wide as it is tall, inset 0.6
-   track heights from its end, and the wash and halo are carried towards the middle of the track
-   (40% and 20% of the way); on the move the light gathers into a round body (`travelSpread`) and
-   stretches with its speed as the lens does (`velocityStretch`, whether a spring or a finger moves
-   it). Brushes are centred on the origin and translated to the indicator, so `drawWithCache`
-   rebuilds them only while the indicator moves and the resting breath redraws cached brushes.
-5. **Unlit when unchecked.** The travel fraction doubles as how lit the indicator is. At 0 it is a
-   solid disc in the theme's `outline` (Material's colour for an unchecked switch's thumb), with no
-   glow and a crisp edge, and it reads nothing per frame — the breath is read only by a lit
-   indicator, so a resting unchecked toggle costs no draw work. As the fraction grows the disc
-   brightens and then takes the lamp's colour (two Oklab `lerp`s: a straight grey-to-yellow lerp
-   passes through olive on a light theme's dark disc), its edge feathers, its centre whitens, the
-   glow fades in and it lengthens into the lamp. The green "off" lamp of the first version is gone;
-   `MetoGlassToggleColors` is now `core`, `glow`, `thumb`, `label` and their disabled counterparts.
+4. **A torch at the rim.** The lamp's three layers (shared ambient wash, halo, beam) are ovals,
+   longer than they are tall. At the checked rest the beam's source — the hot centre of its radial
+   gradient — sits 0.3 track heights in from the end, inside the pill's end cap but past its centre,
+   and the beam lies 2× as wide as it is tall, so the pill's rounded end cuts its outer half and the
+   beam appears to be shone from the edge of the track along it, fading from the hot source through
+   the core colour into the glow colour towards the middle; the wash and halo are carried the same
+   way (40% and 20% of the distance to the middle). On the move the light gathers into a round body
+   (`travelSpread`) and stretches with its speed as the lens does (`velocityStretch`, whether a
+   spring or a finger moves it). Brushes are centred on the origin and translated to the source, so
+   `drawWithCache` rebuilds them only while the indicator moves and the resting breath redraws
+   cached brushes.
+5. **A disc over the glass when unchecked, dissolving into the lamp.** The travel fraction doubles
+   as how lit the indicator is, and the indicator is two layers that cross-fade along it. The disc
+   — solid, crisp, in the theme's `outline` (Material's colour for an unchecked switch's thumb),
+   resting at the centre of the start's end cap like a thumb — is drawn **over** the glass as its
+   content at opacity `1 − lit`, so an unchecked toggle shows no glass effect at all (the glass
+   over an empty backdrop is a flat surface). The lamp is drawn **behind** the glass at opacity
+   `lit`. As the fraction grows the disc brightens and then warms towards the lamp (two Oklab
+   `lerp`s: a straight grey-to-yellow lerp passes through olive on a light theme's dark disc) while
+   it fades, and the refracted, diffused lamp takes over beneath it: the glass effect grows with the
+   light. Haze's Glass style is immutable and replaced only through recomposition, so the optics
+   themselves cannot follow the travel per frame (R-MOT-4); the cross-fade gives the same reading
+   at no per-frame cost. An unchecked toggle reads nothing per frame — the breath is read only by a
+   lit lamp. The green "off" lamp and the ON / OFF captions of the first version are gone, and with
+   them the caption string resources; `MetoGlassToggleColors` is now `core`, `glow`, `thumb` and
+   their disabled counterparts. The disc's rest (0.5 heights from the start) and the lamp's (0.3
+   from the end) make the travel asymmetric by 0.2 heights; a drag still moves the indicator 1:1
+   over that range.
 6. **Drag to toggle.** `toggleable` keeps taps, keyboard and the `Switch` semantics; a horizontal
    drag detector after it in the chain takes the gesture over once the touch slop is crossed, which
    cancels the tap. The indicator follows the finger 1:1 along its travel range, so the light comes

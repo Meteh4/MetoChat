@@ -19,10 +19,11 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 /**
  * The toggle in both live states and both disabled states. The first two hold their state with
  * `remember`, so tapping or dragging them in an interactive preview exercises the whole travel — the
- * indicator's slide, the disc brightening into the lamp, its gathering and stretch, and the captions
- * — exactly as a screen would drive it. The indicator is the glass's own backdrop (R-COMP-44), so a
- * preview shows the same glass a screen does wherever runtime shaders exist, and the frosted
- * fallback where they do not; neither needs anything from outside the component (R-COMP-35).
+ * indicator's slide, the disc dissolving into the lamp, the lamp's gathering and stretch and its
+ * settling against the rim — exactly as a screen would drive it. The lamp is the glass's own backdrop
+ * (R-COMP-44), so a preview shows the same glass a screen does wherever runtime shaders exist, and
+ * the frosted fallback where they do not; neither needs anything from outside the component
+ * (R-COMP-35).
  */
 @Preview(name = "MetoGlassToggle light", showBackground = true)
 @Composable

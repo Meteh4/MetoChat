@@ -13,14 +13,21 @@ import kotlin.math.abs
 import kotlin.math.sin
 
 /**
- * The indicator of a [MetoGlassToggle] at one travel: a solid disc at the unchecked rest, a lamp —
- * a long, soft-edged body of light with a glow leaning towards the middle of the track — at the
- * checked one, and the disc warming into the lamp in between, however it got there: carried by the
- * settle animation or held by a finger. Everything that follows the travel is resolved once per
- * travel step: where the indicator sits, how long it lies, how far it leans, how lit it is, and the
- * brushes of its three layers. The brushes are centred on the origin and drawn translated to
- * [center], so they depend on colour and size only and survive the breath unchanged. The toggle
- * builds one inside `drawWithCache` and draws it with [drawToggleLight].
+ * The indicator of a [MetoGlassToggle] at one travel. It is two things that cross-fade along the
+ * travel: a **disc** — solid, crisp, drawn over the glass, so an unchecked toggle shows no glass
+ * effect at all — and a **lamp** — a torch held at the track's end and shone along it, drawn behind
+ * the glass, so the glass refracts and diffuses it. At the unchecked rest only the disc is there; as
+ * the indicator travels the disc brightens, warms and dissolves while the lamp comes on behind the
+ * glass, until at the checked rest only the lamp is left: its source sits at the very rim of the
+ * pill's end, its beam reaches along the track and fades through orange towards the middle, and its
+ * outer edge *is* the pill's edge (the pill clips it). This is the same however the indicator got
+ * where it is — carried by the settle animation or held by a finger.
+ *
+ * Everything that follows the travel is resolved once per travel step: where the indicator sits,
+ * how long the beam lies, how far its glow leans, how lit it is, and the brushes. The brushes are
+ * centred on the origin and drawn translated to [center], so they depend on colour and size only
+ * and survive the breath unchanged. The toggle builds one inside each `drawWithCache` and draws it
+ * with [drawToggleLamp] (behind the glass) and [drawToggleDisc] (over it).
  *
  * @param travel The toggle's travel fraction: 0 at the unchecked rest, 1 at the checked one.
  * @param velocity How fast the indicator is moving, in travel fractions per second; it stretches
@@ -38,25 +45,28 @@ internal class ToggleLight(
 ) {
     private val progress = travel.coerceIn(0f, 1f)
 
-    /** How lit the indicator is: the unlit disc at 0, the lamp at full power at 1. */
+    /** How lit the indicator is: the unlit disc alone at 0, the lamp alone at 1. */
     val lit: Float = progress
 
-    /** Whether any light is cast at all; an unlit disc has no glow to breathe. */
+    /** Whether any light is cast at all; an unlit disc has no lamp to draw and no glow to breathe. */
     val isLit: Boolean get() = lit > 0f
+
+    /** Whether any of the disc is left to draw over the glass. */
+    val hasDisc: Boolean get() = lit < 1f
 
     /** How far the indicator is stretched along its motion: none at rest, more the faster it moves. */
     val stretch: Float = velocityStretch(velocity)
 
-    /** How long the indicator lies along the track: fully at rest, gathered round mid-travel. */
+    /** How long the lamp lies along the track: fully at a rest, gathered round mid-travel. */
     private val spread: Float = travelSpread(progress)
 
-    /** Centre of the indicator in track coordinates. */
+    /** Centre of the indicator in track coordinates: the disc's centre, or the lamp's source. */
     val center: Offset = run {
         val fromStart = indicatorCenterFromStart(progress, trackWidth, trackHeight)
         Offset(if (mirrored) trackWidth - fromStart else fromStart, trackHeight / 2f)
     }
 
-    /** How far the glow is carried towards the middle of the track, from the indicator's centre. */
+    /** How far the lamp's glow is carried towards the middle of the track, from its source. */
     val lean: Float = (trackWidth / 2f - center.x) * GLOW_LEAN
 
     /**
@@ -69,23 +79,30 @@ internal class ToggleLight(
     val washAspect: Float = restingAspect(WASH_MOVING_ASPECT, WASH_REST_ASPECT)
     val haloRadius: Float = trackHeight * HALO_RADIUS_FRACTION
     val haloAspect: Float = restingAspect(MOVING_ASPECT, HALO_REST_ASPECT)
-    val bodyRadius: Float = trackHeight * BODY_RADIUS_FRACTION
-    val bodyAspect: Float = restingAspect(MOVING_ASPECT, BODY_REST_ASPECT)
+    val beamRadius: Float = trackHeight * BEAM_RADIUS_FRACTION
+    val beamAspect: Float = restingAspect(MOVING_ASPECT, BEAM_REST_ASPECT)
+    val discRadius: Float = trackHeight * DISC_RADIUS_FRACTION
 
     /**
-     * Width over height of a layer: round while the indicator is an unlit disc or has gathered to
-     * travel, lengthening along the track as it lights up and settles into the checked end.
+     * Width over height of a lamp layer: round while the lamp is barely lit or has gathered to
+     * travel, lengthening along the track as it comes on and settles into the checked end.
      */
     private fun restingAspect(moving: Float, rest: Float): Float =
         lerp(moving, lerp(moving, rest, lit), spread)
 
+    private val coreColor = colors.coreColorFor(enabled)
     private val glowColor = colors.glowColorFor(enabled)
-    private val bodyColor = colors.bodyColorFor(enabled, lit)
+
+    /** The disc's colour: the theme's neutral, brightening and warming towards the lamp as it goes. */
+    val discColor: Color = colors.bodyColorFor(enabled, lit)
+
+    /** How much of the disc is left: it dissolves as the lamp comes on. */
+    val discAlpha: Float = 1f - lit
 
     /** The wide, soft wash: the shared ambient falloff in the glow colour, at full strength. */
     val washBrush: Brush = ambientLightBrush(color = glowColor, center = Offset.Zero, radius = washRadius, progress = 1f)
 
-    /** The coloured glow hugging the body, fading straight out. */
+    /** The coloured glow around the beam, fading straight out. */
     val haloBrush: Brush = Brush.radialGradient(
         0f to glowColor,
         1f to glowColor.copy(alpha = 0f),
@@ -94,46 +111,59 @@ internal class ToggleLight(
     )
 
     /**
-     * The body. Unlit, one flat colour to its edge: a solid disc. Lit, a hot centre, a solid core
-     * colour, and a short feathered edge melting into the glow. In between, the disc's edge softens
-     * and its centre whitens as it warms.
+     * The beam: a hot source, a solid core colour, then the warm glow colour as it reaches along the
+     * track, melting into the halo. The pill clips the half behind the source at the rim.
      */
-    val bodyBrush: Brush = Brush.radialGradient(
-        0f to lerp(bodyColor, Color.White, CORE_HOT_FRACTION * lit),
-        CORE_HOT_STOP to bodyColor,
-        CORE_BODY_STOP to bodyColor,
-        1f to bodyColor.copy(alpha = bodyColor.alpha * (1f - lit)),
+    val beamBrush: Brush = Brush.radialGradient(
+        0f to lerp(coreColor, Color.White, BEAM_HOT_FRACTION),
+        BEAM_HOT_STOP to coreColor,
+        BEAM_WARM_STOP to lerp(coreColor, glowColor, BEAM_WARM_FRACTION),
+        1f to glowColor.copy(alpha = 0f),
         center = Offset.Zero,
-        radius = bodyRadius,
+        radius = beamRadius,
     )
 }
 
 /**
- * One frame of the indicator, from its centre outwards: the wash leaning towards the middle of the
- * track, the halo, then the body — every layer an oval, squashed together along the travel while
- * the indicator moves; the wash and halo are drawn only while there is light to cast. The caller
- * clips it to the track, so the light never leaves the pill (R-COMP-21).
+ * One frame of the lamp, behind the glass, from its source outwards: the wash leaning towards the
+ * middle of the track, the halo, then the beam — every layer an oval, squashed together along the
+ * travel while the indicator moves — at the strength the travel has lit it. Nothing is drawn while
+ * the lamp is out. The caller clips it to the track, so the light never leaves the pill and the
+ * pill's end cuts the beam's outer edge (R-COMP-21).
  *
  * @param breath The resting lamp's breath, 0 at its lowest and 1 at its fullest; it lives in the
- *   glow around the body, which stays at full strength.
+ *   glow around the beam.
  */
-internal fun DrawScope.drawToggleLight(light: ToggleLight, breath: Float) {
+internal fun DrawScope.drawToggleLamp(light: ToggleLight, breath: Float) {
+    if (!light.isLit) return
     val glow = light.glowStrength * lerp(BREATH_LOW_LIFT, 1f, breath)
     translate(left = light.center.x, top = light.center.y) {
         scale(scaleX = 1f + light.stretch, scaleY = 1f - light.stretch * TRAVEL_SQUASH, pivot = Offset.Zero) {
-            if (light.isLit) {
-                // 1. The wash, carried towards the middle: the light reaches into the track, not out of it.
-                translate(left = light.lean) {
-                    drawOvalLight(light.washBrush, light.washRadius, light.washAspect, alpha = glow.coerceAtMost(1f))
-                }
-                // 2. The halo, leaning the same way but staying with the body.
-                translate(left = light.lean * HALO_LEAN_SHARE) {
-                    val haloAlpha = (HALO_ALPHA * glow).coerceAtMost(1f)
-                    drawOvalLight(light.haloBrush, light.haloRadius, light.haloAspect, alpha = haloAlpha)
-                }
+            // 1. The wash, carried towards the middle: the light reaches into the track, not out of it.
+            translate(left = light.lean) {
+                drawOvalLight(light.washBrush, light.washRadius, light.washAspect, alpha = glow.coerceAtMost(1f))
             }
-            // 3. The body itself — the disc, or the lamp — at full strength.
-            drawOvalLight(light.bodyBrush, light.bodyRadius, light.bodyAspect, alpha = 1f)
+            // 2. The halo, leaning the same way but staying with the beam.
+            translate(left = light.lean * HALO_LEAN_SHARE) {
+                val haloAlpha = (HALO_ALPHA * glow).coerceAtMost(1f)
+                drawOvalLight(light.haloBrush, light.haloRadius, light.haloAspect, alpha = haloAlpha)
+            }
+            // 3. The beam itself, as far on as the travel has lit it.
+            drawOvalLight(light.beamBrush, light.beamRadius, light.beamAspect, alpha = light.lit)
+        }
+    }
+}
+
+/**
+ * One frame of the disc, over the glass: one flat colour to a crisp edge, squashed along the travel
+ * like the lamp, at the opacity the travel has left it. Nothing is drawn once the lamp is fully on.
+ * The caller clips it to the track (R-COMP-21).
+ */
+internal fun DrawScope.drawToggleDisc(light: ToggleLight) {
+    if (!light.hasDisc) return
+    translate(left = light.center.x, top = light.center.y) {
+        scale(scaleX = 1f + light.stretch, scaleY = 1f - light.stretch * TRAVEL_SQUASH, pivot = Offset.Zero) {
+            drawCircle(color = light.discColor, radius = light.discRadius, center = Offset.Zero, alpha = light.discAlpha)
         }
     }
 }
@@ -154,8 +184,8 @@ internal fun velocityStretch(velocity: Float): Float =
     (abs(velocity) * STRETCH_PER_TRAVEL_PER_SECOND).coerceIn(0f, MAX_TRAVEL_STRETCH)
 
 /**
- * How far the indicator lies spread along the track at [travel]: fully at either rest (1), gathered
- * into a round light mid-travel (0) — the lamp settles long into an end and lifts off compact.
+ * How far the lamp lies spread along the track at [travel]: fully at either rest (1), gathered
+ * into a round light mid-travel (0) — the beam settles long into an end and lifts off compact.
  * Pure and clamped.
  */
 internal fun travelSpread(travel: Float): Float =
@@ -163,20 +193,22 @@ internal fun travelSpread(travel: Float): Float =
 
 /**
  * Where the indicator's centre sits at [travel], measured from the start end of a track of
- * [trackWidth] by [trackHeight]: inset [INDICATOR_REST_CENTER_FRACTION] of the height from the
- * start when unchecked, the same from the end when checked, and on the straight line between.
+ * [trackWidth] by [trackHeight]: the disc's centre, [DISC_REST_CENTER_FRACTION] of the height in
+ * from the start when unchecked; the lamp's source, [LAMP_REST_CENTER_FRACTION] of the height in
+ * from the end — at the rim — when checked; and on the straight line between.
  */
-internal fun indicatorCenterFromStart(travel: Float, trackWidth: Float, trackHeight: Float): Float {
-    val restInset = trackHeight * INDICATOR_REST_CENTER_FRACTION
-    return lerp(restInset, trackWidth - restInset, travel.coerceIn(0f, 1f))
-}
+internal fun indicatorCenterFromStart(travel: Float, trackWidth: Float, trackHeight: Float): Float = lerp(
+    trackHeight * DISC_REST_CENTER_FRACTION,
+    trackWidth - trackHeight * LAMP_REST_CENTER_FRACTION,
+    travel.coerceIn(0f, 1f),
+)
 
 /**
  * How far the indicator's centre moves between its two rests on a track of [trackWidth] by
  * [trackHeight]: the distance a finger drags it across the whole travel.
  */
 internal fun indicatorTravelRange(trackWidth: Float, trackHeight: Float): Float =
-    (trackWidth - 2f * trackHeight * INDICATOR_REST_CENTER_FRACTION).coerceAtLeast(0f)
+    (trackWidth - trackHeight * (DISC_REST_CENTER_FRACTION + LAMP_REST_CENTER_FRACTION)).coerceAtLeast(0f)
 
 /** How far a travelling indicator stretches along its motion, at most — the lens' cap. */
 private const val MAX_TRAVEL_STRETCH = 0.12f
@@ -195,35 +227,44 @@ private const val GLOW_IDLE_INTENSITY = 0.8f
 private const val GLOW_TRAVEL_LIFT = 0.4f
 
 /**
- * The resting indicator's centre, as a fraction of the track height in from the end it rests at:
- * a little past the end's own radius, so the long body sits inset from the pill's curve.
+ * The resting disc's centre, as a fraction of the track height in from the start: the centre of the
+ * pill's end cap, so the disc sits in it with an even margin, as a switch's thumb does.
  */
-private const val INDICATOR_REST_CENTER_FRACTION = 0.6f
+private const val DISC_REST_CENTER_FRACTION = 0.5f
 
 /**
- * Share of the distance from the indicator's centre to the track's middle that the wash is carried,
- * and the halo's share of that: the light falls towards the middle of the track, and no further.
+ * The resting lamp's source, as a fraction of the track height in from the end: inside the pill's
+ * end cap but well past its centre, at the rim, so the beam is shone from the end of the track
+ * along it and the pill's edge cuts the beam's outer half.
+ */
+private const val LAMP_REST_CENTER_FRACTION = 0.3f
+
+/**
+ * Share of the distance from the lamp's source to the track's middle that the wash is carried, and
+ * the halo's share of that: the light falls towards the middle of the track, and no further.
  */
 private const val GLOW_LEAN = 0.4f
 private const val HALO_LEAN_SHARE = 0.5f
 
-/** Radii of the wash, the halo and the body as fractions of the track height: their half heights. */
-private const val WASH_RADIUS_FRACTION = 0.55f
-private const val HALO_RADIUS_FRACTION = 0.44f
-private const val BODY_RADIUS_FRACTION = 0.33f
+/** Radii of the wash, the halo, the beam and the disc as fractions of the track height: half heights. */
+private const val WASH_RADIUS_FRACTION = 0.6f
+private const val HALO_RADIUS_FRACTION = 0.48f
+private const val BEAM_RADIUS_FRACTION = 0.36f
+private const val DISC_RADIUS_FRACTION = 0.33f
 
 /**
- * Width over height of each layer: long when the lit indicator rests along the track's end, round
- * (the wash a little long still) when it is an unlit disc or has gathered to travel.
+ * Width over height of each lamp layer: long when the lit beam rests along the track's end, round
+ * (the wash a little long still) when it has barely come on or has gathered to travel.
  */
-private const val BODY_REST_ASPECT = 1.45f
-private const val HALO_REST_ASPECT = 1.4f
-private const val WASH_REST_ASPECT = 1.7f
+private const val BEAM_REST_ASPECT = 2f
+private const val HALO_REST_ASPECT = 1.8f
+private const val WASH_REST_ASPECT = 1.9f
 private const val MOVING_ASPECT = 1f
 private const val WASH_MOVING_ASPECT = 1.2f
 
-/** The halo's strength at its centre, and the lit body's hot centre, its solid core and its feathered edge. */
+/** The halo's strength at its centre, and the beam's hot source, its solid core and where it warms. */
 private const val HALO_ALPHA = 0.55f
-private const val CORE_HOT_FRACTION = 0.35f
-private const val CORE_HOT_STOP = 0.3f
-private const val CORE_BODY_STOP = 0.78f
+private const val BEAM_HOT_FRACTION = 0.35f
+private const val BEAM_HOT_STOP = 0.3f
+private const val BEAM_WARM_STOP = 0.65f
+private const val BEAM_WARM_FRACTION = 0.5f

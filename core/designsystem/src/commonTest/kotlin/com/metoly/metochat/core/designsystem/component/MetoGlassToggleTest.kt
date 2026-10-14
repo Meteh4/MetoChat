@@ -95,7 +95,7 @@ class MetoGlassToggleTest {
     }
 
     @Test
-    fun `the indicator rests inset from the start when unchecked and from the end when checked`() {
+    fun `the disc rests in the start's end cap and the lamp shines from the rim of the end`() {
         val width = 76f
         val height = 36f
         val unchecked = indicatorCenterFromStart(0f, width, height)
@@ -103,12 +103,14 @@ class MetoGlassToggleTest {
         // Conventional switch: unchecked at the start, checked at the end.
         assertTrue(unchecked < width / 2f, "unchecked must rest in the start half, was $unchecked")
         assertTrue(checked > width / 2f, "checked must rest in the end half, was $checked")
-        // Inset past the end's own radius, so the long body sits inside the pill's curve.
-        assertTrue(unchecked > height / 2f, "the rest must clear the end's radius, was $unchecked")
-        // Both rests are the same distance in from their own end.
-        assertEquals(unchecked, width - checked, absoluteTolerance = 0.0001f)
-        // Mid-travel is the middle of the track.
-        assertEquals(width / 2f, indicatorCenterFromStart(0.5f, width, height), absoluteTolerance = 0.0001f)
+        // The disc sits at the centre of the pill's end cap, like a switch's thumb.
+        assertEquals(height / 2f, unchecked, absoluteTolerance = 0.0001f)
+        // The lamp's source is nearer the rim than the cap's centre: the torch is held at the end.
+        val lampInset = width - checked
+        assertTrue(lampInset < height / 2f, "the lamp must sit past the cap's centre, inset $lampInset")
+        assertTrue(lampInset > 0f, "the lamp's source stays inside the pill, inset $lampInset")
+        // Half way is half way between the two rests.
+        assertEquals((unchecked + checked) / 2f, indicatorCenterFromStart(0.5f, width, height), absoluteTolerance = 0.0001f)
     }
 
     @Test
@@ -120,37 +122,14 @@ class MetoGlassToggleTest {
     }
 
     @Test
-    fun `the captions cross-fade exactly once across the travel`() {
-        assertEquals(0f, toggleOnLabelAlpha(0f))
-        assertEquals(1f, toggleOffLabelAlpha(0f))
-        assertEquals(1f, toggleOnLabelAlpha(1f))
-        assertEquals(0f, toggleOffLabelAlpha(1f))
-        assertEquals(toggleOnLabelAlpha(0.5f), toggleOffLabelAlpha(0.5f), absoluteTolerance = 0.000001f)
-        // One caption fades out as the other fades in: together they always sum to one.
-        listOf(0.1f, 0.33f, 0.66f, 0.9f).forEach { travel ->
-            assertEquals(1f, toggleOnLabelAlpha(travel) + toggleOffLabelAlpha(travel), absoluteTolerance = 0.000001f)
-        }
-    }
-
-    @Test
-    fun `the captions hold at their ends for travel values outside the track`() {
-        assertEquals(0f, toggleOnLabelAlpha(-2f))
-        assertEquals(1f, toggleOffLabelAlpha(-2f))
-        assertEquals(1f, toggleOnLabelAlpha(3f))
-        assertEquals(0f, toggleOffLabelAlpha(3f))
-    }
-
-    @Test
-    fun `each caption owns the rest where the indicator is absent`() {
-        // Checked is travel 1: the indicator rests at the end, so the ON caption at the start is lit.
-        assertTrue(toggleOnLabelAlpha(1f) > toggleOffLabelAlpha(1f))
-        // Unchecked is travel 0: the indicator rests at the start, so the OFF caption at the end is lit.
-        assertTrue(toggleOffLabelAlpha(0f) > toggleOnLabelAlpha(0f))
-        // And neither caption ever goes translucent-negative or past full.
-        (0..100).forEach { step ->
-            val travel = step / 100f
-            assertTrue(toggleOnLabelAlpha(travel) in 0f..1f)
-            assertTrue(toggleOffLabelAlpha(travel) in 0f..1f)
+    fun `the indicator centre moves monotonically along the travel`() {
+        val width = 76f
+        val height = 36f
+        var last = indicatorCenterFromStart(0f, width, height)
+        (1..20).forEach { step ->
+            val next = indicatorCenterFromStart(step / 20f, width, height)
+            assertTrue(next > last, "the centre went back at step $step: $next after $last")
+            last = next
         }
     }
 }
