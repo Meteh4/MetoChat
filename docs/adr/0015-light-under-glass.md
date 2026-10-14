@@ -54,32 +54,30 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
    rests at the **end** when checked (the right in left-to-right layouts) with ON captioning the
    start, and at the start when unchecked with OFF captioning the end, mirrored in right-to-left
    layouts. `MetoGlassToggleColors` lerps from the off pair to the on pair accordingly.
-4. **A torch at the rim.** The lamp is three layers: a shared ambient wash and a halo — soft
-   ovals, longer than they are tall — and the beam, a soft radial light held in a **pill** of the
-   unlit disc's proportions. At the checked rest the beam's source — the hot centre of its radial
-   gradient — sits 0.3 track heights in from the end, inside the track's end cap but past its
-   centre, and the pill lies 2× as wide as it is tall, so the track's rounded end cuts its outer
-   half and the beam appears to be shone from the edge of the track along it, fading from the hot
-   source through the core colour into the glow colour towards the middle; the wash and halo are
-   carried the same way (40% and 20% of the distance to the middle). The light's radial falloff
-   reaches 1.3× further than the pill it is drawn in (`BEAM_REACH`), so the pill's edge still
-   carries some light: a bare oval glow (reach 1) read as a wrong shape against the pill track, a
-   pill filled edge to edge read as a flat shape, and this sits between the two. On the move the
-   light gathers into a short pill of the disc's aspect (`travelSpread`) and stretches with its
-   speed as the lens does (`velocityStretch`, whether a spring or a finger moves it). Brushes are
-   centred on the origin and translated to the source, so `drawWithCache` rebuilds them only while
-   the indicator moves and the resting breath redraws cached brushes.
+4. **A torch at the rim.** The lamp's three layers (shared ambient wash, halo, beam) are soft
+   ovals, longer than they are tall. At the checked rest the beam's source — the hot centre of its
+   radial gradient — sits 0.3 track heights in from the end, inside the track's end cap but past
+   its centre, and the beam lies 2× as wide as it is tall, so the track's rounded end cuts its
+   outer half and the beam appears to be shone from the edge of the track along it, fading from
+   the hot source through the core colour into the glow colour towards the middle; the wash and
+   halo are carried the same way (40% and 20% of the distance to the middle). A pill-shaped beam
+   (a stadium filled edge to edge with a gradient along the track) and a soft light held in a pill
+   were both tried in review and rejected: the lit state is a light, and a light has no edge. On
+   the move the light gathers into a short oval of the disc's aspect (`travelSpread`) and
+   stretches with its speed as the lens does (`velocityStretch`, whether a spring or a finger
+   moves it). Brushes are centred on the origin and translated to the source, so `drawWithCache`
+   rebuilds them only while the indicator moves and the resting breath redraws cached brushes.
 5. **A disc over the glass when unchecked, dissolving into the lamp.** How lit the indicator is
    follows the travel fraction — ahead of it: a quadratic ease-out (`litAt`), so a toggle dragged
    half way is three quarters lit and the change reads as light early instead of a warm disc that
    only lights up on arrival; the indicator's *place* still follows the travel exactly. The
    indicator is two layers that cross-fade along that light. The disc — a small, solid, crisp
-   oval 1.3× as wide as it is tall and 0.58 track heights tall (smaller than the lit beam, as a
-   switch's thumb is smaller off than on; a pill-shaped thumb was tried against the pill-held beam
-   and the oval preferred; the gathered beam has the same aspect, so the disc dissolves into a
-   light of its own proportions), in the theme's `outline` (Material's colour for an unchecked
-   switch's thumb), resting in the start's end cap with the same margin at its tip as above and
-   below it, like a thumb —
+   **pill** 1.45× as wide as it is tall and 0.58 track heights tall (the track's own shape in
+   small, lying along it, and smaller than the lit beam, as a switch's thumb is smaller off than
+   on; a plain ellipse was tried and read as a wrong shape against the pill track; the gathered
+   beam has the same aspect, so the disc dissolves into a light of its own proportions), in the
+   theme's `outline` (Material's colour for an unchecked switch's thumb), its end cap concentric
+   with the start's so the margin runs evenly round it like a thumb's —
    is drawn **over** the glass as its content at opacity `1 − lit`, so an unchecked toggle shows no
    glass effect at all (the glass over an empty backdrop is a flat surface). The lamp is drawn
    **behind** the glass at opacity `lit`. As the light grows the disc brightens and then takes the
@@ -91,7 +89,7 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
    frame — the breath is read only by a lit lamp. The green "off" lamp and the ON / OFF captions
    of the first version are gone, and with them the caption string resources;
    `MetoGlassToggleColors` is now `core`, `glow`, `thumb` and their disabled counterparts. The
-   disc's rest (0.59 heights from the start) and the lamp's (0.3 from the end) make the travel
+   disc's rest (0.63 heights from the start) and the lamp's (0.3 from the end) make the travel
    asymmetric; a drag still moves the indicator 1:1 over that range.
 6. **The lamp is the theme's primary.** The first versions lit an amber signal colour, independent
    of the theme; review asked for the primary instead, so "on" is the same colour as every other

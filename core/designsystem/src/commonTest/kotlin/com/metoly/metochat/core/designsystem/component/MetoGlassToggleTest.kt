@@ -103,11 +103,12 @@ class MetoGlassToggleTest {
         // Conventional switch: unchecked at the start, checked at the end.
         assertTrue(unchecked < width / 2f, "unchecked must rest in the start half, was $unchecked")
         assertTrue(checked > width / 2f, "checked must rest in the end half, was $checked")
-        // The oval disc sits in the track's end cap with an even margin, like a switch's thumb:
-        // the gap between its tip and the start end equals the gap above and below it.
+        // The pill-shaped disc sits in the track's end cap with an even margin, like a switch's
+        // thumb: the gap between its end and the start end equals the gap above and below it, so
+        // its end cap is concentric with the track's.
         val halfHeight = height * DISC_RADIUS_FRACTION
         val halfWidth = halfHeight * DISC_ASPECT
-        assertTrue(halfWidth > halfHeight, "the disc is an oval lying along the track")
+        assertTrue(halfWidth > halfHeight, "the disc is a pill lying along the track")
         assertEquals(height / 2f - halfHeight, unchecked - halfWidth, absoluteTolerance = 0.0001f)
         // The lamp's source is nearer the rim than the cap's centre: the torch is held at the end.
         val lampInset = width - checked

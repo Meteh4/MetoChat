@@ -16,15 +16,14 @@ import kotlin.math.sin
 
 /**
  * The indicator of a [MetoGlassToggle] at one travel. It is two things that cross-fade along the
- * travel: a **disc** — a small, solid, crisp oval drawn over the glass, so an unchecked toggle shows
+ * travel: a **disc** — a small, solid, crisp pill drawn over the glass, so an unchecked toggle shows
  * no glass effect at all — and a **lamp** — a torch held at the track's end and shone along it, drawn
  * behind the glass, so the glass refracts and diffuses it. At the unchecked rest only the disc is
  * there; as the indicator travels the disc brightens, takes the lamp's colour and dissolves while
  * the lamp comes on behind the glass — ahead of the travel ([litAt]), so the change reads as light
  * early — until at the checked rest only the lamp is left: its source sits at the very rim of the
- * pill's end, its beam — a soft light held in a pill of the disc's proportions grown long — reaches
- * along the track and fades into the glow colour towards the middle, and its outer edge *is* the
- * track's edge (the track clips it). This is the same however the indicator got where it is —
+ * pill's end, its beam — a soft oval light — reaches along the track and fades into the glow colour
+ * towards the middle, and its outer edge *is* the track's edge (the track clips it). This is the same however the indicator got where it is —
  * carried by the settle animation or held by a finger.
  *
  * Everything that follows the travel is resolved once per travel step: where the indicator sits,
@@ -87,7 +86,7 @@ internal class ToggleLight(
     val beamAspect: Float = restingAspect(DISC_ASPECT, BEAM_REST_ASPECT)
 
 
-    /** The disc: an oval, [DISC_ASPECT] times as wide as it is tall, as the gathered beam is. */
+    /** The disc: a pill, [DISC_ASPECT] times as wide as it is tall, as the gathered beam is. */
     val discSize: Size = Size(
         width = 2f * trackHeight * DISC_RADIUS_FRACTION * DISC_ASPECT,
         height = 2f * trackHeight * DISC_RADIUS_FRACTION,
@@ -121,11 +120,8 @@ internal class ToggleLight(
     )
 
     /**
-     * The beam's light: a hot source, the solid core colour, then the glow colour as it reaches
-     * along the track, melting into the halo. It falls off radially, but reaches [BEAM_REACH] times
-     * further than the pill it is drawn in ([drawToggleLamp]), so the pill's edge still carries
-     * some of the light: a soft light with a pill's silhouette, between a glow and a shape. The
-     * track clips the half behind the source at the rim.
+     * The beam: a hot source, the solid core colour, then the glow colour as it reaches along the
+     * track, melting into the halo. The track clips the half behind the source at the rim.
      */
     val beamBrush: Brush = Brush.radialGradient(
         0f to lerp(coreColor, Color.White, BEAM_HOT_FRACTION),
@@ -133,16 +129,16 @@ internal class ToggleLight(
         BEAM_WARM_STOP to lerp(coreColor, glowColor, BEAM_WARM_FRACTION),
         1f to glowColor.copy(alpha = 0f),
         center = Offset.Zero,
-        radius = beamRadius * BEAM_REACH,
+        radius = beamRadius,
     )
 }
 
 /**
  * One frame of the lamp, behind the glass, from its source outwards: the wash leaning towards the
- * middle of the track and the halo — soft ovals — then the beam, a soft light held in a pill like
- * the disc's, all squashed together along the travel while the indicator moves, at the strength
- * the travel has lit it. Nothing is drawn while the lamp is out. The caller clips it to the track,
- * so the light never leaves the track and the track's end cuts the beam's outer half (R-COMP-21).
+ * middle of the track, the halo, then the beam — every layer a soft oval, squashed together along
+ * the travel while the indicator moves — at the strength the travel has lit it. Nothing is drawn
+ * while the lamp is out. The caller clips it to the track, so the light never leaves the track and
+ * the track's end cuts the beam's outer half (R-COMP-21).
  *
  * @param breath The resting lamp's breath, 0 at its lowest and 1 at its fullest; it lives in the
  *   glow around the beam.
@@ -161,25 +157,27 @@ internal fun DrawScope.drawToggleLamp(light: ToggleLight, breath: Float) {
                 val haloAlpha = (HALO_ALPHA * glow).coerceAtMost(1f)
                 drawOvalLight(light.haloBrush, light.haloRadius, light.haloAspect, alpha = haloAlpha)
             }
-            // 3. The beam itself — the disc's pill, lit and grown long — as far on as the travel has lit it.
-            drawPillLight(light.beamBrush, light.beamRadius, light.beamAspect, alpha = light.lit)
+            // 3. The beam itself, as far on as the travel has lit it.
+            drawOvalLight(light.beamBrush, light.beamRadius, light.beamAspect, alpha = light.lit)
         }
     }
 }
 
 /**
- * One frame of the disc, over the glass: one flat colour to a crisp oval edge, squashed along the
- * travel like the lamp, at the opacity the travel has left it. Nothing is drawn once the lamp is
- * fully on. The caller clips it to the track (R-COMP-21).
+ * One frame of the disc, over the glass: one flat colour to a crisp edge — a small pill, the track's
+ * own shape, lying along it — squashed along the travel like the lamp, at the opacity the travel
+ * has left it. Nothing is drawn once the lamp is fully on. The caller clips it to the track
+ * (R-COMP-21).
  */
 internal fun DrawScope.drawToggleDisc(light: ToggleLight) {
     if (!light.hasDisc) return
     translate(left = light.center.x, top = light.center.y) {
         scale(scaleX = 1f + light.stretch, scaleY = 1f - light.stretch * TRAVEL_SQUASH, pivot = Offset.Zero) {
-            drawOval(
+            drawRoundRect(
                 color = light.discColor,
                 topLeft = Offset(-light.discSize.width / 2f, -light.discSize.height / 2f),
                 size = light.discSize,
+                cornerRadius = CornerRadius(light.discSize.height / 2f),
                 alpha = light.discAlpha,
             )
         }
@@ -190,23 +188,6 @@ internal fun DrawScope.drawToggleDisc(light: ToggleLight) {
 private fun DrawScope.drawOvalLight(brush: Brush, radius: Float, aspect: Float, alpha: Float) {
     scale(scaleX = aspect, scaleY = 1f, pivot = Offset.Zero) {
         drawCircle(brush = brush, radius = radius, center = Offset.Zero, alpha = alpha)
-    }
-}
-
-/**
- * A radial brush pulled into an oval and held in a pill: a stadium of half-height [radius] about
- * the origin, [aspect] times as wide as it is tall, with round ends. The pill is drawn inside the
- * same stretch as the brush, so its corners are given the inverse x radius and come out circular.
- */
-private fun DrawScope.drawPillLight(brush: Brush, radius: Float, aspect: Float, alpha: Float) {
-    scale(scaleX = aspect, scaleY = 1f, pivot = Offset.Zero) {
-        drawRoundRect(
-            brush = brush,
-            topLeft = Offset(-radius, -radius),
-            size = Size(2f * radius, 2f * radius),
-            cornerRadius = CornerRadius(x = radius / aspect, y = radius),
-            alpha = alpha,
-        )
     }
 }
 
@@ -296,15 +277,16 @@ private const val BEAM_RADIUS_FRACTION = 0.36f
 internal const val DISC_RADIUS_FRACTION = 0.29f
 
 /**
- * Width over height of the disc, and of the beam's pill while it travels: an oval lying along the
- * track, which dissolves into a light of its own proportions.
+ * Width over height of the disc, and of the beam while it travels: a short pill lying along the
+ * track — the track's own shape in small — that dissolves into a light of its own proportions.
  */
-internal const val DISC_ASPECT = 1.3f
+internal const val DISC_ASPECT = 1.45f
 
 /**
  * The margin between the resting disc and the track, as a fraction of the track height: the same
- * above and below the disc as between its tip and the start end of the track, so the margin runs
- * evenly round it, as a switch's thumb's does. Derived, so it follows the disc's size.
+ * above and below the disc as between its end and the start end of the track, so the disc's end
+ * cap is concentric with the track's and the margin runs evenly round it, as a switch's thumb's
+ * does. Derived, so it follows the disc's size.
  */
 private const val DISC_MARGIN_FRACTION = 0.5f - DISC_RADIUS_FRACTION
 
@@ -328,11 +310,3 @@ private const val BEAM_HOT_FRACTION = 0.35f
 private const val BEAM_HOT_STOP = 0.3f
 private const val BEAM_WARM_STOP = 0.65f
 private const val BEAM_WARM_FRACTION = 0.5f
-
-/**
- * How far the beam's light reaches past the pill it is held in, as a multiple of the pill's
- * half-height. At 1 the light dies out exactly at the pill's edge and reads as a bare oval glow;
- * the further it reaches, the more of the pill's edge it lights and the more the beam reads as a
- * shape. 1.3 sits between the two: a soft light with a pill's silhouette.
- */
-private const val BEAM_REACH = 1.3f

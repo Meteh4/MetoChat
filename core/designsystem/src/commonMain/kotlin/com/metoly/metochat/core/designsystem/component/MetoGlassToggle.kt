@@ -39,7 +39,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 /**
  * A state toggle made of the app's glass: a pill track of glass with an indicator that travels from
- * end to end when the state changes. Unchecked, the indicator is a small, solid oval in the theme's
+ * end to end when the state changes. Unchecked, the indicator is a small, solid pill in the theme's
  * neutral sitting **on** the track — a lamp that is out, with no glass effect at all. Checked, it is
  * a lamp **behind** the glass in the theme's primary: a torch held at the track's end and shone
  * along it, its source at the very rim of the pill, its beam fading into the primary's container
