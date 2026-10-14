@@ -43,12 +43,13 @@ import kotlinx.coroutines.launch
  *
  * There is deliberately no Material ripple (no default Material 3 indication): the press
  * feedback is the circle itself. Under the finger the disc shrinks and a soft circular wash
- * fills the inside of the ring, while the tab bar's lens comes up over it — a disc of clear
- * glass, tinted with the checked colour, that swells and stays as long as the finger holds the
- * checkbox ([MetoPressLens], R-COMP-45); on release the lens shrinks away and the disc springs
- * back with a pop, growing into the new state. A toggle the checkbox performs itself is also
- * felt with `MetoHaptics.toggled` (R-FB-2); a display-only checkbox plays nothing, because its
- * parent owns that tap.
+ * fills the inside of the ring, while the tab bar's lens grows out of its centre — a disc of
+ * clear glass, tinted with the checked colour, that rises past the ring and stays as long as the
+ * finger holds the checkbox ([MetoPressLens], R-COMP-45); on release the lens shrinks back in
+ * (a quick tap still sees it grow all the way first) and the disc springs back with a pop,
+ * growing into the new state. A toggle the checkbox performs itself is also felt with
+ * `MetoHaptics.toggled` (R-FB-2); a display-only checkbox plays nothing, because its parent
+ * owns that tap.
  *
  * One animated progress value drives the glow, the ring colour and the check mark, and it is
  * read only in the draw / layer phases, so animating never recomposes (R-MOT-4, R-PERF-5).
