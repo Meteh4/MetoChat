@@ -4,16 +4,20 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -52,7 +56,9 @@ private fun MetoLoadingScreenDarkPreview() {
 
 /**
  * The live indicator, and under it the moments its cycle passes through. A preview is a still, so
- * the morph is shown frozen at evenly spaced points of one loop — a filmstrip of the animation.
+ * the loop is shown frozen at evenly spaced points — a filmstrip of the animation: one row for a
+ * whole cycle, and one for the turn of a single morph, where the overshoot and its rebound are what
+ * there is to see.
  */
 @Composable
 private fun MetoLoadingIndicatorPreviewContent(modifier: Modifier = Modifier) {
@@ -63,15 +69,39 @@ private fun MetoLoadingIndicatorPreviewContent(modifier: Modifier = Modifier) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             MetoLoadingIndicator(label = "Restoring your session")
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            PreviewFilmstrip(caption = "One cycle") {
                 repeat(MORPH_MOMENTS) { index ->
                     MetoMorphMoment(progress = index.toFloat() / MORPH_MOMENTS)
                 }
             }
+            // One morph step on its own: the shape whips past its turn and settles back into it.
+            PreviewFilmstrip(caption = "One morph's turn") {
+                BOUNCE_MOMENTS.forEach { fraction ->
+                    MetoMorphMoment(progress = fraction / MetoMorphCycle.size)
+                }
+            }
         }
+    }
+}
+
+/** A row of frozen moments with a caption under it. */
+@Composable
+private fun PreviewFilmstrip(
+    caption: String,
+    modifier: Modifier = Modifier,
+    moments: @Composable RowScope.() -> Unit,
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+    ) {
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
+            verticalAlignment = Alignment.CenterVertically,
+            content = moments,
+        )
+        Text(text = caption, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -83,6 +113,7 @@ private fun MetoMorphMoment(progress: Float, modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
             .size(MetoSpacing.xxxl)
+            .graphicsLayer { rotationZ = morphTurnAt(progress) }
             .drawBehind {
                 drawMorphShape(
                     path = path,
@@ -96,3 +127,9 @@ private fun MetoMorphMoment(progress: Float, modifier: Modifier = Modifier) {
 
 /** How many stills of the loop the filmstrip shows. */
 private const val MORPH_MOMENTS = 8
+
+/**
+ * Stills of one morph step's turn, as fractions of it: the whip, the overshoot past the full turn
+ * (around a third in), the rebound below it, and the settle.
+ */
+private val BOUNCE_MOMENTS = listOf(0.1f, 0.2f, 0.33f, 0.5f, 0.66f, 0.85f, 0.999f)

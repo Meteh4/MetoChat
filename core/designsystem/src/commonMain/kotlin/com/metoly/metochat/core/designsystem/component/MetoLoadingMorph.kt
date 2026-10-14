@@ -9,9 +9,11 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import kotlin.math.PI
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.floor
 import kotlin.math.min
 import kotlin.math.sin
+import kotlin.math.sqrt
 
 /**
  * The pure geometry of the loading indicator's morph, kept out of the composable so it can be
@@ -91,6 +93,61 @@ internal fun morphEase(t: Float): Float {
     val x = t.coerceIn(0f, 1f)
     return x * x * (3f - 2f * x)
 }
+
+/** One full turn of the shape around its own axis, which each morph step spends. */
+internal const val TURN_DEGREES = 360f
+
+/**
+ * The shape's own-axis turn at [progress] through the cycle: **one full turn per morph step**, so
+ * the shape spins as it changes and settles into the next one with a bounce.
+ *
+ * Material 3's loading indicator couples the two exactly this way — it turns a quarter per morph
+ * (`rotate(progress * 90 + ...)`) on the same low-damping spring that morphs its shapes
+ * (`spring(dampingRatio = 0.6f, stiffness = 200f)`), so the bounce of the morph is the bounce of the
+ * turn. This is that coupling with a whole turn instead of a quarter, on the same damping, and it is
+ * pure: one progress picks both the shapes and the angle, so the two can never drift apart.
+ */
+internal fun morphTurnAt(progress: Float): Float {
+    val count = MetoMorphCycle.size
+    val wrapped = progress - floor(progress)
+    val scaled = wrapped * count
+    val index = scaled.toInt().coerceIn(0, count - 1)
+    return (index + turnBounce(scaled - index)) * TURN_DEGREES
+}
+
+/**
+ * How far through its turn one morph step is at [t] of that step: an underdamped spring's step
+ * response, so the shape whips round, overshoots the turn by about a tenth of it, rebounds once and
+ * holds — the bounce Material 3's indicator gets from driving its morph at `dampingRatio = 0.6`.
+ *
+ * Normalised to land on exactly 1, so consecutive steps join without a jump, and clamped, so a stray
+ * progress value cannot unwind the shape. Pure: unit-tested without a composition.
+ */
+internal fun turnBounce(t: Float): Float = turnSpring(t.coerceIn(0f, 1f)) / TURN_SETTLED
+
+/** The spring's response before the normalisation that lands its end on exactly 1. */
+private fun turnSpring(x: Float): Float =
+    1f - exp(-TURN_DAMPING * TURN_SPAN * x) * (cos(TURN_WAVE * x) + TURN_DAMPING_RATIO * sin(TURN_WAVE * x))
+
+/** Damping of the turn's spring: Material 3 drives its loading morph at 0.6. */
+private const val TURN_DAMPING = 0.6f
+
+/**
+ * How much of the spring's life one morph step plays out. At 12 the bounce is spent early: the turn
+ * is within five degrees of its target from half the step on, within one degree from 0.82 of it, and
+ * then holds still — the rhythm Material 3 keeps, whose morph spring "ends in less than 650 ms" of
+ * its 650 ms interval before the shape changes again.
+ */
+private const val TURN_SPAN = 12f
+
+/** The damped frequency across the step: √(1 − ζ²) · span. */
+private val TURN_WAVE: Float = sqrt(1f - TURN_DAMPING * TURN_DAMPING) * TURN_SPAN
+
+/** The sine's weight in an underdamped step response: ζ / √(1 − ζ²). */
+private val TURN_DAMPING_RATIO: Float = TURN_DAMPING / sqrt(1f - TURN_DAMPING * TURN_DAMPING)
+
+/** Where the spring lands at the end of a step, so [turnBounce] can normalise it to exactly 1. */
+private val TURN_SETTLED: Float = turnSpring(1f)
 
 /** Radius of the outline at [angle] radians, as a multiple of the shape's own base radius. */
 internal fun morphRadius(frame: MetoMorphFrame, angle: Float): Float =

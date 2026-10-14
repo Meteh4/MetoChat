@@ -91,6 +91,54 @@ class MetoLoadingMorphTest {
     }
 
     @Test
+    fun `each morph step turns the shape exactly one full turn`() {
+        val segment = 1f / MetoMorphCycle.size
+        MetoMorphCycle.indices.forEach { index ->
+            assertEquals(index * TURN_DEGREES, morphTurnAt(index * segment), absoluteTolerance = 0.05f)
+            // Just short of the next keyframe: the step has spent its whole turn, and no more.
+            assertEquals((index + 1) * TURN_DEGREES, morphTurnAt((index + 0.999f) * segment), absoluteTolerance = 0.05f)
+        }
+    }
+
+    @Test
+    fun `the turn wraps with the cycle, so the angle has no seam either`() {
+        assertEquals(0f, morphTurnAt(0f))
+        assertEquals(0f, morphTurnAt(1f), absoluteTolerance = 0.001f)
+        assertEquals(morphTurnAt(0.25f), morphTurnAt(1.25f), absoluteTolerance = 0.001f)
+        // One turn per keyframe across a whole cycle.
+        assertEquals(MetoMorphCycle.size * TURN_DEGREES, morphTurnAt(0.999f), absoluteTolerance = 1f)
+    }
+
+    @Test
+    fun `the turn overshoots and rebounds once, which is the bounce`() {
+        assertEquals(0f, turnBounce(0f))
+        assertEquals(1f, turnBounce(1f))
+        val samples = (1..999).map { turnBounce(it / 1000f) }
+        val peak = samples.max()
+        assertTrue(peak > 1.05f, "the turn must whip past its target, peak was $peak")
+        assertTrue(peak < 1.2f, "the overshoot must stay a bounce, peak was $peak")
+        // It comes back under its target once and then holds: a rebound, not an endless wobble.
+        val rebound = samples.dropWhile { it < peak }.min()
+        assertTrue(rebound < 1f, "the turn must settle back through its target, lowest was $rebound")
+        assertTrue(rebound > 0.95f, "the rebound must stay small, lowest was $rebound")
+    }
+
+    @Test
+    fun `the bounce is clamped, so a stray progress value cannot unwind the shape`() {
+        assertEquals(0f, turnBounce(-3f))
+        assertEquals(1f, turnBounce(4f))
+    }
+
+    @Test
+    fun `the turn settles inside its step and holds there`() {
+        // Material 3's spring finishes inside its morph interval and the shape holds before it
+        // changes again; the last part of a step is that hold.
+        assertTrue(abs(turnBounce(0.7f) - 1f) < 0.02f, "was ${turnBounce(0.7f)}")
+        assertTrue(abs(turnBounce(0.85f) - 1f) < 0.01f, "was ${turnBounce(0.85f)}")
+        assertTrue(abs(turnBounce(0.999f) - 1f) < 0.001f, "was ${turnBounce(0.999f)}")
+    }
+
+    @Test
     fun `the normaliser is the largest radius any frame can reach`() {
         assertEquals(1f + MetoMorphCycle.maxOf { it.depth }, MetoMorphNormaliser)
         assertTrue(MetoMorphNormaliser > 1f)

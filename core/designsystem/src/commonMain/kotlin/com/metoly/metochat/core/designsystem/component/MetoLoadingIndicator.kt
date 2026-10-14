@@ -32,8 +32,10 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
  * Material 3's loading indicator is "a looping shape morph sequence"; this is that idea in the
  * app's own shape language. The outline is the brand's lobed star family (`MetoLoadingMorph.kt`):
  * a circle becomes the eight-lobed star of the app backdrop, then four-, six- and three-lobed
- * forms, and back to a circle — every step a cross-fade rather than a cut, while the whole shape
- * turns slowly and breathes between the shared idle and full light.
+ * forms, and back to a circle — every step a cross-fade rather than a cut. Each step also turns the
+ * shape a full turn on its own axis: it whips round, overshoots and settles back with a bounce, the
+ * way Material 3's loading indicator turns on the spring that morphs it, while the light breathes
+ * between the shared idle and full light.
  *
  * It is light, not glass (R-COMP-22): the shared radial falloff (`MetoAmbientGlow.kt`) fills the
  * shape from its centre, clipped to it, so nothing spills onto the content around it (R-COMP-21),
@@ -65,12 +67,6 @@ public fun MetoLoadingIndicator(
         animationSpec = infiniteRepeatable(tween(MORPH_CYCLE_MILLIS, easing = LinearEasing), RepeatMode.Restart),
         label = "metoLoadingMorph",
     )
-    val turn = transition.animateFloat(
-        initialValue = 0f,
-        targetValue = FULL_TURN_DEGREES,
-        animationSpec = infiniteRepeatable(tween(TURN_MILLIS, easing = LinearEasing), RepeatMode.Restart),
-        label = "metoLoadingTurn",
-    )
     val breath = transition.animateFloat(
         initialValue = LIGHT_IDLE_INTENSITY,
         targetValue = LIGHT_PRESSED_INTENSITY,
@@ -90,7 +86,9 @@ public fun MetoLoadingIndicator(
         Box(
             modifier = Modifier
                 .size(size)
-                .graphicsLayer { rotationZ = turn.value }
+                // The turn is the morph's own: one progress drives the shapes and the angle, so a
+                // step can never finish its turn before it finishes its shape (R-COMP-26).
+                .graphicsLayer { rotationZ = morphTurnAt(morph.value) }
                 // One shared drawing call (MetoLoadingMorph.kt): body, light inside the shape,
                 // hairline edge. Animated values are read in the draw phase only (R-COMP-26).
                 .drawBehind {
@@ -116,10 +114,5 @@ public fun MetoLoadingIndicator(
 /** One pass through the whole shape cycle: slow enough to read as calm, not as stuck. */
 private const val MORPH_CYCLE_MILLIS = 7_200
 
-/** One full turn of the shape while it morphs. */
-private const val TURN_MILLIS = 16_000
-
 /** One breath of the light in, or out. */
 private const val BREATH_MILLIS = 2_400
-
-private const val FULL_TURN_DEGREES = 360f
