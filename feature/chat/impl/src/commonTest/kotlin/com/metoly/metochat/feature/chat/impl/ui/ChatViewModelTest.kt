@@ -73,6 +73,7 @@ import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.paging.SearchPage
+import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
@@ -419,6 +420,36 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.CancelStickerEditor)
         assertEquals(null, viewModel.state.value.stickerEditor)
+    }
+
+    @Test
+    fun automaticCutoutHandsTheEditorItsResultAndReportsAFailure() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.CreateStickerPack("Photo edits"))
+        advanceUntilIdle()
+        val pack = viewModel.state.value.stickerPacks.single()
+        viewModel.onAction(ChatAction.CreateStickerFromPhoto(pack.id, photo(4)))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.stickerEditor?.canAutoCutout == true)
+
+        stickers.cutoutResult = AppResult.Success(byteArrayOf(9, 9))
+        viewModel.onAction(ChatAction.RemoveStickerBackground)
+        advanceUntilIdle()
+
+        val editor = viewModel.state.value.stickerEditor
+        assertEquals(false, editor?.isCuttingOut)
+        assertEquals(1, editor?.cutout?.revision)
+        assertContentEquals(byteArrayOf(9, 9), editor?.cutout?.pngBytes)
+        assertTrue(effects.isEmpty())
+
+        stickers.cutoutResult = AppResult.Failure(StickerLibraryError.ProcessingFailed)
+        viewModel.onAction(ChatAction.RemoveStickerBackground)
+        advanceUntilIdle()
+
+        // The failure is reported; the earlier result stays for the editor to keep using.
+        assertEquals(1, viewModel.state.value.stickerEditor?.cutout?.revision)
+        assertEquals(ChatEffect.ShowStickerLibraryError(StickerLibraryError.ProcessingFailed), effects.last())
     }
 
     @Test

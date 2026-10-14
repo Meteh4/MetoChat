@@ -34,6 +34,8 @@ import com.metoly.metochat.feature.chat.impl.resources.location_picker_resolving
 import com.metoly.metochat.feature.chat.impl.resources.location_picker_send
 import com.metoly.metochat.feature.chat.impl.resources.location_picker_unnamed
 import com.metoly.metochat.feature.chat.impl.resources.location_picker_your_location
+import com.metoly.metochat.feature.chat.impl.ui.component.FloatingCard
+import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.location.DeviceLocationColor
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -65,7 +67,7 @@ internal fun BoxScope.LocationPickerChrome(
     val motion = MaterialTheme.motionScheme
     val focusManager = LocalFocusManager.current
     Column(modifier = Modifier.fillMaxSize()) {
-        MapTopBar(
+        FloatingTopBar(
             onBack = { if (isSearchOpen) onCloseSearch() else onClose() },
             backLabel = stringResource(
                 if (isSearchOpen) Res.string.location_picker_close_search else Res.string.chat_navigate_back,
@@ -142,7 +144,7 @@ private fun PickedPlaceCard(
     val place = state.place
     val address = place?.address
     val isAtDevice = state.isAtDeviceLocation
-    MapCard(modifier = modifier) {
+    FloatingCard(modifier = modifier) {
         PlaceHeading(
             icon = if (isAtDevice) MetoIcons.MyLocation else MetoIcons.LocationOn,
             tint = if (isAtDevice) DeviceLocationColor else MetoAttachmentColors.Location,

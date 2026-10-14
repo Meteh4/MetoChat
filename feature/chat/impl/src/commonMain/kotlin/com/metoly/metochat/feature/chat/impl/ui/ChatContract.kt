@@ -32,15 +32,34 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlinx.serialization.UseSerializers
 
-/** Temporary editor state for creating a sticker in one of the user's packs. */
+/**
+ * Temporary editor state for creating a sticker in one of the user's packs.
+ *
+ * @property sourceBytes the photo as picked, decoded by the editor itself.
+ * @property sourceFile where the photo came from, which the automatic cut-out reads again.
+ * @property canAutoCutout whether this device can find the subject by itself.
+ * @property isCuttingOut whether the automatic cut-out is running.
+ * @property cutout the latest automatic cut-out, for the editor to apply as a mask.
+ */
 @Immutable
 @Serializable
 internal data class StickerEditorUi(
     val packId: String,
     val name: String,
     @Transient val sourceBytes: ByteArray? = null,
+    @Transient val sourceFile: LocalFile? = null,
+    val canAutoCutout: Boolean = false,
     val isSaving: Boolean = false,
+    val isCuttingOut: Boolean = false,
+    @Transient val cutout: StickerCutoutUi? = null,
 )
+
+/**
+ * One result of the automatic cut-out: the subject on a transparent background, applied by the
+ * editor once per [revision] so a second run replaces the first.
+ */
+@Immutable
+internal class StickerCutoutUi(val revision: Int, val pngBytes: ByteArray)
 
 /**
  * One match of the chat search, ready for the results list.
@@ -196,6 +215,9 @@ internal sealed interface ChatAction {
     /** Loads a photo into the sticker editor; it is not changed or saved until the user confirms. */
     @Serializable
     data class CreateStickerFromPhoto(val packId: String, val file: LocalFile) : ChatAction
+
+    /** Runs the device's automatic cut-out on the editor's photo; the editor applies the result. */
+    data object RemoveStickerBackground : ChatAction
 
     /** Saves the image produced by the sticker editor into its selected local pack. */
     @Serializable

@@ -1,5 +1,6 @@
 package com.metoly.metochat.core.designsystem.component
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.border
@@ -26,6 +27,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.metoly.metochat.core.designsystem.theme.MetoBorder
@@ -54,6 +57,10 @@ import org.jetbrains.compose.resources.painterResource
  * @param label The caption under the disc, and the button's accessibility label.
  * @param tint The icon colour and the colour the disc is lit in, e.g. one of `MetoAttachmentColors`.
  * @param enabled A disabled button does not respond and is drawn muted.
+ * @param selected `null` for a plain action. A boolean makes the button one of a set of tools or
+ *   modes (an editor's tool row): the selected one keeps its disc fully lit, wears a ring in its
+ *   own colour instead of the neutral one and names itself in that colour, so the active tool is
+ *   found at a glance; accessibility reads it as selected.
  * @param interactionSource Hoist this to observe or drive the press state from outside; a private
  *   one is created when omitted.
  */
@@ -65,20 +72,27 @@ public fun MetoLabeledIconButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    selected: Boolean? = null,
     interactionSource: MutableInteractionSource? = null,
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val motion = MaterialTheme.motionScheme
     val isPressed by source.collectIsPressedAsState()
+    val isSelected = selected == true
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed && enabled) PRESSED_SCALE else 1f,
         animationSpec = motion.fastSpatialSpec<Float>(),
         label = "metoLabeledIconButtonPress",
     )
     val lightIntensity by animateFloatAsState(
-        targetValue = if (isPressed && enabled) LIGHT_PRESSED_INTENSITY else LIGHT_IDLE_INTENSITY,
+        targetValue = if ((isPressed && enabled) || isSelected) LIGHT_PRESSED_INTENSITY else LIGHT_IDLE_INTENSITY,
         animationSpec = motion.fastEffectsSpec<Float>(),
         label = "metoLabeledIconButtonLight",
+    )
+    val ringColor by animateColorAsState(
+        targetValue = if (isSelected) tint.copy(alpha = SELECTED_RING_ALPHA) else MetoBorder.color,
+        animationSpec = motion.fastEffectsSpec<Color>(),
+        label = "metoLabeledIconButtonRing",
     )
     // One-shot pop on activation (grow past size, then settle), started from the click itself, so
     // keyboard and accessibility activations bounce too, not only touches.
@@ -101,7 +115,8 @@ public fun MetoLabeledIconButton(
                     onClick()
                 },
             )
-            .padding(vertical = MetoSpacing.xs),
+            .padding(vertical = MetoSpacing.xs)
+            .semantics { if (selected != null) this.selected = selected },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
     ) {
@@ -121,7 +136,7 @@ public fun MetoLabeledIconButton(
                 .drawBehind {
                     drawRadialLight(color = tint, radius = size.minDimension / 2f, intensity = lightIntensity)
                 }
-                .border(width = MetoBorder.width, color = MetoBorder.color, shape = CircleShape),
+                .border(width = MetoBorder.width, color = ringColor, shape = CircleShape),
             contentAlignment = Alignment.Center,
         ) {
             Icon(painter = painterResource(icon), contentDescription = null, tint = tint)
@@ -130,8 +145,8 @@ public fun MetoLabeledIconButton(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             // The disc dims in its own layer; the caption dims here, so a disabled button is muted
-            // as a whole and still legible (R-COMP-20).
-            color = MaterialTheme.colorScheme.onSurfaceVariant.let {
+            // as a whole and still legible (R-COMP-20). The selected tool is named in its colour.
+            color = (if (isSelected) tint else MaterialTheme.colorScheme.onSurfaceVariant).let {
                 if (enabled) it else it.copy(alpha = DISABLED_ALPHA)
             },
             textAlign = TextAlign.Center,
@@ -152,3 +167,6 @@ private const val CLICK_POP_SCALE = 1.12f
 
 private const val DISABLED_ALPHA = 0.38f
 private const val LABEL_MAX_LINES = 2
+
+/** The selected tool's ring: its own colour, softened so it reads as a ring and not a fill. */
+private const val SELECTED_RING_ALPHA = 0.7f

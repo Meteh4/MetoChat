@@ -56,6 +56,9 @@ import com.metoly.metochat.feature.chat.impl.resources.location_viewer_copy_coor
 import com.metoly.metochat.feature.chat.impl.resources.location_viewer_open_in_maps
 import com.metoly.metochat.feature.chat.impl.resources.location_viewer_recenter
 import com.metoly.metochat.feature.chat.impl.resources.location_viewer_title
+import com.metoly.metochat.feature.chat.impl.ui.component.FloatingCard
+import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTitlePill
+import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.location.MapPin
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
@@ -91,8 +94,8 @@ internal fun LocationViewerScreen(route: LocationViewerRoute, onClose: () -> Uni
             }
         }
         CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
-            MapTopBar(onBack = onClose) {
-                MapTitlePill(title = stringResource(Res.string.location_viewer_title), modifier = Modifier.weight(1f))
+            FloatingTopBar(onBack = onClose) {
+                FloatingTitlePill(title = stringResource(Res.string.location_viewer_title), modifier = Modifier.weight(1f))
             }
             Column(modifier = Modifier.align(Alignment.BottomCenter), horizontalAlignment = Alignment.End) {
                 MapControls(
@@ -134,7 +137,7 @@ private fun SharedPlaceCard(
     val label = route.label?.takeIf { it.isNotBlank() }
     val name = label?.substringBefore(',')?.trim()
     val rest = label?.substringAfter(',', missingDelimiterValue = "")?.trim()?.ifEmpty { null }
-    MapCard(modifier = modifier) {
+    FloatingCard(modifier = modifier) {
         PlaceHeading(
             icon = MetoIcons.LocationOn,
             tint = MetoAttachmentColors.Location,

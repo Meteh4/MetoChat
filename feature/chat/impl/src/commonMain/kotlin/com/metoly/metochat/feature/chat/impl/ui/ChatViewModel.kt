@@ -439,6 +439,7 @@ internal class ChatViewModel(
             is ChatAction.ImportStickerFiles -> importStickerFiles(action)
             is ChatAction.RemoveSticker -> removeSticker(action.packId, action.stickerId)
             is ChatAction.CreateStickerFromPhoto -> createStickerFromPhoto(action.packId, action.file)
+            ChatAction.RemoveStickerBackground -> removeStickerBackground()
             is ChatAction.SaveStickerEdits -> saveStickerEdits(action)
             ChatAction.CancelStickerEditor -> localState.update { it.copy(stickerEditor = null) }
             is ChatAction.SendPoll -> sendOne(action.draft)
@@ -641,13 +642,40 @@ internal class ChatViewModel(
                 is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(photo.error))
                 is AppResult.Success -> {
                     val name = file.name.substringAfterLast('/').substringBeforeLast('.').takeIf(String::isNotBlank) ?: "Sticker"
-                    localState.update {
-                        it.copy(stickerEditor = StickerEditorUi(packId = packId, name = name, sourceBytes = photo.data))
-                    }
+                    val editor = StickerEditorUi(
+                        packId = packId,
+                        name = name,
+                        sourceBytes = photo.data,
+                        sourceFile = file,
+                        canAutoCutout = useCases.stickers.removeBackground.isSupported,
+                    )
+                    localState.update { it.copy(stickerEditor = editor) }
                 }
             }
         }
     }
+
+    /**
+     * The automatic cut-out runs on the original file and hands the editor a transparent PNG; the
+     * editor turns it into a mask over its own canvas, so crop, strokes and undo keep working.
+     */
+    private fun removeStickerBackground() {
+        val editor = localState.value.stickerEditor ?: return
+        val file = editor.sourceFile ?: return
+        if (editor.isCuttingOut || editor.isSaving || !editor.canAutoCutout) return
+        localState.update { it.copy(stickerEditor = editor.copy(isCuttingOut = true)) }
+        viewModelScope.launch {
+            val result = useCases.stickers.removeBackground(file)
+            localState.update { current ->
+                val open = current.stickerEditor?.takeIf { it.packId == editor.packId } ?: return@update current
+                val cutout = (result as? AppResult.Success)?.let { StickerCutoutUi(open.cutoutRevision(), it.data) }
+                current.copy(stickerEditor = open.copy(isCuttingOut = false, cutout = cutout ?: open.cutout))
+            }
+            if (result is AppResult.Failure) emit(ChatEffect.ShowStickerLibraryError(result.error))
+        }
+    }
+
+    private fun StickerEditorUi.cutoutRevision(): Int = (cutout?.revision ?: 0) + 1
 
     private fun saveStickerEdits(action: ChatAction.SaveStickerEdits) {
         val editor = localState.value.stickerEditor ?: return

@@ -137,8 +137,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.poll.CreatePollSheet
-import com.metoly.metochat.feature.chat.impl.ui.sticker.StickerEditorSheet
 import com.metoly.metochat.feature.chat.impl.ui.sticker.StickerPickerSheet
+import com.metoly.metochat.feature.chat.impl.ui.sticker.editor.StickerEditorScreen
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.openFileWithDefaultApplication
@@ -177,6 +177,8 @@ internal fun ChatDestination(
     // Read by the recording bar only (ten updates per second).
     val recording = viewModel.recording.collectAsStateWithLifecycle()
     val toastState = rememberMetoToastState()
+    // The sticker editor covers the chat and its toasts; sticker feedback goes to a host of its own.
+    val stickerToastState = rememberMetoToastState()
     val scope = rememberCoroutineScope()
     val playback = rememberAudioPlayback()
     val onAction: (ChatAction) -> Unit = remember(viewModel) { viewModel::onAction }
@@ -224,6 +226,10 @@ internal fun ChatDestination(
                 toastState.show(getString(confirmations))
             }
             ChatEffect.ChatDeleted -> navigation.onBack()
+            is ChatEffect.ShowStickerLibraryError -> scope.launch {
+                val host = if (state.stickerEditor != null) stickerToastState else toastState
+                host.show(effect.message(), MetoToastKind.Error)
+            }
             // Every other effect reports a failure.
             else -> scope.launch { toastState.show(effect.message(), MetoToastKind.Error) }
         }
@@ -240,6 +246,7 @@ internal fun ChatDestination(
         state = state,
         recording = { recording.value },
         toastState = toastState,
+        stickerToastState = stickerToastState,
         playback = playback,
         downloads = viewModel.downloads,
         pickers = pickers,
@@ -272,6 +279,7 @@ internal fun ChatScreen(
     state: ChatUiState,
     recording: () -> RecordingUi?,
     toastState: MetoToastState,
+    stickerToastState: MetoToastState,
     playback: AudioPlayback,
     downloads: MediaDownloads,
     pickers: AttachmentPickers,
@@ -558,157 +566,175 @@ internal fun ChatScreen(
         onBackCompleted = { selectedMessageKeysState.value = emptySet() },
     )
 
-    Scaffold(modifier = modifier) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .imePadding(),
-        ) {
-            OfflineBanner(isOffline = state.isOffline)
-            // The list runs underneath the floating glass top bar and composer, which blur it; its
-            // padding follows their heights in the layout phase only.
-            val chatBackdrop = rememberMetoBackdropState()
-            var topBarHeight by remember { mutableIntStateOf(0) }
-            var composerHeight by remember { mutableIntStateOf(0) }
-            val density = LocalDensity.current
-            val topBarInset = remember(density) { { with(density) { topBarHeight.toDp() } } }
-            val composerInset = remember(density) { { with(density) { composerHeight.toDp() } } }
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                Box(modifier = Modifier.fillMaxSize().metoBackdropSource(chatBackdrop)) {
-                    when {
-                        // Searching shows the matches in place of the conversation.
-                        state.search.isActive -> ChatSearchResults(
-                            state = state.search,
-                            listState = searchListState,
-                            onOpenResult = { messageId -> onAction(ChatAction.OpenSearchResult(messageId)) },
-                            onLoadMore = { onAction(ChatAction.LoadMoreSearchResults) },
-                            onRetry = { onAction(ChatAction.RetrySearch) },
-                            topInset = topBarInset,
-                        )
-                        state.isUnavailable -> CenteredMessage(stringResource(Res.string.chat_unavailable))
-                        state.isLoading -> MessageListPlaceholder()
-                        else -> {
-                            MessageList(
-                                items = state.items,
-                                isPeerTyping = state.isPeerTyping,
-                                canLoadOlder = state.canLoadOlder,
-                                loadOlderStatus = state.loadOlderStatus,
-                                listState = listState,
-                                followState = followState,
-                                onLoadOlder = onLoadOlder,
-                                onRetryLoadOlder = onRetryLoadOlder,
-                                callbacks = callbacks,
-                                playback = playback,
-                                downloads = downloads,
-                                openingDocumentKey = state.openingDocumentKey,
-                                peerName = peerName,
-                                // The message whose overflow sheet is open stays tinted.
-                                highlightedKey = highlightedKey ?: state.messageActions?.key,
-                                selectedMessageKeys = selectedMessageKeys,
+    Box(modifier = modifier) {
+        Scaffold(modifier = Modifier.fillMaxSize()) { innerPadding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+                    .consumeWindowInsets(innerPadding)
+                    .imePadding(),
+            ) {
+                OfflineBanner(isOffline = state.isOffline)
+                // The list runs underneath the floating glass top bar and composer, which blur it; its
+                // padding follows their heights in the layout phase only.
+                val chatBackdrop = rememberMetoBackdropState()
+                var topBarHeight by remember { mutableIntStateOf(0) }
+                var composerHeight by remember { mutableIntStateOf(0) }
+                val density = LocalDensity.current
+                val topBarInset = remember(density) { { with(density) { topBarHeight.toDp() } } }
+                val composerInset = remember(density) { { with(density) { composerHeight.toDp() } } }
+                Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    Box(modifier = Modifier.fillMaxSize().metoBackdropSource(chatBackdrop)) {
+                        when {
+                            // Searching shows the matches in place of the conversation.
+                            state.search.isActive -> ChatSearchResults(
+                                state = state.search,
+                                listState = searchListState,
+                                onOpenResult = { messageId -> onAction(ChatAction.OpenSearchResult(messageId)) },
+                                onLoadMore = { onAction(ChatAction.LoadMoreSearchResults) },
+                                onRetry = { onAction(ChatAction.RetrySearch) },
                                 topInset = topBarInset,
-                                bottomInset = composerInset,
                             )
-                            if (state.items.isEmpty() && !state.isPeerTyping) {
-                                CenteredMessage(stringResource(Res.string.chat_empty))
+                            state.isUnavailable -> CenteredMessage(stringResource(Res.string.chat_unavailable))
+                            state.isLoading -> MessageListPlaceholder()
+                            else -> {
+                                MessageList(
+                                    items = state.items,
+                                    isPeerTyping = state.isPeerTyping,
+                                    canLoadOlder = state.canLoadOlder,
+                                    loadOlderStatus = state.loadOlderStatus,
+                                    listState = listState,
+                                    followState = followState,
+                                    onLoadOlder = onLoadOlder,
+                                    onRetryLoadOlder = onRetryLoadOlder,
+                                    callbacks = callbacks,
+                                    playback = playback,
+                                    downloads = downloads,
+                                    openingDocumentKey = state.openingDocumentKey,
+                                    peerName = peerName,
+                                    // The message whose overflow sheet is open stays tinted.
+                                    highlightedKey = highlightedKey ?: state.messageActions?.key,
+                                    selectedMessageKeys = selectedMessageKeys,
+                                    topInset = topBarInset,
+                                    bottomInset = composerInset,
+                                )
+                                if (state.items.isEmpty() && !state.isPeerTyping) {
+                                    CenteredMessage(stringResource(Res.string.chat_empty))
+                                }
+                            }
+                        }
+                    }
+                    CompositionLocalProvider(LocalMetoBackdropState provides chatBackdrop) {
+                        val topBarModifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .onSizeChanged { size -> topBarHeight = size.height }
+                        if (state.search.isActive) {
+                            ChatSearchBar(
+                                resultCount = state.search.results.size.takeIf {
+                                    state.search.isLoaded && state.search.results.isNotEmpty()
+                                },
+                                hasMoreResults = state.search.hasMore,
+                                isSearching = state.search.isSearching,
+                                fieldState = searchFieldState,
+                                focusRequester = searchFocus,
+                                onQueryChange = { query -> onAction(ChatAction.SearchQueryChanged(query)) },
+                                onClose = { onAction(ChatAction.CloseSearch) },
+                                modifier = topBarModifier,
+                            )
+                        } else if (isSelectionMode) {
+                            MessageSelectionTopBar(
+                                selectedCount = selectedMessages.size,
+                                canCopy = selectedCopyText.isNotEmpty(),
+                                canDelete = canDeleteSelected,
+                                canStar = canStarSelected,
+                                areAllStarred = areAllSelectedStarred,
+                                canOpenActions = selectedMessages.size == 1,
+                                onExit = { selectedMessageKeysState.value = emptySet() },
+                                onCopy = onCopySelected,
+                                onDelete = onDeleteSelected,
+                                onToggleStar = onToggleSelectedStars,
+                                onOpenActions = onOpenSelectedActions,
+                                modifier = topBarModifier,
+                            )
+                        } else {
+                            ChatTopBar(
+                                peer = state.peer,
+                                isPeerOnline = state.isPeerOnline,
+                                isPeerTyping = state.isPeerTyping,
+                                isMuted = state.isMuted,
+                                onBack = navigation.onBack,
+                                onOpenSearch = { onAction(ChatAction.OpenSearch) },
+                                onOpenStarred = navigation.onOpenStarred,
+                                onOpenMuteDialog = { onAction(ChatAction.OpenMuteDialog) },
+                                onUnmute = { onAction(ChatAction.UnmuteConversation) },
+                                onDeleteChat = onDeleteChat,
+                                modifier = topBarModifier,
+                            )
+                        }
+                        Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
+                            Box(modifier = Modifier.fillMaxWidth()) {
+                                if (!state.isUnavailable && !state.isLoading && !state.search.isActive) {
+                                    ScrollToBottomButton(
+                                        listState = listState,
+                                        modifier = Modifier.align(Alignment.BottomEnd),
+                                    )
+                                }
+                                // Feedback on the whole screen, so it is drawn last: nothing covers a toast.
+                                MetoToastHost(
+                                    state = toastState,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .padding(MetoSpacing.md),
+                                )
+                            }
+                            if (!state.isUnavailable && !state.search.isActive) {
+                                ChatComposer(
+                                    state = composerState,
+                                    attachments = state.attachments,
+                                    canRecordVoice = state.canRecordVoice,
+                                    recording = recording,
+                                    mode = state.composerMode,
+                                    peerName = peerName,
+                                    isAttachPanelOpen = isAttachPanelOpen,
+                                    pickers = pickers,
+                                    focusRequester = composerFocus,
+                                    actions = composerActions,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onSizeChanged { size -> composerHeight = size.height },
+                                )
                             }
                         }
                     }
                 }
-                CompositionLocalProvider(LocalMetoBackdropState provides chatBackdrop) {
-                    val topBarModifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .onSizeChanged { size -> topBarHeight = size.height }
-                    if (state.search.isActive) {
-                        ChatSearchBar(
-                            resultCount = state.search.results.size.takeIf {
-                                state.search.isLoaded && state.search.results.isNotEmpty()
-                            },
-                            hasMoreResults = state.search.hasMore,
-                            isSearching = state.search.isSearching,
-                            fieldState = searchFieldState,
-                            focusRequester = searchFocus,
-                            onQueryChange = { query -> onAction(ChatAction.SearchQueryChanged(query)) },
-                            onClose = { onAction(ChatAction.CloseSearch) },
-                            modifier = topBarModifier,
-                        )
-                    } else if (isSelectionMode) {
-                        MessageSelectionTopBar(
-                            selectedCount = selectedMessages.size,
-                            canCopy = selectedCopyText.isNotEmpty(),
-                            canDelete = canDeleteSelected,
-                            canStar = canStarSelected,
-                            areAllStarred = areAllSelectedStarred,
-                            canOpenActions = selectedMessages.size == 1,
-                            onExit = { selectedMessageKeysState.value = emptySet() },
-                            onCopy = onCopySelected,
-                            onDelete = onDeleteSelected,
-                            onToggleStar = onToggleSelectedStars,
-                            onOpenActions = onOpenSelectedActions,
-                            modifier = topBarModifier,
-                        )
-                    } else {
-                        ChatTopBar(
-                            peer = state.peer,
-                            isPeerOnline = state.isPeerOnline,
-                            isPeerTyping = state.isPeerTyping,
-                            isMuted = state.isMuted,
-                            onBack = navigation.onBack,
-                            onOpenSearch = { onAction(ChatAction.OpenSearch) },
-                            onOpenStarred = navigation.onOpenStarred,
-                            onOpenMuteDialog = { onAction(ChatAction.OpenMuteDialog) },
-                            onUnmute = { onAction(ChatAction.UnmuteConversation) },
-                            onDeleteChat = onDeleteChat,
-                            modifier = topBarModifier,
-                        )
-                    }
-                    Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
-                        Box(modifier = Modifier.fillMaxWidth()) {
-                            if (!state.isUnavailable && !state.isLoading && !state.search.isActive) {
-                                ScrollToBottomButton(listState = listState, modifier = Modifier.align(Alignment.BottomEnd))
-                            }
-                            // Feedback on the whole screen, so it is drawn last: nothing covers a toast.
-                            MetoToastHost(
-                                state = toastState,
-                                modifier = Modifier
-                                    .align(Alignment.BottomCenter)
-                                    .padding(MetoSpacing.md),
-                            )
-                        }
-                        if (!state.isUnavailable && !state.search.isActive) {
-                            ChatComposer(
-                                state = composerState,
-                                attachments = state.attachments,
-                                canRecordVoice = state.canRecordVoice,
-                                recording = recording,
-                                mode = state.composerMode,
-                                peerName = peerName,
-                                isAttachPanelOpen = isAttachPanelOpen,
-                                pickers = pickers,
-                                focusRequester = composerFocus,
-                                actions = composerActions,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .onSizeChanged { size -> composerHeight = size.height },
-                            )
-                        }
-                    }
+                if (!state.isUnavailable && !state.search.isActive) {
+                    AttachPanel(
+                        state = attachPanel,
+                        pickers = pickers,
+                        recentMedia = state.recentMedia,
+                        selectedRecentMedia = state.selectedRecentMedia,
+                        importingRecentMedia = state.importingRecentMedia,
+                        photoAccess = photoAccess,
+                        onToggleRecentMedia = onToggleRecentMedia,
+                        onChosen = { attachPanel = AttachPanelState.Closed },
+                        onYielded = {
+                            if (attachPanel == AttachPanelState.YieldingToKeyboard) attachPanel = AttachPanelState.Closed
+                        },
+                    )
                 }
             }
-            if (!state.isUnavailable && !state.search.isActive) {
-                AttachPanel(
-                    state = attachPanel,
-                    pickers = pickers,
-                    recentMedia = state.recentMedia,
-                    selectedRecentMedia = state.selectedRecentMedia,
-                    importingRecentMedia = state.importingRecentMedia,
-                    photoAccess = photoAccess,
-                    onToggleRecentMedia = onToggleRecentMedia,
-                    onChosen = { attachPanel = AttachPanelState.Closed },
-                    onYielded = { if (attachPanel == AttachPanelState.YieldingToKeyboard) attachPanel = AttachPanelState.Closed },
-                )
-            }
+        }
+        // The editor covers the chat, as the map screens do, with its own back handling.
+        state.stickerEditor?.let { editor ->
+            StickerEditorScreen(
+                editor = editor,
+                toastState = stickerToastState,
+                onAutoCutout = { onAction(ChatAction.RemoveStickerBackground) },
+                onSave = { packId, name, pngBytes -> onAction(ChatAction.SaveStickerEdits(packId, name, pngBytes)) },
+                onClose = { onAction(ChatAction.CancelStickerEditor) },
+                modifier = Modifier.fillMaxSize(),
+            )
         }
     }
 
@@ -734,16 +760,6 @@ internal fun ChatScreen(
                 onAction(ChatAction.SendSticker(MessageDraft.BundledSticker(id)))
             },
             onDismiss = { isStickerSheetOpen = false },
-        )
-    }
-
-    state.stickerEditor?.let { editor ->
-        StickerEditorSheet(
-            editor = editor,
-            onSave = { packId, name, pngBytes ->
-                onAction(ChatAction.SaveStickerEdits(packId, name, pngBytes))
-            },
-            onDismiss = { onAction(ChatAction.CancelStickerEditor) },
         )
     }
 
