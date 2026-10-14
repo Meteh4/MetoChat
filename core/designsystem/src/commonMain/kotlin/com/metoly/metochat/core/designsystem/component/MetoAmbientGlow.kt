@@ -4,20 +4,22 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.lerp
 
 /**
- * The light shared by every lit component: the lamp the glass toggle ([MetoGlassToggle]) and the
- * circular selection controls ([MetoCheckbox], [MetoRadioButton]) light behind their glass
- * ([lampBrush]), and the radial wash the glass floating action button (`MetoGlassFab`) and the
- * labelled icon button wear ([drawRadialLight], [ambientLightBrush]).
+ * The light shared by the circular selection controls ([MetoCheckbox],
+ * [MetoRadioButton]) and the glass floating action button (`MetoGlassFab`).
  *
- * The light never leaves the component: every caller clips it to its own shape, so no halo washes
- * over the content around a control. The lit controls are light under glass (ADR 0015): the lamp
- * is drawn first and captured as the control's own backdrop, and the control's glass over it
- * refracts and diffuses it — the glass is never painted on. These helpers are pure drawing; the
- * animated progress is read by the caller in its draw phase, so a frame costs a redraw, never a
- * recomposition (R-MOT-4, R-PERF-5).
+ * The light almost never leaves the component, and then only just barely: a selection
+ * control fills with [drawLitDisc] — solid, lit colour inside its ring — and casts a
+ * short reflection onto the surface immediately around its ring ([drawLightReflection],
+ * reaching only half a radius out, where the wide halo would have gone several times
+ * further). The glass FAB has no reflection at all: it wears the same radial falloff as
+ * a wash over its own glass ([drawRadialLight]), clipped to its shape.
+ *
+ * This is light, not glass: there is no blur, no backdrop, no translucency in the fill
+ * and no specular highlight — the disc is opaque. Both helpers are pure drawing; the
+ * animated progress is read by the caller in its draw phase, so a frame costs a redraw,
+ * never a recomposition (R-MOT-4, R-PERF-5).
  */
 
 /**
@@ -36,22 +38,19 @@ internal fun ambientLightBrush(color: Color, center: Offset, radius: Float, prog
     )
 
 /**
- * The lamp every lit control lights behind its glass: a hot source — [coreColor] whitened a
- * little — the solid core colour, then the [glowColor] it fades into, to nothing at [radius].
- * The toggle pulls it into its beam; a selection control fills its disc with it and lets it run
- * on past the disc's edge, so the glass over the disc finds light, not the page, when it bends
- * the rim inwards. Centred on [center], so a caller that translates its drawing keeps it at the
- * origin and the brush survives a resting animation unchanged.
+ * The short reflection a lit disc casts around its own ring: the ambient falloff, but
+ * capped at [REFLECTION_RADIUS_FRACTION] of the disc radius, so the light hugs the
+ * component instead of washing over the content around it. Drawn before the disc, so
+ * only the part outside the ring is ever visible.
  */
-internal fun lampBrush(coreColor: Color, glowColor: Color, radius: Float, center: Offset = Offset.Zero): Brush =
-    Brush.radialGradient(
-        0f to lerp(coreColor, Color.White, LAMP_HOT_WHITENING),
-        LAMP_CORE_STOP to coreColor,
-        LAMP_WARM_STOP to lerp(coreColor, glowColor, LAMP_WARM_FRACTION),
-        1f to glowColor.copy(alpha = 0f),
+internal fun DrawScope.drawLightReflection(color: Color, radius: Float, progress: Float) {
+    val reflectionRadius = radius * REFLECTION_RADIUS_FRACTION
+    drawCircle(
+        brush = ambientLightBrush(color = color, center = center, radius = reflectionRadius, progress = progress),
+        radius = reflectionRadius,
         center = center,
-        radius = radius,
     )
+}
 
 /**
  * A radial wash of light over a surface (the glass FAB): brightest in the middle, fading
@@ -66,14 +65,18 @@ internal fun DrawScope.drawRadialLight(color: Color, radius: Float, intensity: F
     )
 }
 
-/**
- * The lamp's stops: how far its source whitens, where the solid core colour sits, and where it
- * starts fading into the glow colour.
- */
-private const val LAMP_HOT_WHITENING = 0.35f
-private const val LAMP_CORE_STOP = 0.3f
-private const val LAMP_WARM_STOP = 0.65f
-private const val LAMP_WARM_FRACTION = 0.5f
+/** The lit disc itself: a flat, opaque fill. No gradient, no highlight — just lit colour. */
+internal fun DrawScope.drawLitDisc(color: Color, radius: Float, progress: Float) {
+    drawCircle(
+        color = color,
+        radius = radius,
+        center = center,
+        alpha = progress,
+    )
+}
+
+/** How far the lit disc's reflection reaches, as a multiple of the disc radius. */
+private const val REFLECTION_RADIUS_FRACTION = 1.5f
 
 /**
  * Strength of the shared radial wash ([drawRadialLight]) at rest and under the finger. Worn by

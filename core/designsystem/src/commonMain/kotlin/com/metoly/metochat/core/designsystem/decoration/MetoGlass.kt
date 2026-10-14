@@ -19,7 +19,6 @@ import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeSourceSelection
-import dev.chrisbanes.haze.blur.HazeBlurStyle
 import dev.chrisbanes.haze.blur.hazeBlur
 import dev.chrisbanes.haze.blur.materials.HazeMaterials
 import dev.chrisbanes.haze.glass.GlassDefaults
@@ -63,9 +62,7 @@ internal class GlassFill(val modifier: Modifier, val kind: GlassKind)
  *
  * @param shape The surface outline, so refraction follows it. Clip with the same
  *   shape for the content.
- * @param containerColor The glass color (Material 3 container color; the frosted tint). Transparent
- *   makes clear glass with no body of its own — nothing but what it refracts — for a control whose
- *   glass must vanish with its light (the selection controls, R-COMP-45).
+ * @param containerColor The glass color (Material 3 container color; the frosted tint).
  * @param tint An extra tint laid over the glass (frosted glass is tinted with it composited over
  *   [containerColor]).
  * @param fullyBlurred Liquid glass keeps part of the backdrop sharp on small surfaces (Regular
@@ -105,12 +102,10 @@ internal fun glassFill(
             HazeInput.Sources(backdrop.hazeState, selection = sourceSelection)
         }
         val frostedColor = tint?.compositeOver(containerColor) ?: containerColor
-        val material = when {
-            // Clear glass has no body: nothing to tint the light under it with (the materials
-            // would tint it with black at the dark alpha).
-            containerColor.alpha == 0f -> HazeBlurStyle { backgroundColor(frostedColor) }
-            litContent -> HazeMaterials.ultraThin(containerColor = frostedColor)
-            else -> HazeMaterials.thin(containerColor = frostedColor)
+        val material = if (litContent) {
+            HazeMaterials.ultraThin(containerColor = frostedColor)
+        } else {
+            HazeMaterials.thin(containerColor = frostedColor)
         }
         val style = remember(material) { material.then { blurRadius(FrostedBlurRadius) } }
         GlassFill(modifier = Modifier.hazeBlur(input = input, style = style), kind = GlassKind.Frosted)
@@ -161,6 +156,10 @@ internal fun glassFill(
  * "lens"): `GlassStyle.clear`, refracting [backdrop] at its edges. It lights up and deepens under
  * the finger through [interactionSource]. `null` where liquid glass cannot be drawn (no backdrop,
  * Android below 13); the caller then draws a plain translucent lens.
+ *
+ * The same lens comes up over a small control while it is pressed (`MetoPressLens`, R-COMP-45);
+ * there it wears a [tint] — a colour laid behind what it refracts — because a 24dp control gives
+ * it little to refract and the lens needs a body of its own to be seen swelling.
  */
 @OptIn(ExperimentalHazeApi::class)
 @Composable
@@ -168,14 +167,18 @@ internal fun glassLens(
     backdrop: MetoBackdropState?,
     interactionSource: InteractionSource,
     opacity: Float = 1f,
+    tint: Color = Color.Transparent,
 ): Modifier? {
     if (backdrop == null || !isGlassRenderingSupported) return null
     // Backdrop input: the lens refracts what is already drawn beneath it, the bar's frosted layer
     // and tint included, so the bar stays in the stack instead of being bypassed.
     val input = remember(backdrop) { HazeInput.Backdrop(backdrop.hazeState) }
     // Haze applies the style's alpha to the whole glass, so the lens can fade in and out with it.
-    val style = remember(opacity) {
-        if (opacity >= 1f) TabLensStyle else TabLensStyle then GlassStyle { alpha(opacity.coerceIn(0f, 1f)) }
+    val style = remember(opacity, tint) {
+        var style = TabLensStyle
+        if (tint.alpha > 0f) style = style then GlassStyle { backgroundColor(tint) }
+        if (opacity < 1f) style = style then GlassStyle { alpha(opacity.coerceIn(0f, 1f)) }
+        style
     }
     return Modifier.hazeGlass(input = input, style = style, interactionSource = interactionSource)
 }

@@ -8,6 +8,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.util.lerp
 import kotlin.math.PI
 import kotlin.math.abs
@@ -119,11 +120,17 @@ internal class ToggleLight(
     )
 
     /**
-     * The beam: the shared lamp ([lampBrush]) — a hot source, the solid core colour, then the glow
-     * colour as it reaches along the track, melting into the halo. The track clips the half behind
-     * the source at the rim.
+     * The beam: a hot source, the solid core colour, then the glow colour as it reaches along the
+     * track, melting into the halo. The track clips the half behind the source at the rim.
      */
-    val beamBrush: Brush = lampBrush(coreColor = coreColor, glowColor = glowColor, radius = beamRadius)
+    val beamBrush: Brush = Brush.radialGradient(
+        0f to lerp(coreColor, Color.White, BEAM_HOT_FRACTION),
+        BEAM_HOT_STOP to coreColor,
+        BEAM_WARM_STOP to lerp(coreColor, glowColor, BEAM_WARM_FRACTION),
+        1f to glowColor.copy(alpha = 0f),
+        center = Offset.Zero,
+        radius = beamRadius,
+    )
 }
 
 /**
@@ -297,5 +304,9 @@ private const val WASH_REST_ASPECT = 1.9f
 private const val MOVING_ASPECT = 1f
 private const val WASH_MOVING_ASPECT = 1.2f
 
-/** The halo's strength at its centre. */
+/** The halo's strength at its centre, and the beam's hot source, its solid core and where it warms. */
 private const val HALO_ALPHA = 0.55f
+private const val BEAM_HOT_FRACTION = 0.35f
+private const val BEAM_HOT_STOP = 0.3f
+private const val BEAM_WARM_STOP = 0.65f
+private const val BEAM_WARM_FRACTION = 0.5f

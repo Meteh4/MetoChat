@@ -115,43 +115,12 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
    the finger takes it over and hands it back where it left it — replacing the `updateTransition`
    of the first version, which cannot be seeked by a finger.
 
-7. **The selection controls join.** Review asked for the same language on the checkbox and the
-   radio button, so that every lit control in the app lights the same way. Both are now a lamp
-   behind clear glass inside their ring (`LitGlassDisc`, shared by the two): the toggle's lamp
-   (`lampBrush` in `MetoAmbientGlow.kt`, hot centre in `primary` falling off into
-   `primaryContainer`) captured as the control's own backdrop, and lit-content glass over it with
-   a **transparent** container — Haze composites the container colour behind the sampled input,
-   so a transparent one leaves the glass nothing but what it refracts. That gives the toggle's
-   "no glass when off" for free: an unselected control is only its ring, and the glass arrives
-   with the light as the lamp fades in. Two details carry the pattern to a 24dp disc:
-   - The lamp is a light at the centre, not a fill. A first version filled the disc edge to edge
-     (bleeding past it so the refracted rim would find light), and on the device the glass did
-     not show: a uniform fill gives it nothing to soften or bend. The lamp now reaches 80% of the
-     radius — solid over the middle half of the diameter, a quarter of the disc, where the mark or
-     dot sits, and faded out before the ring — so the page stays visible through the glass around
-     it, and the glass shows in the falloff it softens and the page it bends in at the rim.
-   - The frosted fallback (`HazeMaterials`) tints with the container colour at a luminance alpha,
-     which for a transparent container is black at 55%; `glassFill` gives a transparent
-     container an untinted blur instead.
-   The old short reflection outside the ring (R-COMP-21's one exception) is removed: with the
-   lamp behind glass the lit character comes from the glass, and no light leaves any control any
-   more. The flat lit disc and the reflection helpers are gone from `MetoAmbientGlow.kt`. The
-   selection progress, the press scale, the pop and the haptics are unchanged. Because these
-   controls appear by the dozen in lists (contact pickers, poll options, storage rows), nothing
-   of the lamp or the glass is composed while a control is out — the flip is a `derivedStateOf`
-   on the progress, two recompositions per selection change, none per frame — so only the
-   selected controls on screen cost a captured layer and a glass effect.
-
 ## Consequences
 
 - The toggle is liquid glass everywhere runtime shaders exist, including the two settings screens
   that never had a backdrop. Each toggle costs one captured layer and one glass effect of 64×36dp,
   redrawn every frame by the breath; measure a settings list on a low-end Android 13 device
   (PROJECT_RULES §12.3).
-- Each *selected* checkbox or radio button costs one captured layer and one glass effect of 24dp;
-  unselected ones cost nothing. A multi-select list with many rows
-  selected (the contact picker) is the case to measure; if it does not hold, the fallback is a
-  per-screen switch to the opaque lit disc, not a change to the language.
 - The light's geometry and the lit-content optics were tuned against a simulation of the blur and
   depth mix, not on a device. The refraction at the pill's ends and the glass lighting still need a
   look on hardware; the knobs are the constants at the bottom of `MetoGlassToggle.kt` and
@@ -162,3 +131,9 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
   curve — was set from Material's switch and the navigation lens, not tuned on a device. The pure
   rules (`settleTarget`, `velocityStretch`, `bodyColorFor`) are unit-tested; the gesture itself
   needs a hand on hardware, including a drag inside the scrolling settings list.
+- The selection controls do **not** join. Two attempts to give `MetoCheckbox` and `MetoRadioButton`
+  the same lamp under clear glass — first a lamp filling the disc under a transparent-container
+  glass, then a centre light fading out before the ring — were reverted after review: on a 24dp
+  disc the glass has nothing to show and the controls lose the crisp solid fill of R-COMP-22. They
+  keep their solid light and share the glass language another way, as press feedback: the tab bar's
+  lens over the pressed control (ADR 0016, R-COMP-45).

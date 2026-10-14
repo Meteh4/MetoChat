@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
+import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import kotlinx.coroutines.launch
@@ -32,21 +34,23 @@ import kotlinx.coroutines.launch
 /**
  * MetoChat's circular checkbox (see `COMPONENT_RULES.md`, R-COMP-*).
  *
- * Unchecked, it is an empty circle with a 2dp light-grey ring — nothing else, no glass. When
- * [checked], it lights up: a lamp comes on inside the ring **behind** a disc of clear glass
- * ([LitGlassDisc]) — the glass toggle's lamp, a hot centre in the checked colour falling off into
- * its glow colour, refracted and diffused by the glass over it — and the glass, having no body of
- * its own, arrives with the light. The light never leaves the ring. While it settles, the check
- * mark draws itself stroke by stroke over the glass. Unchecking runs the same choreography in
- * reverse, and the glass goes out with the lamp.
+ * Unchecked, it is an empty circle with a 2dp light-grey ring. When [checked], it lights
+ * up: the disc fills with solid, lit colour inside the ring and casts only a short
+ * reflection onto the surface hugging the ring (half a radius out) — the rest of the
+ * light never leaves the component. Light, not glass (no blur, no translucency, no
+ * specular highlight). While the light settles, the check mark draws itself stroke by
+ * stroke. Unchecking runs the same choreography in reverse.
  *
  * There is deliberately no Material ripple (no default Material 3 indication): the press
  * feedback is the circle itself. Under the finger the disc shrinks and a soft circular wash
- * fills the inside of the ring; on release it springs back with a pop, growing into the new
- * state. A toggle the checkbox performs itself is also felt with `MetoHaptics.toggled`
- * (R-FB-2); a display-only checkbox plays nothing, because its parent owns that tap.
+ * fills the inside of the ring, while the tab bar's lens comes up over it — a disc of clear
+ * glass, tinted with the checked colour, that swells and stays as long as the finger holds the
+ * checkbox ([MetoPressLens], R-COMP-45); on release the lens shrinks away and the disc springs
+ * back with a pop, growing into the new state. A toggle the checkbox performs itself is also
+ * felt with `MetoHaptics.toggled` (R-FB-2); a display-only checkbox plays nothing, because its
+ * parent owns that tap.
  *
- * One animated progress value drives the lamp, the ring colour and the check mark, and it is
+ * One animated progress value drives the glow, the ring colour and the check mark, and it is
  * read only in the draw / layer phases, so animating never recomposes (R-MOT-4, R-PERF-5).
  * The first composition never animates: a checkbox that is already checked when it scrolls
  * into view is simply shown checked (R-MOT-3).
@@ -56,7 +60,7 @@ import kotlinx.coroutines.launch
  * like Material 3's checkbox. A non-null [onCheckedChange] makes the checkbox itself
  * toggleable with a [MetoSpacing.touchTarget] touch target around the visual circle.
  *
- * @param checked Whether the box shows the light and the check mark.
+ * @param checked Whether the box shows the glow and the check mark.
  * @param onCheckedChange Called with the new value on tap, or `null` for a display-only
  *   indicator driven by a parent that owns the click and the semantics.
  * @param enabled Disabled checkboxes do not respond and are drawn muted.
@@ -124,51 +128,55 @@ public fun MetoCheckbox(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(MetoSpacing.checkboxSize)
-                .graphicsLayer {
-                    // Animated values are read in the layer phase only (R-PERF-5): the disc
-                    // grows into its light and answers a press, without recomposing.
-                    val settled = progress.coerceIn(0f, 1f)
-                    val scale = pressScale * clickPop.value * (UNCHECKED_SCALE + (1f - UNCHECKED_SCALE) * settled)
-                    scaleX = scale
-                    scaleY = scale
-                },
-        ) {
-            // 1–2. The lamp behind the glass and the glass over it (nothing while unchecked).
-            LitGlassDisc(
-                lit = { progress },
-                coreColor = colors.checkedColorFor(enabled),
-                glowColor = colors.glowColorFor(enabled),
-                interactionSource = source,
-            )
-            // 3. The ring, the pressed wash and the mark: the glass's content, over it.
+        // The disc's frame, which never scales: the press lens is laid out from it. The disc is
+        // drawn inside with its press scale, and captured as the lens' own backdrop (R-COMP-42),
+        // so the lens refracts the disc as it is on screen.
+        val lensBackdrop = rememberMetoBackdropState()
+        Box(modifier = Modifier.size(MetoSpacing.checkboxSize)) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
+                    .metoBackdropSource(lensBackdrop)
+                    .graphicsLayer {
+                        // Animated values are read in the layer phase only (R-PERF-5): the disc
+                        // grows into its glow and answers a press, without recomposing.
+                        val settled = progress.coerceIn(0f, 1f)
+                        val scale = pressScale * clickPop.value * (UNCHECKED_SCALE + (1f - UNCHECKED_SCALE) * settled)
+                        scaleX = scale
+                        scaleY = scale
+                    }
                     .drawBehind {
                         drawMetoCheckbox(progress = progress, pressedProgress = pressedWash, colors = colors, enabled = enabled)
                     },
+            )
+            MetoPressLens(
+                interactionSource = source,
+                backdrop = lensBackdrop,
+                color = colors.checkedColorFor(enabled),
+                active = onCheckedChange != null,
             )
         }
     }
 }
 
 /**
- * How far the check mark has drawn itself for a light [checkedProgress] of 0..1. The lamp
- * comes on first and the mark follows it, so the stroke only starts once the disc is visibly
- * lit; unchecking reverses the mapping. Pure and clamped, so it can be unit-tested without a
- * composition.
+ * How far the check mark has drawn itself for a glow [checkedProgress] of 0..1. The glow
+ * blooms first and the mark follows it, so the stroke only starts once the disc is visibly
+ * filled; unchecking reverses the mapping. Pure and clamped, so it can be unit-tested
+ * without a composition.
  */
 internal fun checkMarkProgress(checkedProgress: Float): Float =
     ((checkedProgress - CHECK_MARK_START) / (1f - CHECK_MARK_START)).coerceIn(0f, 1f)
 
-/** Draws the pressed wash, the ring and the check mark — the glass's content — for one frame. */
+/** Draws the short reflection, the lit disc, the ring and the check mark for one frame. */
 private fun DrawScope.drawMetoCheckbox(progress: Float, pressedProgress: Float, colors: MetoCheckboxColors, enabled: Boolean) {
     val settled = progress.coerceIn(0f, 1f)
     val radius = size.minDimension / 2f
     val checkedColor = colors.checkedColorFor(enabled)
+    if (settled > 0f) {
+        drawLightReflection(color = checkedColor, radius = radius, progress = settled)
+        drawLitDisc(color = checkedColor, radius = radius, progress = settled)
+    }
     val borderWidth = MetoSpacing.xxs.toPx()
     if (pressedProgress > 0f) {
         // Circular pressed wash, flush with the inside of the ring (never a boxed ripple).
@@ -178,7 +186,7 @@ private fun DrawScope.drawMetoCheckbox(progress: Float, pressedProgress: Float, 
             center = center,
         )
     }
-    // The 2dp ring: its colour follows the light from light grey to the checked colour.
+    // The 2dp ring: its colour follows the glow from light grey to the checked colour.
     drawCircle(
         color = colors.borderColorFor(enabled = enabled, progress = settled),
         radius = radius - borderWidth / 2f,
@@ -222,7 +230,7 @@ private fun DrawScope.drawCheckMark(progress: Float, color: Color, radius: Float
     )
 }
 
-/** The light reaches this fraction of the animation before the check mark starts drawing. */
+/** The glow reaches this fraction of the animation before the check mark starts drawing. */
 private const val CHECK_MARK_START = 0.35f
 
 private const val PRESSED_SCALE = 0.84f
