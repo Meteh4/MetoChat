@@ -36,8 +36,8 @@ import androidx.compose.ui.text.style.TextAlign
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.domain.validation.UsernameValidationError
 import com.metoly.metochat.core.domain.validation.UsernameValidator
+import com.metoly.metochat.core.model.validation.UsernameValidationError
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.user.UserTile
