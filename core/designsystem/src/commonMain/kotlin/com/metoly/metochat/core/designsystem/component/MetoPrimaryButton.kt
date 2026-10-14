@@ -13,7 +13,11 @@ import com.metoly.metochat.core.designsystem.resources.designsystem_loading
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import org.jetbrains.compose.resources.stringResource
 
-/** Full-width filled button for the main action of a screen, with a built-in loading state. */
+/**
+ * Full-width filled button for the main action of a screen, with a built-in loading state and
+ * an optional leading [icon] (the profile's "Log out" shows the logout glyph, as the secondary
+ * button can).
+ */
 @Composable
 public fun MetoPrimaryButton(
     text: String,
@@ -21,6 +25,7 @@ public fun MetoPrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     loading: Boolean = false,
+    icon: (@Composable () -> Unit)? = null,
 ) {
     val loadingDescription = stringResource(Res.string.designsystem_loading)
     Button(
@@ -32,6 +37,6 @@ public fun MetoPrimaryButton(
             .heightIn(min = MetoSpacing.buttonHeight)
             .semantics { if (loading) stateDescription = loadingDescription },
     ) {
-        MetoButtonContent(text = text, loading = loading)
+        MetoButtonContent(text = text, loading = loading, icon = icon)
     }
 }

@@ -1,6 +1,7 @@
 /**
- * The notification settings of the profile screen: what the server sends (the switches) and what
- * this device may show (the permission). Kept apart from the screen so both stay readable.
+ * The notification settings of the profile's notifications sheet: what the server sends (the
+ * switches) and what this device may show (the permission). Kept apart from the sheet so both
+ * stay readable.
  */
 package com.metoly.metochat.feature.profile.impl.ui
 
@@ -37,7 +38,6 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_permission_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_preview
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_preview_description
-import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_title
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -58,11 +58,6 @@ internal fun NotificationSettingsSection(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {
-        Text(
-            text = stringResource(Res.string.profile_notifications_title),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
         MetoGlassSurface(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(vertical = MetoSpacing.xs)) {
                 if (settings.isPushSupported && settings.permission != PushPermission.Granted) {

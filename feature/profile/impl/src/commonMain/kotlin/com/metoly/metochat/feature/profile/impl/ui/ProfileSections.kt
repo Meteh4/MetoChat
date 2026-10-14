@@ -1,0 +1,161 @@
+package com.metoly.metochat.feature.profile.impl.ui
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import com.metoly.metochat.core.designsystem.component.MetoDisclosureRow
+import com.metoly.metochat.core.designsystem.component.MetoEditableAvatar
+import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.ui.avatar.MetoAvatar
+import com.metoly.metochat.feature.profile.impl.resources.Res
+import com.metoly.metochat.feature.profile.impl.resources.profile_action_cancel
+import com.metoly.metochat.feature.profile.impl.resources.profile_action_sign_out
+import com.metoly.metochat.feature.profile.impl.resources.profile_avatar_edit
+import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_section_bio
+import com.metoly.metochat.feature.profile.impl.resources.profile_section_bio_empty
+import com.metoly.metochat.feature.profile.impl.resources.profile_section_details
+import com.metoly.metochat.feature.profile.impl.resources.profile_section_details_description
+import com.metoly.metochat.feature.profile.impl.resources.profile_section_notifications_description
+import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_body
+import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row
+import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row_description
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
+
+/**
+ * Who is signed in: the photo with its edit button (R-COMP-46), the handle, the name, and the
+ * e-mail the account is registered with. The bio is not repeated here — its row below shows it.
+ */
+@Composable
+internal fun ProfileHeader(state: ProfileUiState, onAction: (ProfileAction) -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+    ) {
+        MetoEditableAvatar(
+            onEditClick = { onAction(ProfileAction.EditPhotoClicked) },
+            editContentDescription = stringResource(Res.string.profile_avatar_edit),
+            isBusy = state.isAvatarUpdating,
+        ) { size ->
+            MetoAvatar(imageUrl = state.avatarUrl, contentDescription = null, size = size)
+        }
+        Spacer(Modifier.height(MetoSpacing.sm))
+        state.nickname?.let { Text(text = it, style = MaterialTheme.typography.titleLarge) }
+        state.fullName?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodyLarge,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+        state.email?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+/**
+ * The settings of the profile, one glass card of rows that open more (R-COMP-47): the profile
+ * information and the bio (sheets that edit them), the notifications (a sheet with the switches)
+ * and the storage (a screen of its own, ADR 0014). The bio row shows the bio itself, so the
+ * profile reads at a glance; without one it invites the user to write it.
+ */
+@Composable
+internal fun ProfileSettingsGroup(
+    state: ProfileUiState,
+    onAction: (ProfileAction) -> Unit,
+    onOpenStorage: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    MetoGlassSurface(modifier = modifier.fillMaxWidth()) {
+        Column {
+            MetoDisclosureRow(
+                title = stringResource(Res.string.profile_section_details),
+                onClick = { onAction(ProfileAction.OpenDetailsClicked) },
+                icon = MetoIcons.Badge,
+                supportingText = stringResource(Res.string.profile_section_details_description),
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            MetoDisclosureRow(
+                title = stringResource(Res.string.profile_section_bio),
+                onClick = { onAction(ProfileAction.OpenBioClicked) },
+                icon = MetoIcons.Notes,
+                supportingText = state.bio?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.profile_section_bio_empty),
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            MetoDisclosureRow(
+                title = stringResource(Res.string.profile_notifications_title),
+                onClick = { onAction(ProfileAction.OpenNotificationsClicked) },
+                icon = MetoIcons.Notifications,
+                supportingText = stringResource(Res.string.profile_section_notifications_description),
+            )
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            MetoDisclosureRow(
+                title = stringResource(Res.string.profile_storage_row),
+                onClick = onOpenStorage,
+                icon = MetoIcons.Storage,
+                supportingText = stringResource(Res.string.profile_storage_row_description),
+            )
+        }
+    }
+}
+
+/** The title and the one line under it that every profile sheet opens with. */
+@Composable
+internal fun ProfileSheetHeader(title: String, subtitle: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs)) {
+        Text(text = title, style = MaterialTheme.typography.titleLarge)
+        Text(
+            text = subtitle,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+internal fun SignOutConfirmationDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = { Icon(painter = painterResource(MetoIcons.Logout), contentDescription = null) },
+        title = { Text(stringResource(Res.string.profile_sign_out_title)) },
+        text = { Text(stringResource(Res.string.profile_sign_out_body)) },
+        confirmButton = {
+            TextButton(
+                onClick = onConfirm,
+                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+            ) {
+                Text(stringResource(Res.string.profile_action_sign_out))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(stringResource(Res.string.profile_action_cancel)) }
+        },
+    )
+}

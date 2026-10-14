@@ -3,6 +3,7 @@ package com.metoly.metochat.feature.profile.impl.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.domain.auth.usecase.ObserveAuthStateUseCase
 import com.metoly.metochat.core.domain.auth.usecase.SignOutUseCase
 import com.metoly.metochat.core.domain.notification.usecase.ObserveNotificationPreferencesUseCase
@@ -10,28 +11,47 @@ import com.metoly.metochat.core.domain.notification.usecase.ObservePushChannelUs
 import com.metoly.metochat.core.domain.notification.usecase.ObservePushPermissionUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
+import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
+import com.metoly.metochat.core.domain.user.usecase.RemoveAvatarUseCase
+import com.metoly.metochat.core.domain.user.usecase.UpdateAvatarUseCase
+import com.metoly.metochat.core.domain.user.usecase.UpdateBioUseCase
+import com.metoly.metochat.core.domain.user.usecase.UpdateProfileDetailsUseCase
+import com.metoly.metochat.core.domain.validation.BioValidator
+import com.metoly.metochat.core.domain.validation.PersonNameValidator
+import com.metoly.metochat.core.domain.validation.UsernameValidator
 import com.metoly.metochat.core.model.auth.AuthState
+import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.notification.NotificationError
 import com.metoly.metochat.core.model.notification.NotificationPreferences
+import com.metoly.metochat.core.model.user.ProfileError
+import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.core.model.user.UsernameAvailability
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * The signed-in user's own profile and the notification settings of this account and device
- * (ADR 0013).
+ * The signed-in user's own profile — photo, names, username, bio (ADR 0017) — and the
+ * notification settings of this account and device (ADR 0013).
  *
- * The switches are the server's: the screen shows what the server confirmed, and a change is only
- * reflected once it was stored. While it is on its way the tapped value is shown (and the switches
- * are disabled), so the screen never looks broken; a refusal simply brings the stored value back
- * and reports the reason.
+ * Every edit is stored on the server and the screen mirrors what it confirmed: the profile shown
+ * comes from the repository's flow, so a saved change appears when the stored row does, and a
+ * refused one leaves the screen as it was and says why — in the field it concerns while the sheet
+ * is open, as a toast otherwise. The notification switches work the same way: while a change is on
+ * its way the tapped value is shown (and the switches are disabled), so the screen never looks
+ * broken; a refusal simply brings the stored value back and reports the reason.
  */
 internal class ProfileViewModel(
     observeAuthState: ObserveAuthStateUseCase,
@@ -41,6 +61,11 @@ internal class ProfileViewModel(
     observePushPermission: ObservePushPermissionUseCase,
     observePushChannel: ObservePushChannelUseCase,
     private val syncPushRegistration: SyncPushRegistrationUseCase,
+    private val updateProfileDetails: UpdateProfileDetailsUseCase,
+    private val updateBio: UpdateBioUseCase,
+    private val updateAvatar: UpdateAvatarUseCase,
+    private val removeAvatar: RemoveAvatarUseCase,
+    private val checkUsernameAvailability: CheckUsernameAvailabilityUseCase,
     private val signOut: SignOutUseCase,
 ) : ViewModel() {
 
@@ -50,6 +75,11 @@ internal class ProfileViewModel(
     private val isSigningOut = MutableStateFlow(false)
     private val isSignOutConfirmationVisible = MutableStateFlow(false)
     private val isSavingNotifications = MutableStateFlow(false)
+    private val sheet = MutableStateFlow<ProfileSheet?>(null)
+    private val isAvatarUpdating = MutableStateFlow(false)
+
+    /** The username as typed in the details sheet; looked up once the typing pauses. */
+    private val typedUsername = MutableStateFlow("")
 
     /** The values the server confirmed; replaced by the tapped one while a change is in flight. */
     private val storedPreferences = MutableStateFlow(NotificationPreferences.Default)
@@ -72,22 +102,33 @@ internal class ProfileViewModel(
         )
     }
 
+    private val signingOut = combine(isSigningOut, isSignOutConfirmationVisible) { busy, confirming -> busy to confirming }
+    private val editing = combine(sheet, isAvatarUpdating) { openSheet, avatarBusy -> openSheet to avatarBusy }
+
     val state: StateFlow<ProfileUiState> =
         combine(
             observeAuthState(),
             observeCurrentUserProfile(),
-            isSigningOut,
-            isSignOutConfirmationVisible,
+            signingOut,
+            editing,
             notifications,
-        ) { authState, profile, signingOut, confirmingSignOut, notificationSettings ->
+        ) { authState, profile, (signOutBusy, signOutConfirming), (openSheet, avatarBusy), notificationSettings ->
             val user = (authState as? AuthState.SignedIn)?.user
+            val fullName = profile?.displayName ?: user?.displayName
+            val (firstName, lastName) = profile.names(fullName)
             ProfileUiState(
+                username = profile?.username,
                 nickname = profile?.username?.let { "@$it" },
-                fullName = profile?.displayName ?: user?.displayName,
+                fullName = fullName,
+                firstName = firstName,
+                lastName = lastName,
+                bio = profile?.bio,
                 email = user?.email,
                 avatarUrl = profile?.avatarUrl ?: user?.avatarUrl,
-                isSigningOut = signingOut,
-                isSignOutConfirmationVisible = confirmingSignOut,
+                isAvatarUpdating = avatarBusy,
+                sheet = openSheet,
+                isSigningOut = signOutBusy,
+                isSignOutConfirmationVisible = signOutConfirming,
                 notifications = notificationSettings,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ProfileUiState())
@@ -98,10 +139,28 @@ internal class ProfileViewModel(
                 if (result is AppResult.Success) storedPreferences.value = result.data
             }
         }
+        viewModelScope.launch { observeTypedUsername() }
     }
 
     fun onAction(action: ProfileAction) {
         when (action) {
+            ProfileAction.EditPhotoClicked -> onEditPhoto()
+            ProfileAction.ChoosePhotoClicked -> {
+                sheet.value = null
+                _effects.trySend(ProfileEffect.LaunchPhotoPicker)
+            }
+            is ProfileAction.PhotoPicked -> changePhoto(action.photo)
+            ProfileAction.RemovePhotoClicked -> removePhoto()
+            ProfileAction.OpenDetailsClicked -> openSheet(ProfileSheet.Details())
+            ProfileAction.OpenBioClicked -> openSheet(ProfileSheet.Bio())
+            ProfileAction.OpenNotificationsClicked -> openSheet(ProfileSheet.Notifications)
+            ProfileAction.SheetDismissed -> dismissSheet()
+            ProfileAction.FirstNameEdited -> updateDetailsSheet { copy(firstNameError = null) }
+            ProfileAction.LastNameEdited -> updateDetailsSheet { copy(lastNameError = null) }
+            is ProfileAction.UsernameEdited -> onUsernameEdited(action.username)
+            is ProfileAction.SaveDetails -> saveDetails(action.firstName, action.lastName, action.username)
+            ProfileAction.BioEdited -> updateBioSheet { copy(error = null) }
+            is ProfileAction.SaveBio -> saveBio(action.bio)
             ProfileAction.SignOutClicked -> if (!isSigningOut.value) isSignOutConfirmationVisible.value = true
             ProfileAction.SignOutConfirmed -> {
                 isSignOutConfirmationVisible.value = false
@@ -115,6 +174,177 @@ internal class ProfileViewModel(
             is ProfileAction.NotificationPermissionAnswered -> onPermissionAnswered(action.granted)
         }
     }
+
+    // Sheets
+
+    private fun openSheet(target: ProfileSheet) {
+        if (isBusyInSheet()) return
+        typedUsername.value = ""
+        sheet.value = target
+    }
+
+    /** A sheet with a save on its way stays: closing it would hide where the answer lands. */
+    private fun dismissSheet() {
+        if (!isBusyInSheet()) sheet.value = null
+    }
+
+    private fun isBusyInSheet(): Boolean = when (val open = sheet.value) {
+        is ProfileSheet.Details -> open.isSaving
+        is ProfileSheet.Bio -> open.isSaving
+        ProfileSheet.Photo, ProfileSheet.Notifications, null -> false
+    }
+
+    private inline fun updateDetailsSheet(transform: ProfileSheet.Details.() -> ProfileSheet.Details) {
+        sheet.update { open -> if (open is ProfileSheet.Details) open.transform() else open }
+    }
+
+    private inline fun updateBioSheet(transform: ProfileSheet.Bio.() -> ProfileSheet.Bio) {
+        sheet.update { open -> if (open is ProfileSheet.Bio) open.transform() else open }
+    }
+
+    // Photo
+
+    private fun onEditPhoto() {
+        if (isAvatarUpdating.value) return
+        // Without a photo there is nothing to remove, so the only choice is made for the user.
+        if (state.value.avatarUrl == null) _effects.trySend(ProfileEffect.LaunchPhotoPicker) else sheet.value = ProfileSheet.Photo
+    }
+
+    private fun changePhoto(photo: LocalFile) {
+        if (isAvatarUpdating.value) return
+        isAvatarUpdating.value = true
+        viewModelScope.launch {
+            val result = updateAvatar(photo)
+            isAvatarUpdating.value = false
+            report(result, ProfileChange.Photo)
+        }
+    }
+
+    private fun removePhoto() {
+        if (isAvatarUpdating.value) return
+        sheet.value = null
+        isAvatarUpdating.value = true
+        viewModelScope.launch {
+            val result = removeAvatar()
+            isAvatarUpdating.value = false
+            report(result, ProfileChange.PhotoRemoved)
+        }
+    }
+
+    // Profile information
+
+    private fun onUsernameEdited(username: String) {
+        updateDetailsSheet { copy(usernameError = null, usernameAvailability = UsernameAvailabilityUi.Unknown) }
+        typedUsername.value = username
+    }
+
+    /**
+     * Looks the typed username up once the typing pauses. The user's own handle and a handle that
+     * does not pass the rules are not asked about; a newer keystroke cancels the lookup in flight.
+     */
+    @OptIn(FlowPreview::class)
+    private suspend fun observeTypedUsername() {
+        typedUsername
+            .debounce(USERNAME_LOOKUP_DEBOUNCE_MILLIS)
+            .distinctUntilChanged()
+            .collectLatest { typed ->
+                if (sheet.value !is ProfileSheet.Details) return@collectLatest
+                val normalized = UsernameValidator.normalize(typed)
+                if (normalized == state.value.username || UsernameValidator.validate(normalized) != null) {
+                    updateDetailsSheet { copy(usernameAvailability = UsernameAvailabilityUi.Unknown) }
+                    return@collectLatest
+                }
+                updateDetailsSheet { copy(usernameAvailability = UsernameAvailabilityUi.Checking) }
+                val availability = when (val result = checkUsernameAvailability(normalized)) {
+                    is AppResult.Success -> when (result.data) {
+                        UsernameAvailability.Available -> UsernameAvailabilityUi.Available
+                        UsernameAvailability.Taken -> UsernameAvailabilityUi.Taken
+                        UsernameAvailability.Yours -> UsernameAvailabilityUi.Unknown
+                    }
+                    // Offline or refused: the save will tell; a stale badge would mislead.
+                    is AppResult.Failure -> UsernameAvailabilityUi.Unknown
+                }
+                // Only if the field still holds what was looked up.
+                if (typedUsername.value == typed) updateDetailsSheet { copy(usernameAvailability = availability) }
+            }
+    }
+
+    private fun saveDetails(firstName: String, lastName: String, username: String) {
+        val open = sheet.value as? ProfileSheet.Details ?: return
+        if (open.isSaving) return
+        val current = state.value
+        val unchanged = PersonNameValidator.normalize(firstName) == current.firstName.orEmpty() &&
+            PersonNameValidator.normalize(lastName) == current.lastName.orEmpty() &&
+            UsernameValidator.normalize(username) == current.username
+        if (unchanged) {
+            sheet.value = null
+            return
+        }
+        sheet.value = open.copy(firstNameError = null, lastNameError = null, usernameError = null, isSaving = true)
+        viewModelScope.launch {
+            when (val result = updateProfileDetails(firstName, lastName, username)) {
+                is AppResult.Success -> {
+                    sheet.value = null
+                    _effects.send(ProfileEffect.ProfileUpdated(ProfileChange.Details))
+                }
+                is AppResult.Failure -> when (val error = result.error) {
+                    is ProfileError.InvalidFirstName ->
+                        updateDetailsSheet { copy(firstNameError = error.reason.toFieldError(), isSaving = false) }
+                    is ProfileError.InvalidLastName ->
+                        updateDetailsSheet { copy(lastNameError = error.reason.toFieldError(), isSaving = false) }
+                    is ProfileError.InvalidUsername ->
+                        updateDetailsSheet { copy(usernameError = error.reason.toFieldError(), isSaving = false) }
+                    ProfileError.UsernameTaken -> updateDetailsSheet {
+                        copy(
+                            usernameError = ProfileFieldError.Taken,
+                            usernameAvailability = UsernameAvailabilityUi.Taken,
+                            isSaving = false,
+                        )
+                    }
+                    else -> {
+                        updateDetailsSheet { copy(isSaving = false) }
+                        _effects.send(ProfileEffect.ProfileUpdateFailed(error))
+                    }
+                }
+            }
+        }
+    }
+
+    // Bio
+
+    private fun saveBio(bio: String) {
+        val open = sheet.value as? ProfileSheet.Bio ?: return
+        if (open.isSaving) return
+        if (BioValidator.normalize(bio) == BioValidator.normalize(state.value.bio.orEmpty())) {
+            sheet.value = null
+            return
+        }
+        sheet.value = open.copy(error = null, isSaving = true)
+        viewModelScope.launch {
+            when (val result = updateBio(bio)) {
+                is AppResult.Success -> {
+                    sheet.value = null
+                    _effects.send(ProfileEffect.ProfileUpdated(ProfileChange.Bio))
+                }
+                is AppResult.Failure -> when (val error = result.error) {
+                    is ProfileError.InvalidBio -> updateBioSheet { copy(error = ProfileFieldError.TooLong, isSaving = false) }
+                    else -> {
+                        updateBioSheet { copy(isSaving = false) }
+                        _effects.send(ProfileEffect.ProfileUpdateFailed(error))
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun report(result: EmptyResult<ProfileError>, change: ProfileChange) {
+        when (result) {
+            is AppResult.Success -> _effects.send(ProfileEffect.ProfileUpdated(change))
+            is AppResult.Failure -> _effects.send(ProfileEffect.ProfileUpdateFailed(result.error))
+        }
+    }
+
+    // Notifications
 
     /** The settings as they are on screen (the tapped value wins while a change is in flight). */
     private fun current(): NotificationPreferences = pendingPreferences.value ?: storedPreferences.value
@@ -149,6 +379,8 @@ internal class ProfileViewModel(
         }
     }
 
+    // Sign out
+
     private fun signOutUser() {
         if (isSigningOut.value) return
         isSigningOut.value = true
@@ -170,5 +402,19 @@ internal class ProfileViewModel(
 
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L
+        const val USERNAME_LOOKUP_DEBOUNCE_MILLIS = 500L
     }
+}
+
+/**
+ * The names the details sheet starts from: the ones the user entered, or — for an account that
+ * only has a display name from sign-up — that name split at its last space, which is right for
+ * most names and is only a suggestion the user corrects once.
+ */
+private fun UserProfile?.names(fullName: String?): Pair<String?, String?> {
+    if (this != null && firstName != null) return firstName to lastName
+    val name = fullName?.trim().orEmpty()
+    if (name.isEmpty()) return null to null
+    val split = name.lastIndexOf(' ')
+    return if (split <= 0) name to null else name.substring(0, split).trim() to name.substring(split + 1)
 }

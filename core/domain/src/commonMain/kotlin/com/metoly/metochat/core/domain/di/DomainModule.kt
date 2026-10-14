@@ -85,8 +85,13 @@ import com.metoly.metochat.core.domain.sticker.ObserveStickerPacksUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerBackgroundUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
+import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
+import com.metoly.metochat.core.domain.user.usecase.RemoveAvatarUseCase
 import com.metoly.metochat.core.domain.user.usecase.SearchUserByUsernameUseCase
+import com.metoly.metochat.core.domain.user.usecase.UpdateAvatarUseCase
+import com.metoly.metochat.core.domain.user.usecase.UpdateBioUseCase
+import com.metoly.metochat.core.domain.user.usecase.UpdateProfileDetailsUseCase
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.factoryOf
 import org.koin.dsl.module
@@ -106,6 +111,11 @@ public val domainModule: Module = module {
 
     factoryOf(::ObserveCurrentUserProfileUseCase)
     factoryOf(::SearchUserByUsernameUseCase)
+    factoryOf(::UpdateProfileDetailsUseCase)
+    factoryOf(::UpdateBioUseCase)
+    factoryOf(::UpdateAvatarUseCase)
+    factoryOf(::RemoveAvatarUseCase)
+    factoryOf(::CheckUsernameAvailabilityUseCase)
     factoryOf(::ObserveIncomingFriendRequestsUseCase)
     factoryOf(::LoadMoreIncomingFriendRequestsUseCase)
     factoryOf(::ObserveFriendsUseCase)

@@ -32,6 +32,7 @@ import com.metoly.metochat.core.data.notification.RealtimeInAppNotificationCente
 import com.metoly.metochat.core.data.presence.SupabasePresenceRepository
 import com.metoly.metochat.core.data.sticker.OfflineFirstStickerLibraryRepository
 import com.metoly.metochat.core.data.sticker.StickerLibraryBackupSynchronizer
+import com.metoly.metochat.core.data.user.OfflineFirstProfileRepository
 import com.metoly.metochat.core.data.user.OfflineFirstUserRepository
 import com.metoly.metochat.core.database.di.databaseModule
 import com.metoly.metochat.core.domain.auth.AuthCallbackHandler
@@ -55,6 +56,7 @@ import com.metoly.metochat.core.domain.notification.repository.NotificationRepos
 import com.metoly.metochat.core.domain.notification.repository.PushRegistrationRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
 import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository
+import com.metoly.metochat.core.domain.user.repository.ProfileRepository
 import com.metoly.metochat.core.domain.user.repository.UserRepository
 import com.metoly.metochat.core.network.di.networkModule
 import com.metoly.metochat.core.network.sticker.StickerLibraryBackupRemoteDataSource
@@ -108,6 +110,16 @@ public val dataModule: Module = module {
 
     single<UserRepository> {
         OfflineFirstUserRepository(remote = get(), profiles = get(), owner = get(), network = get())
+    }
+    single<ProfileRepository> {
+        OfflineFirstProfileRepository(
+            remote = get(),
+            profiles = get(),
+            files = get(),
+            imageCompressor = get(),
+            owner = get(),
+            network = get(),
+        )
     }
     single<FriendRepository> {
         OfflineFirstFriendRepository(

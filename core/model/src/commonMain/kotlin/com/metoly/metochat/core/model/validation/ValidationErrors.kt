@@ -40,3 +40,8 @@ public enum class UsernameValidationError {
     Blank,
     Invalid,
 }
+
+@Serializable
+public enum class BioValidationError {
+    TooLong,
+}

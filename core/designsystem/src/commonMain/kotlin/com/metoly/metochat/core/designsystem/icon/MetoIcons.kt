@@ -3,15 +3,18 @@ package com.metoly.metochat.core.designsystem.icon
 import com.metoly.metochat.core.designsystem.resources.Res
 import com.metoly.metochat.core.designsystem.resources.ic_account_circle
 import com.metoly.metochat.core.designsystem.resources.ic_add
+import com.metoly.metochat.core.designsystem.resources.ic_alternate_email
 import com.metoly.metochat.core.designsystem.resources.ic_add_comment
 import com.metoly.metochat.core.designsystem.resources.ic_arrow_back
 import com.metoly.metochat.core.designsystem.resources.ic_attach_file
 import com.metoly.metochat.core.designsystem.resources.ic_audiotrack
+import com.metoly.metochat.core.designsystem.resources.ic_badge
 import com.metoly.metochat.core.designsystem.resources.ic_block
 import com.metoly.metochat.core.designsystem.resources.ic_cancel
 import com.metoly.metochat.core.designsystem.resources.ic_chat_bubble
 import com.metoly.metochat.core.designsystem.resources.ic_check
 import com.metoly.metochat.core.designsystem.resources.ic_check_circle
+import com.metoly.metochat.core.designsystem.resources.ic_chevron_right
 import com.metoly.metochat.core.designsystem.resources.ic_close
 import com.metoly.metochat.core.designsystem.resources.ic_content_copy
 import com.metoly.metochat.core.designsystem.resources.ic_delete
@@ -31,6 +34,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_mail
 import com.metoly.metochat.core.designsystem.resources.ic_mic
 import com.metoly.metochat.core.designsystem.resources.ic_more_vert
 import com.metoly.metochat.core.designsystem.resources.ic_my_location
+import com.metoly.metochat.core.designsystem.resources.ic_notes
 import com.metoly.metochat.core.designsystem.resources.ic_notifications
 import com.metoly.metochat.core.designsystem.resources.ic_notifications_off
 import com.metoly.metochat.core.designsystem.resources.ic_open_in_new
@@ -49,6 +53,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_search
 import com.metoly.metochat.core.designsystem.resources.ic_send
 import com.metoly.metochat.core.designsystem.resources.ic_share
 import com.metoly.metochat.core.designsystem.resources.ic_star
+import com.metoly.metochat.core.designsystem.resources.ic_storage
 import com.metoly.metochat.core.designsystem.resources.ic_videocam
 import com.metoly.metochat.core.designsystem.resources.ic_visibility
 import com.metoly.metochat.core.designsystem.resources.ic_visibility_off
@@ -61,15 +66,18 @@ import org.jetbrains.compose.resources.DrawableResource
 public object MetoIcons {
     public val AccountCircle: DrawableResource get() = Res.drawable.ic_account_circle
     public val Add: DrawableResource get() = Res.drawable.ic_add
+    public val AlternateEmail: DrawableResource get() = Res.drawable.ic_alternate_email
     public val AddComment: DrawableResource get() = Res.drawable.ic_add_comment
     public val ArrowBack: DrawableResource get() = Res.drawable.ic_arrow_back
     public val AttachFile: DrawableResource get() = Res.drawable.ic_attach_file
     public val Audiotrack: DrawableResource get() = Res.drawable.ic_audiotrack
+    public val Badge: DrawableResource get() = Res.drawable.ic_badge
     public val Block: DrawableResource get() = Res.drawable.ic_block
     public val Cancel: DrawableResource get() = Res.drawable.ic_cancel
     public val ChatBubble: DrawableResource get() = Res.drawable.ic_chat_bubble
     public val Check: DrawableResource get() = Res.drawable.ic_check
     public val CheckCircle: DrawableResource get() = Res.drawable.ic_check_circle
+    public val ChevronRight: DrawableResource get() = Res.drawable.ic_chevron_right
     public val Close: DrawableResource get() = Res.drawable.ic_close
     public val ContentCopy: DrawableResource get() = Res.drawable.ic_content_copy
     public val Delete: DrawableResource get() = Res.drawable.ic_delete
@@ -78,6 +86,7 @@ public object MetoIcons {
     public val Download: DrawableResource get() = Res.drawable.ic_download
     public val Edit: DrawableResource get() = Res.drawable.ic_edit
     public val Star: DrawableResource get() = Res.drawable.ic_star
+    public val Storage: DrawableResource get() = Res.drawable.ic_storage
     public val Error: DrawableResource get() = Res.drawable.ic_error
     public val Groups: DrawableResource get() = Res.drawable.ic_groups
     public val Image: DrawableResource get() = Res.drawable.ic_image
@@ -90,6 +99,7 @@ public object MetoIcons {
     public val Mic: DrawableResource get() = Res.drawable.ic_mic
     public val MoreVert: DrawableResource get() = Res.drawable.ic_more_vert
     public val MyLocation: DrawableResource get() = Res.drawable.ic_my_location
+    public val Notes: DrawableResource get() = Res.drawable.ic_notes
     public val Notifications: DrawableResource get() = Res.drawable.ic_notifications
     public val NotificationsOff: DrawableResource get() = Res.drawable.ic_notifications_off
     public val OpenInNew: DrawableResource get() = Res.drawable.ic_open_in_new

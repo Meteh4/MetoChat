@@ -1,12 +1,21 @@
 package com.metoly.metochat.feature.profile.impl.ui
 
 import androidx.compose.runtime.Immutable
+import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.notification.PushPermission
 import com.metoly.metochat.core.model.notification.PushPlatform
+import com.metoly.metochat.core.model.user.ProfileError
 import kotlinx.serialization.Serializable
 
 /**
+ * @property username the handle without the "@", what the details sheet starts from.
  * @property nickname the handle including the "@" prefix, once the profile has loaded.
+ * @property firstName the given name the user entered; `null` until they edited their profile.
+ *   The details sheet then starts from the [fullName] split at its last space.
+ * @property bio the short text the user wrote about themselves; `null` or blank when none.
+ * @property isAvatarUpdating a photo is being uploaded or removed; the avatar's edit button shows
+ *   a progress ring and the photo stays as it was until the server confirmed the change.
+ * @property sheet the glass sheet open over the screen, `null` when none (ADR 0017).
  * @property isSignOutConfirmationVisible logging out is confirmed first: it is easy to hit and
  * costs a new sign-in (and the offline cache) to undo.
  * @property notifications the notification settings of this account and this device (ADR 0013).
@@ -14,14 +23,76 @@ import kotlinx.serialization.Serializable
 @Immutable
 @Serializable
 internal data class ProfileUiState(
+    val username: String? = null,
     val nickname: String? = null,
     val fullName: String? = null,
+    val firstName: String? = null,
+    val lastName: String? = null,
+    val bio: String? = null,
     val email: String? = null,
     val avatarUrl: String? = null,
+    val isAvatarUpdating: Boolean = false,
+    val sheet: ProfileSheet? = null,
     val isSigningOut: Boolean = false,
     val isSignOutConfirmationVisible: Boolean = false,
     val notifications: NotificationSettingsUiState = NotificationSettingsUiState(),
 )
+
+/** The glass bottom sheets of the profile screen; one is open at a time. */
+@Serializable
+internal sealed interface ProfileSheet {
+
+    /** Choose a new profile photo or remove the current one. */
+    @Serializable
+    data object Photo : ProfileSheet
+
+    /**
+     * First name, last name and username. The text lives in the sheet's fields; the view model
+     * keeps what it decided about them: a field's error (cleared as soon as the field is edited
+     * again), whether the typed username is still free, and whether a save is on its way.
+     */
+    @Serializable
+    data class Details(
+        val firstNameError: ProfileFieldError? = null,
+        val lastNameError: ProfileFieldError? = null,
+        val usernameError: ProfileFieldError? = null,
+        val usernameAvailability: UsernameAvailabilityUi = UsernameAvailabilityUi.Unknown,
+        val isSaving: Boolean = false,
+    ) : ProfileSheet
+
+    @Serializable
+    data class Bio(
+        val error: ProfileFieldError? = null,
+        val isSaving: Boolean = false,
+    ) : ProfileSheet
+
+    /** The notification settings, as they were on the screen before (ADR 0013). */
+    @Serializable
+    data object Notifications : ProfileSheet
+}
+
+/** Why a field of the details or bio sheet was refused; the sheet words it per field. */
+@Serializable
+internal enum class ProfileFieldError {
+    Blank,
+    TooShort,
+    TooLong,
+    Invalid,
+    Taken,
+}
+
+/**
+ * What the server said about the username being typed, shown under the field while the user is
+ * still choosing. [Unknown] covers the user's own current handle and a handle that does not pass
+ * the rules yet, when there is nothing to ask the server.
+ */
+@Serializable
+internal enum class UsernameAvailabilityUi {
+    Unknown,
+    Checking,
+    Available,
+    Taken,
+}
 
 /**
  * The notification settings: what the **server** sends (the switches) and what this **device** may
@@ -51,6 +122,61 @@ internal data class NotificationSettingsUiState(
 @Serializable
 internal sealed interface ProfileAction {
 
+    // Profile photo
+
+    /** The pencil on the avatar: opens the photo sheet, or the picker right away when there is no photo. */
+    @Serializable
+    data object EditPhotoClicked : ProfileAction
+
+    @Serializable
+    data object ChoosePhotoClicked : ProfileAction
+
+    /** The screen copied the picked image into the app's cache; the file is the view model's now. */
+    @Serializable
+    data class PhotoPicked(val photo: LocalFile) : ProfileAction
+
+    @Serializable
+    data object RemovePhotoClicked : ProfileAction
+
+    // Sheets
+
+    @Serializable
+    data object OpenDetailsClicked : ProfileAction
+
+    @Serializable
+    data object OpenBioClicked : ProfileAction
+
+    @Serializable
+    data object OpenNotificationsClicked : ProfileAction
+
+    @Serializable
+    data object SheetDismissed : ProfileAction
+
+    // Profile information
+
+    @Serializable
+    data object FirstNameEdited : ProfileAction
+
+    @Serializable
+    data object LastNameEdited : ProfileAction
+
+    /** Carries the text so the availability of the handle can be looked up while typing. */
+    @Serializable
+    data class UsernameEdited(val username: String) : ProfileAction
+
+    @Serializable
+    data class SaveDetails(val firstName: String, val lastName: String, val username: String) : ProfileAction
+
+    // Bio
+
+    @Serializable
+    data object BioEdited : ProfileAction
+
+    @Serializable
+    data class SaveBio(val bio: String) : ProfileAction
+
+    // Sign out
+
     /** Asks for confirmation. */
     @Serializable
     data object SignOutClicked : ProfileAction
@@ -60,6 +186,8 @@ internal sealed interface ProfileAction {
 
     @Serializable
     data object SignOutDismissed : ProfileAction
+
+    // Notifications
 
     @Serializable
     data class MessagesToggled(val enabled: Boolean) : ProfileAction
@@ -81,6 +209,18 @@ internal sealed interface ProfileAction {
 @Serializable
 internal sealed interface ProfileEffect {
 
+    /** Open the platform's image picker; the screen owns the picker (FileKit) and reports back. */
+    @Serializable
+    data object LaunchPhotoPicker : ProfileEffect
+
+    /** A change to the profile was stored; the screen confirms it briefly. */
+    @Serializable
+    data class ProfileUpdated(val change: ProfileChange) : ProfileEffect
+
+    /** A change to the profile was refused for a reason no field can show (offline, session, photo). */
+    @Serializable
+    data class ProfileUpdateFailed(val error: ProfileError) : ProfileEffect
+
     @Serializable
     data object SignOutFailed : ProfileEffect
 
@@ -91,6 +231,15 @@ internal sealed interface ProfileEffect {
     /** Notifications were switched on, but the system still hides them. */
     @Serializable
     data object NotificationsHiddenBySystem : ProfileEffect
+}
+
+/** Which part of the profile a confirmed change was about; the screen words it. */
+@Serializable
+internal enum class ProfileChange {
+    Details,
+    Bio,
+    Photo,
+    PhotoRemoved,
 }
 
 /** Why a notification setting did not change; the screen words it. */

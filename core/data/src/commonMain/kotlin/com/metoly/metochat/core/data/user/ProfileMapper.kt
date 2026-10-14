@@ -10,6 +10,9 @@ internal fun ProfileDto.toDomain(): UserProfile = UserProfile(
     username = username,
     displayName = displayName,
     avatarUrl = avatarUrl,
+    firstName = firstName,
+    lastName = lastName,
+    bio = bio,
 )
 
 internal fun ProfileDto.toEntity(): ProfileEntity = ProfileEntity(
@@ -17,6 +20,9 @@ internal fun ProfileDto.toEntity(): ProfileEntity = ProfileEntity(
     username = username,
     displayName = displayName,
     avatarUrl = avatarUrl,
+    firstName = firstName,
+    lastName = lastName,
+    bio = bio,
 )
 
 internal fun ProfileEntity.toDomain(): UserProfile = UserProfile(
@@ -24,4 +30,7 @@ internal fun ProfileEntity.toDomain(): UserProfile = UserProfile(
     username = username,
     displayName = displayName,
     avatarUrl = avatarUrl,
+    firstName = firstName,
+    lastName = lastName,
+    bio = bio,
 )

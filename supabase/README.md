@@ -166,7 +166,7 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 
 | Table | Purpose | RLS |
 |---|---|---|
-| `profiles` | Public profile per user (`username`, `display_name`, `avatar_url`). Created by the `on_auth_user_created` trigger from the sign-up metadata (`display_name`, or `full_name` / `name` from OAuth), which also generates a unique `username` (`^[a-z0-9_]{3,20}$`). | Select: signed-in users. Update: own row only. No client inserts/deletes. |
+| `profiles` | Public profile per user (`username`, `display_name`, `avatar_url`, and since `20261019120000_profile_details.sql` `first_name` 2–32, `last_name` ≤32, `bio` ≤140). Created by the `on_auth_user_created` trigger from the sign-up metadata (`display_name`, or `full_name` / `name` from OAuth), which also generates a unique `username` (`^[a-z0-9_]{3,20}$`). Once a user entered a first name, the `profiles_sync_display_name` trigger keeps `display_name` = `first_name last_name` (≤65), so every RPC keeps reading `display_name`. | Select: signed-in users. Update: own row only (the app edits names, username, bio and `avatar_url` through it; a taken username is refused by `profiles_username_key`). No client inserts/deletes. |
 | `friendships` | One row per pair: `requester_id`, `addressee_id`, `status` (`pending` / `accepted` / `declined`). | Select: own rows only. No direct writes. |
 | `conversations` | A chat (`kind` direct / group, `created_at`, `last_message_at`). | Select: participants only. No direct writes. |
 | `conversation_participants` | Members of each conversation, with group role (`admin` / `member`), each member's read cursor `last_read_at` (every message up to it has been seen) and that member's notification mute `muted_until` (`null` = not muted, far future = until switched back on). | Select: members of your conversations. No direct writes. |
@@ -228,6 +228,14 @@ Sticker-library metadata is read in keyset pages. The app syncs it in the backgr
 keeps the Room copy usable offline, and uses deletion tombstones so an offline removal does not
 restore on reconnect. Sticker-pack backups are separate from message attachments and are never
 public.
+
+The **public** `avatars` bucket (2 MiB per JPEG/PNG/WebP file) is created by
+`20261019120000_profile_details.sql`. Paths are `<user_id>/<photo_id>.jpg`; users upload, replace
+and delete objects only inside their own first-level folder, and anyone can read them (profile
+photos are shown wherever a user appears, and OAuth avatars are public URLs already). The app
+re-encodes a photo as JPEG (maximum 512 px, quality 86) before uploading, writes every change to a
+fresh path, points `profiles.avatar_url` at its public URL and then deletes the previous object,
+so avatar URLs can be cached forever. See [ADR 0017](../docs/adr/0017-profile-editing.md).
 
 **Maps.** Location messages use OpenStreetMap tiles and the public Nominatim geocoder directly from the app. They are free and need no key and no Supabase configuration.
 

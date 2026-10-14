@@ -46,6 +46,12 @@ public object MetoSpacing {
     /** Size of a sticker sent as a message. */
     public val messageStickerSize: Dp = 140.dp
 
+    /** Diameter of the profile photo the user edits on their own profile (1.5 × the 96dp header avatar). */
+    public val editableAvatarSize: Dp = 144.dp
+
+    /** Visual diameter of the glass edit button on the editable avatar; its target stays [touchTarget]. */
+    public val avatarEditButtonSize: Dp = 40.dp
+
     /** Max content width for forms on tablets / desktop. */
     public val formMaxWidth: Dp = 480.dp
 
