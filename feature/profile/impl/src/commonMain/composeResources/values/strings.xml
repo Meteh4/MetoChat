@@ -10,6 +10,8 @@
 
     <!-- The editable profile (ADR 0017): the photo, the sections and their glass sheets. -->
     <string name="profile_avatar_edit">Change profile photo</string>
+    <string name="profile_group_account">Account</string>
+    <string name="profile_group_app">Settings</string>
     <string name="profile_section_details">Profile information</string>
     <string name="profile_section_details_description">Name and username</string>
     <string name="profile_section_bio">Bio</string>

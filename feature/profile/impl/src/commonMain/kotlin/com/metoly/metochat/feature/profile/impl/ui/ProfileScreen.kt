@@ -140,14 +140,17 @@ internal fun ProfileScreen(
         // The bottom inset is covered by Home's navigation bar (LocalMetoBottomBarInset).
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
     ) { innerPadding ->
-        Box(modifier = Modifier.fillMaxSize().padding(innerPadding).padding(bottom = bottomBarInset)) {
+        // The page runs on under Home's floating glass bar, which blurs it; only the content keeps
+        // clear of the bar (R-UI: the inset is content padding, never a wall the page stops at).
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             Column(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .widthIn(max = MetoSpacing.formMaxWidth)
                     .fillMaxWidth()
                     .verticalScroll(rememberScrollState())
-                    .padding(MetoSpacing.xl),
+                    .padding(start = MetoSpacing.xl, top = MetoSpacing.xl, end = MetoSpacing.xl)
+                    .padding(bottom = bottomBarInset + MetoSpacing.xl),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
             ) {
@@ -164,7 +167,10 @@ internal fun ProfileScreen(
             }
             MetoToastHost(
                 state = toastState,
-                modifier = Modifier.align(Alignment.BottomCenter).padding(MetoSpacing.md),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottomBarInset + MetoSpacing.md)
+                    .padding(horizontal = MetoSpacing.lg),
             )
         }
     }

@@ -1,15 +1,15 @@
 package com.metoly.metochat.core.designsystem.component
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
+import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 @Preview
@@ -28,40 +28,42 @@ private fun MetoDisclosureRowDarkPreview() {
     }
 }
 
-/** A settings group as the profile screen stacks it: rows in one glass card, divided. */
+/** The profile tab's settings: one tile per subject, each lit in the subject's colour. */
 @Composable
 private fun MetoDisclosureRowPreviewContent(modifier: Modifier = Modifier) {
     Surface(modifier = modifier) {
-        MetoGlassSurface(modifier = Modifier.padding(MetoSpacing.lg)) {
-            Column {
-                MetoDisclosureRow(
-                    title = "Profile information",
-                    onClick = {},
-                    icon = MetoIcons.Badge,
-                    supportingText = "Name and username",
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                MetoDisclosureRow(
-                    title = "Bio",
-                    onClick = {},
-                    icon = MetoIcons.Notes,
-                    supportingText = "Coffee first, code second.",
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                MetoDisclosureRow(
-                    title = "Notifications",
-                    onClick = {},
-                    icon = MetoIcons.Notifications,
-                )
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-                MetoDisclosureRow(
-                    title = "Storage",
-                    onClick = {},
-                    icon = MetoIcons.Storage,
-                    supportingText = "Not available offline",
-                    enabled = false,
-                )
-            }
+        Column(
+            modifier = Modifier.padding(MetoSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+        ) {
+            MetoDisclosureRow(
+                title = "Profile information",
+                onClick = {},
+                icon = MetoIcons.Badge,
+                tint = MetoSettingColors.Profile,
+                supportingText = "Name and username",
+            )
+            MetoDisclosureRow(
+                title = "Bio",
+                onClick = {},
+                icon = MetoIcons.Notes,
+                tint = MetoSettingColors.Bio,
+                supportingText = "Coffee first, code second.",
+            )
+            MetoDisclosureRow(
+                title = "Notifications",
+                onClick = {},
+                icon = MetoIcons.Notifications,
+                tint = MetoSettingColors.Notifications,
+            )
+            MetoDisclosureRow(
+                title = "Storage and files",
+                onClick = {},
+                icon = MetoIcons.Storage,
+                tint = MetoSettingColors.Storage,
+                supportingText = "Not available offline",
+                enabled = false,
+            )
         }
     }
 }

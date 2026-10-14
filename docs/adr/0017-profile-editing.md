@@ -57,6 +57,10 @@ inside their own first-level folder; reading needs no policy.
 
 ### 4. Sheets, not screens; the sheet owns the text, the view model owns the verdict
 
+The page itself runs on under Home's floating glass bar, which blurs it, keeping only its content
+clear of the bar through the content's bottom padding (`LocalMetoBottomBarInset`), as the other tabs
+do — never by stopping the page at the bar's edge.
+
 Each editable part opens a glass bottom sheet (`MetoGlassModalBottomSheet`) over the profile: photo
 (choose / remove), profile information (first name, last name, username), bio, notifications. The
 screen is one `ProfileUiState` with `sheet: ProfileSheet?`; each sheet holds its own `TextFieldState`
@@ -74,8 +78,11 @@ characters, then `maxLength(20)`.
 `MetoEditableAvatar` is the photo (a content slot, so Coil stays in core:ui) with a round glass
 `MetoGlassIconButton` over its bottom-end rim; the photo is captured as a backdrop the component owns
 (R-COMP-42) so the glass refracts the photo alone, and the pencil becomes a progress ring while a
-change is in flight (R-COMP-46). `MetoDisclosureRow` is the settings row — tonal icon, title, quieter
-second line, mirrored chevron — stacked inside one `MetoGlassSurface` (R-COMP-47). `MetoTextField`
+change is in flight (R-COMP-46). `MetoDisclosureRow` is the settings tile — its own rounded surface,
+the subject's icon in a disc lit in the subject's colour (`MetoSettingColors`, the attach menu's
+disc), title, quieter second line, mirrored chevron — stacked `sm` apart like every list of the app,
+shrinking under the finger instead of rippling (R-COMP-47); a card of rows divided by lines was
+tried first and dropped because no list of the app reads that way. `MetoTextField`
 gains `lineLimits` for the bio, `MetoGlassIconButton` a `size` with the touch target kept at 48 dp,
 and `MetoPrimaryButton` an `icon`, so logging out can be the primary button it should be.
 
