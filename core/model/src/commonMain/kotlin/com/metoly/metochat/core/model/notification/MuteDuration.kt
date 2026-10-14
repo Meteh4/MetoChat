@@ -19,8 +19,14 @@ public enum class MuteDuration(public val duration: Duration?) {
     /** Silenced until it is switched on again; the server stores a far-future instant. */
     Always(null);
 
-    /** The instant the mute ends, or `null` for [Always]. */
-    public fun endsAt(now: Instant): Instant? = duration?.let { now + it }
+    /**
+     * The instant the mute ends: [now] plus the duration, or [Forever] for [Always] — never `null`,
+     * which the server reads as "switch the notifications back on".
+     */
+    public fun endsAt(now: Instant): Instant = duration?.let { now + it } ?: Forever
+
+    /** Whether a stored [mutedUntil] means [Always] rather than a mute that ends on its own. */
+    public fun isForever(mutedUntil: Instant): Boolean = mutedUntil >= Forever
 
     public companion object {
         /** Stored for [Always]; anything later than a device clock can realistically reach. */

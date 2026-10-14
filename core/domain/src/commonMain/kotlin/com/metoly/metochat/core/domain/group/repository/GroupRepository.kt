@@ -35,6 +35,9 @@ public interface GroupRepository {
     /** Uploads and saves a group's photo, consuming the picked temporary copy. Only an administrator may do this. */
     public suspend fun updateGroupPhoto(conversationId: ConversationId, photo: LocalFile): EmptyResult<GroupError>
 
+    /** Removes a group's photo, deleting the stored file. Only an administrator may do this. */
+    public suspend fun removeGroupPhoto(conversationId: ConversationId): EmptyResult<GroupError>
+
     /** Adds accepted friends to a group. Only an administrator may do this. */
     public suspend fun addMembers(conversationId: ConversationId, memberIds: List<UserId>): EmptyResult<GroupError>
 

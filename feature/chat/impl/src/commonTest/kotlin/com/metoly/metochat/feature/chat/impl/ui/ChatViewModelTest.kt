@@ -1072,6 +1072,20 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun mutingAConversationUntilFurtherNoticeStoresTheFarFutureInstant() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.MuteConversation(MuteDuration.Always))
+        advanceUntilIdle()
+
+        // "Until I turn them back on" is a mute, never the `null` that would switch them on.
+        assertEquals(listOf<Pair<ConversationId, Instant?>>(conversationId to MuteDuration.Forever), notifications.mutes)
+        assertEquals(listOf<ChatEffect>(ChatEffect.ConversationMuteChanged(isMuted = true)), effects)
+    }
+
+    @Test
     fun unmutingAConversationClearsTheMuteAndConfirms() = runTest(dispatcher) {
         val (viewModel, effects) = createViewModel()
         conversations.conversation.value = AppResult.Success(preview(mutedUntil = Instant.parse("2026-10-09T12:00:00Z")))

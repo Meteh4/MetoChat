@@ -1,17 +1,17 @@
 package com.metoly.metochat.feature.groups.impl.ui
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -21,11 +21,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 import com.metoly.metochat.core.designsystem.component.MetoCheckbox
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
+import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.conversation.ConversationRole
@@ -38,8 +38,8 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_action_make_admi
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_make_member
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_remove_member
 import com.metoly.metochat.feature.groups.impl.resources.groups_group_menu
-import com.metoly.metochat.feature.groups.impl.resources.groups_role_admin
-import com.metoly.metochat.feature.groups.impl.resources.groups_role_member
+import com.metoly.metochat.feature.groups.impl.resources.groups_role_admin_short
+import com.metoly.metochat.feature.groups.impl.resources.groups_you
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -58,6 +58,7 @@ internal fun GroupPhotoAvatar(
     )
 }
 
+/** A friend who can be picked for the group: a person tile that toggles its checkbox. */
 @Composable
 internal fun GroupFriendSelectionRow(
     friend: GroupFriendUi,
@@ -65,99 +66,113 @@ internal fun GroupFriendSelectionRow(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = MetoSpacing.xs, vertical = MetoSpacing.xxs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-    ) {
-        MetoAvatar(
-            imageUrl = friend.avatarUrl,
-            contentDescription = null,
-            size = MetoSpacing.touchTarget,
-        )
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                friend.title,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                friend.handle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        MetoCheckbox(checked = selected, onCheckedChange = { onClick() }, enabled = enabled)
-    }
+    MetoSettingTile(
+        title = friend.title,
+        onClick = onClick,
+        supportingText = friend.handle,
+        enabled = enabled,
+        trailing = { MetoCheckbox(checked = selected, onCheckedChange = { onClick() }, enabled = enabled) },
+        leading = { MemberAvatar(friend.avatarUrl) },
+    )
 }
 
+/**
+ * One member of the group as a person tile: avatar, name and handle, an "Admin" pill for
+ * administrators and a "You" pill for the signed-in user. With [canManage] the tile ends in the
+ * app's menu — the administrator role one way or the other, and removal, which the caller confirms.
+ */
 @Composable
 internal fun GroupMemberRow(
     member: GroupMemberUi,
+    isCurrentUser: Boolean,
     canManage: Boolean,
     enabled: Boolean,
     onRoleChange: (ConversationRole) -> Unit,
     onRemove: () -> Unit,
 ) {
-    var isMenuOpen by remember { mutableStateOf(false) }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(vertical = MetoSpacing.xxs),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-    ) {
-        MetoAvatar(imageUrl = member.avatarUrl, contentDescription = null, size = MetoSpacing.touchTarget)
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                member.title,
-                style = MaterialTheme.typography.bodyMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                member.handle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        Text(
-            text = stringResource(
-                if (member.role == ConversationRole.Admin) {
-                    Res.string.groups_role_admin
-                } else {
-                    Res.string.groups_role_member
-                },
-            ),
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        if (canManage) {
-            Box {
-                IconButton(onClick = { isMenuOpen = true }, enabled = enabled) {
-                    Icon(
-                        painter = painterResource(MetoIcons.MoreVert),
-                        contentDescription = stringResource(Res.string.groups_group_menu),
+    val colors = MaterialTheme.colorScheme
+    val isAdmin = member.role == ConversationRole.Admin
+    MetoSettingTile(
+        title = member.title,
+        supportingText = member.handle,
+        enabled = enabled,
+        trailing = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+            ) {
+                if (isAdmin) {
+                    MemberPill(
+                        text = stringResource(Res.string.groups_role_admin_short),
+                        containerColor = colors.primaryContainer,
+                        contentColor = colors.onPrimaryContainer,
                     )
                 }
-                MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
-                    if (member.role == ConversationRole.Member) {
-                        item(Res.string.groups_action_make_admin, onClick = { onRoleChange(ConversationRole.Admin) })
-                        item(
-                            Res.string.groups_action_remove_member,
-                            icon = MetoIcons.Delete,
-                            isDestructive = true,
-                            onClick = onRemove,
-                        )
-                    } else {
-                        item(Res.string.groups_action_make_member, onClick = { onRoleChange(ConversationRole.Member) })
-                    }
+                if (isCurrentUser) {
+                    MemberPill(
+                        text = stringResource(Res.string.groups_you),
+                        containerColor = colors.secondaryContainer,
+                        contentColor = colors.onSecondaryContainer,
+                    )
+                }
+                if (canManage) {
+                    MemberMenu(isAdmin = isAdmin, enabled = enabled, onRoleChange = onRoleChange, onRemove = onRemove)
                 }
             }
+        },
+        leading = { MemberAvatar(member.avatarUrl) },
+    )
+}
+
+@Composable
+private fun MemberMenu(
+    isAdmin: Boolean,
+    enabled: Boolean,
+    onRoleChange: (ConversationRole) -> Unit,
+    onRemove: () -> Unit,
+) {
+    var isMenuOpen by remember { mutableStateOf(false) }
+    Box {
+        IconButton(onClick = { isMenuOpen = true }, enabled = enabled) {
+            Icon(
+                painter = painterResource(MetoIcons.MoreVert),
+                contentDescription = stringResource(Res.string.groups_group_menu),
+            )
         }
+        MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
+            if (isAdmin) {
+                item(Res.string.groups_action_make_member, icon = MetoIcons.Person) {
+                    onRoleChange(ConversationRole.Member)
+                }
+            } else {
+                item(Res.string.groups_action_make_admin, icon = MetoIcons.Star) {
+                    onRoleChange(ConversationRole.Admin)
+                }
+                item(
+                    Res.string.groups_action_remove_member,
+                    icon = MetoIcons.Delete,
+                    isDestructive = true,
+                    onClick = onRemove,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MemberAvatar(avatarUrl: String?) {
+    MetoAvatar(imageUrl = avatarUrl, contentDescription = null, size = MetoSpacing.touchTarget)
+}
+
+/** A small label pill: "Admin", "You". */
+@Composable
+private fun MemberPill(text: String, containerColor: Color, contentColor: Color) {
+    Surface(shape = CircleShape, color = containerColor, contentColor = contentColor) {
+        Text(
+            text = text,
+            style = MaterialTheme.typography.labelSmall,
+            modifier = Modifier.padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+        )
     }
 }
 

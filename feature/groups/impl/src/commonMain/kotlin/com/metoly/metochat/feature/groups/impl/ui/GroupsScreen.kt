@@ -11,16 +11,12 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -47,14 +43,9 @@ import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.feature.groups.impl.resources.Res
-import com.metoly.metochat.feature.groups.impl.resources.groups_action_cancel
-import com.metoly.metochat.feature.groups.impl.resources.groups_action_leave_confirm
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_group
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_invalid_photo
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_photo_too_large
-import com.metoly.metochat.feature.groups.impl.resources.groups_group_untitled
-import com.metoly.metochat.feature.groups.impl.resources.groups_leave_body
-import com.metoly.metochat.feature.groups.impl.resources.groups_leave_title
 import com.metoly.metochat.feature.groups.impl.resources.groups_title
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
@@ -128,6 +119,9 @@ internal fun GroupsDestination(
             }
             is GroupsEffect.ShowFriendError -> scope.launch {
                 toastState.show(getString(effect.error.groupsMessage()), MetoToastKind.Error)
+            }
+            is GroupsEffect.ShowMuteError -> scope.launch {
+                toastState.show(getString(effect.error.muteMessage()), MetoToastKind.Error)
             }
         }
     }
@@ -218,37 +212,7 @@ internal fun GroupsScreen(
 
     when (val dialog = state.dialog) {
         is GroupDialogUi.Create -> CreateGroupSheet(dialog, onAction)
-        is GroupDialogUi.Manage -> ManageGroupSheet(dialog, onAction, onPickGroupPhoto)
-        is GroupDialogUi.ConfirmLeave -> AlertDialog(
-            onDismissRequest = { onAction(GroupsAction.DismissDialog) },
-            title = {
-                Text(
-                    stringResource(
-                        Res.string.groups_leave_title,
-                        dialog.title.ifBlank { stringResource(Res.string.groups_group_untitled) },
-                    ),
-                )
-            },
-            text = { Text(stringResource(Res.string.groups_leave_body)) },
-            confirmButton = {
-                TextButton(
-                    onClick = { onAction(GroupsAction.ConfirmLeave) },
-                    enabled = !dialog.isLeaving,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) {
-                    if (dialog.isLeaving) CircularProgressIndicator(
-                        Modifier.size(MetoSpacing.lg + MetoSpacing.xxs),
-                        strokeWidth = MetoSpacing.xxs,
-                    )
-                    else Text(stringResource(Res.string.groups_action_leave_confirm))
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { onAction(GroupsAction.DismissDialog) }, enabled = !dialog.isLeaving) {
-                    Text(stringResource(Res.string.groups_action_cancel))
-                }
-            },
-        )
+        is GroupDialogUi.Manage -> GroupSettingsSheet(dialog, onAction, onPickGroupPhoto)
         null -> Unit
     }
 }

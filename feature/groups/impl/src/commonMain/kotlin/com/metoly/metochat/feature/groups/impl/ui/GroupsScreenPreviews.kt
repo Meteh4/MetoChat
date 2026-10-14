@@ -92,10 +92,11 @@ private val PreviewCreateDialog = GroupDialogUi.Create(
 private val PreviewManageDialog = GroupDialogUi.Manage(
     groupId = "design-circle",
     title = "Design Circle",
-    currentTitle = "Design Circle",
     members = PreviewMembers,
+    adminCount = 2,
     canManage = true,
-    currentUserId = "current-user",
+    currentUserId = "alex",
+    notifications = GroupNotificationsUi(isMuted = true, mutedUntil = MuteEndUi.Today(time = "18:30"), isSaving = false),
     friends = PreviewFriends,
     isFriendsLoading = false,
     selectedFriendIds = emptySet(),
