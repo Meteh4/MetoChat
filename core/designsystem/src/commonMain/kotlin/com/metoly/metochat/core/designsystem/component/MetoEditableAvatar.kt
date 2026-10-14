@@ -25,6 +25,12 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import org.jetbrains.compose.resources.painterResource
 
+/** The pencil's share of the button's diameter (20dp on the 40dp button). */
+private const val PENCIL_FRACTION = 0.5f
+
+/** The busy ring's share of the button's diameter (16dp on the 40dp button). */
+private const val BUSY_RING_FRACTION = 0.4f
+
 /**
  * The signed-in user's profile photo with the control that changes it: the [avatar] at [size]
  * and, sitting over the photo's bottom-end rim, a round glass button with a pencil. The glass
@@ -45,6 +51,9 @@ import org.jetbrains.compose.resources.painterResource
  * @param onEditClick The user asked to change the photo (the caller opens its choices).
  * @param editContentDescription What the button does, for screen readers ("Change profile photo").
  * @param size The avatar's diameter; the default is 1.5 × the 96dp profile header avatar.
+ * @param editButtonSize The button's visual diameter (its pencil scales with it); pass the compact
+ * token along with [MetoSpacing.compactEditableAvatarSize] so the button does not swallow a small
+ * photo.
  * @param isBusy A change is in flight; see above.
  * @param avatar The avatar to show, drawn at the given diameter (e.g. `MetoAvatar(size = it)`).
  */
@@ -54,6 +63,7 @@ public fun MetoEditableAvatar(
     editContentDescription: String,
     modifier: Modifier = Modifier,
     size: Dp = MetoSpacing.editableAvatarSize,
+    editButtonSize: Dp = MetoSpacing.avatarEditButtonSize,
     enabled: Boolean = true,
     isBusy: Boolean = false,
     avatar: @Composable (avatarSize: Dp) -> Unit,
@@ -72,7 +82,7 @@ public fun MetoEditableAvatar(
                 modifier = Modifier.align(Alignment.BottomEnd),
                 tint = MetoGlassDefaults.chromeTint,
                 enabled = enabled && !isBusy,
-                size = MetoSpacing.avatarEditButtonSize,
+                size = editButtonSize,
             ) {
                 AnimatedContent(
                     targetState = isBusy,
@@ -84,7 +94,7 @@ public fun MetoEditableAvatar(
                 ) { busy ->
                     if (busy) {
                         CircularProgressIndicator(
-                            modifier = Modifier.size(MetoSpacing.lg),
+                            modifier = Modifier.size(editButtonSize * BUSY_RING_FRACTION),
                             color = LocalContentColor.current,
                             strokeWidth = MetoSpacing.xxs,
                         )
@@ -92,7 +102,7 @@ public fun MetoEditableAvatar(
                         Icon(
                             painter = painterResource(MetoIcons.Edit),
                             contentDescription = editContentDescription,
-                            modifier = Modifier.size(MetoSpacing.lg + MetoSpacing.xs),
+                            modifier = Modifier.size(editButtonSize * PENCIL_FRACTION),
                         )
                     }
                 }

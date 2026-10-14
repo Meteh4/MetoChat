@@ -7,7 +7,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -21,9 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -35,7 +32,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
@@ -43,9 +39,6 @@ import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.ui.paging.LoadMoreFooter
-import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
-import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_add_count
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_add_members
@@ -56,17 +49,13 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_add_members_subt
 import com.metoly.metochat.feature.groups.impl.resources.groups_members_subtitle_admin
 import com.metoly.metochat.feature.groups.impl.resources.groups_members_subtitle_member
 import com.metoly.metochat.feature.groups.impl.resources.groups_members_title
-import com.metoly.metochat.feature.groups.impl.resources.groups_search_no_results
 import com.metoly.metochat.feature.groups.impl.resources.groups_settings_summary
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private const val CONTENT_TYPE_ADD = "add"
 private const val CONTENT_TYPE_MEMBER = "member"
-private const val CONTENT_TYPE_FRIEND = "friend"
-private const val CONTENT_TYPE_LOAD_MORE = "load_more"
 private const val KEY_ADD = "add_members"
-private const val KEY_LOAD_MORE = "load_more_friends"
 
 /**
  * Everyone in the group, as tiles: administrators first, the signed-in user marked, and for an
@@ -181,20 +170,27 @@ private fun AddMembersPage(dialog: GroupDialogUi.Manage, onAction: (GroupsAction
         modifier = Modifier.fillMaxSize().padding(horizontal = MetoSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
-        ) {
-            IconButton(onClick = { onAction(GroupsAction.ToggleAddMembers) }, enabled = !isSaving) {
-                Icon(
-                    painter = painterResource(MetoIcons.ArrowBack),
-                    contentDescription = stringResource(Res.string.groups_action_back),
+        Column {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+            ) {
+                IconButton(onClick = { onAction(GroupsAction.ToggleAddMembers) }, enabled = !isSaving) {
+                    Icon(
+                        painter = painterResource(MetoIcons.ArrowBack),
+                        contentDescription = stringResource(Res.string.groups_action_back),
+                    )
+                }
+                GroupSheetHeader(
+                    title = stringResource(Res.string.groups_action_add_members),
+                    subtitle = stringResource(Res.string.groups_add_members_subtitle),
+                    modifier = Modifier.weight(1f),
                 )
             }
-            GroupSheetHeader(
-                title = stringResource(Res.string.groups_action_add_members),
-                subtitle = stringResource(Res.string.groups_add_members_subtitle),
-                modifier = Modifier.weight(1f),
+            SelectedFriendsStrip(
+                friends = dialog.selectedFriends,
+                enabled = !isSaving,
+                onRemove = { onAction(GroupsAction.ToggleAddFriend(it)) },
             )
         }
         // The box stays put while a search runs: a query that matches nobody must not take away
@@ -202,9 +198,19 @@ private fun AddMembersPage(dialog: GroupDialogUi.Manage, onAction: (GroupsAction
         if (dialog.hasFriends || dialog.isFriendsLoading) {
             FriendSearchField(state = searchState, enabled = !isSaving)
         }
-        Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-            AddMembersPicker(dialog = dialog, onAction = onAction)
-        }
+        GroupFriendPicker(
+            friends = dialog.friends,
+            selectedFriendIds = dialog.selectedFriendIds,
+            isLoading = dialog.isFriendsLoading,
+            enabled = !isSaving,
+            query = dialog.friendQuery,
+            emptyText = stringResource(Res.string.groups_add_friends_empty),
+            canLoadMore = dialog.canLoadMoreFriends,
+            loadMoreStatus = dialog.friendLoadMoreStatus,
+            onToggle = { onAction(GroupsAction.ToggleAddFriend(it)) },
+            onAction = onAction,
+            modifier = Modifier.weight(1f),
+        )
         MetoPrimaryButton(
             text = if (selectedCount == 0) {
                 stringResource(Res.string.groups_action_add_selected)
@@ -217,76 +223,6 @@ private fun AddMembersPage(dialog: GroupDialogUi.Manage, onAction: (GroupsAction
             icon = { Icon(painter = painterResource(MetoIcons.PersonAdd), contentDescription = null) },
             modifier = Modifier.padding(bottom = MetoSpacing.lg),
         )
-    }
-}
-
-/** The friends not yet in the group — loading, none (or none matching), or the list with its pager. */
-@Composable
-private fun AddMembersPicker(dialog: GroupDialogUi.Manage, onAction: (GroupsAction) -> Unit) {
-    when {
-        dialog.isFriendsLoading && dialog.friends.isEmpty() -> Box(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center,
-        ) {
-            CircularProgressIndicator(Modifier.size(MetoSpacing.xl), strokeWidth = MetoSpacing.xxs)
-        }
-
-        dialog.friends.isEmpty() -> Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = MetoSpacing.lg),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.CenterVertically),
-        ) {
-            Text(
-                text = stringResource(
-                    if (dialog.friendQuery.isBlank()) Res.string.groups_add_friends_empty
-                    else Res.string.groups_search_no_results,
-                ),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-            FriendLoadMore(dialog.canLoadMoreFriends, dialog.friendLoadMoreStatus, onAction)
-        }
-
-        else -> {
-            val listState = rememberLazyListState()
-            LoadMoreNearEnd(
-                listState = listState,
-                canLoadMore = dialog.canLoadMoreFriends,
-                status = dialog.friendLoadMoreStatus,
-                onLoadMore = { onAction(GroupsAction.LoadMoreFriends) },
-            )
-            LazyColumn(
-                modifier = Modifier.fillMaxSize(),
-                state = listState,
-                verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-            ) {
-                items(
-                    items = dialog.friends,
-                    key = GroupFriendUi::id,
-                    contentType = { CONTENT_TYPE_FRIEND },
-                ) { friend ->
-                    GroupFriendSelectionRow(
-                        friend = friend,
-                        selected = friend.id in dialog.selectedFriendIds,
-                        enabled = !dialog.isSavingMembers,
-                        onClick = { onAction(GroupsAction.ToggleAddFriend(friend.id)) },
-                    )
-                }
-                if (dialog.friendLoadMoreStatus != LoadMoreStatus.Idle) {
-                    item(key = KEY_LOAD_MORE, contentType = CONTENT_TYPE_LOAD_MORE) {
-                        LoadMoreFooter(
-                            status = dialog.friendLoadMoreStatus,
-                            onRetry = { onAction(GroupsAction.RetryLoadMoreFriends) },
-                        )
-                    }
-                } else if (dialog.canLoadMoreFriends) {
-                    item(key = KEY_LOAD_MORE, contentType = CONTENT_TYPE_LOAD_MORE) {
-                        FriendLoadMore(dialog.canLoadMoreFriends, dialog.friendLoadMoreStatus, onAction)
-                    }
-                }
-            }
-        }
     }
 }
 

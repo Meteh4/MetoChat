@@ -211,7 +211,7 @@ internal fun GroupsScreen(
     }
 
     when (val dialog = state.dialog) {
-        is GroupDialogUi.Create -> CreateGroupSheet(dialog, onAction)
+        is GroupDialogUi.Create -> CreateGroupSheet(dialog, onAction, onPickGroupPhoto)
         is GroupDialogUi.Manage -> GroupSettingsSheet(dialog, onAction, onPickGroupPhoto)
         null -> Unit
     }

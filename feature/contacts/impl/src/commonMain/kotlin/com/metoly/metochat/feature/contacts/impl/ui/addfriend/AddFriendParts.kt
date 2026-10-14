@@ -1,0 +1,182 @@
+package com.metoly.metochat.feature.contacts.impl.ui.addfriend
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.InputTransformation
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.maxLength
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import com.metoly.metochat.core.designsystem.component.MetoTextField
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.domain.validation.UsernameValidationError
+import com.metoly.metochat.core.domain.validation.UsernameValidator
+import com.metoly.metochat.core.ui.paging.LoadMoreFooter
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.core.ui.user.UserTile
+import com.metoly.metochat.feature.contacts.impl.resources.Res
+import com.metoly.metochat.feature.contacts.impl.resources.add_friend_action_clear
+import com.metoly.metochat.feature.contacts.impl.resources.add_friend_action_copy_username
+import com.metoly.metochat.feature.contacts.impl.resources.add_friend_action_load_more
+import com.metoly.metochat.feature.contacts.impl.resources.add_friend_error_nickname_blank
+import com.metoly.metochat.feature.contacts.impl.resources.add_friend_error_nickname_invalid
+import com.metoly.metochat.feature.contacts.impl.resources.add_friend_field_nickname
+import com.metoly.metochat.feature.contacts.impl.resources.add_friend_incoming_empty
+import com.metoly.metochat.feature.contacts.impl.resources.add_friend_incoming_empty_hint
+import com.metoly.metochat.feature.contacts.impl.resources.add_friend_me_hint
+import com.metoly.metochat.feature.contacts.impl.resources.add_friend_search_hint
+import com.metoly.metochat.feature.contacts.impl.ui.model.ContactUi
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
+
+/** "@" plus the longest valid username. */
+private val NicknameInputTransformation: InputTransformation =
+    InputTransformation.maxLength(UsernameValidator.MAX_LENGTH + 1)
+
+/**
+ * The signed-in user as a tile titled with their username — the thing friends find them by — that
+ * copies it to the clipboard when tapped, or when the copy glyph at its end is.
+ */
+@Composable
+internal fun MyUsernameTile(me: ContactUi, onCopy: () -> Unit, modifier: Modifier = Modifier) {
+    UserTile(
+        title = me.nickname,
+        avatarUrl = me.avatarUrl,
+        modifier = modifier,
+        supportingText = stringResource(Res.string.add_friend_me_hint),
+        onClick = onCopy,
+        trailing = {
+            IconButton(onClick = onCopy) {
+                Icon(
+                    painter = painterResource(MetoIcons.ContentCopy),
+                    contentDescription = stringResource(Res.string.add_friend_action_copy_username),
+                    tint = MaterialTheme.colorScheme.primary,
+                )
+            }
+        },
+    )
+}
+
+/** The username to look for: ASCII only, no capitals or autocorrect, and the keyboard's search key submits. */
+@Composable
+internal fun UsernameSearchField(
+    state: TextFieldState,
+    error: UsernameValidationError?,
+    onSearch: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    MetoTextField(
+        state = state,
+        label = stringResource(Res.string.add_friend_field_nickname),
+        modifier = modifier,
+        supportingText = stringResource(Res.string.add_friend_search_hint),
+        errorText = error?.let { stringResource(it.message()) },
+        leadingIcon = MetoIcons.AlternateEmail,
+        keyboardOptions = KeyboardOptions(
+            capitalization = KeyboardCapitalization.None,
+            autoCorrectEnabled = false,
+            keyboardType = KeyboardType.Ascii,
+            imeAction = ImeAction.Search,
+        ),
+        onKeyboardAction = { onSearch() },
+        inputTransformation = NicknameInputTransformation,
+        trailingIcon = { ClearTextButton(state) },
+    )
+}
+
+/** Cancel button that pops in while the field has text. */
+@Composable
+private fun ClearTextButton(state: TextFieldState) {
+    val hasText by remember(state) { derivedStateOf { state.text.isNotEmpty() } }
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        visible = hasText,
+        enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec()),
+        exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec()),
+    ) {
+        IconButton(onClick = { state.clearText() }) {
+            Icon(
+                painter = painterResource(MetoIcons.Cancel),
+                contentDescription = stringResource(Res.string.add_friend_action_clear),
+            )
+        }
+    }
+}
+
+/** Nobody is waiting for an answer: the word, and the pager's button if an older page may still hold some. */
+@Composable
+internal fun EmptyIncomingRequests(
+    loadMoreStatus: LoadMoreStatus,
+    canLoadMore: Boolean,
+    onLoadMore: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xl),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+    ) {
+        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
+            Box(modifier = Modifier.size(MetoSpacing.xxxl), contentAlignment = Alignment.Center) {
+                Icon(
+                    painter = painterResource(MetoIcons.PersonAdd),
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                    modifier = Modifier.size(MetoSpacing.xl),
+                )
+            }
+        }
+        Text(
+            text = stringResource(Res.string.add_friend_incoming_empty),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Text(
+            text = stringResource(Res.string.add_friend_incoming_empty_hint),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        if (loadMoreStatus != LoadMoreStatus.Idle) {
+            LoadMoreFooter(status = loadMoreStatus, onRetry = onRetry)
+        } else if (canLoadMore) {
+            TextButton(onClick = onLoadMore) {
+                Text(stringResource(Res.string.add_friend_action_load_more))
+            }
+        }
+    }
+}
+
+private fun UsernameValidationError.message(): StringResource = when (this) {
+    UsernameValidationError.Blank -> Res.string.add_friend_error_nickname_blank
+    UsernameValidationError.Invalid -> Res.string.add_friend_error_nickname_invalid
+}

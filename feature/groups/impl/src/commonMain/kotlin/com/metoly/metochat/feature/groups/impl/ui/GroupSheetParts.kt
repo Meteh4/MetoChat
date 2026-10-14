@@ -99,14 +99,19 @@ internal fun FriendSearchField(state: TextFieldState, enabled: Boolean) {
     )
 }
 
+/** The quiet caption over the friend tiles (as over every group of tiles), with the count of picks in a pill. */
 @Composable
 internal fun FriendPickerHeader(title: String, selectedCount: Int) {
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth().padding(start = MetoSpacing.xs),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Text(title, style = MaterialTheme.typography.titleSmall)
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
         Surface(
             shape = MaterialTheme.shapes.large,
             color = MaterialTheme.colorScheme.surfaceContainerHigh,

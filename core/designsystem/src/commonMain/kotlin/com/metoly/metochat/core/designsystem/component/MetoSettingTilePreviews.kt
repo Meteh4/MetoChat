@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
@@ -33,10 +34,14 @@ private fun MetoSettingTileDarkPreview() {
     }
 }
 
-/** The tiles a settings sheet is made of: one that switches, one that informs, one that acts. */
+/**
+ * The tiles a settings sheet is made of: one that switches, one that informs, one that acts, and
+ * two that are choices of a list (the chosen one lit).
+ */
 @Composable
 private fun MetoSettingTilePreviewContent(modifier: Modifier = Modifier) {
     var notificationsOn by remember { mutableStateOf(true) }
+    var choice by remember { mutableStateOf(0) }
     Surface(modifier = modifier) {
         Column(
             modifier = Modifier.padding(MetoSpacing.lg),
@@ -65,6 +70,18 @@ private fun MetoSettingTilePreviewContent(modifier: Modifier = Modifier) {
                 tint = MaterialTheme.colorScheme.error,
                 titleColor = MaterialTheme.colorScheme.error,
             )
+            repeat(2) { index ->
+                MetoSettingTile(
+                    title = if (index == 0) "Alex Rivera" else "Sam Lee",
+                    onClick = { choice = index },
+                    icon = MetoIcons.Person,
+                    tint = MetoSettingColors.Members,
+                    supportingText = if (index == 0) "@alexrivera" else "@samlee",
+                    trailing = { MetoRadioButton(selected = choice == index, onClick = null) },
+                    selected = choice == index,
+                    role = Role.RadioButton,
+                )
+            }
         }
     }
 }

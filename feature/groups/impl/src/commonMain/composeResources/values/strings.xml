@@ -83,4 +83,6 @@
     <string name="groups_action_remove_confirm">Remove</string>
     <string name="groups_error_mute_network">Connect to the internet to change notifications.</string>
     <string name="groups_error_mute_unknown">Couldn\'t change the notifications of this group.</string>
+    <string name="groups_create_photo_description">Add a group photo</string>
+    <string name="groups_selected_remove">Remove %1$s</string>
 </resources>

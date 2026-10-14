@@ -3,11 +3,15 @@
     <!-- Add friend -->
     <string name="add_friend_title">Add friend</string>
     <string name="add_friend_subtitle">Find people by username and manage incoming friend requests.</string>
+    <string name="add_friend_me_section_title">Your username</string>
+    <string name="add_friend_me_hint">Share it so friends can find you. Tap to copy.</string>
+    <string name="add_friend_action_copy_username">Copy username</string>
+    <string name="add_friend_username_copied">Username copied</string>
     <string name="add_friend_search_section_title">Find someone</string>
     <string name="add_friend_field_nickname">Username</string>
     <string name="add_friend_search_hint">Enter the exact username. The @ prefix is optional.</string>
     <string name="add_friend_action_clear">Clear</string>
-    <string name="add_friend_action_search">Search for a user</string>
+    <string name="add_friend_action_search">Search</string>
     <string name="add_friend_action_send_request">Send friend request</string>
     <string name="add_friend_request_sent">Request sent</string>
     <string name="add_friend_incoming_title">Incoming requests</string>
@@ -29,13 +33,12 @@
     <string name="create_chat_search_clear">Clear search</string>
     <string name="create_chat_section_friends">Your friends</string>
     <string name="create_chat_section_results">Matches</string>
-    <string name="create_chat_action_create">Start chat</string>
+    <string name="create_chat_action_create_with">Chat with %1$s</string>
     <string name="create_chat_action_select_friend">Select a friend</string>
     <string name="create_chat_action_add_friend">Add a friend</string>
+    <string name="create_chat_add_friend_hint">Find people by username</string>
     <string name="create_chat_action_search_more">Search more friends</string>
     <string name="create_chat_action_clear_search">Clear search</string>
-    <string name="create_chat_clear_selection">Clear selected friend</string>
-    <string name="create_chat_selected">Selected</string>
     <string name="create_chat_no_friends_title">No friends yet</string>
     <string name="create_chat_empty">Add a friend to start your first conversation.</string>
     <string name="create_chat_no_results_message">No friends match “%1$s”.</string>

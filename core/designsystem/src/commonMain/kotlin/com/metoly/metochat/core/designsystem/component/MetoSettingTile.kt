@@ -13,6 +13,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -52,9 +54,18 @@ import org.jetbrains.compose.resources.painterResource
  * A list of people is the same tile with a person in the disc's place: [leading] replaces the
  * icon disc (an avatar, say), so members and settings read as one list language.
  *
+ * A tile can also be one choice of a list ([selected] not `null`): it then carries selection
+ * semantics (a radio button or a check box, by [role]) instead of a button's, and a chosen tile is
+ * lit faintly in the brand colour under its content, so the choice reads from across the room and
+ * not only from the control at its end.
+ *
  * @param titleColor The title's colour: the theme's content colour, or `error` for a destructive
  *   action (with [tint] in the same colour, so the disc says it too).
  * @param leading What stands where the icon disc would, instead of it; `null` for the disc.
+ * @param selected Whether this tile is the (or a) chosen one; `null` for a tile that is not a
+ *   choice at all.
+ * @param role What the tile is to accessibility services: [Role.Button] for an action,
+ *   [Role.RadioButton] for one choice of many, [Role.Checkbox] for a choice that can be combined.
  */
 @Composable
 public fun MetoSettingTile(
@@ -68,11 +79,18 @@ public fun MetoSettingTile(
     enabled: Boolean = true,
     trailing: (@Composable () -> Unit)? = null,
     leading: (@Composable () -> Unit)? = null,
+    selected: Boolean? = null,
+    role: Role = Role.Button,
 ) {
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
+    val selection by animateFloatAsState(
+        targetValue = if (selected == true) 1f else 0f,
+        animationSpec = motion.fastEffectsSpec<Float>(),
+        label = "metoSettingTileSelection",
+    )
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed && enabled) PRESSED_SCALE else 1f,
         animationSpec = motion.fastSpatialSpec<Float>(),
@@ -99,20 +117,11 @@ public fun MetoSettingTile(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = MetoSpacing.touchTarget + MetoSpacing.md)
-                .then(
-                    if (onClick == null) {
-                        Modifier
-                    } else {
-                        Modifier.clickable(
-                            interactionSource = interactionSource,
-                            // No Material indication: the tile shrinks and the disc lights up.
-                            indication = null,
-                            enabled = enabled,
-                            role = Role.Button,
-                            onClick = onClick,
-                        )
-                    },
-                )
+                .then(tileInteraction(onClick, selected, role, enabled, interactionSource))
+                // The chosen tile glows faintly under its content; read in draw only (R-MOT-4).
+                .drawBehind {
+                    if (selection > 0f) drawRect(colors.primary.copy(alpha = SELECTED_LIGHT_ALPHA * selection))
+                }
                 .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.md),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
@@ -165,8 +174,48 @@ public fun MetoSettingTile(
     }
 }
 
+/**
+ * How the tile answers the finger: nothing without an action; a button, a radio button or a check
+ * box otherwise — always without Material indication, the tile shrinks and lights up instead.
+ */
+private fun tileInteraction(
+    onClick: (() -> Unit)?,
+    selected: Boolean?,
+    role: Role,
+    enabled: Boolean,
+    interactionSource: MutableInteractionSource,
+): Modifier = when {
+    onClick == null -> Modifier
+    selected != null && role == Role.Checkbox -> Modifier.toggleable(
+        value = selected,
+        interactionSource = interactionSource,
+        indication = null,
+        enabled = enabled,
+        role = role,
+        onValueChange = { onClick() },
+    )
+    selected != null -> Modifier.selectable(
+        selected = selected,
+        interactionSource = interactionSource,
+        indication = null,
+        enabled = enabled,
+        role = role,
+        onClick = onClick,
+    )
+    else -> Modifier.clickable(
+        interactionSource = interactionSource,
+        indication = null,
+        enabled = enabled,
+        role = role,
+        onClick = onClick,
+    )
+}
+
 /** A whole tile travels far at a small ratio: a few dp is enough to read as a press. */
 private const val PRESSED_SCALE = 0.97f
+
+/** The chosen tile's light: faint enough for the text, clear enough to find at a glance. */
+private const val SELECTED_LIGHT_ALPHA = 0.12f
 
 /** The theme's disabled content alpha. */
 private const val DISABLED_ALPHA = 0.38f

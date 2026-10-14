@@ -22,16 +22,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.Dp
 import com.metoly.metochat.core.designsystem.component.MetoCheckbox
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
-import com.metoly.metochat.core.designsystem.component.MetoSettingTile
+import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.core.ui.user.UserTile
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_load_more_friends
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_make_admin
@@ -43,22 +45,27 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_you
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
+/**
+ * The group's photo: the stored one ([photoPath]), a picked file not uploaded yet ([localUri]),
+ * or the groups glyph while there is neither.
+ */
 @Composable
 internal fun GroupPhotoAvatar(
     photoPath: String?,
     size: Dp,
     contentDescription: String? = null,
+    localUri: String? = null,
 ) {
     MetoAvatar(
         imageUrl = null,
-        imageSource = photoPath?.let(MediaSource::Remote),
+        imageSource = localUri?.let(MediaSource::Local) ?: photoPath?.let(MediaSource::Remote),
         contentDescription = contentDescription,
         size = size,
         placeholderPainter = painterResource(MetoIcons.Groups),
     )
 }
 
-/** A friend who can be picked for the group: a person tile that toggles its checkbox. */
+/** A friend who can be picked for the group: a person tile that is a check box, lit when chosen. */
 @Composable
 internal fun GroupFriendSelectionRow(
     friend: GroupFriendUi,
@@ -66,13 +73,20 @@ internal fun GroupFriendSelectionRow(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    MetoSettingTile(
+    val haptics = rememberMetoHaptics()
+    UserTile(
         title = friend.title,
-        onClick = onClick,
+        avatarUrl = friend.avatarUrl,
         supportingText = friend.handle,
+        onClick = {
+            haptics.toggled(!selected)
+            onClick()
+        },
         enabled = enabled,
-        trailing = { MetoCheckbox(checked = selected, onCheckedChange = { onClick() }, enabled = enabled) },
-        leading = { MemberAvatar(friend.avatarUrl) },
+        selected = selected,
+        role = Role.Checkbox,
+        // The tile owns the toggle; the box only shows it.
+        trailing = { MetoCheckbox(checked = selected, onCheckedChange = null, enabled = enabled) },
     )
 }
 
@@ -92,8 +106,9 @@ internal fun GroupMemberRow(
 ) {
     val colors = MaterialTheme.colorScheme
     val isAdmin = member.role == ConversationRole.Admin
-    MetoSettingTile(
+    UserTile(
         title = member.title,
+        avatarUrl = member.avatarUrl,
         supportingText = member.handle,
         enabled = enabled,
         trailing = {
@@ -120,7 +135,6 @@ internal fun GroupMemberRow(
                 }
             }
         },
-        leading = { MemberAvatar(member.avatarUrl) },
     )
 }
 
@@ -157,11 +171,6 @@ private fun MemberMenu(
             }
         }
     }
-}
-
-@Composable
-private fun MemberAvatar(avatarUrl: String?) {
-    MetoAvatar(imageUrl = avatarUrl, contentDescription = null, size = MetoSpacing.touchTarget)
 }
 
 /** A small label pill: "Admin", "You". */

@@ -22,7 +22,6 @@ import com.metoly.metochat.core.domain.notification.usecase.SetConversationMuted
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
-import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.group.GroupError
@@ -170,7 +169,7 @@ internal class GroupsViewModel(
             null -> null
             is GroupsLocalDialog.Create -> GroupDialogUi.Create(
                 title = active.title,
-                selectedFriendIds = active.selectedFriendIds,
+                selectedFriendIds = active.selectedFriends.keys,
                 friends = friendOptions,
                 isFriendsLoading = if (search.isActive) !search.isLoaded else !friendPage.isLoaded,
                 canLoadMoreFriends = canLoadMoreFriends,
@@ -178,6 +177,8 @@ internal class GroupsViewModel(
                 isCreating = active.isCreating,
                 friendQuery = search.query,
                 hasFriends = friendPage.items.isNotEmpty(),
+                selectedFriends = active.selectedFriends.values.toImmutableList(),
+                photoUri = active.photo?.uri,
             )
             is GroupsLocalDialog.Manage -> {
                 val group = visibleGroups.firstOrNull { it.id.value == active.groupId }
@@ -200,7 +201,8 @@ internal class GroupsViewModel(
                         notifications = group.mutedUntil.toNotificationsUi(isSaving = active.isSavingMute),
                         friends = friendOptions.filterNot { it.id in memberIds }.toImmutableList(),
                         isFriendsLoading = if (search.isActive) !search.isLoaded else !friendPage.isLoaded,
-                        selectedFriendIds = active.selectedFriendIds,
+                        selectedFriendIds = active.selectedFriends.keys,
+                        selectedFriends = active.selectedFriends.values.toImmutableList(),
                         canLoadMoreFriends = canLoadMoreFriends,
                         friendLoadMoreStatus = friendLoadMoreStatus,
                         isAddingMembers = active.isAddingMembers,
@@ -242,7 +244,7 @@ internal class GroupsViewModel(
             is GroupsAction.OpenSettingsPage -> openSettingsPage(action.page)
             GroupsAction.CloseSettingsPage -> closeSettingsPage()
             is GroupsAction.SaveTitle -> saveTitle(action.title)
-            is GroupsAction.GroupPhotoSelected -> savePhoto(action.photo)
+            is GroupsAction.GroupPhotoSelected -> photoSelected(action.photo)
             GroupsAction.RemoveGroupPhoto -> removePhoto()
             is GroupsAction.MuteGroup -> setMuted(action.duration.endsAt(clock.now()))
             GroupsAction.UnmuteGroup -> setMuted(null)
@@ -270,14 +272,21 @@ internal class GroupsViewModel(
         }
     }
 
+    /**
+     * Creates the group and, if a photo was picked, uploads it to the new group before the chat
+     * opens; a photo that fails to upload is reported and the group is opened all the same — it
+     * can be set again from the group's settings.
+     */
     private fun create() {
         val active = local.value.dialog as? GroupsLocalDialog.Create ?: return
         val title = active.title.trim()
-        if (active.isCreating || title.isBlank() || active.selectedFriendIds.isEmpty()) return
+        if (active.isCreating || title.isBlank() || active.selectedFriends.isEmpty()) return
         local.update { it.copy(dialog = active.copy(isCreating = true)) }
         viewModelScope.launch {
-            when (val result = createGroup(title, active.selectedFriendIds.map(::UserId))) {
+            when (val result = createGroup(title, active.selectedFriends.keys.map(::UserId))) {
                 is AppResult.Success -> {
+                    val photoResult = active.photo?.let { photo -> updateGroupPhoto(result.data, photo) }
+                    if (photoResult is AppResult.Failure) _effects.send(GroupsEffect.ShowGroupError(photoResult.error))
                     local.update { it.copy(dialog = null) }
                     _effects.send(GroupsEffect.OpenChat(result.data.value))
                 }
@@ -311,7 +320,7 @@ internal class GroupsViewModel(
         if (active.isBusy) return
         if (active.isAddingMembers) friendSearch.search("")
         updateManage {
-            copy(page = GroupSettingsPage.Overview, isAddingMembers = false, selectedFriendIds = emptySet())
+            copy(page = GroupSettingsPage.Overview, isAddingMembers = false, selectedFriends = emptyMap())
         }
     }
 
@@ -326,6 +335,15 @@ internal class GroupsViewModel(
             // The name is saved: the sheet that edited it has done its job.
             onSuccess = { copy(isSavingTitle = false, page = GroupSettingsPage.Overview) },
         ) { renameGroup(ConversationId(it.groupId), normalized) }
+    }
+
+    /** A photo came back from the picker: for a group being created it waits; for an open one it is saved. */
+    private fun photoSelected(file: LocalFile) {
+        when (state.value.dialog) {
+            is GroupDialogUi.Create -> updateCreate { if (isCreating) this else copy(photo = file) }
+            is GroupDialogUi.Manage -> savePhoto(file)
+            null -> Unit
+        }
     }
 
     private fun savePhoto(photo: LocalFile) {
@@ -368,15 +386,15 @@ internal class GroupsViewModel(
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
         if (!manageUi.canManage) return
         mutateGroup(
-            canStart = { !isSavingMembers && selectedFriendIds.isNotEmpty() },
+            canStart = { !isSavingMembers && selectedFriends.isNotEmpty() },
             begin = { copy(isSavingMembers = true) },
             end = { copy(isSavingMembers = false) },
             onSuccess = {
                 // The members arrived: the picker closes, and its search goes with it.
                 friendSearch.search("")
-                copy(isAddingMembers = false, selectedFriendIds = emptySet(), isSavingMembers = false)
+                copy(isAddingMembers = false, selectedFriends = emptyMap(), isSavingMembers = false)
             },
-        ) { addGroupMembers(ConversationId(it.groupId), it.selectedFriendIds.map(::UserId)) }
+        ) { addGroupMembers(ConversationId(it.groupId), it.selectedFriends.keys.map(::UserId)) }
     }
 
     private fun requestRemoveMember(memberId: String) {
@@ -466,11 +484,21 @@ internal class GroupsViewModel(
     }
 
     private fun toggleCreateFriend(friendId: String) {
-        updateCreate {
-            val selected = selectedFriendIds
-            copy(selectedFriendIds = if (friendId in selected) selected - friendId else selected + friendId)
-        }
+        val createUi = state.value.dialog as? GroupDialogUi.Create ?: return
+        val friend = createUi.friends.firstOrNull { it.id == friendId }
+        updateCreate { copy(selectedFriends = selectedFriends.toggled(friendId, friend)) }
     }
+
+    /**
+     * Picks [friend] or drops the friend with [id] again. The picked friend is kept as shown, so the
+     * choice stays visible (and undoable) while a search lists other people.
+     */
+    private fun Map<String, GroupFriendUi>.toggled(id: String, friend: GroupFriendUi?): Map<String, GroupFriendUi> =
+        when {
+            id in this -> this - id
+            friend != null -> this + (id to friend)
+            else -> this
+        }
 
     private fun toggleAddMembers() {
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
@@ -478,17 +506,15 @@ internal class GroupsViewModel(
         // Hiding the list also drops the query that filtered it: the box is gone with the list.
         if (manageUi.isAddingMembers) friendSearch.search("")
         updateManage {
-            copy(isAddingMembers = !isAddingMembers, selectedFriendIds = emptySet())
+            copy(isAddingMembers = !isAddingMembers, selectedFriends = emptyMap())
         }
     }
 
     private fun toggleAddFriend(friendId: String) {
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
         if (!manageUi.canManage || !manageUi.isAddingMembers) return
-        updateManage {
-            val selected = selectedFriendIds
-            copy(selectedFriendIds = if (friendId in selected) selected - friendId else selected + friendId)
-        }
+        val friend = manageUi.friends.firstOrNull { it.id == friendId }
+        updateManage { copy(selectedFriends = selectedFriends.toggled(friendId, friend)) }
     }
 
     private inline fun updateCreate(transform: GroupsLocalDialog.Create.() -> GroupsLocalDialog.Create) {
@@ -519,62 +545,12 @@ internal class GroupsViewModel(
         if (dismissed != before) friendSearch.search("")
     }
 
-    private fun ConversationPreview.toGroupRowUi(): GroupRowUi = GroupRowUi(
-        id = id.value,
-        title = title.orEmpty(),
-        memberCount = participants.size,
-        unreadCount = unreadCount,
-        photoPath = groupPhotoPath,
-    )
-
-    private fun UserProfile.toGroupFriendUi(): GroupFriendUi = GroupFriendUi(
-        id = id.value,
-        title = displayName?.takeIf(String::isNotBlank) ?: "@$username",
-        handle = "@$username",
-        avatarUrl = avatarUrl,
-    )
-
-    private fun ConversationParticipant.toGroupMemberUi(): GroupMemberUi = GroupMemberUi(
-        id = profile.id.value,
-        title = profile.displayName?.takeIf(String::isNotBlank) ?: "@${profile.username}",
-        handle = "@${profile.username}",
-        avatarUrl = profile.avatarUrl,
-        role = role,
-    )
-
     /** The three lists one dialog needs: the groups, the friends and the current friend search. */
     private data class FriendsPage(
         val groups: PagedList<ConversationPreview>,
         val friends: PagedList<UserProfile>,
         val search: FriendSearchState,
     )
-
-    private data class GroupsLocalState(val dialog: GroupsLocalDialog? = null)
-
-    private sealed interface GroupsLocalDialog {
-        data class Create(
-            val title: String = "",
-            val selectedFriendIds: Set<String> = emptySet(),
-            val isCreating: Boolean = false,
-        ) : GroupsLocalDialog
-
-        data class Manage(
-            val groupId: String,
-            val page: GroupSettingsPage = GroupSettingsPage.Overview,
-            val selectedFriendIds: Set<String> = emptySet(),
-            val isAddingMembers: Boolean = false,
-            val isSavingTitle: Boolean = false,
-            val isSavingMembers: Boolean = false,
-            val isSavingPhoto: Boolean = false,
-            val isSavingMute: Boolean = false,
-            val pendingRemovalId: String? = null,
-            val isLeaveConfirmationVisible: Boolean = false,
-            val isLeaving: Boolean = false,
-        ) : GroupsLocalDialog {
-            val isBusy: Boolean
-                get() = isSavingTitle || isSavingMembers || isSavingPhoto || isSavingMute || isLeaving
-        }
-    }
 
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L

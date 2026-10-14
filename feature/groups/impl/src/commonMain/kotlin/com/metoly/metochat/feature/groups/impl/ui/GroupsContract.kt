@@ -61,6 +61,11 @@ internal data class GroupMemberUi(
 @Serializable
 internal sealed interface GroupDialogUi {
 
+    /**
+     * A new group: its name, an optional photo picked on the device ([photoUri], uploaded once the
+     * group exists) and the friends chosen so far — [selectedFriends] in the order they were
+     * picked, whatever the list below shows, so a search cannot hide a choice already made.
+     */
     @Serializable
     data class Create(
         val title: String,
@@ -74,6 +79,8 @@ internal sealed interface GroupDialogUi {
         val friendQuery: String = "",
         /** The device knows friends at all — without them there is nothing to search. */
         val hasFriends: Boolean = false,
+        val selectedFriends: ImmutableList<GroupFriendUi> = persistentListOf(),
+        val photoUri: String? = null,
     ) : GroupDialogUi
 
     /**
@@ -110,6 +117,8 @@ internal sealed interface GroupDialogUi {
         val friendQuery: String = "",
         /** The device knows friends at all — without them there is nothing to add. */
         val hasFriends: Boolean = false,
+        /** The friends chosen to add, in the order they were picked, whatever [friends] shows. */
+        val selectedFriends: ImmutableList<GroupFriendUi> = persistentListOf(),
     ) : GroupDialogUi {
         /** A request is on its way; the sheets wait for it and cannot be dismissed meanwhile. */
         val isBusy: Boolean
