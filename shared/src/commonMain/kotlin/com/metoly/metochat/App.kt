@@ -28,11 +28,16 @@ import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoToasterDefaults
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
+import com.metoly.metochat.core.designsystem.decoration.LocalMetoOverlayBackdropState
+import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
+import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
+import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.model.notification.InAppNotification
+import com.metoly.metochat.core.model.notification.PushPlatform
 import com.metoly.metochat.core.ui.notification.MetoNotificationBannerHost
 import com.metoly.metochat.core.ui.notification.rememberMetoNotificationBannerState
 import com.metoly.metochat.image.createMetoImageLoader
@@ -73,23 +78,33 @@ public fun App() {
 
 /**
  * Provides [LocalMetoToaster] and shows its toasts above every screen.
+ *
+ * The toast floats over the whole app, which is outside every graph's backdrop, so this layer owns
+ * the one its glass blurs (R-COMP-42): the app's content is captured first and the toast is drawn
+ * as a later sibling. Being the last thing composed here is also what makes it the topmost thing in
+ * the window — nothing the app draws comes after it.
  */
 @Composable
 private fun AppToastLayer(content: @Composable () -> Unit) {
     val toastState = rememberMetoToastState()
     val scope = rememberCoroutineScope()
     val toaster = remember(toastState, scope) { MetoToaster { message, kind -> scope.launch { toastState.show(message, kind) } } }
+    val backdrop = rememberMetoBackdropState()
 
     Box(modifier = Modifier.fillMaxSize()) {
-        CompositionLocalProvider(LocalMetoToaster provides toaster, content = content)
-        MetoToastHost(
-            state = toastState,
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                .padding(horizontal = MetoSpacing.lg)
-                .padding(bottom = MetoToasterDefaults.BottomOffset),
-        )
+        Box(modifier = Modifier.fillMaxSize().metoBackdropSource(backdrop)) {
+            CompositionLocalProvider(LocalMetoToaster provides toaster, content = content)
+        }
+        CompositionLocalProvider(LocalMetoOverlayBackdropState provides backdrop) {
+            MetoToastHost(
+                state = toastState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                    .padding(horizontal = MetoSpacing.lg)
+                    .padding(bottom = MetoToasterDefaults.BottomOffset),
+            )
+        }
     }
 }
 
@@ -99,9 +114,19 @@ private fun AppToastLayer(content: @Composable () -> Unit) {
  *
  * Tapping it opens the conversation through the very deep link a push carries (R-NAV-13), so the
  * back stack behind the chat is the app's own.
+ *
+ * For now it is drawn on Desktop only, which is the one platform with no OS push channel: on
+ * Android and iOS a message already announces itself through the system, and two surfaces answering
+ * one message is worse than either alone. Suspension, not removal — the state and the deep link stay
+ * as they are, so switching the banner back on is this one condition.
  */
 @Composable
 private fun AppNotificationLayer(appViewModel: AppViewModel, content: @Composable () -> Unit) {
+    if (koinInject<PushMessaging>().platform != PushPlatform.Desktop) {
+        content()
+        return
+    }
+
     val bannerState = rememberMetoNotificationBannerState()
     val scope = rememberCoroutineScope()
     val notifications = remember(appViewModel) { appViewModel.inAppNotifications }

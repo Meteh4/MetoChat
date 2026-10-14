@@ -15,7 +15,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -100,8 +99,15 @@ internal class MetoToastMessage(val id: Long, val text: String, val kind: MetoTo
 public fun rememberMetoToastState(): MetoToastState = remember { MetoToastState() }
 
 /**
- * Displays the toasts of [state]. Place it where the toast should appear (usually bottom-center).
- * Success and error toasts play their haptic as they appear.
+ * Displays the toasts of [state] as a glass pill. Place it where the toast should appear (usually
+ * bottom-center), as the last child of its layer: a toast is feedback on everything else, so
+ * nothing should be drawn over it.
+ *
+ * The pill blurs what lies under it — the screen of the current graph
+ * ([com.metoly.metochat.core.designsystem.decoration.LocalMetoOverlayBackdropState]), else the
+ * backdrop of the layer that hosts it — and is tinted like the other glass chrome that carries
+ * text, so it stays readable over bright or busy content. With no backdrop at all it falls back to
+ * an opaque pill. Success and error toasts play their haptic as they appear.
  */
 @Composable
 public fun MetoToastHost(
@@ -129,38 +135,55 @@ public fun MetoToastHost(
         label = "MetoToast",
     ) { toast ->
         if (toast != null) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.inverseSurface,
-                contentColor = MaterialTheme.colorScheme.inverseOnSurface,
-                shadowElevation = MetoSpacing.xs,
-                modifier = Modifier
-                    .widthIn(max = MetoSpacing.formMaxWidth)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.md),
-                    horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    val icon = toast.kind.icon()
-                    if (icon != null) {
-                        Icon(
-                            painter = painterResource(icon),
-                            contentDescription = null,
-                            modifier = Modifier.size(ToastIconSize),
-                        )
-                    }
-                    Text(
-                        text = toast.text,
-                        style = MaterialTheme.typography.bodyMedium,
-                        textAlign = if (icon == null) TextAlign.Center else TextAlign.Start,
-                        modifier = Modifier.weight(1f, fill = false),
-                    )
-                }
-            }
+            MetoToastPill(text = toast.text, kind = toast.kind)
         } else {
             Box(Modifier)
+        }
+    }
+}
+
+/**
+ * The pill a toast is drawn in: glass over whatever the toast floats above, tinted like the other
+ * glass chrome that carries text so the message stays readable over bright or busy content.
+ *
+ * Internal so a preview can show one still — [MetoToastHost] only draws a pill while a message is
+ * queued, which a static preview never reaches.
+ */
+@Composable
+internal fun MetoToastPill(
+    text: String,
+    kind: MetoToastKind,
+    modifier: Modifier = Modifier,
+) {
+    MetoGlassSurface(
+        modifier = modifier
+            .widthIn(max = MetoSpacing.formMaxWidth)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        shape = CircleShape,
+        tint = MetoGlassDefaults.chromeTint,
+        // Text over content that can be anything: blur all of it, like the message field.
+        fullyBlurred = true,
+        useOverlayBackdrop = true,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.md),
+            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val icon = kind.icon()
+            if (icon != null) {
+                Icon(
+                    painter = painterResource(icon),
+                    contentDescription = null,
+                    modifier = Modifier.size(ToastIconSize),
+                )
+            }
+            Text(
+                text = text,
+                style = MaterialTheme.typography.bodyMedium,
+                textAlign = if (icon == null) TextAlign.Center else TextAlign.Start,
+                modifier = Modifier.weight(1f, fill = false),
+            )
         }
     }
 }

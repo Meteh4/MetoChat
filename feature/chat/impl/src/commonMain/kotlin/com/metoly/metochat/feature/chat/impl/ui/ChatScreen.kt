@@ -661,15 +661,16 @@ internal fun ChatScreen(
                     }
                     Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                         Box(modifier = Modifier.fillMaxWidth()) {
+                            if (!state.isUnavailable && !state.isLoading && !state.search.isActive) {
+                                ScrollToBottomButton(listState = listState, modifier = Modifier.align(Alignment.BottomEnd))
+                            }
+                            // Feedback on the whole screen, so it is drawn last: nothing covers a toast.
                             MetoToastHost(
                                 state = toastState,
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
                                     .padding(MetoSpacing.md),
                             )
-                            if (!state.isUnavailable && !state.isLoading && !state.search.isActive) {
-                                ScrollToBottomButton(listState = listState, modifier = Modifier.align(Alignment.BottomEnd))
-                            }
                         }
                         if (!state.isUnavailable && !state.search.isActive) {
                             ChatComposer(

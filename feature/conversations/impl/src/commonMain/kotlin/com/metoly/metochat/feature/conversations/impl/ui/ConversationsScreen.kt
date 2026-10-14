@@ -174,14 +174,6 @@ internal fun ConversationsScreen(
                     )
                 }
             }
-            MetoToastHost(
-                state = toastState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottomBarInset + MetoSpacing.md)
-                    .padding(horizontal = MetoSpacing.lg),
-            )
-
             // Glass blurs what is drawn behind it, so the button sits here beside the list, as
             // ChatScreen draws its glass, instead of in the Scaffold's FAB slot: that slot is a
             // separate subcomposition outside the backdrop source's subtree.
@@ -203,6 +195,15 @@ internal fun ConversationsScreen(
                     )
                 }
             }
+
+            // Feedback on the whole screen, so it is drawn last: nothing covers a toast.
+            MetoToastHost(
+                state = toastState,
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = bottomBarInset + MetoSpacing.md)
+                    .padding(horizontal = MetoSpacing.lg),
+            )
         }
     }
 
