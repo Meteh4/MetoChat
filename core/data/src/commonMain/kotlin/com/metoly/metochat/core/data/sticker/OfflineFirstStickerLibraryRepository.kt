@@ -5,16 +5,19 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.media.LocalFileStore
-import com.metoly.metochat.core.data.media.MimeTypes
 import com.metoly.metochat.core.database.dao.StickerLibraryDao
 import com.metoly.metochat.core.database.entity.StickerPackEntity
 import com.metoly.metochat.core.database.entity.StickerPackItemEntity
+import com.metoly.metochat.core.database.entity.StickerRecentUseEntity
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository
+import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository.Companion.RECENT_STICKER_LIMIT
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.sticker.RecentSticker
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.sticker.StickerPack
 import com.metoly.metochat.core.model.sticker.StickerPackItem
+import com.metoly.metochat.core.model.sticker.StickerRef
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.flow.Flow
@@ -27,6 +30,7 @@ internal class OfflineFirstStickerLibraryRepository(
     private val clock: Clock,
     private val backgroundRemover: StickerBackgroundRemover,
     private val backup: StickerLibraryBackupSynchronizer,
+    private val importer: StickerFileImporter,
 ) : StickerLibraryRepository {
 
     private val log = Logger.withTag("StickerLibraryRepository")
@@ -66,6 +70,26 @@ internal class OfflineFirstStickerLibraryRepository(
             )
     }
 
+    override suspend fun renamePack(packId: String, name: String): EmptyResult<StickerLibraryError> {
+        val cleanedName = name.trim()
+        if (cleanedName.isEmpty() || cleanedName.length > MAX_PACK_NAME_LENGTH) {
+            return AppResult.Failure(StickerLibraryError.InvalidPackName)
+        }
+        val pack = dao.getPack(packId) ?: return AppResult.Failure(StickerLibraryError.PackNotFound)
+        if (pack.name == cleanedName) return AppResult.Success(Unit)
+        return suspendRunCatching { dao.renamePack(pack.id, cleanedName, clock.now().toEpochMilliseconds()) }
+            .fold(
+                onSuccess = {
+                    backup.requestSync()
+                    AppResult.Success(Unit)
+                },
+                onFailure = { error ->
+                    log.w(error) { "Renaming a sticker pack failed" }
+                    AppResult.Failure(StickerLibraryError.StorageFailure)
+                },
+            )
+    }
+
     override suspend fun deletePack(packId: String): EmptyResult<StickerLibraryError> {
         val pack = dao.getPack(packId) ?: return AppResult.Failure(StickerLibraryError.PackNotFound)
         val items = dao.getItems(packId)
@@ -73,6 +97,7 @@ internal class OfflineFirstStickerLibraryRepository(
             val deletedAtMillis = clock.now().toEpochMilliseconds()
             dao.markPackDeleted(pack.id, deletedAtMillis)
             dao.markPackItemsDeleted(pack.id, deletedAtMillis)
+            dao.deleteRecentUsesOfPack(pack.id)
             backup.requestSync()
             items.forEach { files.delete(it.uri) }
         }.fold(
@@ -84,117 +109,25 @@ internal class OfflineFirstStickerLibraryRepository(
         )
     }
 
-    override suspend fun importStickers(
-        packId: String,
-        filesToImport: List<LocalFile>,
-    ): EmptyResult<StickerLibraryError> {
-        val pack = dao.getPack(packId) ?: return AppResult.Failure(StickerLibraryError.PackNotFound)
-        if (filesToImport.isEmpty()) return AppResult.Success(Unit)
-        val existingItems = dao.getItems(packId)
-        val writtenPaths = mutableListOf<String>()
-        return suspendRunCatching {
-            val newItems = filesToImport.mapIndexed { index, file ->
-                val mimeType = MimeTypes.of(file.mimeType, file.name)?.lowercase()
-                    ?: throw StickerLibraryOperationException(StickerLibraryError.UnsupportedFile)
-                if (mimeType !in SUPPORTED_STICKER_TYPES) {
-                    throw StickerLibraryOperationException(StickerLibraryError.UnsupportedFile)
-                }
-                val bytes = files.readBytes(file.uri)
-                if (bytes.isEmpty()) throw StickerLibraryOperationException(StickerLibraryError.FileUnreadable)
-                if (bytes.size > MAX_STICKER_BYTES) {
-                    throw StickerLibraryOperationException(StickerLibraryError.FileTooLarge)
-                }
-                val id = Uuid.random().toString()
-                val extension = mimeType.substringAfter('/')
-                val safeName = file.name
-                    .substringAfterLast('/')
-                    .take(MAX_STICKER_NAME_LENGTH)
-                    .ifBlank { "Sticker.$extension" }
-                val directory = files.child(files.stickerLibraryDirectory(), pack.id)
-                val uri = files.write(directory, "$id.$extension", bytes)
-                writtenPaths += uri
-                StickerPackItemEntity(
-                    id = id,
-                    packId = pack.id,
-                    name = safeName,
-                    uri = uri,
-                    mimeType = mimeType,
-                    sizeBytes = bytes.size.toLong(),
-                    position = existingItems.size + index,
-                    updatedAtMillis = clock.now().toEpochMilliseconds(),
-                )
-            }
-            dao.upsertItems(newItems)
-        }.fold(
-            onSuccess = {
-                backup.requestSync()
-                AppResult.Success(Unit)
-            },
-            onFailure = { error ->
-                writtenPaths.forEach { path -> suspendRunCatching { files.delete(path) } }
-                when (error) {
-                    is StickerLibraryOperationException -> AppResult.Failure(error.error)
-                    else -> {
-                        log.w(error) { "Importing local sticker files failed" }
-                        AppResult.Failure(StickerLibraryError.StorageFailure)
-                    }
-                }
-            },
-        )
-    }
+    override suspend fun importStickers(packId: String, files: List<LocalFile>): EmptyResult<StickerLibraryError> =
+        importer.import(packId, files).also { result -> if (result is AppResult.Success) backup.requestSync() }
 
     override suspend fun saveSticker(
         packId: String,
         name: String,
         mimeType: String,
         bytes: ByteArray,
-    ): AppResult<Unit, StickerLibraryError> {
-        val pack = dao.getPack(packId) ?: return AppResult.Failure(StickerLibraryError.PackNotFound)
-        val normalizedType = mimeType.substringBefore(';').trim().lowercase()
-        if (normalizedType !in SUPPORTED_STICKER_TYPES) return AppResult.Failure(StickerLibraryError.UnsupportedFile)
-        if (bytes.isEmpty()) return AppResult.Failure(StickerLibraryError.FileUnreadable)
-        if (bytes.size > MAX_STICKER_BYTES) return AppResult.Failure(StickerLibraryError.FileTooLarge)
-        val existingItems = dao.getItems(packId)
-        val id = Uuid.random().toString()
-        val extension = normalizedType.substringAfter('/')
-        val displayName = name.trim().take(MAX_STICKER_NAME_LENGTH).ifBlank { "Sticker.$extension" }
-        val directory = files.child(files.stickerLibraryDirectory(), pack.id)
-        return suspendRunCatching {
-            val uri = files.write(directory, "$id.$extension", bytes)
-            try {
-                dao.upsertItem(
-                    StickerPackItemEntity(
-                        id = id,
-                        packId = pack.id,
-                        name = displayName,
-                        uri = uri,
-                        mimeType = normalizedType,
-                        sizeBytes = bytes.size.toLong(),
-                        position = existingItems.size,
-                        updatedAtMillis = clock.now().toEpochMilliseconds(),
-                    ),
-                )
-            } catch (error: Throwable) {
-                files.delete(uri)
-                throw error
-            }
-        }.fold(
-            onSuccess = {
-                backup.requestSync()
-                AppResult.Success(Unit)
-            },
-            onFailure = { error ->
-                log.w(error) { "Saving a created sticker failed" }
-                AppResult.Failure(StickerLibraryError.StorageFailure)
-            },
-        )
-    }
+    ): AppResult<Unit, StickerLibraryError> =
+        importer.save(packId, name, mimeType, bytes).also { result ->
+            if (result is AppResult.Success) backup.requestSync()
+        }
 
     override suspend fun removeSticker(packId: String, stickerId: String): EmptyResult<StickerLibraryError> {
         val item = dao.getItem(packId, stickerId) ?: return AppResult.Failure(StickerLibraryError.StickerNotFound)
         return suspendRunCatching {
             val deletedAtMillis = clock.now().toEpochMilliseconds()
             dao.markItemDeleted(packId, stickerId, deletedAtMillis)
+            dao.deleteRecentUseOfSticker(stickerId)
             backup.requestSync()
             files.delete(item.uri)
         }.fold(
@@ -222,6 +155,43 @@ internal class OfflineFirstStickerLibraryRepository(
             is AppResult.Success -> backgroundRemover.removeBackground(photo.data)
         }
 
+    override fun observeRecentStickers(): Flow<List<RecentSticker>> =
+        combine(dao.observeRecentUses(RECENT_STICKER_LIMIT), dao.observeItems()) { uses, items ->
+            val liveStickerIds = items.mapTo(HashSet()) { it.id }
+            uses.mapNotNull { use ->
+                val ref = when {
+                    use.bundledId != null -> StickerRef.Bundled(use.bundledId)
+                    use.packId != null && use.stickerId != null && use.stickerId in liveStickerIds ->
+                        StickerRef.Library(use.packId, use.stickerId)
+                    else -> null
+                }
+                ref?.let { RecentSticker(it, use.usedAtMillis) }
+            }
+        }
+
+    override suspend fun recordStickerUse(ref: StickerRef) {
+        val entity = when (ref) {
+            is StickerRef.Library -> StickerRecentUseEntity(
+                key = "library:${ref.stickerId}",
+                packId = ref.packId,
+                stickerId = ref.stickerId,
+                bundledId = null,
+                usedAtMillis = clock.now().toEpochMilliseconds(),
+            )
+            is StickerRef.Bundled -> StickerRecentUseEntity(
+                key = "bundled:${ref.id}",
+                packId = null,
+                stickerId = null,
+                bundledId = ref.id,
+                usedAtMillis = clock.now().toEpochMilliseconds(),
+            )
+        }
+        suspendRunCatching {
+            dao.upsertRecentUse(entity)
+            dao.pruneRecentUses(RECENT_STICKER_LIMIT)
+        }.onFailure { error -> log.w(error) { "Recording a recent sticker failed" } }
+    }
+
     private fun StickerPackEntity.toDomain(items: List<StickerPackItemEntity>): StickerPack = StickerPack(
         id = id,
         name = name,
@@ -239,13 +209,8 @@ internal class OfflineFirstStickerLibraryRepository(
         position = position,
     )
 
-    private class StickerLibraryOperationException(val error: StickerLibraryError) : Exception()
-
     private companion object {
         const val MAX_PACK_NAME_LENGTH = 40
-        const val MAX_STICKER_NAME_LENGTH = 96
-        const val MAX_STICKER_BYTES = 5 * 1024 * 1024
         const val MAX_SOURCE_PHOTO_BYTES = 20 * 1024 * 1024
-        val SUPPORTED_STICKER_TYPES = setOf("image/webp", "image/png")
     }
 }

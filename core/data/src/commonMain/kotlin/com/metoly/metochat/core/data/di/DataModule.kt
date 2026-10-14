@@ -31,6 +31,8 @@ import com.metoly.metochat.core.data.notification.OfflineFirstNotificationReposi
 import com.metoly.metochat.core.data.notification.RealtimeInAppNotificationCenter
 import com.metoly.metochat.core.data.presence.SupabasePresenceRepository
 import com.metoly.metochat.core.data.sticker.OfflineFirstStickerLibraryRepository
+import com.metoly.metochat.core.data.sticker.StickerAnimationNormalizer
+import com.metoly.metochat.core.data.sticker.StickerFileImporter
 import com.metoly.metochat.core.data.sticker.StickerLibraryBackupSynchronizer
 import com.metoly.metochat.core.data.user.OfflineFirstProfileRepository
 import com.metoly.metochat.core.data.user.OfflineFirstUserRepository
@@ -188,6 +190,8 @@ public val dataModule: Module = module {
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
     }
+    single { StickerAnimationNormalizer() }
+    single { StickerFileImporter(dao = get(), files = get(), clock = get(), normalizer = get()) }
     single<StickerLibraryRepository> {
         OfflineFirstStickerLibraryRepository(
             dao = get(),
@@ -195,6 +199,7 @@ public val dataModule: Module = module {
             clock = get(),
             backgroundRemover = get(),
             backup = get(),
+            importer = get(),
         )
     }
     single {

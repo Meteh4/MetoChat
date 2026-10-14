@@ -907,6 +907,7 @@ private suspend fun ChatEffect.message(): String = when (this) {
         StickerLibraryError.BackgroundRemovalUnavailable -> getString(Res.string.chat_sticker_error_cutout_unavailable)
         StickerLibraryError.ProcessingFailed -> getString(Res.string.chat_sticker_error_processing_failed)
         StickerLibraryError.StorageFailure -> getString(Res.string.chat_sticker_error_storage_failure)
+        StickerLibraryError.AnimationTooLong -> getString(Res.string.chat_sticker_error_animation_too_long)
     }
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer, ChatEffect.ChatDeleted,

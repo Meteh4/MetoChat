@@ -82,9 +82,12 @@ import com.metoly.metochat.core.domain.sticker.CreateStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.DeleteStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.ImportStickerFilesUseCase
 import com.metoly.metochat.core.domain.sticker.LoadStickerPhotoUseCase
+import com.metoly.metochat.core.domain.sticker.ObserveRecentStickersUseCase
 import com.metoly.metochat.core.domain.sticker.ObserveStickerPacksUseCase
+import com.metoly.metochat.core.domain.sticker.RecordStickerUseUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerBackgroundUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerUseCase
+import com.metoly.metochat.core.domain.sticker.RenameStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
@@ -186,6 +189,9 @@ public val domainModule: Module = module {
     factoryOf(::SaveStickerUseCase)
     factoryOf(::RemoveStickerUseCase)
     factoryOf(::RemoveStickerBackgroundUseCase)
+    factoryOf(::RenameStickerPackUseCase)
+    factoryOf(::ObserveRecentStickersUseCase)
+    factoryOf(::RecordStickerUseUseCase)
 
     factoryOf(::ObserveNotificationPreferencesUseCase)
     factoryOf(::UpdateNotificationPreferencesUseCase)

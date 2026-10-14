@@ -17,6 +17,9 @@ kotlin {
             implementation(libs.kermit)
             // Local files of media messages (reading, compressing photos, cache directories).
             implementation(libs.filekit.core)
+            // Pure-Kotlin image codecs: imported animated stickers (GIF, animated WebP) are probed
+            // and, when over the sticker budget, thinned and re-encoded in common code (ADR 0022).
+            implementation(libs.imagekodec.core)
         }
         commonTest.dependencies {
             implementation(libs.kotlinx.coroutines.test)

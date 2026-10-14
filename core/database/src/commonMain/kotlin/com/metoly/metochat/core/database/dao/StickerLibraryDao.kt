@@ -5,6 +5,7 @@ import androidx.room3.Query
 import androidx.room3.Upsert
 import com.metoly.metochat.core.database.entity.StickerPackEntity
 import com.metoly.metochat.core.database.entity.StickerPackItemEntity
+import com.metoly.metochat.core.database.entity.StickerRecentUseEntity
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -42,6 +43,9 @@ public interface StickerLibraryDao {
     @Upsert
     public suspend fun upsertItem(item: StickerPackItemEntity)
 
+    @Query("UPDATE sticker_packs SET name = :name, updated_at_millis = :updatedAtMillis WHERE id = :packId")
+    public suspend fun renamePack(packId: String, name: String, updatedAtMillis: Long)
+
     @Query("UPDATE sticker_packs SET is_deleted = 1, updated_at_millis = :updatedAtMillis WHERE id = :packId")
     public suspend fun markPackDeleted(packId: String, updatedAtMillis: Long)
 
@@ -50,4 +54,23 @@ public interface StickerLibraryDao {
 
     @Query("UPDATE sticker_pack_items SET is_deleted = 1, updated_at_millis = :updatedAtMillis WHERE id = :stickerId AND pack_id = :packId")
     public suspend fun markItemDeleted(packId: String, stickerId: String, updatedAtMillis: Long)
+
+    @Query("SELECT * FROM sticker_recent_uses ORDER BY used_at_millis DESC, `key` LIMIT :limit")
+    public fun observeRecentUses(limit: Int): Flow<List<StickerRecentUseEntity>>
+
+    @Upsert
+    public suspend fun upsertRecentUse(use: StickerRecentUseEntity)
+
+    /** Keeps the [keep] newest recent uses and drops the rest. */
+    @Query(
+        "DELETE FROM sticker_recent_uses WHERE `key` NOT IN " +
+            "(SELECT `key` FROM sticker_recent_uses ORDER BY used_at_millis DESC, `key` LIMIT :keep)",
+    )
+    public suspend fun pruneRecentUses(keep: Int)
+
+    @Query("DELETE FROM sticker_recent_uses WHERE sticker_id = :stickerId")
+    public suspend fun deleteRecentUseOfSticker(stickerId: String)
+
+    @Query("DELETE FROM sticker_recent_uses WHERE pack_id = :packId")
+    public suspend fun deleteRecentUsesOfPack(packId: String)
 }

@@ -25,6 +25,7 @@ import com.metoly.metochat.core.model.message.MessagePoll
 import com.metoly.metochat.core.model.message.MessagePollOption
 import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.message.VideoAttachment
+import com.metoly.metochat.core.model.sticker.StickerFormats
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import com.metoly.metochat.core.network.message.dto.NewAttachmentDto
@@ -410,7 +411,7 @@ internal class MessagePreparer(
 
         /** Types accepted by the `chat-media` bucket; documents of other types go as binary files. */
         val STORABLE_TYPES = listOf("image/", "video/", "audio/", "application/", "text/")
-        val STICKER_TYPES = setOf(MimeTypes.PNG, "image/webp", MimeTypes.GIF, "image/jpeg")
+        val STICKER_TYPES = StickerFormats.MIME_TYPES
     }
 }
 

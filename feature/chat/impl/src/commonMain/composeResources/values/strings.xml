@@ -220,7 +220,7 @@
     <string name="chat_sticker_pack_delete_confirm">Delete “%1$s” and all stickers in it from this device and its cloud backup?</string>
     <string name="chat_sticker_pack_empty">Create a pack to keep your stickers. Packs are backed up privately when you are online.</string>
     <string name="chat_sticker_backup_note">Sticker packs stay available offline and are backed up privately to your account when you are online.</string>
-    <string name="chat_sticker_pack_no_stickers">No stickers yet. Import transparent PNG or WebP files.</string>
+    <string name="chat_sticker_pack_no_stickers">No stickers yet. Import PNG, WebP or GIF files, or create one from a photo.</string>
     <string name="chat_sticker_pack_import">Import stickers</string>
     <string name="chat_sticker_pack_create_from_photo">Create from photo</string>
     <string name="chat_sticker_editor_title">Edit sticker</string>
@@ -246,12 +246,13 @@
     <string name="chat_sticker_error_invalid_pack_name">Enter a pack name of up to 40 characters.</string>
     <string name="chat_sticker_error_pack_not_found">That sticker pack is no longer available.</string>
     <string name="chat_sticker_error_sticker_not_found">That sticker is no longer available.</string>
-    <string name="chat_sticker_error_unsupported_file">Choose a transparent PNG or WebP sticker.</string>
+    <string name="chat_sticker_error_unsupported_file">Choose a PNG, WebP or GIF sticker.</string>
     <string name="chat_sticker_error_file_too_large">That file is too large to keep as a sticker.</string>
     <string name="chat_sticker_error_file_unreadable">The selected file could not be read.</string>
     <string name="chat_sticker_error_cutout_unavailable">Automatic cutout is unavailable on this device.</string>
     <string name="chat_sticker_error_processing_failed">The photo could not be cut out. Try a clearer photo.</string>
     <string name="chat_sticker_error_storage_failure">The local sticker library could not be updated.</string>
+    <string name="chat_sticker_error_animation_too_long">That animation is too long for a sticker. Choose a shorter clip.</string>
     <string name="chat_sticker_heart">Heart sticker</string>
     <string name="chat_sticker_star">Star sticker</string>
     <string name="chat_sticker_sun">Sun sticker</string>

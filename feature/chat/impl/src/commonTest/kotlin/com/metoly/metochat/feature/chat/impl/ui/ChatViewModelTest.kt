@@ -37,9 +37,12 @@ import com.metoly.metochat.core.domain.sticker.CreateStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.DeleteStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.ImportStickerFilesUseCase
 import com.metoly.metochat.core.domain.sticker.LoadStickerPhotoUseCase
+import com.metoly.metochat.core.domain.sticker.ObserveRecentStickersUseCase
 import com.metoly.metochat.core.domain.sticker.ObserveStickerPacksUseCase
+import com.metoly.metochat.core.domain.sticker.RecordStickerUseUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerBackgroundUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerUseCase
+import com.metoly.metochat.core.domain.sticker.RenameStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationError
@@ -244,7 +247,10 @@ class ChatViewModelTest {
                 ),
                 stickers = ChatStickerUseCases(
                     observePacks = ObserveStickerPacksUseCase(stickers),
+                    observeRecent = ObserveRecentStickersUseCase(stickers),
+                    recordUse = RecordStickerUseUseCase(stickers),
                     createPack = CreateStickerPackUseCase(stickers),
+                    renamePack = RenameStickerPackUseCase(stickers),
                     deletePack = DeleteStickerPackUseCase(stickers),
                     importStickers = ImportStickerFilesUseCase(stickers),
                     saveSticker = SaveStickerUseCase(stickers),

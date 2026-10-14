@@ -26,12 +26,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
 
-private const val MAX_FRAME_COUNT = 120
+private const val MAX_FRAME_COUNT = 150
 private const val MAX_DIMENSION = 1_024
-private const val MAX_TOTAL_PIXELS = 6_000_000L
+private const val MAX_TOTAL_PIXELS = 8_000_000L
 private const val MAX_RENDER_DIMENSION = 512
-private const val MAX_CACHED_ANIMATIONS = 6
-private const val MAX_CACHED_ANIMATION_BYTES = 12L * 1024 * 1024
+private const val MAX_CACHED_ANIMATIONS = 8
+private const val MAX_CACHED_ANIMATION_BYTES = 32L * 1024 * 1024
 private const val MIN_FRAME_DELAY_MILLIS = 20
 private const val BYTES_PER_PIXEL = 4L
 private val decodedStickerCache = BoundedLruCache<MediaSource, DecodedStickerAnimation>(
