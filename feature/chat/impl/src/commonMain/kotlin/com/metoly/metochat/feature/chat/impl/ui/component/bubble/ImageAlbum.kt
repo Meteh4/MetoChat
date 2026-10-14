@@ -172,7 +172,7 @@ private fun AlbumTile(
     // One ask per photo: while it arrives, or after a refusal the user has to answer, it is not asked again.
     val needsFetch = isWaiting && download == MediaDownloadUi.NotDownloaded
     LaunchedEffect(needsFetch) {
-        if (needsFetch) onDownload(isAutomatic = true)
+        if (needsFetch) onDownload(true)
     }
     val model: MediaSource? = when {
         localPath != null -> MediaSource.Local(localPath)
@@ -197,6 +197,6 @@ private fun AlbumTile(
             }
         },
     ) {
-        MediaDownloadControl(state = download, enabled = enabled, onDownload = { onDownload(isAutomatic = false) })
+        MediaDownloadControl(state = download, enabled = enabled, onDownload = { onDownload(false) })
     }
 }

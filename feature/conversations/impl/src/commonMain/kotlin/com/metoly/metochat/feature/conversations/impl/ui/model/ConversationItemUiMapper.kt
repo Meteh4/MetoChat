@@ -35,7 +35,7 @@ internal fun ConversationPreview.toItemUi(
             unreadCount > MAX_UNREAD_BADGE -> "$MAX_UNREAD_BADGE+"
             else -> unreadCount.toString()
         },
-        isMuted = mutedUntil != null && mutedUntil > now,
+        isMuted = mutedUntil != null && mutedUntil?.let { it > now } ?: false,
     )
 }
 

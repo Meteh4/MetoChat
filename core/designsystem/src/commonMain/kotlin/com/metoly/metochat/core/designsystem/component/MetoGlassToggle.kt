@@ -6,7 +6,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.updateTransition
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.foundation.border
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -31,14 +31,18 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.util.lerp
 import com.metoly.metochat.core.designsystem.decoration.GlassKind
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.decoration.glassPressScale
 import com.metoly.metochat.core.designsystem.resources.Res
+import com.metoly.metochat.core.designsystem.resources.designsystem_toggle_off
+import com.metoly.metochat.core.designsystem.resources.designsystem_toggle_on
 import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import kotlin.math.PI
@@ -86,7 +90,7 @@ public fun MetoGlassToggle(
     // colour, its stretch and both captions, so they can never disagree. ON_END is the checked
     // rest, OFF_END the unchecked one.
     val travel by transition.animateFloat(
-        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        transitionSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
         label = "metoGlassToggleTravel",
     ) { if (it) ON_END else OFF_END }
     // The resting light breathes: an ambient loop, not a state change, so it runs on an explicit
