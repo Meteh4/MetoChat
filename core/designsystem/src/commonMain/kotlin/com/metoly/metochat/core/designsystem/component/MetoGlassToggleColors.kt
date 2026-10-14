@@ -10,13 +10,14 @@ import androidx.compose.ui.graphics.lerp
  * The colours of a [MetoGlassToggle]. Checked, the indicator is a lamp: [coreColor] is its hot
  * source and [glowColor] the light its beam fades into and casts around it. Unchecked, the lamp is
  * out and the indicator is a solid disc in [thumbColor], the theme's neutral; between the two —
- * while the indicator travels, or is held part-way by a finger — the disc brightens and warms
- * towards the lamp as it dissolves into it. The `disabled…` colours are their muted counterparts.
+ * while the indicator travels, or is held part-way by a finger — the disc brightens and takes the
+ * lamp's colour as it dissolves into it. The `disabled…` colours are their muted counterparts.
  *
- * The lamp's hue is a signal colour, deliberately theme-independent like traffic lights
- * (`MetoPresenceColors`): a warm amber reads "lit, drawing power" in both themes. The unlit disc is
- * the theme's neutral instead, so "off" is quiet. Create instances through
- * [MetoGlassToggleDefaults.colors] so the signal pair and the theme-derived neutral stay in one place.
+ * The lamp is lit in the theme's `primary`, like every other "on" in the app, and its beam fades
+ * into `primaryContainer` — the deeper tone of the same hue on a dark theme, the paler one on a
+ * light theme, so the light falls off into its own colour on both. The unlit disc is the theme's
+ * neutral, so "off" is quiet. Create instances through [MetoGlassToggleDefaults.colors] so the
+ * theme-derived set stays in one place.
  */
 @Immutable
 public class MetoGlassToggleColors internal constructor(
@@ -29,9 +30,9 @@ public class MetoGlassToggleColors internal constructor(
 ) {
     /**
      * The indicator's body colour when it is [lit] of the way from the unlit disc (0) to the lamp at
-     * full power (1): the disc brightens as it warms, then takes the lamp's colour — the way a
-     * filament lights up — rather than crossing straight from grey to yellow, which passes through
-     * olive on a dark disc. Both steps interpolate in Oklab (Compose's colour `lerp`).
+     * full power (1): the disc brightens, then takes the lamp's colour — the way a filament lights
+     * up — rather than crossing straight from grey to the lamp's hue, which dulls half way on a
+     * dark disc. Both steps interpolate in Oklab (Compose's colour `lerp`).
      */
     internal fun bodyColorFor(enabled: Boolean, lit: Float): Color {
         val fraction = lit.coerceIn(0f, 1f)
@@ -56,15 +57,15 @@ public class MetoGlassToggleColors internal constructor(
 public object MetoGlassToggleDefaults {
 
     /**
-     * The [MetoGlassToggleColors]: the amber lamp at full strength, the unlit disc in the theme's
-     * `outline` (the colour Material gives an unchecked switch's thumb), and every colour at the
-     * shared disabled alpha when the toggle does not respond. Override a hue only for a surface
-     * where the signal would not carry.
+     * The [MetoGlassToggleColors]: the lamp in the theme's `primary`, its beam fading into
+     * `primaryContainer`, the unlit disc in the theme's `outline` (the colour Material gives an
+     * unchecked switch's thumb), and every colour at the shared disabled alpha when the toggle does
+     * not respond. Override a hue only for a surface where the primary would not carry.
      */
     @Composable
     public fun colors(
-        coreColor: Color = Core,
-        glowColor: Color = Glow,
+        coreColor: Color = MaterialTheme.colorScheme.primary,
+        glowColor: Color = MaterialTheme.colorScheme.primaryContainer,
         thumbColor: Color = MaterialTheme.colorScheme.outline,
         disabledCoreColor: Color = coreColor.copy(alpha = DISABLED_ALPHA),
         disabledGlowColor: Color = glowColor.copy(alpha = DISABLED_ALPHA),
@@ -79,10 +80,4 @@ public object MetoGlassToggleDefaults {
     )
 
     private const val DISABLED_ALPHA = 0.38f
-
-    /** Checked: a hot amber source, as a lamp lit at full power. */
-    private val Core = Color(0xFFFFE142)
-
-    /** The warm orange the lit beam fades into along the track. */
-    private val Glow = Color(0xFFFF9A17)
 }

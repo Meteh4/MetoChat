@@ -60,7 +60,7 @@ class MetoGlassToggleTest {
 
     @Test
     fun `the travel range is the track minus both rest insets`() {
-        val width = 76f
+        val width = 64f
         val height = 36f
         val range = indicatorTravelRange(width, height)
         assertEquals(
@@ -96,15 +96,19 @@ class MetoGlassToggleTest {
 
     @Test
     fun `the disc rests in the start's end cap and the lamp shines from the rim of the end`() {
-        val width = 76f
+        val width = 64f
         val height = 36f
         val unchecked = indicatorCenterFromStart(0f, width, height)
         val checked = indicatorCenterFromStart(1f, width, height)
         // Conventional switch: unchecked at the start, checked at the end.
         assertTrue(unchecked < width / 2f, "unchecked must rest in the start half, was $unchecked")
         assertTrue(checked > width / 2f, "checked must rest in the end half, was $checked")
-        // The disc sits at the centre of the pill's end cap, like a switch's thumb.
-        assertEquals(height / 2f, unchecked, absoluteTolerance = 0.0001f)
+        // The oval disc sits in the pill's end cap with an even margin, like a switch's thumb: the
+        // gap between its tip and the start end equals the gap above and below it.
+        val halfHeight = height * DISC_RADIUS_FRACTION
+        val halfWidth = halfHeight * DISC_ASPECT
+        assertTrue(halfWidth > halfHeight, "the disc is an oval lying along the track")
+        assertEquals(height / 2f - halfHeight, unchecked - halfWidth, absoluteTolerance = 0.0001f)
         // The lamp's source is nearer the rim than the cap's centre: the torch is held at the end.
         val lampInset = width - checked
         assertTrue(lampInset < height / 2f, "the lamp must sit past the cap's centre, inset $lampInset")
@@ -114,8 +118,26 @@ class MetoGlassToggleTest {
     }
 
     @Test
+    fun `the light runs ahead of the travel and meets it at both rests`() {
+        assertEquals(0f, litAt(0f))
+        assertEquals(1f, litAt(1f))
+        assertEquals(0.75f, litAt(0.5f), absoluteTolerance = 0.000001f)
+        var last = 0f
+        (1..19).forEach { step ->
+            val travel = step / 20f
+            val lit = litAt(travel)
+            assertTrue(lit > travel, "the light must be ahead of the travel at $travel, was $lit")
+            assertTrue(lit > last, "the light must only grow along the travel, $lit after $last")
+            last = lit
+        }
+        // Stray values are clamped, never extrapolated.
+        assertEquals(0f, litAt(-1f))
+        assertEquals(1f, litAt(2f))
+    }
+
+    @Test
     fun `a stray travel value cannot carry the indicator past its rests`() {
-        val width = 76f
+        val width = 64f
         val height = 36f
         assertEquals(indicatorCenterFromStart(0f, width, height), indicatorCenterFromStart(-2f, width, height))
         assertEquals(indicatorCenterFromStart(1f, width, height), indicatorCenterFromStart(5f, width, height))
@@ -123,7 +145,7 @@ class MetoGlassToggleTest {
 
     @Test
     fun `the indicator centre moves monotonically along the travel`() {
-        val width = 76f
+        val width = 64f
         val height = 36f
         var last = indicatorCenterFromStart(0f, width, height)
         (1..20).forEach { step ->

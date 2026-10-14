@@ -47,7 +47,7 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
    - Regular's white point (+0.55 light, −0.22 dark) is set to 0 so the light keeps its colour in
      both themes. The press response (light under the finger, +0.04 white point) is unchanged.
    - Frosted glass (Android below 13) wears `HazeMaterials.ultraThin` instead of `thin`, so the
-     light reads through the tint. The captions are drawn over the glass in both cases and stay
+     light reads through the tint. The unlit disc is drawn over the glass in both cases and stays
      crisp.
    The toggle is the only caller; no component tunes Haze optics on its own (ADR 0010, decision 2).
 3. **Conventional rest places.** The travel fraction is now 0 unchecked, 1 checked: the indicator
@@ -65,23 +65,36 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
    spring or a finger moves it). Brushes are centred on the origin and translated to the source, so
    `drawWithCache` rebuilds them only while the indicator moves and the resting breath redraws
    cached brushes.
-5. **A disc over the glass when unchecked, dissolving into the lamp.** The travel fraction doubles
-   as how lit the indicator is, and the indicator is two layers that cross-fade along it. The disc
-   — solid, crisp, in the theme's `outline` (Material's colour for an unchecked switch's thumb),
-   resting at the centre of the start's end cap like a thumb — is drawn **over** the glass as its
-   content at opacity `1 − lit`, so an unchecked toggle shows no glass effect at all (the glass
-   over an empty backdrop is a flat surface). The lamp is drawn **behind** the glass at opacity
-   `lit`. As the fraction grows the disc brightens and then warms towards the lamp (two Oklab
-   `lerp`s: a straight grey-to-yellow lerp passes through olive on a light theme's dark disc) while
-   it fades, and the refracted, diffused lamp takes over beneath it: the glass effect grows with the
-   light. Haze's Glass style is immutable and replaced only through recomposition, so the optics
-   themselves cannot follow the travel per frame (R-MOT-4); the cross-fade gives the same reading
-   at no per-frame cost. An unchecked toggle reads nothing per frame — the breath is read only by a
-   lit lamp. The green "off" lamp and the ON / OFF captions of the first version are gone, and with
-   them the caption string resources; `MetoGlassToggleColors` is now `core`, `glow`, `thumb` and
-   their disabled counterparts. The disc's rest (0.5 heights from the start) and the lamp's (0.3
-   from the end) make the travel asymmetric by 0.2 heights; a drag still moves the indicator 1:1
-   over that range.
+5. **A disc over the glass when unchecked, dissolving into the lamp.** How lit the indicator is
+   follows the travel fraction — ahead of it: a quadratic ease-out (`litAt`), so a toggle dragged
+   half way is three quarters lit and the change reads as light early instead of a warm disc that
+   only lights up on arrival; the indicator's *place* still follows the travel exactly. The
+   indicator is two layers that cross-fade along that light. The disc — a solid, crisp oval 1.3×
+   as wide as it is tall (an oval lies along the track and dissolves into a light of its own
+   shape; the gathered beam has the same aspect), in the theme's `outline` (Material's colour for
+   an unchecked switch's thumb), resting in the start's end cap with an even margin like a thumb —
+   is drawn **over** the glass as its content at opacity `1 − lit`, so an unchecked toggle shows no
+   glass effect at all (the glass over an empty backdrop is a flat surface). The lamp is drawn
+   **behind** the glass at opacity `lit`. As the light grows the disc brightens and then takes the
+   lamp's colour (two Oklab `lerp`s: a straight grey-to-hue lerp dulls half way on a light theme's
+   dark disc) while it fades, and the refracted, diffused lamp takes over beneath it: the glass
+   effect grows with the light. Haze's Glass style is immutable and replaced only through
+   recomposition, so the optics themselves cannot follow the travel per frame (R-MOT-4); the
+   cross-fade gives the same reading at no per-frame cost. An unchecked toggle reads nothing per
+   frame — the breath is read only by a lit lamp. The green "off" lamp and the ON / OFF captions
+   of the first version are gone, and with them the caption string resources;
+   `MetoGlassToggleColors` is now `core`, `glow`, `thumb` and their disabled counterparts. The
+   disc's rest (0.6 heights from the start) and the lamp's (0.3 from the end) make the travel
+   asymmetric; a drag still moves the indicator 1:1 over that range.
+6. **The lamp is the theme's primary.** The first versions lit an amber signal colour, independent
+   of the theme; review asked for the primary instead, so "on" is the same colour as every other
+   "on" in the app. The beam's source is `primary` (whitened a little at its very centre) and it
+   fades into `primaryContainer` — the deeper tone of the same hue on a dark theme, so the light
+   falls off like a lamp's, and the paler one on a light theme, where it reads as the light's spill
+   on a pale surface. Both come from `MaterialTheme.colorScheme` through
+   `MetoGlassToggleDefaults.colors`, so a themed palette carries into the toggle unchanged. The
+   track was narrowed from 76×36dp to 64×36dp at the same time: the beam's 2:1 oval reaches 45% of
+   the track from the rim either way, and a shorter travel suits a one-finger drag.
 6. **Drag to toggle.** `toggleable` keeps taps, keyboard and the `Switch` semantics; a horizontal
    drag detector after it in the chain takes the gesture over once the touch slop is crossed, which
    cancels the tap. The indicator follows the finger 1:1 along its travel range, so the light comes
@@ -100,7 +113,7 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
 ## Consequences
 
 - The toggle is liquid glass everywhere runtime shaders exist, including the two settings screens
-  that never had a backdrop. Each toggle costs one captured layer and one glass effect of 76×36dp,
+  that never had a backdrop. Each toggle costs one captured layer and one glass effect of 64×36dp,
   redrawn every frame by the breath; measure a settings list on a low-end Android 13 device
   (PROJECT_RULES §12.3).
 - The light's geometry and the lit-content optics were tuned against a simulation of the blur and

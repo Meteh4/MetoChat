@@ -39,12 +39,13 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 /**
  * A state toggle made of the app's glass: a pill track of glass with an indicator that travels from
- * end to end when the state changes. Unchecked, the indicator is a solid disc in the theme's neutral
- * sitting **on** the track — a lamp that is out, with no glass effect at all. Checked, it is a lamp
- * **behind** the glass: a torch held at the track's end and shone along it, its source at the very
- * rim of the pill, its beam fading through orange towards the middle, refracted and diffused by the
- * glass over it. Between the two the disc brightens, warms and dissolves while the lamp comes on
- * behind the glass, so the light — and the glass effect with it — grows *as* the indicator travels,
+ * end to end when the state changes. Unchecked, the indicator is a solid oval disc in the theme's
+ * neutral sitting **on** the track — a lamp that is out, with no glass effect at all. Checked, it is
+ * a lamp **behind** the glass in the theme's primary: a torch held at the track's end and shone
+ * along it, its source at the very rim of the pill, its beam fading into the primary's container
+ * tone towards the middle, refracted and diffused by the glass over it. Between the two the disc
+ * brightens, takes the lamp's colour and dissolves while the lamp comes on behind the glass — ahead
+ * of the travel, so the light — and the glass effect with it — grows *as* the indicator travels,
  * not after it arrives. There are no captions: the lamp is the state.
  *
  * The rest places are the conventional switch's: checked, the lamp shines from the **end** (the
