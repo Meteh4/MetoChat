@@ -3,6 +3,7 @@ package com.metoly.metochat.feature.chat.impl.ui.location
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -18,19 +19,19 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.location_picker_my_location
 import com.metoly.metochat.feature.chat.impl.resources.location_zoom_in
 import com.metoly.metochat.feature.chat.impl.resources.location_zoom_out
+import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private val ProgressSize = 20.dp
 
 /**
- * Zoom buttons (pinch works too, but not with a mouse or for everyone) and, when [onLocate] is
- * set, a button that moves to the device location. All three are the shared [MetoGlassFab], so the
- * map's floating actions are the same buttons as everywhere else.
- *
- * The map offers no backdrop to blur, so these keep an explicit tint: [MetoGlassFab] would
- * otherwise fall back to a flat fill in its untinted glass colour, which reads as an unpainted
- * disc on a map.
+ * The map's floating buttons, stacked at its bottom-end corner: zoom in and out (pinch works too,
+ * but not with a mouse or for everyone) and, when [onLocate] is set, the button that brings the
+ * map to the device — or, on a received location, back to the pin ([locateIcon] and
+ * [locateLabel] say which). All of them are the chat's round glass button ([MetoGlassFab] with
+ * `CircleShape`, the scroll-to-bottom button) over the map, which is the backdrop they blur; the
+ * locate button is tinted in the primary container, as the map's main action.
  */
 @Composable
 internal fun MapControls(
@@ -38,6 +39,8 @@ internal fun MapControls(
     modifier: Modifier = Modifier,
     isLocating: Boolean = false,
     onLocate: (() -> Unit)? = null,
+    locateIcon: DrawableResource = MetoIcons.MyLocation,
+    locateLabel: String = stringResource(Res.string.location_picker_my_location),
 ) {
     Column(
         modifier = modifier,
@@ -47,23 +50,27 @@ internal fun MapControls(
         if (onLocate != null) {
             MetoGlassFab(
                 onClick = { if (!isLocating) onLocate() },
+                shape = CircleShape,
                 containerColor = MaterialTheme.colorScheme.primaryContainer,
             ) {
                 if (isLocating) {
                     CircularProgressIndicator(modifier = Modifier.size(ProgressSize), strokeWidth = 2.dp)
                 } else {
-                    Icon(
-                        painter = painterResource(MetoIcons.MyLocation),
-                        contentDescription = stringResource(Res.string.location_picker_my_location),
-                    )
+                    Icon(painter = painterResource(locateIcon), contentDescription = locateLabel)
                 }
             }
         }
-        MetoGlassFab(onClick = mapState::zoomIn, containerColor = MaterialTheme.colorScheme.primaryContainer) {
-            Icon(painter = painterResource(MetoIcons.Add), contentDescription = stringResource(Res.string.location_zoom_in))
+        MetoGlassFab(onClick = mapState::zoomIn, shape = CircleShape) {
+            Icon(
+                painter = painterResource(MetoIcons.Add),
+                contentDescription = stringResource(Res.string.location_zoom_in),
+            )
         }
-        MetoGlassFab(onClick = mapState::zoomOut, containerColor = MaterialTheme.colorScheme.primaryContainer) {
-            Icon(painter = painterResource(MetoIcons.Remove), contentDescription = stringResource(Res.string.location_zoom_out))
+        MetoGlassFab(onClick = mapState::zoomOut, shape = CircleShape) {
+            Icon(
+                painter = painterResource(MetoIcons.Remove),
+                contentDescription = stringResource(Res.string.location_zoom_out),
+            )
         }
     }
 }

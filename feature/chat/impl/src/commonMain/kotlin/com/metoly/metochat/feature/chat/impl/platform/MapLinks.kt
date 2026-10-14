@@ -10,6 +10,10 @@ internal fun openStreetMapUrl(latitude: Double, longitude: Double): String {
     return "https://www.openstreetmap.org/?mlat=$lat&mlon=$lon#map=$WEB_MAP_ZOOM/$lat/$lon"
 }
 
+/** The pair as people read and paste it: "41.286700, 36.330000" — the same text that is copied. */
+internal fun displayCoordinates(latitude: Double, longitude: Double): String =
+    "${coordinate(latitude)}, ${coordinate(longitude)}"
+
 /** Six decimals (about 10 cm), never in exponent notation ("1.0E-5"), which map apps reject. */
 internal fun coordinate(value: Double): String {
     val micro = (value * MICRO).roundToLong()

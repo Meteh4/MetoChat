@@ -155,7 +155,33 @@ class LocationPickerViewModelTest {
         runCurrent()
 
         assertFalse(viewModel.state.value.isLocating)
-        assertEquals(listOf<LocationPickerEffect>(LocationPickerEffect.MoveCamera(GeoPoint(41.0, 36.0))), effects)
+        assertEquals(GeoPoint(41.0, 36.0), viewModel.state.value.deviceLocation)
+        assertEquals(listOf<LocationPickerEffect>(LocationPickerEffect.MoveCamera(GeoPoint(41.0, 36.0), fly = true)), effects)
+    }
+
+    @Test
+    fun pinOnTheDeviceIsYourLocationAndAStreetAwayIsNot() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        viewModel.onAction(LocationPickerAction.LocateDevice)
+        runCurrent()
+
+        viewModel.onAction(LocationPickerAction.CenterChanged(GeoPoint(41.0001, 36.0001)))
+        assertTrue(viewModel.state.value.isAtDeviceLocation)
+
+        viewModel.onAction(LocationPickerAction.CenterChanged(GeoPoint(41.002, 36.0)))
+        assertFalse(viewModel.state.value.isAtDeviceLocation)
+    }
+
+    @Test
+    fun aFailedLocateLeavesTheDeviceUnknown() = runTest(dispatcher) {
+        location.currentLocationResult = AppResult.Failure(LocationError.Disabled)
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(LocationPickerAction.LocateDevice)
+        runCurrent()
+
+        assertNull(viewModel.state.value.deviceLocation)
+        assertEquals(listOf<LocationPickerEffect>(LocationPickerEffect.ShowLocationError(LocationError.Disabled)), effects)
     }
 
     @Test

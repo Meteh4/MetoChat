@@ -1,22 +1,17 @@
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -24,17 +19,14 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
-import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import org.jetbrains.compose.resources.DrawableResource
-import org.jetbrains.compose.resources.painterResource
 
 /**
  * One tile of a settings list: the app's rounded list tile ([MetoGlassSurface]: glass over a
@@ -97,7 +89,7 @@ public fun MetoSettingTile(
         label = "metoSettingTilePress",
     )
     val lightIntensity by animateFloatAsState(
-        targetValue = if (isPressed && enabled) LIGHT_PRESSED_INTENSITY else LIGHT_IDLE_INTENSITY,
+        targetValue = if (isPressed && enabled) MetoIconDiscDefaults.PressedLight else MetoIconDiscDefaults.IdleLight,
         animationSpec = motion.fastEffectsSpec<Float>(),
         label = "metoSettingTileLight",
     )
@@ -129,24 +121,8 @@ public fun MetoSettingTile(
             if (leading != null) {
                 leading()
             } else if (icon != null) {
-                Box(
-                    modifier = Modifier
-                        .size(DiscSize)
-                        .clip(CircleShape)
-                        // Lit from the centre outward, dying out exactly at the ring (R-COMP-21).
-                        .drawBehind {
-                            drawRadialLight(color = tint, radius = size.minDimension / 2f, intensity = lightIntensity)
-                        }
-                        .border(width = MetoBorder.width, color = MetoBorder.color, shape = CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(icon),
-                        contentDescription = null,
-                        tint = tint,
-                        modifier = Modifier.size(MetoSpacing.xl),
-                    )
-                }
+                // The light is read in the disc's draw phase only (R-MOT-4).
+                MetoIconDisc(icon = icon, tint = tint, lightIntensity = { lightIntensity })
             }
             Column(
                 modifier = Modifier.weight(1f),
@@ -219,4 +195,3 @@ private const val SELECTED_LIGHT_ALPHA = 0.12f
 
 /** The theme's disabled content alpha. */
 private const val DISABLED_ALPHA = 0.38f
-private val DiscSize = MetoSpacing.touchTarget - MetoSpacing.xs

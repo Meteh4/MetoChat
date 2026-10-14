@@ -16,8 +16,10 @@ import kotlinx.serialization.UseSerializers
 /**
  * @property place what is under the pin, `null` while unknown or when nothing is named there.
  * @property isResolving the place under the pin is being looked up.
- * @property results search results; shown instead of the map while not empty.
+ * @property results search results; shown over the map while not empty.
  * @property canLocateDevice the "my location" button is shown.
+ * @property deviceLocation where the device was last found, `null` until located: the blue dot.
+ * @property isAtDeviceLocation the pin is on the device, give or take a few steps.
  */
 @Immutable
 @Serializable
@@ -29,6 +31,8 @@ internal data class LocationPickerUiState(
     val hasSearched: Boolean = false,
     val canLocateDevice: Boolean = false,
     val isLocating: Boolean = false,
+    val deviceLocation: GeoPoint? = null,
+    val isAtDeviceLocation: Boolean = false,
 )
 
 @Serializable
@@ -63,8 +67,9 @@ internal sealed interface LocationPickerAction {
 @Serializable
 internal sealed interface LocationPickerEffect {
 
+    /** Bring the camera to [center]; [fly] glides there when it is near (a re-centre), else it jumps. */
     @Serializable
-    data class MoveCamera(val center: GeoPoint) : LocationPickerEffect
+    data class MoveCamera(val center: GeoPoint, val fly: Boolean = false) : LocationPickerEffect
 
     @Serializable
     data class ShowLocationError(val error: LocationError) : LocationPickerEffect

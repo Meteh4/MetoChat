@@ -122,6 +122,8 @@ Text and location messages skip steps 1–2, so they keep the synchronous orderi
   - **Desktop:** cannot locate the device and starts from the map.
 - **Opening a location:** a received location opens a full-screen map. "Open in maps" hands it to the
   platform's maps app (`geo:` on Android, Apple Maps on iOS) and falls back to openstreetmap.org.
+- **The screens and the bubble around this engine** (glass chrome over the map, the dropping pin,
+  the device dot, the watermark attribution, night tiles) are [ADR 0021](0021-location-sharing.md).
 
 None of this needs an API key, a billing account or a domain.
 
