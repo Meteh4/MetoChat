@@ -82,6 +82,7 @@ public fun MetoGlassModalBottomSheet(
 }
 
 /** The drag handle and the content in a column, with the covered layer's toasts over its bottom edge. */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SheetBody(
     coveredToasts: MetoToastState?,
