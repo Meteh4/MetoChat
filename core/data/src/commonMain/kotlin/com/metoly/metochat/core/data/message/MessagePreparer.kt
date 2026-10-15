@@ -11,6 +11,7 @@ import com.metoly.metochat.core.data.media.MimeTypes
 import com.metoly.metochat.core.data.media.VideoDetails
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.domain.validation.MessageLimits
+import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordedAudio
@@ -38,7 +39,8 @@ import kotlinx.coroutines.withContext
  * Turns a [MessageDraft] into a [DeliveryPlan]:
  *
  * - **Photos** are re-encoded ([ImageCompressor]): oriented, at most
- *   [MessageLimits.MAX_IMAGE_DIMENSION] px, without metadata. GIFs are sent as they are (animation).
+ *   [MessageLimits.MAX_IMAGE_DIMENSION] px (or [MessageLimits.MAX_HD_IMAGE_DIMENSION] px, less
+ *   compressed, in [ImageQuality.High]), without metadata. GIFs are sent as they are (animation).
  * - **Videos** are sent as recorded, with a JPEG thumbnail, size and duration ([VideoInspector]).
  * - **Documents** and **voice notes** are sent as they are.
  * - **Audio files** are sent as they are, with their name and length ([AudioInspector]).
@@ -140,7 +142,9 @@ internal class MessagePreparer(
     }
 
     private suspend fun prepareImages(draft: MessageDraft.Images, remoteFolder: String, workDirectory: String): DeliveryPlan {
-        val prepared = draft.files.mapIndexed { index, file -> prepareImage(index, file, remoteFolder, workDirectory) }
+        val prepared = draft.files.mapIndexed { index, file ->
+            prepareImage(index, file, draft.qualityOf(file), remoteFolder, workDirectory)
+        }
         val images = prepared.map { it.attachment }
         val request = SendMessageRequestDto(
             kind = if (images.size == 1) MessageKindDto.IMAGE else MessageKindDto.MULTI_IMAGE,
@@ -157,7 +161,13 @@ internal class MessagePreparer(
 
     private class PreparedImage(val upload: PendingUpload, val attachment: ImageAttachment, val size: ImageSize?)
 
-    private suspend fun prepareImage(index: Int, file: LocalFile, remoteFolder: String, workDirectory: String): PreparedImage {
+    private suspend fun prepareImage(
+        index: Int,
+        file: LocalFile,
+        quality: ImageQuality,
+        remoteFolder: String,
+        workDirectory: String,
+    ): PreparedImage {
         val original = readOrThrow(file)
         val originalType = MimeTypes.of(file.mimeType, file.name)
         val isGif = originalType == MimeTypes.GIF
@@ -166,8 +176,12 @@ internal class MessagePreparer(
         val (bytes, contentType, extension) = if (isGif) {
             Triple(original, MimeTypes.GIF, "gif")
         } else {
+            val (maxDimension, jpegQuality) = when (quality) {
+                ImageQuality.Standard -> MessageLimits.MAX_IMAGE_DIMENSION to JPEG_QUALITY
+                ImageQuality.High -> MessageLimits.MAX_HD_IMAGE_DIMENSION to HD_JPEG_QUALITY
+            }
             val compressed = suspendRunCatching {
-                imageCompressor.compress(original, keepTransparency, MessageLimits.MAX_IMAGE_DIMENSION, JPEG_QUALITY)
+                imageCompressor.compress(original, keepTransparency, maxDimension, jpegQuality)
             }.getOrElse { error ->
                 log.w(error) { "A photo could not be decoded" }
                 throw MessagePreparationException(MessageError.UnsupportedFile, error)
@@ -404,6 +418,7 @@ internal class MessagePreparer(
 
     private companion object {
         const val JPEG_QUALITY = 82
+        const val HD_JPEG_QUALITY = 92
         const val THUMBNAIL_NAME = "0_thumb.jpg"
         const val DEFAULT_VIDEO_TYPE = "video/mp4"
         const val DEFAULT_AUDIO_TYPE = "audio/mp4"

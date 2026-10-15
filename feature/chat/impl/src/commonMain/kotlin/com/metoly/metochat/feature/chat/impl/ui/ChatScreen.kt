@@ -116,6 +116,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_search_result_missin
 import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.attachment.PhotoLibraryAccess
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.MediaEditorScreen
 import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberAttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberPhotoLibraryAccess
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
@@ -190,6 +191,8 @@ internal fun ChatDestination(
     // The sticker editor and picker cover the chat and its toasts; sticker feedback goes to a
     // host of their own, which each of them shows.
     val stickerToastState = rememberMetoToastState()
+    // The media editor covers the chat too; what goes wrong with the staged files is shown on it.
+    val mediaToastState = rememberMetoToastState()
     val stickerSheetState = rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val playback = rememberAudioPlayback()
@@ -261,7 +264,10 @@ internal fun ChatDestination(
                 stickerToastState.show(getString(Res.string.chat_sticker_toast_removed), MetoToastKind.Success)
             }
             // Every other effect reports a failure.
-            else -> scope.launch { toastState.show(effect.message(), MetoToastKind.Error) }
+            else -> scope.launch {
+                val host = if (state.mediaEditor != null) mediaToastState else toastState
+                host.show(effect.message(), MetoToastKind.Error)
+            }
         }
     }
     LifecycleResumeEffect(viewModel) {
@@ -279,6 +285,7 @@ internal fun ChatDestination(
             recording = { recording.value },
             toastState = toastState,
             stickerToastState = stickerToastState,
+            mediaToastState = mediaToastState,
             playback = playback,
             downloads = viewModel.downloads,
             pickers = pickers,
@@ -314,6 +321,7 @@ internal fun ChatScreen(
     recording: () -> RecordingUi?,
     toastState: MetoToastState,
     stickerToastState: MetoToastState,
+    mediaToastState: MetoToastState,
     playback: AudioPlayback,
     downloads: MediaDownloads,
     pickers: AttachmentPickers,
@@ -526,6 +534,7 @@ internal fun ChatScreen(
             onSend = { text -> onAction(ChatAction.SendMessage(text)) },
             onHasTextChanged = { hasText -> onAction(ChatAction.InputChanged(hasText)) },
             onRemoveAttachment = { key -> onAction(ChatAction.RemoveAttachment(key)) },
+            onOpenAttachment = { key -> onAction(ChatAction.OpenMediaEditor(key)) },
             onRecordRequested = {
                 // Recording and playback never overlap.
                 playback.pause()
@@ -754,6 +763,7 @@ internal fun ChatScreen(
                         importingRecentMedia = state.importingRecentMedia,
                         photoAccess = photoAccess,
                         onToggleRecentMedia = onToggleRecentMedia,
+                        onContinue = { onAction(ChatAction.OpenMediaEditor()) },
                         onChosen = { attachPanel = AttachPanelState.Closed },
                         onYielded = {
                             if (attachPanel == AttachPanelState.YieldingToKeyboard) attachPanel = AttachPanelState.Closed
@@ -762,7 +772,7 @@ internal fun ChatScreen(
                 }
             }
         }
-        // The editor covers the chat, as the map screens do, with its own back handling.
+        // The editors cover the chat, as the map screens do, with their own back handling.
         state.stickerEditor?.let { editor ->
             StickerEditorScreen(
                 editor = editor,
@@ -772,6 +782,26 @@ internal fun ChatScreen(
                 onClose = { onAction(ChatAction.CancelStickerEditor) },
                 modifier = Modifier.fillMaxSize(),
             )
+        }
+        state.mediaEditor?.let { editor ->
+            MediaEditorScreen(
+                editor = editor,
+                attachments = state.attachments,
+                captionState = composerState,
+                toastState = mediaToastState,
+                onAction = onAction,
+                onAddMore = pickers.pickMedia,
+                onClose = { onAction(ChatAction.CloseMediaEditor) },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+    }
+    // The media editor takes over the screen: the keyboard and the panel under the composer go.
+    val isMediaEditorOpen = state.mediaEditor != null
+    LaunchedEffect(isMediaEditorOpen) {
+        if (isMediaEditorOpen) {
+            focusManager.clearFocus()
+            attachPanel = AttachPanelState.Closed
         }
     }
 

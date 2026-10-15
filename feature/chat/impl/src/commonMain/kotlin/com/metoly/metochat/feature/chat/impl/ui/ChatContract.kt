@@ -5,6 +5,7 @@ package com.metoly.metochat.feature.chat.impl.ui
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
@@ -20,6 +21,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
@@ -170,6 +173,7 @@ internal data class ChatUiState(
     val isScreenVisible: Boolean = false,
     val activeStickerPackId: String? = null,
     val stickerEditor: StickerEditorUi? = null,
+    val mediaEditor: MediaEditorUi? = null,
     val search: ChatSearchUi = ChatSearchUi(),
     val pendingJumpMessageId: String? = null,
     val votingPollIds: ImmutableList<String> = persistentListOf(),
@@ -266,6 +270,29 @@ internal sealed interface ChatAction {
 
     @Serializable
     data class RemoveAttachment(val key: String) : ChatAction
+
+    /** Moves staged file [key] to position [toIndex] among the staged files (a drag in the editor's strip). */
+    @Serializable
+    data class MoveAttachment(val key: String, val toIndex: Int) : ChatAction
+
+    /** Opens the media editor on staged file [key], or on the first staged photo or video. */
+    @Serializable
+    data class OpenMediaEditor(val key: String? = null) : ChatAction
+
+    /** Closes the media editor; the files stay staged above the composer. */
+    @Serializable
+    data object CloseMediaEditor : ChatAction
+
+    /** Staged photo [key] now shows [edits], rendered into [rendered]; the picked photo is kept as the original. */
+    @Serializable
+    data class ApplyImageEdits(val key: String, val edits: ImageEditsUi, val rendered: LocalFile) : ChatAction
+
+    /** Staged photo [key] goes back to the picked photo. */
+    @Serializable
+    data class ClearImageEdits(val key: String) : ChatAction
+
+    @Serializable
+    data class SetAttachmentQuality(val key: String, val quality: ImageQuality) : ChatAction
 
     /** Start recording a voice message; the microphone permission is already granted. */
     @Serializable

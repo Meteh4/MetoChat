@@ -44,6 +44,7 @@ private fun AttachPanelPreview(recent: RecentMediaUi, darkTheme: Boolean) {
             importingRecentMedia = persistentListOf("media-5"),
             photoAccess = PreviewAccess,
             onToggleRecentMedia = {},
+            onContinue = {},
             onChosen = {},
             onYielded = {},
         )

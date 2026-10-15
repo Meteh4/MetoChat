@@ -165,6 +165,7 @@ internal fun ChatComposer(
                     StagedAttachments(
                         attachments = attachments,
                         onRemove = actions.onRemoveAttachment,
+                        onOpen = actions.onOpenAttachment,
                         modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.md),
                     )
                 }
@@ -264,6 +265,8 @@ internal class ComposerActions(
     val onSend: (text: String) -> Unit,
     val onHasTextChanged: (hasText: Boolean) -> Unit,
     val onRemoveAttachment: (key: String) -> Unit,
+    /** A staged photo or video was tapped: the media editor opens on it. */
+    val onOpenAttachment: (key: String) -> Unit,
     /** The user wants to record; the screen asks for the microphone permission first. */
     val onRecordRequested: () -> Unit,
     val onStopRecording: (send: Boolean) -> Unit,

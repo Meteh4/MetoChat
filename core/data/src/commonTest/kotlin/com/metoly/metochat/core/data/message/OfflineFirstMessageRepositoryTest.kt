@@ -10,10 +10,13 @@ import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
 import com.metoly.metochat.core.data.fake.ImmediateTransactions
+import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.CONVERSATION
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.ME
+import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
+import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ClientMessageId
@@ -71,14 +74,17 @@ class OfflineFirstMessageRepositoryTest {
     private val rejected = IllegalStateException("Rejected by the server")
 
     /** [scope] is the "application": cancelling it is like the app being killed. */
-    private fun TestScope.repository(scope: CoroutineScope = backgroundScope): OfflineFirstMessageRepository {
+    private fun TestScope.repository(
+        scope: CoroutineScope = backgroundScope,
+        imageCompressor: ImageCompressor = PassThroughImageCompressor,
+    ): OfflineFirstMessageRepository {
         var nextClientId = 0
         return OfflineFirstMessageRepository(
             remote = remote,
             media = media,
             preparer = MessagePreparer(
                 files = files,
-                imageCompressor = PassThroughImageCompressor,
+                imageCompressor = imageCompressor,
                 videoInspector = FakeVideoInspector(),
                 audioInspector = { AUDIO_DURATION_MILLIS },
                 ioDispatcher = StandardTestDispatcher(testScheduler),
@@ -424,6 +430,35 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(listOf("0.jpg", "1.jpg", "2.jpg"), request.attachments.map { it.path.substringAfterLast('/') })
         assertEquals(3, (latest.messages.single().content as MessageContent.MultiImage).images.size)
         assertTrue(files.files.keys.none { it.startsWith(files.outboxDirectory("client-1")) })
+    }
+
+    @Test
+    fun photosAreReducedToTheQualityChosenForEachOfThem() = runTest {
+        val compressions = mutableListOf<Pair<Int, Int>>()
+        val repository = repository(
+            imageCompressor = { bytes, _, maxDimension, quality ->
+                compressions += maxDimension to quality
+                bytes
+            },
+        )
+        observe(repository)
+        val photos = (1..2).map { index ->
+            files.files["picked/$index.jpg"] = ByteArray(100) { index.toByte() }
+            LocalFile("picked/$index.jpg", "$index.jpg", 100, "image/jpeg")
+        }
+
+        repository.sendMessage(
+            conversationId,
+            MessageDraft.Images(photos, qualities = mapOf(photos[1].uri to ImageQuality.High)),
+        )
+        runCurrent()
+
+        assertEquals(
+            listOf(MessageLimits.MAX_IMAGE_DIMENSION, MessageLimits.MAX_HD_IMAGE_DIMENSION),
+            compressions.map { it.first },
+        )
+        // The HD copy is also encoded with less loss.
+        assertTrue(compressions[1].second > compressions[0].second)
     }
 
     @Test

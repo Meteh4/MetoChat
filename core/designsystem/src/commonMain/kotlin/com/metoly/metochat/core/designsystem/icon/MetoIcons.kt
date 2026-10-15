@@ -4,8 +4,10 @@ import com.metoly.metochat.core.designsystem.resources.Res
 import com.metoly.metochat.core.designsystem.resources.ic_account_circle
 import com.metoly.metochat.core.designsystem.resources.ic_add
 import com.metoly.metochat.core.designsystem.resources.ic_add_comment
+import com.metoly.metochat.core.designsystem.resources.ic_add_photo_alternate
 import com.metoly.metochat.core.designsystem.resources.ic_alternate_email
 import com.metoly.metochat.core.designsystem.resources.ic_arrow_back
+import com.metoly.metochat.core.designsystem.resources.ic_arrow_forward
 import com.metoly.metochat.core.designsystem.resources.ic_attach_file
 import com.metoly.metochat.core.designsystem.resources.ic_audiotrack
 import com.metoly.metochat.core.designsystem.resources.ic_auto_fix
@@ -25,6 +27,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_delete
 import com.metoly.metochat.core.designsystem.resources.ic_description
 import com.metoly.metochat.core.designsystem.resources.ic_done_all
 import com.metoly.metochat.core.designsystem.resources.ic_download
+import com.metoly.metochat.core.designsystem.resources.ic_draw
 import com.metoly.metochat.core.designsystem.resources.ic_edit
 import com.metoly.metochat.core.designsystem.resources.ic_eraser
 import com.metoly.metochat.core.designsystem.resources.ic_error
@@ -33,6 +36,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_flip
 import com.metoly.metochat.core.designsystem.resources.ic_gesture
 import com.metoly.metochat.core.designsystem.resources.ic_gif
 import com.metoly.metochat.core.designsystem.resources.ic_groups
+import com.metoly.metochat.core.designsystem.resources.ic_hd
 import com.metoly.metochat.core.designsystem.resources.ic_history
 import com.metoly.metochat.core.designsystem.resources.ic_image
 import com.metoly.metochat.core.designsystem.resources.ic_keyboard
@@ -68,6 +72,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_send
 import com.metoly.metochat.core.designsystem.resources.ic_share
 import com.metoly.metochat.core.designsystem.resources.ic_star
 import com.metoly.metochat.core.designsystem.resources.ic_storage
+import com.metoly.metochat.core.designsystem.resources.ic_title
 import com.metoly.metochat.core.designsystem.resources.ic_undo
 import com.metoly.metochat.core.designsystem.resources.ic_videocam
 import com.metoly.metochat.core.designsystem.resources.ic_visibility
@@ -154,4 +159,9 @@ public object MetoIcons {
     public val Undo: DrawableResource get() = Res.drawable.ic_undo
     public val ZoomIn: DrawableResource get() = Res.drawable.ic_zoom_in
     public val ZoomOut: DrawableResource get() = Res.drawable.ic_zoom_out
+    public val AddPhoto: DrawableResource get() = Res.drawable.ic_add_photo_alternate
+    public val ArrowForward: DrawableResource get() = Res.drawable.ic_arrow_forward
+    public val Draw: DrawableResource get() = Res.drawable.ic_draw
+    public val Hd: DrawableResource get() = Res.drawable.ic_hd
+    public val Title: DrawableResource get() = Res.drawable.ic_title
 }

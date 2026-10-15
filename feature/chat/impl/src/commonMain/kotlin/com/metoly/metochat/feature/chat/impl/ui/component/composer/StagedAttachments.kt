@@ -1,6 +1,7 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.composer
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,6 +30,7 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_attachment_open
 import com.metoly.metochat.feature.chat.impl.resources.chat_attachment_remove
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
@@ -42,11 +44,15 @@ private val RemoveButtonSize = 28.dp
 private val RemoveIconSize = 16.dp
 private const val REMOVE_BACKGROUND_ALPHA = 0.6f
 
-/** Picked files above the composer, each with a button that removes it. */
+/**
+ * Picked files above the composer, each with a button that removes it. A photo or video opens
+ * the media editor when tapped ([onOpen]), where it is seen large, edited and captioned.
+ */
 @Composable
 internal fun StagedAttachments(
     attachments: ImmutableList<StagedAttachmentUi>,
     onRemove: (key: String) -> Unit,
+    onOpen: (key: String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     LazyRow(
@@ -55,18 +61,30 @@ internal fun StagedAttachments(
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {
         items(items = attachments, key = { it.key }) { attachment ->
-            AttachmentTile(attachment = attachment, onRemove = { onRemove(attachment.key) }, modifier = Modifier.animateItem())
+            AttachmentTile(
+                attachment = attachment,
+                onRemove = { onRemove(attachment.key) },
+                onOpen = { onOpen(attachment.key) }.takeIf { attachment.isMedia },
+                modifier = Modifier.animateItem(),
+            )
         }
     }
 }
 
 @Composable
-private fun AttachmentTile(attachment: StagedAttachmentUi, onRemove: () -> Unit, modifier: Modifier = Modifier) {
+private fun AttachmentTile(
+    attachment: StagedAttachmentUi,
+    onRemove: () -> Unit,
+    onOpen: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val openLabel = stringResource(Res.string.chat_attachment_open)
     Box(
         modifier = modifier
             .size(TileSize)
             .clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+            .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+            .then(if (onOpen != null) Modifier.clickable(onClickLabel = openLabel, onClick = onOpen) else Modifier),
     ) {
         when (attachment.kind) {
             AttachmentKind.Image -> AsyncImage(

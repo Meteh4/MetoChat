@@ -1,5 +1,6 @@
 package com.metoly.metochat.feature.chat.impl.ui.model
 
+import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.message.MessageDraft
 import kotlin.test.Test
@@ -38,6 +39,30 @@ class AttachmentUiTest {
         val drafts = buildDrafts(listOf(staged("1.jpg", AttachmentKind.Image), staged("2.jpg", AttachmentKind.Image)), "Trip")
 
         assertEquals(listOf<MessageDraft>(MessageDraft.Images(listOf(file("1.jpg"), file("2.jpg")), caption = "Trip")), drafts)
+    }
+
+    @Test
+    fun onlyPhotosSentInHighQualityAreListedInTheAlbum() {
+        val edited = StagedAttachmentUi(
+            file = file("1-edited.jpg"),
+            kind = AttachmentKind.Image,
+            original = file("1.jpg"),
+            edits = ImageEditsUi(mirrored = true),
+            quality = ImageQuality.High,
+        )
+        assertEquals("/picked/1.jpg", edited.key)
+
+        val drafts = buildDrafts(listOf(edited, staged("2.jpg", AttachmentKind.Image)), "")
+
+        assertEquals(
+            listOf<MessageDraft>(
+                MessageDraft.Images(
+                    files = listOf(file("1-edited.jpg"), file("2.jpg")),
+                    qualities = mapOf("/picked/1-edited.jpg" to ImageQuality.High),
+                ),
+            ),
+            drafts,
+        )
     }
 
     @Test

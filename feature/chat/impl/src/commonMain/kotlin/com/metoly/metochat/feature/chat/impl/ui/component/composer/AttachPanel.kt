@@ -29,6 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
@@ -84,6 +85,7 @@ internal enum class AttachPanelState {
  *   slides away over it. Otherwise it slides in.
  * - [AttachPanelState.YieldingToKeyboard]: the keyboard slides in over the panel, which then
  *   reports [onYielded].
+ * - Photos picked from the recent strip are taken on to the media editor with [onContinue].
  *
  * The height follows the keyboard in the layout phase only (no recomposition per frame).
  */
@@ -96,6 +98,7 @@ internal fun AttachPanel(
     importingRecentMedia: ImmutableList<String>,
     photoAccess: PhotoLibraryAccess,
     onToggleRecentMedia: (id: String) -> Unit,
+    onContinue: () -> Unit,
     onChosen: () -> Unit,
     onYielded: () -> Unit,
     modifier: Modifier = Modifier,
@@ -187,6 +190,15 @@ internal fun AttachPanel(
                 )
             }
         }
+        // Picked photos go on to the media editor; the panel closes behind it.
+        AttachContinueButton(
+            count = selectedRecentMedia.size,
+            onClick = {
+                onChosen()
+                onContinue()
+            },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(MetoSpacing.lg),
+        )
     }
 }
 

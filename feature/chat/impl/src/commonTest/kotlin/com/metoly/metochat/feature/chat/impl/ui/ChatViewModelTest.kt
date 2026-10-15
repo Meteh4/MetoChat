@@ -50,6 +50,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.DeviceMedia
 import com.metoly.metochat.core.model.media.DeviceMediaThumbnail
+import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
@@ -96,6 +97,7 @@ import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
@@ -728,6 +730,90 @@ class ChatViewModelTest {
         runCurrent()
 
         assertEquals(listOf<MessageDraft>(MessageDraft.Images(listOf(photo(2)))), messages.sent)
+    }
+
+    @Test
+    fun pickedPhotosOpenTheMediaEditorOnTheFirstOfThem() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(pdf), source = AttachSource.Documents))
+        runCurrent()
+        assertNull(viewModel.state.value.mediaEditor)
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2)), source = AttachSource.Media))
+        runCurrent()
+        assertEquals(photo(1).uri, viewModel.state.value.mediaEditor?.focusKey)
+
+        // Files added while it is open move it to the first new one.
+        viewModel.onAction(ChatAction.AttachFiles(listOf(video), source = AttachSource.Media))
+        runCurrent()
+        assertEquals(video.uri, viewModel.state.value.mediaEditor?.focusKey)
+
+        viewModel.onAction(ChatAction.CloseMediaEditor)
+        runCurrent()
+        assertNull(viewModel.state.value.mediaEditor)
+        assertEquals(3, viewModel.state.value.attachments.size)
+    }
+
+    @Test
+    fun mediaEditorClosesWithTheLastPhotoAndOnSend() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2)), source = AttachSource.Media))
+
+        viewModel.onAction(ChatAction.RemoveAttachment(photo(1).uri))
+        runCurrent()
+        assertNotNull(viewModel.state.value.mediaEditor)
+
+        viewModel.onAction(ChatAction.RemoveAttachment(photo(2).uri))
+        runCurrent()
+        assertNull(viewModel.state.value.mediaEditor)
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(3)), source = AttachSource.Media))
+        viewModel.onAction(ChatAction.SendMessage(""))
+        runCurrent()
+        assertNull(viewModel.state.value.mediaEditor)
+    }
+
+    @Test
+    fun stagedFilesCanBeReorderedAndOpenedInTheEditor() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2), photo(3)), source = AttachSource.Media))
+        viewModel.onAction(ChatAction.CloseMediaEditor)
+
+        viewModel.onAction(ChatAction.MoveAttachment(photo(3).uri, toIndex = 0))
+        viewModel.onAction(ChatAction.OpenMediaEditor(photo(2).uri))
+        runCurrent()
+
+        assertEquals(listOf(photo(3).uri, photo(1).uri, photo(2).uri), viewModel.state.value.attachments.map { it.key })
+        assertEquals(photo(2).uri, viewModel.state.value.mediaEditor?.focusKey)
+    }
+
+    @Test
+    fun editedPhotosAreSentAsRenderedInTheQualityChosen() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val rendered = LocalFile(uri = "/edited/1.jpg", name = "1.jpg", sizeBytes = 900, mimeType = "image/jpeg")
+        val edits = ImageEditsUi(quarterTurns = 1)
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2)), source = AttachSource.Media))
+
+        viewModel.onAction(ChatAction.ApplyImageEdits(photo(1).uri, edits, rendered))
+        viewModel.onAction(ChatAction.SetAttachmentQuality(photo(2).uri, ImageQuality.High))
+        runCurrent()
+        val edited = viewModel.state.value.attachments.first()
+        assertEquals(photo(1).uri, edited.key)
+        assertEquals(rendered, edited.file)
+        assertEquals(photo(1), edited.source)
+        assertEquals(edits, edited.edits)
+
+        viewModel.onAction(ChatAction.ClearImageEdits(photo(2).uri))
+        viewModel.onAction(ChatAction.SendMessage(""))
+        runCurrent()
+
+        assertEquals(
+            listOf<MessageDraft>(
+                MessageDraft.Images(listOf(rendered, photo(2)), qualities = mapOf(photo(2).uri to ImageQuality.High)),
+            ),
+            messages.sent,
+        )
     }
 
     @Test

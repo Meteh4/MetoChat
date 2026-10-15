@@ -35,8 +35,11 @@ public object MessageLimits {
     /** Bars of a voice message waveform. */
     public const val WAVEFORM_BARS: Int = 48
 
-    /** Longest side of a photo after compression. */
+    /** Longest side of a photo after compression in standard quality. */
     public const val MAX_IMAGE_DIMENSION: Int = 2048
+
+    /** Longest side of a photo sent in high quality ("HD", ADR 0024). */
+    public const val MAX_HD_IMAGE_DIMENSION: Int = 4096
 
     /**
      * Extensions of the audio files that can be sent (the audio picker offers these). Files whose

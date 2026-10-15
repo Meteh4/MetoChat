@@ -44,6 +44,8 @@ import com.metoly.metochat.feature.chat.impl.ui.media.fileKey
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
@@ -148,6 +150,7 @@ private data class LocalState(
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
     val activeStickerPackId: String? = null,
     val stickerEditor: StickerEditorUi? = null,
+    val mediaEditor: MediaEditorUi? = null,
     val search: SearchState = SearchState(),
     val pendingJumpMessageId: String? = null,
     val votingPollIds: ImmutableList<String> = persistentListOf(),
@@ -430,6 +433,7 @@ internal class ChatViewModel(
             isScreenVisible = screen.isScreenVisible,
             activeStickerPackId = local.activeStickerPackId,
             stickerEditor = local.stickerEditor,
+            mediaEditor = local.mediaEditor,
             search = searchUi(search = local.search, preview = loaded?.preview, viewerId = messages.viewerId),
             pendingJumpMessageId = local.pendingJumpMessageId,
             votingPollIds = local.votingPollIds,
@@ -475,6 +479,12 @@ internal class ChatViewModel(
             is ChatAction.InputChanged -> composerEdits.tryEmit(action.hasText)
             is ChatAction.AttachFiles -> attach(action.files, action.source, action.unreadableCount)
             is ChatAction.RemoveAttachment -> removeAttachment(action.key)
+            is ChatAction.MoveAttachment -> moveAttachment(action.key, action.toIndex)
+            is ChatAction.OpenMediaEditor -> openMediaEditor(action.key)
+            ChatAction.CloseMediaEditor -> localState.update { it.copy(mediaEditor = null) }
+            is ChatAction.ApplyImageEdits -> applyImageEdits(action.key, action.edits, action.rendered)
+            is ChatAction.ClearImageEdits -> clearImageEdits(action.key)
+            is ChatAction.SetAttachmentQuality -> updateAttachment(action.key) { it.copy(quality = action.quality) }
             ChatAction.StartRecording -> startRecording()
             is ChatAction.StopRecording -> stopRecording(send = action.send)
             ChatAction.MicrophonePermissionDenied -> emit(ChatEffect.ShowRecordingError(RecordingError.PermissionDenied))
@@ -804,7 +814,14 @@ internal class ChatViewModel(
             useCases.sendMessage(conversationId, draft, replyTo = local.replyTo.takeIf { index == 0 })
                 .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         }
-        localState.update { it.copy(attachments = persistentListOf(), composerMode = ComposerModeUi.Compose, replyTo = null) }
+        localState.update {
+            it.copy(
+                attachments = persistentListOf(),
+                composerMode = ComposerModeUi.Compose,
+                replyTo = null,
+                mediaEditor = null,
+            )
+        }
         composerEdits.tryEmit(false)
     }
 
@@ -1086,7 +1103,12 @@ internal class ChatViewModel(
 
     private fun storedMessage(id: MessageId): Message? = timeline.replayCache.lastOrNull()?.messages?.firstOrNull { it.id == id }
 
-    /** Stages picked files, leaving out duplicates, files over the size limit and any beyond the count limit. */
+    /**
+     * Stages picked files, leaving out duplicates, files over the size limit and any beyond the
+     * count limit. Photos and videos from the pickers and the camera open the media editor on the
+     * first of them (ADR 0024); recent photos ticked in the panel are staged quietly, the panel's
+     * own button opens the editor.
+     */
     private fun attach(files: List<LocalFile>, source: AttachSource, unreadableCount: Int, libraryId: String? = null) {
         var problem: MessageError? = if (unreadableCount > 0) MessageError.FileUnreadable else null
         localState.update { local ->
@@ -1103,13 +1125,62 @@ internal class ChatViewModel(
                     libraryId = libraryId,
                 )
             }
-            local.copy(attachments = (current + added).toImmutableList())
+            val fromPicker = source == AttachSource.Media && libraryId == null
+            val pickedMedia = added.firstOrNull { it.isMedia }?.takeIf { fromPicker }
+            val editor = when {
+                pickedMedia == null -> local.mediaEditor
+                local.mediaEditor != null -> local.mediaEditor.focusing(pickedMedia.key)
+                else -> MediaEditorUi(focusKey = pickedMedia.key)
+            }
+            local.copy(attachments = (current + added).toImmutableList(), mediaEditor = editor)
         }
         problem?.let { emit(ChatEffect.ShowMessageError(it)) }
     }
 
+    /** Removes a staged file; the media editor closes with the last photo or video it could show. */
     private fun removeAttachment(key: String) {
-        localState.update { local -> local.copy(attachments = local.attachments.filterNot { it.key == key }.toImmutableList()) }
+        localState.update { local ->
+            val remaining = local.attachments.filterNot { it.key == key }.toImmutableList()
+            local.copy(
+                attachments = remaining,
+                mediaEditor = local.mediaEditor?.takeIf { remaining.any { it.isMedia } },
+            )
+        }
+    }
+
+    private fun moveAttachment(key: String, toIndex: Int) {
+        localState.update { local ->
+            val attachments = local.attachments.toMutableList()
+            val from = attachments.indexOfFirst { it.key == key }
+            if (from < 0) return@update local
+            val moved = attachments.removeAt(from)
+            attachments.add(toIndex.coerceIn(0, attachments.size), moved)
+            local.copy(attachments = attachments.toImmutableList())
+        }
+    }
+
+    private fun openMediaEditor(key: String?) {
+        localState.update { local ->
+            val target = local.attachments.firstOrNull { it.key == key && it.isMedia }
+                ?: local.attachments.firstOrNull { it.isMedia }
+                ?: return@update local
+            local.copy(mediaEditor = local.mediaEditor?.focusing(target.key) ?: MediaEditorUi(focusKey = target.key))
+        }
+    }
+
+    /** The rendered copy replaces the file that is sent; the picked photo stays as the original. */
+    private fun applyImageEdits(key: String, edits: ImageEditsUi, rendered: LocalFile) {
+        updateAttachment(key) { it.copy(file = rendered, original = it.source, edits = edits) }
+    }
+
+    private fun clearImageEdits(key: String) {
+        updateAttachment(key) { it.copy(file = it.source, original = null, edits = null) }
+    }
+
+    private inline fun updateAttachment(key: String, crossinline change: (StagedAttachmentUi) -> StagedAttachmentUi) {
+        localState.update { local ->
+            local.copy(attachments = local.attachments.map { if (it.key == key) change(it) else it }.toImmutableList())
+        }
     }
 
     /**

@@ -5,6 +5,7 @@ package com.metoly.metochat.feature.chat.impl.ui.model
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.domain.validation.MessageLimits
+import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.message.MessageDraft
 import kotlinx.collections.immutable.ImmutableList
@@ -36,13 +37,32 @@ internal enum class AttachSource {
 /**
  * A picked file waiting above the composer until the user sends (or removes) it.
  *
+ * @property file what is sent: the picked file, or the copy rendered with [edits].
  * @property libraryId the recent photo it was chosen from in the attachment panel (shown as
  *   selected there), `null` for files from the pickers.
+ * @property original the photo as picked while [file] is a rendered copy, so edits can go on from
+ *   where they were (the media editor, ADR 0024); `null` while [file] is the picked one.
+ * @property edits what the rendered [file] shows, `null` when the photo is sent as picked.
+ * @property quality how much the photo is reduced when it is sent (photos only).
  */
 @Immutable
 @Serializable
-internal data class StagedAttachmentUi(val file: LocalFile, val kind: AttachmentKind, val libraryId: String? = null) {
-    val key: String get() = file.uri
+internal data class StagedAttachmentUi(
+    val file: LocalFile,
+    val kind: AttachmentKind,
+    val libraryId: String? = null,
+    val original: LocalFile? = null,
+    val edits: ImageEditsUi? = null,
+    val quality: ImageQuality = ImageQuality.Standard,
+) {
+    /** Stable for as long as the file is staged, whatever is done to it: the picked file's uri. */
+    val key: String get() = source.uri
+
+    /** The photo as picked: what edits are made to and rendered from. */
+    val source: LocalFile get() = original ?: file
+
+    /** A photo or a video: what the media editor shows. */
+    val isMedia: Boolean get() = kind == AttachmentKind.Image || kind == AttachmentKind.Video
 }
 
 /**
@@ -98,8 +118,16 @@ internal fun buildDrafts(attachments: List<StagedAttachmentUi>, text: String): L
     if (attachments.isEmpty()) return if (caption == null) emptyList() else listOf(MessageDraft.Text(text))
 
     val drafts = ArrayList<MessageDraft>()
-    val images = attachments.filter { it.kind == AttachmentKind.Image }.map { it.file }
-    if (images.isNotEmpty()) drafts += MessageDraft.Images(files = images, caption = null)
+    val images = attachments.filter { it.kind == AttachmentKind.Image }
+    if (images.isNotEmpty()) {
+        drafts += MessageDraft.Images(
+            files = images.map { it.file },
+            caption = null,
+            qualities = images
+                .filter { it.quality != ImageQuality.Standard }
+                .associate { it.file.uri to it.quality },
+        )
+    }
     attachments.forEach { attachment ->
         when (attachment.kind) {
             AttachmentKind.Image -> Unit

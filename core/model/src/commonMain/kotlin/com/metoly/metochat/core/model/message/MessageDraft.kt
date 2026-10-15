@@ -1,6 +1,7 @@
 package com.metoly.metochat.core.model.message
 
 import com.metoly.metochat.core.model.location.GeoPoint
+import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.RecordedAudio
 import kotlinx.serialization.Serializable
@@ -15,9 +16,21 @@ public sealed interface MessageDraft {
     @Serializable
     public data class Text(val text: String) : MessageDraft
 
-    /** One photo becomes an [MessageContent.Image], 2..10 photos an [MessageContent.MultiImage]. */
+    /**
+     * One photo becomes an [MessageContent.Image], 2..10 photos an [MessageContent.MultiImage].
+     *
+     * @property qualities how much each photo is reduced, by [LocalFile.uri]; a photo that is not
+     *   listed is sent in [ImageQuality.Standard].
+     */
     @Serializable
-    public data class Images(val files: List<LocalFile>, val caption: String? = null) : MessageDraft
+    public data class Images(
+        val files: List<LocalFile>,
+        val caption: String? = null,
+        val qualities: Map<String, ImageQuality> = emptyMap(),
+    ) : MessageDraft {
+
+        public fun qualityOf(file: LocalFile): ImageQuality = qualities[file.uri] ?: ImageQuality.Standard
+    }
 
     @Serializable
     public data class Video(val file: LocalFile, val caption: String? = null) : MessageDraft

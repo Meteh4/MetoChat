@@ -22,6 +22,7 @@ private fun ChatPreview(state: ChatUiState, darkTheme: Boolean) {
             recording = { null },
             toastState = MetoToastState(),
             stickerToastState = MetoToastState(),
+            mediaToastState = MetoToastState(),
             // Never plays in a preview, so no native player is created.
             playback = remember { AudioPlayback(createPlayer = ::AudioPlayer) },
             // Nothing is downloaded in a preview, so every file of somebody else shows its download.
