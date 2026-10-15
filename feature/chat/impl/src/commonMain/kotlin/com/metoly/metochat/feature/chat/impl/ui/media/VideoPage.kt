@@ -50,7 +50,7 @@ private const val LOADING_INDICATOR_DELAY_MS = 400L
 
 /**
  * A video page: plays while it is the settled page and pauses when swiped away. Tapping toggles
- * the viewer's chrome. The controls are not drawn here: the page reports its [VideoPlayerState]
+ * the viewer's chrome. The controls are not drawn here: the page reports its [VideoPlayback]
  * through [onActiveChange] while it is current, and the chrome above the pager shows them, so
  * the glass blurs the video instead of blurring itself. [quarterTurns] rotates it, like photos.
  * The poster frame covers the player only until the video has first played; a seek — above all a
@@ -64,9 +64,10 @@ internal fun VideoPage(
     quarterTurns: Int,
     onTap: () -> Unit,
     onNeedPlayableUri: () -> Unit,
-    onActiveChange: (player: VideoPlayerState, isActive: Boolean) -> Unit,
+    onActiveChange: (playback: VideoPlayback, isActive: Boolean) -> Unit,
 ) {
     val player = rememberVideoPlayerState()
+    val playback = rememberVideoPlayback(player)
     var hasPlayed by remember { mutableStateOf(false) }
     var viewport by remember { mutableStateOf(Size.Zero) }
     val rotation by animateFloatAsState(
@@ -81,15 +82,15 @@ internal fun VideoPage(
     LaunchedEffect(video.playableUri, video.isUnavailable) {
         if (video.playableUri == null && !video.isUnavailable) currentOnNeedPlayableUri()
     }
-    LaunchedEffect(player) {
-        snapshotFlow { isCurrent() }.collect { current -> currentOnActiveChange(player, current) }
+    LaunchedEffect(playback) {
+        snapshotFlow { isCurrent() }.collect { current -> currentOnActiveChange(playback, current) }
     }
     LaunchedEffect(player) {
         snapshotFlow { player.isPlaying }.first { it }
         hasPlayed = true
     }
-    DisposableEffect(player) {
-        onDispose { currentOnActiveChange(player, false) }
+    DisposableEffect(playback) {
+        onDispose { currentOnActiveChange(playback, false) }
     }
     PlayWhileCurrent(player, streamUri = video.playableUri, isCurrent = isCurrent)
 

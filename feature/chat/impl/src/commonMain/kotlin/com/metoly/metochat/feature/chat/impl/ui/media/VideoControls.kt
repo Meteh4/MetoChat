@@ -28,7 +28,6 @@ import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_pause
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_play
-import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -37,26 +36,25 @@ private val PlayButtonSize = 56.dp
 /**
  * The video controls in the glass chrome above the pager, shown with the chrome: play / pause
  * and a seek bar, floating above [videoInset]. The chrome is outside the pager, so the glass
- * blurs the video behind it. [player] is the settled video page; `null` hides the controls.
- * Seeking is live ([VideoScrub]): the video follows the finger along the bar and plays on when it
- * lifts.
+ * blurs the video behind it. [playback] is the settled video page's; `null` hides the controls.
+ * Seeking is live ([VideoPlayback]): the video follows the finger along the bar and plays on when
+ * it lifts.
  */
 @Composable
-internal fun BoxScope.VideoControlsHost(player: VideoPlayerState?, chromeVisible: Boolean, videoInset: Dp) {
+internal fun BoxScope.VideoControlsHost(playback: VideoPlayback?, chromeVisible: Boolean, videoInset: Dp) {
     val motion = MaterialTheme.motionScheme
     AnimatedVisibility(
-        visible = player != null && chromeVisible,
+        visible = playback != null && chromeVisible,
         enter = fadeIn(motion.defaultEffectsSpec()),
         exit = fadeOut(motion.fastEffectsSpec()),
         modifier = Modifier.align(Alignment.BottomCenter),
     ) {
-        player?.let { VideoControls(player = it, bottomInset = videoInset) }
+        playback?.let { VideoControls(playback = it, bottomInset = videoInset) }
     }
 }
 
 @Composable
-private fun VideoControls(player: VideoPlayerState, bottomInset: Dp) {
-    val scrub = rememberVideoScrub(player)
+private fun VideoControls(playback: VideoPlayback, bottomInset: Dp) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -65,9 +63,8 @@ private fun VideoControls(player: VideoPlayerState, bottomInset: Dp) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.md),
     ) {
-        // A video paused for a scrub still reads as playing: it plays on when the finger lifts.
-        PlayPauseButton(playing = player.isPlaying || scrub.resumesOnRelease, onToggle = scrub::togglePlayback)
-        SeekBar(player, scrub)
+        PlayPauseButton(playing = playback.isPlaying, onToggle = playback::togglePlayback)
+        SeekBar(playback)
     }
 }
 
@@ -88,7 +85,7 @@ private fun PlayPauseButton(playing: Boolean, onToggle: () -> Unit) {
 
 /** The seek bar with the position and the length under it, in the app's own `m:ss` (as the audio page). */
 @Composable
-private fun SeekBar(player: VideoPlayerState, scrub: VideoScrub) {
+private fun SeekBar(playback: VideoPlayback) {
     MetoGlassSurface(
         modifier = Modifier.fillMaxWidth(),
         tint = MetoGlassDefaults.chromeTint,
@@ -96,14 +93,14 @@ private fun SeekBar(player: VideoPlayerState, scrub: VideoScrub) {
     ) {
         Column(modifier = Modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm)) {
             MetoSlider(
-                value = player.sliderPos,
-                onValueChange = scrub::scrubTo,
-                onValueChangeFinished = scrub::finish,
-                valueRange = 0f..SEEK_BAR_END,
+                value = playback.fraction,
+                onValueChange = playback::scrubTo,
+                onValueChangeFinished = playback::finish,
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                Text(text = MediaFormatter.duration(scrub.positionMillis), style = MaterialTheme.typography.labelMedium)
-                Text(text = MediaFormatter.duration(scrub.durationMillis), style = MaterialTheme.typography.labelMedium)
+                val style = MaterialTheme.typography.labelMedium
+                Text(text = MediaFormatter.duration(playback.positionMillis), style = style)
+                Text(text = MediaFormatter.duration(playback.durationMillis), style = style)
             }
         }
     }
