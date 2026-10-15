@@ -174,9 +174,11 @@ internal fun ConversationsScreen(
                     )
                 }
             }
-            // Glass blurs what is drawn behind it, so the button sits here beside the list, as
-            // ChatScreen draws its glass, instead of in the Scaffold's FAB slot: that slot is a
-            // separate subcomposition outside the backdrop source's subtree.
+            // Glass blurs what is drawn behind it, so the button and the toast sit here beside the
+            // list, as ChatScreen draws its glass, instead of in the Scaffold's FAB slot: that slot
+            // is a separate subcomposition outside the backdrop source's subtree. The list is the
+            // toast's backdrop too (R-COMP-43): the graph's own capture is not one a toast drawn
+            // inside the graph can blur.
             CompositionLocalProvider(LocalMetoBackdropState provides conversationsBackdrop) {
                 MetoGlassFab(
                     onClick = onCreateChatClick,
@@ -194,16 +196,16 @@ internal fun ConversationsScreen(
                         contentDescription = stringResource(Res.string.conversations_action_create_chat),
                     )
                 }
-            }
 
-            // Feedback on the whole screen, so it is drawn last: nothing covers a toast.
-            MetoToastHost(
-                state = toastState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottomBarInset + MetoSpacing.md)
-                    .padding(horizontal = MetoSpacing.lg),
-            )
+                // Feedback on the whole screen, so it is drawn last: nothing covers a toast.
+                MetoToastHost(
+                    state = toastState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = bottomBarInset + MetoSpacing.md)
+                        .padding(horizontal = MetoSpacing.lg),
+                )
+            }
         }
     }
 

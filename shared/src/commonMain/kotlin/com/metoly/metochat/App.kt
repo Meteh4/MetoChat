@@ -28,7 +28,7 @@ import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoToasterDefaults
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
-import com.metoly.metochat.core.designsystem.decoration.LocalMetoOverlayBackdropState
+import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
@@ -80,9 +80,10 @@ public fun App() {
  * Provides [LocalMetoToaster] and shows its toasts above every screen.
  *
  * The toast floats over the whole app, which is outside every graph's backdrop, so this layer owns
- * the one its glass blurs (R-COMP-42): the app's content is captured first and the toast is drawn
- * as a later sibling. Being the last thing composed here is also what makes it the topmost thing in
- * the window — nothing the app draws comes after it.
+ * the one its glass blurs (R-COMP-42/43): the app's content is captured first and the toast is
+ * drawn as a later sibling, with that capture as its [LocalMetoBackdropState]. Being the last thing
+ * composed here is also what makes it the topmost thing in the window — nothing the app draws comes
+ * after it.
  */
 @Composable
 private fun AppToastLayer(content: @Composable () -> Unit) {
@@ -95,7 +96,7 @@ private fun AppToastLayer(content: @Composable () -> Unit) {
         Box(modifier = Modifier.fillMaxSize().metoBackdropSource(backdrop)) {
             CompositionLocalProvider(LocalMetoToaster provides toaster, content = content)
         }
-        CompositionLocalProvider(LocalMetoOverlayBackdropState provides backdrop) {
+        CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
             MetoToastHost(
                 state = toastState,
                 modifier = Modifier

@@ -17,6 +17,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
@@ -30,6 +31,8 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.decoration.LocalMetoOverlayBackdropState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -103,11 +106,14 @@ public fun rememberMetoToastState(): MetoToastState = remember { MetoToastState(
  * bottom-center), as the last child of its layer: a toast is feedback on everything else, so
  * nothing should be drawn over it.
  *
- * The pill blurs what lies under it — the screen of the current graph
- * ([com.metoly.metochat.core.designsystem.decoration.LocalMetoOverlayBackdropState]), else the
- * backdrop of the layer that hosts it — and is tinted like the other glass chrome that carries
- * text, so it stays readable over bright or busy content. With no backdrop at all it falls back to
- * an opaque pill. Success and error toasts play their haptic as they appear.
+ * The pill blurs the backdrop of the layer that hosts it ([LocalMetoBackdropState]): the content
+ * the toast floats over, captured by the host's layer as a sibling drawn *before* the host
+ * (R-COMP-42/43). A host inside a screen never gets the graph's own capture
+ * ([LocalMetoOverlayBackdropState]): the toast is drawn inside that source, which glass cannot
+ * consume, and the pill would be nothing but its text. Only a host in its own window — a modal
+ * sheet — falls back to it. The pill is tinted like the other glass chrome that carries text, so
+ * it stays readable over bright or busy content; with no backdrop at all it is an opaque pill.
+ * Success and error toasts play their haptic as they appear.
  */
 @Composable
 public fun MetoToastHost(
@@ -155,6 +161,20 @@ internal fun MetoToastPill(
     kind: MetoToastKind,
     modifier: Modifier = Modifier,
 ) {
+    // The hosting layer's own backdrop first (see MetoToastHost): the graph's capture is only
+    // consumable from another window, and inside the graph it would leave the pill transparent.
+    val backdrop = LocalMetoBackdropState.current ?: LocalMetoOverlayBackdropState.current
+    CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
+        MetoToastGlass(text = text, kind = kind, modifier = modifier)
+    }
+}
+
+@Composable
+private fun MetoToastGlass(
+    text: String,
+    kind: MetoToastKind,
+    modifier: Modifier = Modifier,
+) {
     MetoGlassSurface(
         modifier = modifier
             .widthIn(max = MetoSpacing.formMaxWidth)
@@ -163,7 +183,6 @@ internal fun MetoToastPill(
         tint = MetoGlassDefaults.chromeTint,
         // Text over content that can be anything: blur all of it, like the message field.
         fullyBlurred = true,
-        useOverlayBackdrop = true,
     ) {
         Row(
             modifier = Modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.md),

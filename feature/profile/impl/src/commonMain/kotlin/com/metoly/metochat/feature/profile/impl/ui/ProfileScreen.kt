@@ -20,6 +20,7 @@ import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
@@ -27,12 +28,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
+import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
+import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.layout.LocalMetoBottomBarInset
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -140,38 +145,27 @@ internal fun ProfileScreen(
         // The bottom inset is covered by Home's navigation bar (LocalMetoBottomBarInset).
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
     ) { innerPadding ->
+        val profileBackdrop = rememberMetoBackdropState()
         // The page runs on under Home's floating glass bar, which blurs it; only the content keeps
         // clear of the bar (R-UI: the inset is content padding, never a wall the page stops at).
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .widthIn(max = MetoSpacing.formMaxWidth)
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(start = MetoSpacing.xl, top = MetoSpacing.xl, end = MetoSpacing.xl)
-                    .padding(bottom = bottomBarInset + MetoSpacing.xl),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
-            ) {
-                ProfileHeader(state = state, onAction = onAction)
-                Spacer(Modifier.height(MetoSpacing.xl))
-                ProfileSettingsGroup(state = state, onAction = onAction, onOpenStorage = onOpenStorage)
-                Spacer(Modifier.height(MetoSpacing.xl))
-                MetoPrimaryButton(
-                    text = stringResource(Res.string.profile_action_sign_out),
-                    onClick = { onAction(ProfileAction.SignOutClicked) },
-                    loading = state.isSigningOut,
-                    icon = { Icon(painter = painterResource(MetoIcons.Logout), contentDescription = null) },
+            // The page is the toast's backdrop (R-COMP-43): captured first, the toast drawn after it.
+            ProfilePage(
+                state = state,
+                onAction = onAction,
+                onOpenStorage = onOpenStorage,
+                bottomBarInset = bottomBarInset,
+                modifier = Modifier.fillMaxSize().metoBackdropSource(profileBackdrop),
+            )
+            CompositionLocalProvider(LocalMetoBackdropState provides profileBackdrop) {
+                MetoToastHost(
+                    state = toastState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = bottomBarInset + MetoSpacing.md)
+                        .padding(horizontal = MetoSpacing.lg),
                 )
             }
-            MetoToastHost(
-                state = toastState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottomBarInset + MetoSpacing.md)
-                    .padding(horizontal = MetoSpacing.lg),
-            )
         }
     }
     ProfileSheets(
@@ -186,6 +180,41 @@ internal fun ProfileScreen(
             onConfirm = { onAction(ProfileAction.SignOutConfirmed) },
             onDismiss = { onAction(ProfileAction.SignOutDismissed) },
         )
+    }
+}
+
+/** The scrolling page: the header, the settings tiles and sign-out, in one form-wide column. */
+@Composable
+private fun ProfilePage(
+    state: ProfileUiState,
+    onAction: (ProfileAction) -> Unit,
+    onOpenStorage: () -> Unit,
+    bottomBarInset: Dp,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .widthIn(max = MetoSpacing.formMaxWidth)
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(start = MetoSpacing.xl, top = MetoSpacing.xl, end = MetoSpacing.xl)
+                .padding(bottom = bottomBarInset + MetoSpacing.xl),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+        ) {
+            ProfileHeader(state = state, onAction = onAction)
+            Spacer(Modifier.height(MetoSpacing.xl))
+            ProfileSettingsGroup(state = state, onAction = onAction, onOpenStorage = onOpenStorage)
+            Spacer(Modifier.height(MetoSpacing.xl))
+            MetoPrimaryButton(
+                text = stringResource(Res.string.profile_action_sign_out),
+                onClick = { onAction(ProfileAction.SignOutClicked) },
+                loading = state.isSigningOut,
+                icon = { Icon(painter = painterResource(MetoIcons.Logout), contentDescription = null) },
+            )
+        }
     }
 }
 

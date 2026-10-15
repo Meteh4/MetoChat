@@ -49,6 +49,7 @@ import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.decoration.MetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
@@ -164,6 +165,8 @@ internal fun MediaViewerScreen(
     toastState: MetoToastState,
     modifier: Modifier = Modifier,
 ) {
+    // The pages only: the glass chrome and the toast above blur the photo without capturing themselves.
+    val backdrop = rememberMetoBackdropState()
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
         if (state.isLoading) {
             // The viewer is black by design in both themes, so the indicator is lit in white
@@ -173,12 +176,15 @@ internal fun MediaViewerScreen(
                 colors = MetoLoadingIndicatorDefaults.colors(indicatorColor = Color.White),
             )
         } else {
-            MediaPager(state = state, actions = actions)
+            MediaPager(state = state, actions = actions, backdrop = backdrop)
         }
-        MetoToastHost(
-            state = toastState,
-            modifier = Modifier.align(Alignment.Center).padding(MetoSpacing.md),
-        )
+        // The pager is the toast's backdrop (R-COMP-43) once there is one; before, an opaque pill.
+        CompositionLocalProvider(LocalMetoBackdropState provides backdrop.takeUnless { state.isLoading }) {
+            MetoToastHost(
+                state = toastState,
+                modifier = Modifier.align(Alignment.Center).padding(MetoSpacing.md),
+            )
+        }
     }
     state.deletion?.let { deletion ->
         MessageDeletionDialog(
@@ -191,7 +197,7 @@ internal fun MediaViewerScreen(
 }
 
 @Composable
-private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions) {
+private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, backdrop: MetoBackdropState) {
     val pages by rememberUpdatedState(state.pages)
     // Created once the opened item is known (state.isLoading), so it starts right there.
     val pagerState = rememberPagerState(initialPage = state.startPage) { pages.size }
@@ -208,9 +214,6 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions) {
             activeVideo = if (isActive) player else activeVideo.takeUnless { it === player }
         }
     }
-    // The pages only: the glass chrome above blurs the photo without capturing itself.
-    val backdrop = rememberMetoBackdropState()
-
     SettledPageReporter(pagerState = pagerState, pages = { pages }, replyState = replyState, onAction = actions.onAction)
 
     val navigationBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()

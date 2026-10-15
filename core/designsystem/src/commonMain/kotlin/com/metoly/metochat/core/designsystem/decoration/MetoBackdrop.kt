@@ -47,9 +47,16 @@ public val LocalMetoBackdropState: ProvidableCompositionLocal<MetoBackdropState?
     staticCompositionLocalOf { null }
 
 /**
- * The backdrop of overlays shown in their own window, such as menus and popups. It captures the
- * whole screen of the current graph, so an overlay can blur whatever lies under it wherever it is
- * placed. `null` means there is none and overlays use [LocalMetoBackdropState] or an opaque color.
+ * The backdrop of overlays shown in their own window, such as menus, popups and modal sheets. It
+ * captures the whole screen of the current graph, so an overlay can blur whatever lies under it
+ * wherever it is placed. `null` means there is none and overlays use [LocalMetoBackdropState] or
+ * an opaque color.
+ *
+ * It is a backdrop for glass drawn **outside** the captured screen only. Glass drawn *inside* it
+ * (a toast or a bar within a screen of the graph) is part of what this source records, and the
+ * blur engine excludes a source that encloses the effect — such glass draws nothing but its
+ * content. A layer inside the graph that wants glass over its content owns a backdrop for that
+ * content (R-COMP-42): the content first as the source, the glass after it as a sibling.
  */
 public val LocalMetoOverlayBackdropState: ProvidableCompositionLocal<MetoBackdropState?> =
     staticCompositionLocalOf { null }
