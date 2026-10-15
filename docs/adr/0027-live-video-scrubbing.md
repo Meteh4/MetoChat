@@ -42,8 +42,24 @@ seek to the end" are seen most: the video really is at the keyframe before the e
 backend writes its clock to the target at once (optimistically) and to the landed time when the
 native seek returns, polls it five times a second and from each captured frame while playing,
 and, told to play at the end, stays there (the phones' players start over). None of it can be
-changed from the app; precise seeking there needs the library's seek to pass zero tolerances
-(a one-line change in `NativeVideoPlayer.swift`, not made upstream as of 0.11.4).
+changed from the app; precise seeking there needs the library's seek to pass zero tolerances.
+macOS is the library's only inexact backend: its Windows player seeks the Media Foundation
+reader to the preceding keyframe and drops every frame before the target, its Linux player seeks
+with `GST_SEEK_FLAG_ACCURATE`.
+
+The ways out were weighed (2026-10-15). *Upstream fix*: the seek with zero tolerances and, for a
+paused seek, a bounded wait for it to land before the one frame the Kotlin side reads is
+captured — `docs/upstream/composemediaplayer-macos-precise-seek.patch`, against v0.11.4 and
+identical `master`; the maintainer merges outside fixes within days (PR #243) and releases every
+month or two. *Override until then*: the library's `NativeLibraryLoader` tries
+`System.loadLibrary("NativeVideoPlayer")` before extracting its own dylib, so a dylib built from
+the patched sources (`build.sh`: `swiftc` + `clang`, a few seconds on a Mac) on
+`java.library.path` replaces the player's native half without a fork — bound to the exact library
+version, so it must be rebuilt or dropped at every upgrade. *Another desktop player* (vlcj,
+JavaFX media, another multiplatform library) replaces a working pipeline, bundles tens of
+megabytes and changes nothing on the phones. *Encoding our videos with short keyframe intervals*
+is not ours to do: videos are sent as recorded. The upstream fix is the decision; the override is
+documented, not adopted, until a release is too far off to wait for.
 
 ## Decisions
 
