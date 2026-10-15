@@ -24,6 +24,7 @@ import io.github.jan.supabase.auth.providers.IDTokenProvider
 import io.github.jan.supabase.auth.providers.OAuthProvider
 import io.github.jan.supabase.auth.providers.builtin.Email
 import io.github.jan.supabase.auth.providers.builtin.IDToken
+import io.github.jan.supabase.auth.status.SessionStatus
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNot
 import kotlinx.coroutines.flow.scan
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.serialization.json.buildJsonObject
@@ -55,11 +57,22 @@ internal class SupabaseAuthRepository(
 
     override val authState: StateFlow<AuthState> =
         combine(auth.sessionStatus, recoveryInProgress) { status, recovering -> status to recovering }
+            .filterNot { (status, _) -> status.isNotAuthenticatedWhileRefreshing() }
             .scan<_, AuthState>(AuthState.Loading) { previous, (status, recovering) ->
                 status.toAuthState(previous = previous, recoveryInProgress = recovering)
             }
             .distinctUntilChanged()
             .stateIn(applicationScope, SharingStarted.Eagerly, AuthState.Loading)
+
+    /**
+     * supabase-kt ends its start-up with "no session" when the status is still `Initializing` — also
+     * when the stored session is there and its first refresh failed on the network, with the retry
+     * already running. That "no session" is not a sign-out and not true: it is dropped, the retry's
+     * outcome follows. A real absence of a session (nothing stored, a revoked token, a sign-out)
+     * arrives with no refresh running, or as a sign-out.
+     */
+    private fun SessionStatus.isNotAuthenticatedWhileRefreshing(): Boolean =
+        this is SessionStatus.NotAuthenticated && !isSignOut && auth.isAutoRefreshRunning
 
     override val externalAuthErrors: Flow<AuthError> = externalErrorBus.errors
 

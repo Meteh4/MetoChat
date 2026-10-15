@@ -45,8 +45,11 @@ internal class PushPayload(private val data: Map<String, String>) {
     val preview: String
         get() = text("preview") ?: body.removePrefix("$senderName: ").ifEmpty { body }
 
-    /** When the message was sent, in epoch milliseconds; now, when the function did not say. */
-    val sentAtMillis: Long get() = text("sent_at")?.toLongOrNull() ?: System.currentTimeMillis()
+    /**
+     * When the message was sent, in epoch milliseconds; now, when the function did not say — read
+     * once, so the two posts of one notification carry the same time and the thread sees one line.
+     */
+    val sentAtMillis: Long by lazy { text("sent_at")?.toLongOrNull() ?: System.currentTimeMillis() }
 
     /** The picture of the message (photo, video poster, uploaded sticker) in the private bucket. */
     val attachmentPath: String? get() = text("attachment_path")

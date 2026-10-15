@@ -62,13 +62,27 @@ signed-in account: a notification button can start a process that is still resto
 and the repositories refuse work until the device database belongs to the user
 (`AndroidPushSession`, `core:data` androidMain, the one place that knows `LocalDataOwner`).
 
+That wait only ends well because **the session stays alive in the background**. supabase-kt's
+Android lifecycle callbacks stop the token refresh and put the session status back to
+`Initializing` the moment the app leaves the screen, loading it again only when an activity comes
+back — and `Initializing` reads as *loading* to the app and as *no database* to `LocalDataOwner`,
+so a backgrounded app would answer every push, reply and read receipt with "not ready". They are
+off (`enableLifecycleCallbacks = false`, `AuthConfig.android.kt`): the session keeps refreshing
+itself while the process lives, one request an hour, and a fresh process restores it on start as
+before. Two companions: a process that slept past its token's end (Android freezes cached apps)
+waits for the refresh already under way before its first request (`awaitUsableToken`), and the
+"no session" supabase-kt reports at the end of a start-up whose first refresh failed on the network
+is dropped while the retry runs (`SupabaseAuthRepository`), because signing out erases the device
+database.
+
 Three things make the thread a *thread*:
 
 - **History is read back from the panel.** The posted notification is the only copy of what the
   user sees, so a new message extracts the existing `MessagingStyle` from the active notification
   and appends — nothing is kept in memory across pushes (the process may not survive between two).
-  A line with the same sender, time and text is replaced, not doubled: that is both the second
-  pass below and a push FCM delivered twice.
+  A line for the same message — by the message id kept in the line's extras, or by sender, time
+  and text for lines without one — is replaced, not doubled: that is both the second pass below
+  and a push FCM delivered twice.
 - **Two passes.** The notification is posted immediately with what is on disk, then once more,
   silently (`setOnlyAlertOnce`), with the avatar, the group photo and the picture, fetched with
   short timeouts inside the time FCM gives the service. The user sees one entry change, never a

@@ -13,6 +13,7 @@ import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import androidx.core.content.LocusIdCompat
 import androidx.core.graphics.drawable.IconCompat
+import co.touchlab.kermit.Logger
 import com.metoly.metochat.R
 import com.metoly.metochat.core.data.notification.AndroidPushSession
 import kotlin.time.Duration.Companion.seconds
@@ -32,6 +33,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  */
 internal class ConversationNotifications(private val context: Context) {
 
+    private val log = Logger.withTag("PushService")
     private val manager = NotificationManagerCompat.from(context)
     private val media = NotificationMedia(context)
     private val summary = NotificationSummary(context)
@@ -54,7 +56,11 @@ internal class ConversationNotifications(private val context: Context) {
                 }
                 Parts(senderName, avatar.await(), picture.await(), photo.await())
             }
-        } ?: return true
+        }
+        if (rich == null) {
+            log.w { "The avatar and the picture were not fetched within $ENRICH_TIMEOUT; the first post stays." }
+            return true
+        }
         post(thread, payload, rich, alert = false)
         return true
     }
@@ -117,33 +123,38 @@ internal class ConversationNotifications(private val context: Context) {
             .build()
         val message = MessagingStyle.Message(payload.preview, payload.sentAtMillis, sender).apply {
             parts.picture?.let { setData(PICTURE_MIME_TYPE, it) }
+            payload.messageId?.let { extras.putString(EXTRA_MESSAGE_ID, it) }
         }
         val history = active(thread.conversationId)
             ?.let { MessagingStyle.extractMessagingStyleFromNotification(it.notification) }
             ?.messages
             .orEmpty()
         val style = styleOf(thread, me(), history, message)
+        val icon = parts.groupPhoto ?: parts.avatar.takeUnless { thread.isGroup }
         val notification = builder(thread, style, alert)
             .setContentTitle(thread.title ?: parts.senderName)
             .setContentText(if (thread.isGroup) "${parts.senderName}: ${payload.preview}" else payload.preview)
-            .setLargeIcon(parts.groupPhoto ?: parts.avatar.takeUnless { thread.isGroup })
+            .setLargeIcon(icon)
             .addPerson(sender)
             .build()
-        notify(thread, notification)
+        // The shortcut first: Android files the notification under its conversation only if the
+        // shortcut it names already exists when it is posted.
         ConversationShortcuts.push(
             context,
             conversationId = thread.conversationId,
             title = thread.title ?: parts.senderName,
-            icon = parts.groupPhoto ?: parts.avatar.takeUnless { thread.isGroup },
+            icon = icon,
             person = sender.takeUnless { thread.isGroup },
             deepLink = thread.deepLink,
         )
+        notify(thread, notification)
         summary.update(payload.badge)
     }
 
     /**
-     * The thread with [message] last. A line already there with the same sender, time and text —
-     * the first pass of this very message, or a push FCM delivered twice — is replaced, not doubled.
+     * The thread with [message] last. A line already there for the same message — the first pass
+     * of this very message, or a push FCM delivered twice — is replaced, not doubled: by the
+     * message id the line remembers, or by sender, time and text for lines without one.
      */
     private fun styleOf(
         thread: ConversationThread,
@@ -195,8 +206,13 @@ internal class ConversationNotifications(private val context: Context) {
     private fun me(): Person =
         Person.Builder().setName(context.getString(R.string.notification_you)).setKey(KEY_ME).build()
 
-    private fun MessagingStyle.Message.isSameAs(other: MessagingStyle.Message): Boolean =
-        timestamp == other.timestamp && person?.key == other.person?.key && text?.toString() == other.text?.toString()
+    private fun MessagingStyle.Message.isSameAs(other: MessagingStyle.Message): Boolean {
+        val messageId = extras.getString(EXTRA_MESSAGE_ID)
+        if (messageId != null && messageId == other.extras.getString(EXTRA_MESSAGE_ID)) return true
+        return timestamp == other.timestamp &&
+            person?.key == other.person?.key &&
+            text?.toString() == other.text?.toString()
+    }
 
     private class Parts(
         val senderName: String,
@@ -213,6 +229,9 @@ internal class ConversationNotifications(private val context: Context) {
         const val KEY_ME: String = "me"
 
         private const val MAX_HISTORY = 10
+
+        /** The id of the message a thread line stands for, kept in the line's extras. */
+        private const val EXTRA_MESSAGE_ID = "com.metoly.metochat.push.message_id"
 
         /** Cache files are PNG whatever the message carried (NotificationImages.write). */
         private const val PICTURE_MIME_TYPE = "image/png"

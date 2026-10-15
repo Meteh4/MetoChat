@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
+import co.touchlab.kermit.Logger
 import com.metoly.metochat.R
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.media.usecase.LoadImageBytesUseCase
@@ -24,6 +25,8 @@ import org.koin.mp.KoinPlatform
  * bucket and go through the app's media repository, which carries the user's session.
  */
 internal class NotificationMedia(private val context: Context) {
+
+    private val log = Logger.withTag("PushService")
 
     /** The avatar as the last notification left it on disk — for the first, instant post. */
     fun cachedAvatar(name: String, url: String?): Bitmap? {
@@ -84,7 +87,11 @@ internal class NotificationMedia(private val context: Context) {
         val load = koin.get<LoadImageBytesUseCase>()
         return when (val result = load(MediaSource.Remote(path))) {
             is AppResult.Success -> NotificationImages.decode(result.data, maxSize)
-            is AppResult.Failure -> null
+                .also { if (it == null) log.w { "A notification picture could not be decoded; it is left out." } }
+            is AppResult.Failure -> {
+                log.w { "Fetching a notification picture failed: ${result.error}" }
+                null
+            }
         }
     }
 

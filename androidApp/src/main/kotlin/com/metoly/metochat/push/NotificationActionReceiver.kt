@@ -82,6 +82,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
             return
         }
         if (!AndroidPushSession.awaitOwner(OWNER_TIMEOUT)) {
+            log.w { "A reply from the notification panel was dropped: the signed-in account was not ready." }
             notifications.refresh(conversationId)
             toast(context, R.string.notification_reply_failed)
             return
@@ -109,7 +110,11 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val notifications = ConversationNotifications(context)
         val lastMessageId = notifications.thread(conversationId)?.lastMessageId
         notifications.dismiss(conversationId)
-        if (lastMessageId == null || !AndroidPushSession.awaitOwner(OWNER_TIMEOUT)) return
+        if (lastMessageId == null) return
+        if (!AndroidPushSession.awaitOwner(OWNER_TIMEOUT)) {
+            log.w { "A read receipt from the notification panel was dropped: the signed-in account was not ready." }
+            return
+        }
         if (sendReadReceipt(conversationId, lastMessageId)) {
             log.i { "Marked a conversation as read from the notification panel" }
             // The receipt is stored and sent in the background; give it a moment.
@@ -141,6 +146,7 @@ class NotificationActionReceiver : BroadcastReceiver() {
         val senderName = intent.getStringExtra(NotificationIntents.EXTRA_SENDER_NAME).orEmpty()
         val notifications = SocialNotifications(context)
         if (!AndroidPushSession.awaitOwner(OWNER_TIMEOUT)) {
+            log.w { "A friend request answer from the notification panel was dropped: the account was not ready." }
             toast(context, R.string.notification_friend_request_failed)
             return
         }
