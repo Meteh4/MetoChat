@@ -2,6 +2,8 @@ package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FiniteAnimationSpec
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -29,11 +31,13 @@ import kotlinx.coroutines.launch
  * start and 1 at its end — that never jumps. When the caller's value changes (a tap, a key, a
  * player's position ticks, a change from outside) the thumb springs to the new place on the motion
  * scheme's spatial spring, from wherever it is and with the velocity it has, so rapid changes
- * retarget one animation. When a finger takes hold of the track the thumb glides from where it is
- * to the finger on the same spring and from then on moves 1:1 with it: the finger is followed
- * exactly, and only the distance the thumb had to make up is sprung ([catchUp]). When the finger
- * lifts, the spring takes over again exactly where the finger left the thumb. [fraction] is read in
- * draw and layout lambdas only, so a moving thumb never recomposes the slider (R-MOT-4).
+ * retarget one animation — and a value that creeps a fraction of a percent at a time, at whatever
+ * rate a player reports it, is smoothed into one continuous glide rather than shown tick by tick
+ * ([thumbSpring]). When a finger takes hold of the track the thumb glides from where it is to the
+ * finger on the same spring and from then on moves 1:1 with it: the finger is followed exactly,
+ * and only the distance the thumb had to make up is sprung ([catchUp]). When the finger lifts, the
+ * spring takes over again exactly where the finger left the thumb. [fraction] is read in draw and
+ * layout lambdas only, so a moving thumb never recomposes the slider (R-MOT-4).
  *
  * Every hand-over — [hold], [release] — happens **synchronously**, in the caller's frame: who owns
  * the thumb and where it is are plain snapshot writes made before any coroutine runs, and the
@@ -132,9 +136,29 @@ internal class MetoSliderMotion(
 /** Remembers the [MetoSliderMotion] of a slider whose value is at [fraction] now, resting there. */
 @Composable
 internal fun rememberMetoSliderMotion(fraction: Float): MetoSliderMotion {
-    val spec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
+    val scheme = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val scope = rememberCoroutineScope()
-    return remember(spec, scope) { MetoSliderMotion(initial = fraction, spec = spec, scope = scope) }
+    return remember(scheme, scope) { MetoSliderMotion(initial = fraction, spec = thumbSpring(scheme), scope = scope) }
+}
+
+/**
+ * The motion scheme's spatial spring ([scheme]) in the thumb's units. A spring counts as settled
+ * once it is within its visibility threshold of the target, and the threshold a spec carries by
+ * default is a hundredth of the value's unit — here a hundredth of the *whole track*. A value
+ * that moves less than that per change — a playing video's position, which advances a fraction
+ * of a percent per frame — would then finish each retarget on its first frame and snap to the new
+ * value, and the thumb would move in ticks at whatever rate the player reports. The thumb's spring
+ * is therefore the scheme's spring, its feel untouched (R-MOT-1), with a threshold of
+ * [THUMB_SETTLE_THRESHOLD] — under a pixel on any track — so every retarget, however small, is
+ * a continuous motion that carries its velocity into the next.
+ */
+internal fun thumbSpring(scheme: FiniteAnimationSpec<Float>): FiniteAnimationSpec<Float> {
+    val spatial = scheme as? SpringSpec<*> ?: return scheme
+    return spring(
+        dampingRatio = spatial.dampingRatio,
+        stiffness = spatial.stiffness,
+        visibilityThreshold = THUMB_SETTLE_THRESHOLD,
+    )
 }
 
 /**
@@ -258,6 +282,9 @@ internal const val THUMB_ASPECT = DISC_ASPECT
 
 /** The lens' height as a share of the track's: well past the pill, so the glass is seen under a finger. */
 internal const val LENS_HEIGHT_FRACTION = 1.75f
+
+/** How close to its target the thumb's spring must come to rest: a ten-thousandth of the range. */
+internal const val THUMB_SETTLE_THRESHOLD = 0.0001f
 
 /** The travel over which the light comes on: about half a cap's width on a track of usual length. */
 private const val BEAM_FADE_IN = 0.04f

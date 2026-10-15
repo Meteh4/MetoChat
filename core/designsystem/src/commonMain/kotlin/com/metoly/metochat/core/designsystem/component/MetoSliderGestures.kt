@@ -3,11 +3,13 @@ package com.metoly.metochat.core.designsystem.component
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
+import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
@@ -24,10 +26,12 @@ import com.metoly.metochat.core.designsystem.haptics.MetoHaptics
  * the finger and carries it along — the value follows the finger at once while the thumb catches
  * up ([MetoSliderMotion]). The press is held in [interactionSource] for the length of the touch,
  * so the thumb's lens grows and stays while the finger does (R-COMP-17). The gesture claims a
- * pointer only once it has moved horizontally past the touch slop — a vertical scroll or a pager's
- * swipe that starts on the track can still take it — and from then on consumes every move, so
- * nothing under the slider follows a seek. Arriving at either end of the range is felt once
- * (R-FB-2); when the finger lifts, [onFinished] follows the last value.
+ * pointer once it has moved horizontally past the touch slop — a vertical scroll or a pager's
+ * swipe that starts on the track can still take it — or once it has stayed for a long press
+ * without moving, which no scroll wants: the thumb then comes to the resting finger and follows
+ * it whichever way it moves from there. From the claim on every move is consumed, so nothing
+ * under the slider follows a seek. Arriving at either end of the range is felt once (R-FB-2);
+ * when the finger lifts, [onFinished] follows the last value.
  *
  * @param onFraction Reports the fraction under the finger; the slider turns it into a value.
  * @param rest The fraction the caller's value is at, where the thumb settles after a release.
@@ -66,24 +70,7 @@ internal fun Modifier.metoSliderGestures(
         }
 
         try {
-            // Consuming the slop change claims the pointer: a scroll or pager under the slider
-            // sees a consumed change and lets go.
-            val slop = awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
-            completed = if (slop != null) {
-                take(slop.position.x)
-                horizontalDrag(slop.id) { change ->
-                    change.consume()
-                    take(change.position.x)
-                }
-            } else {
-                // No horizontal slop: the finger lifted — a tap — or another gesture took the pointer.
-                val tap = liftedInside(down.id)
-                if (tap != null) {
-                    tap.consume()
-                    take(tap.position.x)
-                }
-                tap != null
-            }
+            completed = follow(down) { x -> take(x) }
         } finally {
             // Also disabled, re-keyed or removed mid-touch: the press and the hold are both let go,
             // so the lens and the thumb are never left in a finger's hold.
@@ -97,12 +84,57 @@ internal fun Modifier.metoSliderGestures(
     }
 }
 
+/**
+ * Claims the pointer of [down] and follows it, giving [take] every x the finger chooses: the
+ * horizontal slop's, then every move's; a finger that stays put for a long press is claimed where
+ * it is; a lift without either is a tap. Consuming the slop change claims the pointer — a scroll
+ * or pager under the slider sees a consumed change and lets go — and the timeout leaves [lost]
+ * false, which tells a claim by stillness from a pointer lifted or taken. Returns whether the
+ * touch ended with a lift rather than being taken by another gesture or cancelled.
+ */
+private suspend fun AwaitPointerEventScope.follow(down: PointerInputChange, take: (Float) -> Unit): Boolean {
+    var lost = false
+    val slop = withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+        awaitHorizontalTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+            .also { lost = it == null }
+    }
+    return when {
+        slop != null -> {
+            take(slop.position.x)
+            horizontalDrag(slop.id) { change ->
+                change.consume()
+                take(change.position.x)
+            }
+        }
+        !lost -> {
+            take(positionOf(down).x)
+            drag(down.id) { change ->
+                change.consume()
+                take(change.position.x)
+            }
+        }
+        else -> {
+            // No horizontal slop: the finger lifted — a tap — or another gesture took the pointer.
+            val tap = liftedInside(down.id)
+            if (tap != null) {
+                tap.consume()
+                take(tap.position.x)
+            }
+            tap != null
+        }
+    }
+}
+
 /** The change of pointer [id] if it has just lifted, unconsumed, within the slider's bounds — a tap. */
 private fun AwaitPointerEventScope.liftedInside(id: PointerId): PointerInputChange? {
     val change = currentEvent.changes.firstOrNull { it.id == id } ?: return null
     val lifted = !change.pressed && !change.isConsumed && !change.isOutOfBounds(size, extendedTouchPadding)
     return if (lifted) change else null
 }
+
+/** Where the pointer of [down] is now, as of the last event. */
+private fun AwaitPointerEventScope.positionOf(down: PointerInputChange): Offset =
+    currentEvent.changes.firstOrNull { it.id == down.id }?.position ?: down.position
 
 /**
  * Keyboard control of a focused [MetoSlider] (a desktop, a TV, an external keyboard): the arrows

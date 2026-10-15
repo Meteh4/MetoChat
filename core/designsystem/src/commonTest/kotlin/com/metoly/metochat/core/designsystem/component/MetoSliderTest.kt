@@ -1,5 +1,8 @@
 package com.metoly.metochat.core.designsystem.component
 
+import androidx.compose.animation.core.SpringSpec
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.input.key.Key
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -38,6 +41,19 @@ class MetoSliderTest {
     fun `an empty range rests at its start`() {
         assertEquals(0f, fractionOf(3f, 3f..3f))
         assertEquals(3f, valueOf(0.7f, 3f..3f))
+    }
+
+    @Test
+    fun `the thumb's spring is the scheme's, settling to a ten-thousandth of the track`() {
+        val scheme = spring<Float>(dampingRatio = 0.8f, stiffness = 380f)
+        val thumb = thumbSpring(scheme) as SpringSpec<Float>
+        assertEquals(0.8f, thumb.dampingRatio)
+        assertEquals(380f, thumb.stiffness)
+        assertEquals(THUMB_SETTLE_THRESHOLD, thumb.visibilityThreshold)
+        assertTrue(THUMB_SETTLE_THRESHOLD < 0.001f, "a playing video's tick must be well above the threshold")
+        // A scheme that is not a spring is used as it is.
+        val other = tween<Float>()
+        assertEquals(other, thumbSpring(other))
     }
 
     @Test

@@ -15,8 +15,9 @@ import kotlin.test.assertTrue
 /**
  * The thumb's motion, driven frame by frame on a test clock: who owns the thumb — the caller's
  * value or a finger — changes hands synchronously, so a hold and a release in one frame (a tap)
- * can never leave the thumb in a finger's hold; the thumb never jumps at a hand-over; and a value
- * that ticks every frame (a playing video) keeps the thumb moving instead of restarting its spring
+ * can never leave the thumb in a finger's hold; the thumb never jumps at a hand-over; a value
+ * that ticks every frame (a playing video) keeps the thumb moving instead of restarting its
+ * spring; and a tick smaller than a spring's usual threshold is animated, not snapped to
  * (R-COMP-51).
  */
 class MetoSliderMotionTest {
@@ -55,6 +56,20 @@ class MetoSliderMotionTest {
             frames(1)
         }
         assertTrue(motion.fraction > 0.3f, "a value ticking every frame must not stall the thumb")
+    }
+
+    @Test
+    fun `a value that creeps below a hundredth of the track glides rather than snaps`() {
+        // The scheme's spatial spring as a slider receives it: no threshold of its own.
+        val scheme = spring<Float>(dampingRatio = 0.8f, stiffness = 380f)
+        val motion = MetoSliderMotion(initial = 0.5f, spec = thumbSpring(scheme), scope = scope)
+        motion.settleTo(0.502f)
+        // The first frame starts the spring; the second is its first step.
+        frames(2)
+        val place = motion.fraction
+        assertTrue(place > 0.5f && place < 0.502f, "a change under the usual threshold must animate, not snap: $place")
+        frames(SETTLE_FRAMES)
+        assertEquals(0.502f, motion.fraction, 0.0001f)
     }
 
     @Test

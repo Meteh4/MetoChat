@@ -79,12 +79,27 @@ glass while a finger holds it.
    carries both over. `MetoSliderMotionTest` drives the motion on a `BroadcastFrameClock` and pins
    these down: a hold and a release in one frame leave the thumb free, a value that changes every
    frame keeps it moving, and no hand-over jumps.
-6. **A touch is claimed horizontally.** The gesture emits the press at once (the lens grows) but
-   takes the value only after a horizontal touch slop or on a lift without one (a tap), so a vertical
-   scroll or a pager's swipe that starts on the track can still take the pointer; once claimed, every
-   move is consumed, so nothing under a seek bar follows a seek. Arriving at either end of the
-   range is felt once through `MetoHaptics.thresholdReached()` (R-FB-2); `onValueChangeFinished`
-   follows the last value of a touch.
+   *Amended again 2026-10-15.* With the spring retargeted rather than restarted, a playing video's
+   thumb advanced in ticks. A spring counts as settled once it is within its visibility threshold of
+   the target, and the threshold a spec carries by default is a hundredth of the value's unit — a
+   hundredth of the *track*, for a fraction. A position that advances a fraction of a percent per
+   update therefore finished every retarget on its first frame: the thumb snapped to each new
+   value and moved at whatever rate the player reports (every 16ms on Android, 15fps on iOS, with
+   whatever jitter the main thread adds), where the restarted spring had, by accident, smoothed
+   that. The thumb's spring is now the scheme's spatial spring with a threshold of a ten-thousandth
+   of the range (`thumbSpring`, under a pixel on any track): its feel is unchanged, and every
+   retarget, however small, is a continuous motion that carries its velocity into the next, so a
+   ticking value is one glide about 80ms behind the player. The test for it drives a change of
+   0.2 % and sees the thumb between the two values a frame later, not at the new one.
+6. **A touch is claimed horizontally — or by staying.** The gesture emits the press at once (the
+   lens grows) but takes the value only after a horizontal touch slop, on a lift without one (a
+   tap), or — added 2026-10-15 — once the finger has rested on the track for the long-press
+   timeout without moving, which no scroll wants: the thumb then glides to the resting finger and
+   follows it whichever way it moves from there, so a press-and-hold scrubs without first having to
+   travel the slop. A vertical scroll or a pager's swipe that starts on the track can still take the
+   pointer; once claimed, every move is consumed, so nothing under a seek bar follows a seek.
+   Arriving at either end of the range is felt once through `MetoHaptics.thresholdReached()`
+   (R-FB-2); `onValueChangeFinished` follows the last value of a touch.
 7. **What Material had and nothing else.** The API mirrors `Slider` — `value`, `onValueChange`,
    `enabled`, `valueRange`, `onValueChangeFinished`, `colors`, `interactionSource` — so the three
    migrations were renames. Range semantics with a `setProgress` action and `disabled` are
@@ -98,7 +113,10 @@ glass while a finger holds it.
   changed one identifier each.
 - A resting slider costs one glass pass (the track's, like a toggle) and one captured layer for the
   track; the lens and its pass exist only while the swell is above zero. A seek bar whose value
-  ticks continuously rebuilds two brushes per tick (`drawWithCache`), nothing more.
+  ticks continuously rebuilds two brushes per frame (`drawWithCache`) and retargets one spring per
+  tick, nothing more.
+- How the video viewer drives the slider — live seeks while the finger holds the bar, playback
+  paused for the scrub, a caption that is the bar's — is [ADR 0027](0027-live-video-scrubbing.md).
 - The pure mappings — value to fraction and back, the thumb's place and the finger's place in both
   layout directions, the light's fade-in, the keyboard targets — are covered by `MetoSliderTest`.
 - Dropping the Material handle means a thumb at rest is a 12dp by 17dp pill inside the track; the

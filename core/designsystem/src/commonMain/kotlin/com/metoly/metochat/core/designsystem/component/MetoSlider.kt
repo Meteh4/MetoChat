@@ -59,9 +59,11 @@ import kotlin.math.roundToInt
  * proportions, to past the track while the pill dissolves into it ([SliderThumbLens], R-COMP-45),
  * stays as long as the finger does, and shrinks back into the pill when it lifts; a quick tap
  * still sees the whole motion. Meanwhile the thumb goes where the finger is: a tap sends it
- * gliding there on the motion scheme's spatial spring, a drag takes it to the finger the same way
- * and then carries it 1:1, and a value set from outside — a player's position, a reset — sends it
- * there on the same spring ([MetoSliderMotion]). The thumb never jumps.
+ * gliding there on the motion scheme's spatial spring, a drag — or a finger that rests on the
+ * track for a long press — takes it to the finger the same way and then carries it 1:1, and a
+ * value set from outside — a player's position, a reset — sends it there on the same spring,
+ * which smooths a value that ticks into one continuous glide ([MetoSliderMotion]). The thumb
+ * never jumps and never steps.
  *
  * The value is the caller's (R-COMP-15): [onValueChange] reports every value the finger or a key
  * chooses, [onValueChangeFinished] follows the last of a touch or a key press, and the thumb
