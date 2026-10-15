@@ -3,6 +3,7 @@ package com.metoly.metochat.core.domain.notification.repository
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.notification.InAppNotification
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * The notifications the app shows itself while it is on screen (ADR 0013). They are announced from
@@ -19,4 +20,11 @@ public interface InAppNotificationCenter {
 
     /** Reports the conversation on screen (or `null`), so its own messages are not announced. */
     public fun setActiveConversation(conversationId: ConversationId?)
+
+    /**
+     * The conversation on screen, as last reported by [setActiveConversation]. The platform shells
+     * follow it: an OS notification of that conversation is dismissed when the user opens it, and a
+     * push for it that arrives meanwhile is not shown (ADR 0023).
+     */
+    public val activeConversation: StateFlow<ConversationId?>
 }

@@ -3,7 +3,9 @@ package com.metoly.metochat.push
 import co.touchlab.kermit.Logger
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import com.metoly.metochat.core.data.notification.AndroidPushSession
 import com.metoly.metochat.core.data.notification.AndroidPushTargets
+import kotlinx.coroutines.runBlocking
 
 /**
  * Receives what the `send-push` Edge Function sends to this installation.
@@ -12,8 +14,10 @@ import com.metoly.metochat.core.data.notification.AndroidPushTargets
  * itself and this service is always in control:
  *
  * - the app is on screen → nothing is posted; the in-app banner announces the message (ADR 0013);
- * - the app is in the background → the system notification below, whose tap opens the chat through
- *   the same deep link a push carries.
+ * - the app is in the background → the notification of the chat, drawn by [AppNotifications]
+ *   (ADR 0023), whose tap opens the chat through the same deep link a push carries;
+ * - a *silent* push says the account read a chat on another device → its notification goes, on
+ *   screen or not.
  *
  * FCM targets this installation by its **Firebase Installation ID**, delivered to [onRegistered].
  *
@@ -38,10 +42,15 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
     }
 
     override fun onMessageReceived(message: RemoteMessage) {
-        val data = message.data
-        val type = data[KEY_TYPE]
+        val payload = PushPayload(message.data)
+        val type = payload.type
         if (type == null) {
             log.w { "FCM delivered a message without a type; nothing can be shown." }
+            return
+        }
+        if (type == PushPayload.TYPE_CONVERSATION_READ) {
+            payload.conversationId?.let { AppNotifications.conversationRead(this, it) }
+            log.i { "A chat was read on another device; its notification was dropped." }
             return
         }
         // The banner of the running app has already shown it (and the message is in the chat list).
@@ -49,15 +58,16 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
             log.i { "FCM delivered a $type while the app is on screen; the banner announces it." }
             return
         }
+        // Between pushes the chat may still be "on screen" in a paused app (it comes back to it).
+        val onScreen = payload.conversationId?.let(AndroidPushSession::isConversationOnScreen) == true
+        if (type == PushPayload.TYPE_MESSAGE && onScreen) {
+            log.i { "FCM delivered a message of the chat that is open; nothing to show." }
+            return
+        }
 
-        val shown = AppNotifications.show(
-            context = this,
-            // One conversation, one notification: a newer message of the same chat replaces it.
-            tag = data[KEY_CONVERSATION_ID] ?: type,
-            title = data[KEY_TITLE].orEmpty(),
-            body = data[KEY_BODY].orEmpty(),
-            deepLink = data[KEY_DEEP_LINK],
-        )
+        // This runs on FCM's own background thread, which waits for the work to finish (the
+        // pictures are fetched with short timeouts); a coroutine that outlives it could be killed.
+        val shown = runBlocking { AppNotifications.show(this@MetoFirebaseMessagingService, payload) }
         if (shown) {
             log.i { "Showed the notification of a pushed $type." }
         } else {
@@ -70,12 +80,5 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
 
     private companion object {
         const val TAG: String = "PushService"
-
-        /** Keys of the payload the `send-push` function builds (`supabase/functions/_shared/fcm.ts`). */
-        const val KEY_TYPE: String = "type"
-        const val KEY_TITLE: String = "title"
-        const val KEY_BODY: String = "body"
-        const val KEY_CONVERSATION_ID: String = "conversation_id"
-        const val KEY_DEEP_LINK: String = "deep_link"
     }
 }

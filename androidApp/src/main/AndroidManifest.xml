@@ -129,6 +129,29 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+
+        <!--
+            The buttons of the app's notifications (ADR 0023): "Reply", "Mark as read", "Accept",
+            "Decline". Not exported: only this app's pending intents reach it.
+        -->
+        <receiver
+            android:name=".push.NotificationActionReceiver"
+            android:exported="false" />
+
+        <!--
+            The pictures of message notifications (photos, stickers) are files in the app's cache;
+            the notification panel reads them through this provider, one grant per notification.
+            Its own subclass and authority, so it never collides with FileKit's provider.
+        -->
+        <provider
+            android:name=".push.NotificationFileProvider"
+            android:authorities="${applicationId}.notifications"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/notification_paths" />
+        </provider>
     </application>
 
 </manifest>

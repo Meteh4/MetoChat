@@ -35,6 +35,11 @@ Navigation 3, Koin and Supabase.
     a per-chat mute (1 hour, 8 hours, 1 week, or until switched back on)
   - A tap opens the conversation itself (`metochat://chat/<id>`), with the app's own back stack
     behind it
+  - On Android, notifications are conversations ([ADR 0023](./docs/adr/0023-conversation-notifications.md)):
+    the sender's avatar, the last messages as a thread, photos and stickers shown in place of their
+    caption, **Reply** and **Mark as read** in the panel, **Accept** / **Decline** on friend
+    requests, separate channels for chats, groups and friend requests, and a panel that follows the
+    app — a chat opened here or read on another device drops its notification
 
 ## Getting started
 
