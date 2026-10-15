@@ -18,10 +18,10 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaContentUi
 import com.metoly.metochat.feature.chat.impl.ui.media.VideoPage
+import com.metoly.metochat.feature.chat.impl.ui.media.VideoPlayback
 import com.metoly.metochat.feature.chat.impl.ui.media.ZoomablePhoto
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
-import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import org.jetbrains.compose.resources.painterResource
 
 /**
@@ -33,7 +33,7 @@ import org.jetbrains.compose.resources.painterResource
 internal fun MediaEditorPage(
     attachment: StagedAttachmentUi,
     isCurrent: () -> Boolean,
-    onVideoActiveChange: (player: VideoPlayerState, isActive: Boolean) -> Unit,
+    onVideoActiveChange: (playback: VideoPlayback, isActive: Boolean) -> Unit,
 ) {
     val uri = attachment.file.uri
     when (attachment.kind) {
