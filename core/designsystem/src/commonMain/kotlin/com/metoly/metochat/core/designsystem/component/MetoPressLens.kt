@@ -44,12 +44,11 @@ import kotlin.math.roundToInt
  * control coincide and only the rim bends it, so the control still shrinks under the finger as the
  * lens grows.
  *
- * One `Animatable` — the swell, 0 at rest and 1 fully grown ([rememberPressLensSwell]) — is the
- * whole choreography (R-COMP-25): a press grows it, a release grows it to the full size and shrinks
- * it, a cancelled touch shrinks it. It is read in the layout phase only (R-COMP-26), and nothing is
+ * One `Animatable` — the lens' size as a multiple of the control's, 0 at rest — is the whole
+ * choreography (R-COMP-25): a press grows it, a release grows it to the full size and shrinks it,
+ * a cancelled touch shrinks it. It is read in the layout phase only (R-COMP-26), and nothing is
  * composed while it is 0 (a `derivedStateOf`), so an idle control composes no glass and demands no
- * captured layer. A control whose lens is not centred on it — the slider's thumb, which travels —
- * shares the swell and the glass ([pressLensGlass]) and lays the lens out where its thumb is.
+ * captured layer.
  *
  * @param interactionSource The control's own source (R-COMP-17): the lens answers the same touch
  *   as the control's shrink and wash.
@@ -64,72 +63,51 @@ internal fun BoxScope.MetoPressLens(
     color: Color,
     active: Boolean,
 ) {
-    val swell = rememberPressLensSwell(interactionSource, active)
-    val composed by remember(swell) { derivedStateOf { swell.value > 0f } }
-    if (!composed) return
-
-    Box(
-        modifier = Modifier
-            .matchParentSize()
-            .swollen(swell)
-            .then(pressLensGlass(backdrop, interactionSource, color)),
-    )
-}
-
-/**
- * The swell of a press lens answering [interactionSource]: 0 at rest, 1 fully grown, on the motion
- * scheme's fast spatial spring. A press grows it, a release grows it all the way and then shrinks
- * it (so a quick tap sees the whole motion), a cancelled touch shrinks it; each touch event
- * retargets the one animation. While not [active] it is 0, and a control disabled under a finger
- * loses its lens at once. Read it in layout or draw lambdas only (R-COMP-26).
- */
-@Composable
-internal fun rememberPressLensSwell(interactionSource: InteractionSource, active: Boolean): State<Float> {
     val swell = remember { Animatable(0f) }
     // The latest spring, read by the running collection: a theme change must not restart it and
     // cut an animation short.
     val spring by rememberUpdatedState(MaterialTheme.motionScheme.fastSpatialSpec<Float>())
     LaunchedEffect(interactionSource, active) {
-        if (!active) {
-            swell.snapTo(0f)
-            return@LaunchedEffect
-        }
+        if (!active) return@LaunchedEffect
         interactionSource.interactions.collect { interaction ->
             // Each touch event retargets the one animation; a new one cuts the sequence before it.
             when (interaction) {
-                is PressInteraction.Press -> launch { swell.animateTo(1f, spring) }
+                is PressInteraction.Press -> launch { swell.animateTo(LENS_PRESSED_SCALE, spring) }
                 is PressInteraction.Release -> launch {
                     // A tap lets go early: the lens still grows all the way before it shrinks.
-                    swell.animateTo(1f, spring)
+                    swell.animateTo(LENS_PRESSED_SCALE, spring)
                     swell.animateTo(0f, spring)
                 }
                 is PressInteraction.Cancel -> launch { swell.animateTo(0f, spring) }
             }
         }
     }
-    return swell.asState()
-}
+    val composed by remember { derivedStateOf { swell.value > 0f } }
+    if (!composed) return
 
-/**
- * The lens' glass: the tab bar's clear lens over [backdrop], answering [interactionSource], tinted
- * with [color] at [LENS_TINT_ALPHA]. Where liquid glass cannot be drawn it is that tinted disc alone.
- */
-@Composable
-internal fun pressLensGlass(backdrop: MetoBackdropState, interactionSource: InteractionSource, color: Color): Modifier {
     val tint = color.copy(alpha = LENS_TINT_ALPHA)
-    return glassLens(backdrop, interactionSource, tint = tint) ?: Modifier.background(tint, CircleShape)
+    val glass = glassLens(backdrop, interactionSource, tint = tint)
+    Box(
+        modifier = Modifier
+            .matchParentSize()
+            .swollen(swell.asState())
+            .then(
+                // No liquid glass on this device: the lens is the tab bar's plain tinted disc.
+                glass ?: Modifier.background(tint, CircleShape),
+            ),
+    )
 }
 
 /**
- * Lays the content out at the incoming size times the swell's share of [LENS_PRESSED_SCALE],
- * centred on it, so the lens' rim is a real edge at every size of the swell. [swell] is read here,
- * in the layout phase (R-COMP-26); the reported size never changes, so the parent is not measured
- * again. A spring settling on 0 may dip under it for a frame; the size never does.
+ * Lays the content out at the incoming size times [scale], centred on it, so the lens' rim is a
+ * real edge at every size of the swell. [scale] is read here, in the layout phase (R-COMP-26); the
+ * reported size never changes, so the parent is not measured again. A spring settling on 0 may
+ * dip under it for a frame; the size never does.
  */
-private fun Modifier.swollen(swell: State<Float>): Modifier = layout { measurable, constraints ->
+private fun Modifier.swollen(scale: State<Float>): Modifier = layout { measurable, constraints ->
     val width = constraints.maxWidth
     val height = constraints.maxHeight
-    val factor = swell.value.coerceAtLeast(0f) * LENS_PRESSED_SCALE
+    val factor = scale.value.coerceAtLeast(0f)
     val placeable = measurable.measure(
         Constraints.fixed((width * factor).roundToInt(), (height * factor).roundToInt()),
     )

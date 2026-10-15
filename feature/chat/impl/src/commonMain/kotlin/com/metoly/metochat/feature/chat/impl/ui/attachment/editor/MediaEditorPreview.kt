@@ -47,9 +47,9 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_quality
 import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTitlePill
 import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTopBar
 import com.metoly.metochat.feature.chat.impl.ui.media.VideoControlsHost
-import com.metoly.metochat.feature.chat.impl.ui.media.VideoPlayback
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
+import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
@@ -84,7 +84,7 @@ internal fun MediaEditorPreview(
     val density = LocalDensity.current
     var topHeightPx by remember { mutableIntStateOf(0) }
     var bottomHeightPx by remember { mutableIntStateOf(0) }
-    var activeVideo by remember { mutableStateOf<VideoPlayback?>(null) }
+    var activeVideo by remember { mutableStateOf<VideoPlayerState?>(null) }
     val topInset = with(density) { topHeightPx.toDp() }
     val bottomInset = with(density) { bottomHeightPx.toDp() }
     val current = items.getOrNull(pagerState.currentPage)
@@ -96,12 +96,12 @@ internal fun MediaEditorPreview(
             topInset = topInset,
             bottomInset = bottomInset,
             modifier = Modifier.fillMaxSize().metoBackdropSource(backdrop).background(Color.Black),
-            onVideoActiveChange = { playback, isActive ->
-                activeVideo = if (isActive) playback else activeVideo.takeUnless { it === playback }
+            onVideoActiveChange = { player, isActive ->
+                activeVideo = if (isActive) player else activeVideo.takeUnless { it === player }
             },
         )
         CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
-            VideoControlsHost(playback = activeVideo, chromeVisible = true, videoInset = bottomInset)
+            VideoControlsHost(player = activeVideo, chromeVisible = true, videoInset = bottomInset)
             MediaEditorTopBar(
                 current = current,
                 position = pagerState.currentPage + 1,
@@ -139,7 +139,7 @@ private fun MediaPager(
     topInset: Dp,
     bottomInset: Dp,
     modifier: Modifier,
-    onVideoActiveChange: (playback: VideoPlayback, isActive: Boolean) -> Unit,
+    onVideoActiveChange: (player: VideoPlayerState, isActive: Boolean) -> Unit,
 ) {
     HorizontalPager(
         state = pagerState,

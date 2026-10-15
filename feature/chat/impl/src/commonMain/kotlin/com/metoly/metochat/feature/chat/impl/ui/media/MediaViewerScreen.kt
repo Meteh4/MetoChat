@@ -72,6 +72,7 @@ import com.metoly.metochat.feature.chat.impl.resources.media_viewer_share_failed
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.messageErrorText
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
+import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
@@ -207,10 +208,10 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
     val replyState = rememberTextFieldState()
     var replyBarHeight by remember { mutableIntStateOf(0) }
     // The video the chrome gives controls to: the settled page, when it is a video.
-    var activeVideo by remember { mutableStateOf<VideoPlayback?>(null) }
+    var activeVideo by remember { mutableStateOf<VideoPlayerState?>(null) }
     val onVideoActiveChange = remember {
-        { playback: VideoPlayback, isActive: Boolean ->
-            activeVideo = if (isActive) playback else activeVideo.takeUnless { it === playback }
+        { player: VideoPlayerState, isActive: Boolean ->
+            activeVideo = if (isActive) player else activeVideo.takeUnless { it === player }
         }
     }
     SettledPageReporter(pagerState = pagerState, pages = { pages }, replyState = replyState, onAction = actions.onAction)
@@ -283,11 +284,11 @@ private fun BoxScope.MediaViewerChromeHost(
     actions: MediaViewerActions,
     onRotate: (key: String) -> Unit,
     onReplyBarHeightChanged: (Int) -> Unit,
-    activeVideo: VideoPlayback?,
+    activeVideo: VideoPlayerState?,
     videoInset: Dp,
 ) {
     val motion = MaterialTheme.motionScheme
-    VideoControlsHost(playback = activeVideo, chromeVisible = chromeVisible, videoInset = videoInset)
+    VideoControlsHost(player = activeVideo, chromeVisible = chromeVisible, videoInset = videoInset)
     AnimatedVisibility(
         visible = chromeVisible,
         enter = fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { -it / 2 },

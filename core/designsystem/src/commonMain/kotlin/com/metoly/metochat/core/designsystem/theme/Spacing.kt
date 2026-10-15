@@ -33,12 +33,6 @@ public object MetoSpacing {
     public val glassToggleTrackWidth: Dp = 64.dp
     public val glassToggleTrackHeight: Dp = 36.dp
 
-    /**
-     * Visual height of the slider's pill track — Material's slider track height, so a slider takes
-     * the room screens were laid out for; its interactive target stays [touchTarget].
-     */
-    public val sliderTrackHeight: Dp = lg
-
     /** Shared width for media, audio-file and poll message content; parent constraints may reduce it. */
     public val messageMediaWidth: Dp = 280.dp
 

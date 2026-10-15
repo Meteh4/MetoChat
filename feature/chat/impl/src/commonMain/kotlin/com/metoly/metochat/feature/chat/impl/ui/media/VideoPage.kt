@@ -39,23 +39,15 @@ import io.github.kdroidfilter.composemediaplayer.InitialPlayerState
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerSurface
 import io.github.kdroidfilter.composemediaplayer.rememberVideoPlayerState
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.first
 import org.jetbrains.compose.resources.stringResource
 
 private const val CONTROLS_ALPHA = 0.5f
 
-/** How long the player must be loading before the spinner shows: a seek's flicker never does. */
-private const val LOADING_INDICATOR_DELAY_MS = 400L
-
 /**
  * A video page: plays while it is the settled page and pauses when swiped away. Tapping toggles
- * the viewer's chrome. The controls are not drawn here: the page reports its [VideoPlayback]
+ * the viewer's chrome. The controls are not drawn here: the page reports its [VideoPlayerState]
  * through [onActiveChange] while it is current, and the chrome above the pager shows them, so
  * the glass blurs the video instead of blurring itself. [quarterTurns] rotates it, like photos.
- * The poster frame covers the player only until the video has first played; a seek — above all a
- * live scrub's seeks, every hundred milliseconds — loads briefly and must never flash the poster
- * or the spinner over the frame being chosen.
  */
 @Composable
 internal fun VideoPage(
@@ -64,11 +56,10 @@ internal fun VideoPage(
     quarterTurns: Int,
     onTap: () -> Unit,
     onNeedPlayableUri: () -> Unit,
-    onActiveChange: (playback: VideoPlayback, isActive: Boolean) -> Unit,
+    onActiveChange: (player: VideoPlayerState, isActive: Boolean) -> Unit,
 ) {
     val player = rememberVideoPlayerState()
-    val playback = rememberVideoPlayback(player)
-    var hasPlayed by remember { mutableStateOf(false) }
+    var opened by remember { mutableStateOf(false) }
     var viewport by remember { mutableStateOf(Size.Zero) }
     val rotation by animateFloatAsState(
         targetValue = quarterTurns * QUARTER_TURN_DEGREES,
@@ -82,17 +73,28 @@ internal fun VideoPage(
     LaunchedEffect(video.playableUri, video.isUnavailable) {
         if (video.playableUri == null && !video.isUnavailable) currentOnNeedPlayableUri()
     }
-    LaunchedEffect(playback) {
-        snapshotFlow { isCurrent() }.collect { current -> currentOnActiveChange(playback, current) }
-    }
     LaunchedEffect(player) {
-        snapshotFlow { player.isPlaying }.first { it }
-        hasPlayed = true
+        snapshotFlow { isCurrent() }.collect { current -> currentOnActiveChange(player, current) }
     }
-    DisposableEffect(playback) {
-        onDispose { currentOnActiveChange(playback, false) }
+    DisposableEffect(player) {
+        onDispose { currentOnActiveChange(player, false) }
     }
-    PlayWhileCurrent(player, streamUri = video.playableUri, isCurrent = isCurrent)
+    LaunchedEffect(player, video.playableUri) {
+        val uri = video.playableUri ?: return@LaunchedEffect
+        snapshotFlow { isCurrent() }.collect { current ->
+            when {
+                current && !opened -> {
+                    player.openUri(playableUri(uri), InitialPlayerState.PLAY)
+                    opened = true
+                }
+                current -> player.play()
+                else -> player.pause()
+            }
+        }
+    }
+
+    // Never plays on in the background.
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.pause() }
 
     Box(
         modifier = Modifier
@@ -112,76 +114,28 @@ internal fun VideoPage(
                 },
         ) {
             VideoPlayerSurface(playerState = player, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            // The poster frame until the video first plays; never again over a seek.
-            if (!hasPlayed) VideoPoster(video)
-        }
-        VideoStatus(video, player)
-    }
-}
-
-/**
- * Opens the video the first time the page is current and plays it; plays on when the page is
- * current again and pauses when it is swiped away or the app goes to the background.
- */
-@Composable
-private fun PlayWhileCurrent(player: VideoPlayerState, streamUri: String?, isCurrent: () -> Boolean) {
-    var opened by remember(player) { mutableStateOf(false) }
-    LaunchedEffect(player, streamUri) {
-        val uri = streamUri ?: return@LaunchedEffect
-        snapshotFlow { isCurrent() }.collect { current ->
-            when {
-                current && !opened -> {
-                    player.openUri(playableUri(uri), InitialPlayerState.PLAY)
-                    opened = true
+            // The poster frame until the first video frame is ready.
+            if (!opened || (player.isLoading && !player.isPlaying)) {
+                video.thumbnail?.let { thumbnail ->
+                    AsyncImage(
+                        model = thumbnail,
+                        contentDescription = stringResource(Res.string.chat_media_video),
+                        contentScale = ContentScale.Fit,
+                        modifier = Modifier.fillMaxSize(),
+                    )
                 }
-                current -> player.play()
-                else -> player.pause()
             }
         }
+        when {
+            video.isUnavailable || player.error != null -> Text(
+                text = stringResource(Res.string.media_viewer_video_error),
+                style = MaterialTheme.typography.bodyLarge,
+                color = Color.White,
+                modifier = Modifier
+                    .background(Color.Black.copy(alpha = CONTROLS_ALPHA), MaterialTheme.shapes.small)
+                    .padding(MetoSpacing.md),
+            )
+            video.playableUri == null || player.isLoading -> CircularProgressIndicator(color = Color.White)
+        }
     }
-    // Never plays on in the background.
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.pause() }
-}
-
-@Composable
-private fun VideoPoster(video: MediaContentUi.Video) {
-    val thumbnail = video.thumbnail ?: return
-    AsyncImage(
-        model = thumbnail,
-        contentDescription = stringResource(Res.string.chat_media_video),
-        contentScale = ContentScale.Fit,
-        modifier = Modifier.fillMaxSize(),
-    )
-}
-
-/** What stands over the video: an error, or a spinner once loading has lasted ([rememberDelayedLoading]). */
-@Composable
-private fun VideoStatus(video: MediaContentUi.Video, player: VideoPlayerState) {
-    val showsLoading = rememberDelayedLoading(player)
-    when {
-        video.isUnavailable || player.error != null -> Text(
-            text = stringResource(Res.string.media_viewer_video_error),
-            style = MaterialTheme.typography.bodyLarge,
-            color = Color.White,
-            modifier = Modifier
-                .background(Color.Black.copy(alpha = CONTROLS_ALPHA), MaterialTheme.shapes.small)
-                .padding(MetoSpacing.md),
-        )
-        video.playableUri == null || showsLoading -> CircularProgressIndicator(color = Color.White)
-    }
-}
-
-/**
- * Whether [player] has been loading for [LOADING_INDICATOR_DELAY_MS] or more: a stall worth a
- * spinner, as opposed to the moment a seek takes.
- */
-@Composable
-private fun rememberDelayedLoading(player: VideoPlayerState): Boolean {
-    val loading = player.isLoading
-    var delayed by remember { mutableStateOf(false) }
-    LaunchedEffect(loading) {
-        if (loading) delay(LOADING_INDICATOR_DELAY_MS)
-        delayed = loading
-    }
-    return delayed
 }
