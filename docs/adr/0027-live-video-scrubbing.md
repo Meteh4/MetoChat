@@ -39,14 +39,25 @@ honest while a finger holds the bar.
    when told to play at the end). The play / pause button reads a video paused for a scrub as
    playing, and a tap on it during the scrub keeps the video paused afterwards instead of fighting
    the resume. Deferring the pause to the live loop is what lets a tap seek once, on release,
-   without a pause–play round trip, and it puts a frame between `pause()` and the first seek: on
-   iOS the player would otherwise still believe it is playing and resume on that seek's completion.
-3. **The caption is the bar's, not the player's.** The position under the bar is the player's clock
-   only while it plays and no finger holds the bar; otherwise it is `sliderPos` over the duration —
-   so a paused seek, a scrub and an ended video all read what the thumb shows, and a drag to the
-   end reads the length. Both captions use the app's `MediaFormatter` (`0:07`, as the audio page),
-   not the player's `00:07`.
-4. **Loading never flashes over a seek.** The video page shows its poster only until the video
+   without a pause–play round trip. The first live seek waits (at most 300ms) until the player
+   reports itself paused: both players learn of a pause a dispatch after `pause()` — on iOS a KVO —
+   and a seek made before that resumes playback when it completes.
+3. **The bar keeps the finger's value until the player has arrived there.** After the final seek a
+   player can still report, for a tick, the position it had before it — on iOS the periodic
+   observer writes it over `sliderPos` as soon as playback resumes, before the seek completes, and
+   the bar and its caption would snap back to where the scrub began and then jump forward. So the
+   player's `userDragging` flag, which is what stops both players writing their position over the
+   bar, stays set after release until the player's clock has moved on from its pre-seek value and
+   arrived at the target (at it, or up to half a second past it once playback has resumed); a
+   paused player whose clock never moves lets go after five seconds, and writes nothing meanwhile.
+   A new touch during that hold simply takes the bar back.
+4. **The caption is the bar's, not the player's.** The position under the bar is the player's clock
+   only while it plays, no finger holds the bar and the clock agrees with the bar (it lags a seek
+   by a tick); otherwise it is `sliderPos` over the duration — so a paused seek, a scrub, an ended
+   video and the moment after a release all read what the thumb shows, and a drag to the end reads
+   the length. Both captions use the app's `MediaFormatter` (`0:07`, as the audio page), not the
+   player's `00:07`.
+5. **Loading never flashes over a seek.** The video page shows its poster only until the video
    has first played, never again over a later load, and shows the spinner only once loading has
    lasted 400ms — a seek's buffering, a hundred times a scrub on iOS, is not a stall.
 
