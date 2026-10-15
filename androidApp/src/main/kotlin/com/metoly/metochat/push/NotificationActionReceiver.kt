@@ -4,6 +4,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.widget.Toast
+import androidx.annotation.StringRes
 import androidx.core.app.RemoteInput
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.R
@@ -157,9 +158,9 @@ class NotificationActionReceiver : BroadcastReceiver() {
         }
     }
 
-    private suspend fun toast(context: Context, text: Int) = toast(context, context.getString(text))
+    private suspend fun toast(context: Context, @StringRes text: Int): Unit = toast(context, context.getString(text))
 
-    private suspend fun toast(context: Context, text: String) = withContext(Dispatchers.Main) {
+    private suspend fun toast(context: Context, text: String): Unit = withContext(Dispatchers.Main) {
         Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
     }
 
