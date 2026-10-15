@@ -20,6 +20,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.CacheDrawScope
@@ -52,14 +53,15 @@ import kotlin.math.roundToInt
  * a beam from the track's start to the thumb, hottest at the thumb and fading towards the glow
  * colour behind it, so progress reads as lit rather than painted.
  *
- * The **thumb** is a round, solid disc inside the pill — the toggle's unlit disc — drawn over the
- * glass as its content. When a finger touches the track the thumb becomes glass: the tab bar's lens
- * grows out of the disc to past the pill while the disc dissolves into it ([SliderThumbLens],
- * R-COMP-45), stays as long as the finger does, and shrinks back into the disc when it lifts; a
- * quick tap still sees the whole motion. Meanwhile the thumb goes where the finger is: a tap sends
- * it gliding there on the motion scheme's spatial spring, a drag takes it to the finger the same
- * way and then carries it 1:1, and a value set from outside — a player's position, a reset — sends
- * it there on the same spring ([MetoSliderMotion]). The thumb never jumps.
+ * The **thumb** is a small, solid pill inside the track — the toggle's unlit disc, lying along the
+ * track — drawn over the glass as its content. When a finger touches the track the thumb becomes
+ * glass: the tab bar's lens grows out of the pill, in the pill's own proportions, to past the track
+ * while the pill dissolves into it ([SliderThumbLens], R-COMP-45), stays as long as the finger
+ * does, and shrinks back into the pill when it lifts; a quick tap still sees the whole motion.
+ * Meanwhile the thumb goes where the finger is: a tap sends it gliding there on the motion scheme's
+ * spatial spring, a drag takes it to the finger the same way and then carries it 1:1, and a value
+ * set from outside — a player's position, a reset — sends it there on the same spring
+ * ([MetoSliderMotion]). The thumb never jumps.
  *
  * The value is the caller's (R-COMP-15): [onValueChange] reports every value the finger or a key
  * chooses, [onValueChangeFinished] follows the last of a touch or a key press, and the thumb
@@ -68,7 +70,7 @@ import kotlin.math.roundToInt
  * slider mutes its light and thumb and answers nothing.
  *
  * Differences from Material's `Slider` (R-COMP-37): there are no `steps` and no value label, since
- * no screen asks for them (R-COMP-14); the thumb is round and inside the track; value changes are
+ * no screen asks for them (R-COMP-14); the thumb is a pill inside the track; value changes are
  * animated instead of jumping. The size is Material's: the track fills the width it is given, the
  * touch target is [MetoSpacing.touchTarget] high.
  *
@@ -93,16 +95,18 @@ public fun MetoSlider(
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     val fraction = fractionOf(value, valueRange)
-    // One place (R-COMP-25): the thumb's fraction drives the beam's reach, the disc and the lens alike.
+    // One place (R-COMP-25): the thumb's fraction drives the beam's reach, the pill and the lens alike.
     val motion = rememberMetoSliderMotion(fraction)
-    LaunchedEffect(motion, fraction) {
+    val restFraction = rememberUpdatedState(fraction)
+    LaunchedEffect(motion) {
         // The value is the caller's: whenever it changes — after a touch, a key, or from outside —
-        // the thumb springs to it, from wherever it is and with the velocity it has.
-        motion.settleTo(fraction)
+        // the thumb springs to it, from wherever it is and with the velocity it has. One collector
+        // for the slider's life: a player's position ticking every frame retargets the spring and
+        // never restarts this effect, so the motion stays continuous.
+        snapshotFlow { restFraction.value }.collect { motion.settleTo(it) }
     }
     val geometry = rememberSliderGeometry()
     val swell = rememberPressLensSwell(source, active = enabled)
-    val restFraction = rememberUpdatedState(fraction)
     val report = rememberUpdatedState<(Float) -> Unit> { chosen ->
         val next = valueOf(chosen, valueRange)
         if (next != value) onValueChange(next)
@@ -150,7 +154,7 @@ private fun SliderTrack(
         withRim = false,
         litContent = true,
     )
-    // Where liquid glass cannot be drawn the lens is only a faint tinted disc, so the thumb stays.
+    // Where liquid glass cannot be drawn the lens is only a faint tinted pill, so the thumb stays.
     val dissolves = isGlassRenderingSupported
     Box(
         modifier = Modifier
@@ -193,11 +197,12 @@ private fun SliderTrack(
 
 /**
  * The thumb's lens: the press lens of the selection controls ([MetoPressLens]'s swell and glass,
- * R-COMP-45) laid out over the thumb's place rather than over a control's centre. It grows out of
- * the resting disc's size to [LENS_DIAMETER_FRACTION] of the track's height while the disc under it
- * dissolves, so the thumb turns into glass rather than being covered by it; it refracts the track
- * alone, through [backdrop], and is laid out at its size, not scaled, so what it bends is not shown
- * twice. Nothing of it is composed while the swell is 0, so a resting slider composes one glass.
+ * R-COMP-45) laid out over the thumb's place rather than over a control's centre, in the thumb's
+ * pill shape. It grows out of the resting pill's size to [LENS_HEIGHT_FRACTION] of the track's
+ * height, keeping the pill's proportions, while the pill under it dissolves, so the thumb turns
+ * into glass rather than being covered by it; it refracts the track alone, through [backdrop], and
+ * is laid out at its size, not scaled, so what it bends is not shown twice. Nothing of it is
+ * composed while the swell is 0, so a resting slider composes one glass.
  */
 @Composable
 private fun BoxScope.SliderThumbLens(
@@ -220,24 +225,29 @@ private fun BoxScope.SliderThumbLens(
 }
 
 /**
- * Lays the lens out as a disc at the thumb's place, of the disc's diameter at a swell of 0 and
- * the lens' at 1, centred on the track's middle line. Place and swell are read here, in the layout
- * phase (R-COMP-26); the reported size is the slider's, so the parent is never measured again.
+ * Lays the lens out as a pill at the thumb's place — [THUMB_ASPECT] times as wide as it is tall,
+ * the resting thumb's height at a swell of 0 and the lens' at 1 — centred on the track's middle
+ * line. Place and swell are read here, in the layout phase (R-COMP-26); the reported size is the
+ * slider's, so the parent is never measured again.
  */
 private fun Modifier.atThumb(motion: MetoSliderMotion, swell: State<Float>, geometry: SliderGeometry): Modifier =
     layout { measurable, constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
         val track = geometry.trackHeightPx
-        val diameter = lerp(
-            track * THUMB_DIAMETER_FRACTION,
-            track * LENS_DIAMETER_FRACTION,
+        val lensHeight = lerp(
+            track * THUMB_HEIGHT_FRACTION,
+            track * LENS_HEIGHT_FRACTION,
             swell.value.coerceIn(0f, 1f),
-        ).roundToInt()
-        val placeable = measurable.measure(Constraints.fixed(diameter, diameter))
+        )
+        val lensWidth = (lensHeight * THUMB_ASPECT).roundToInt()
+        val placeable = measurable.measure(Constraints.fixed(lensWidth, lensHeight.roundToInt()))
         val centerX = geometry.thumbCenterX(motion.fraction, width.toFloat())
         layout(width, height) {
-            placeable.place(x = (centerX - diameter / 2f).roundToInt(), y = (height - diameter) / 2)
+            placeable.place(
+                x = (centerX - lensWidth / 2f).roundToInt(),
+                y = (height - placeable.height) / 2,
+            )
         }
     }
 

@@ -17,7 +17,8 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 
 /**
@@ -30,33 +31,51 @@ import kotlinx.coroutines.launch
  * exactly, and only the distance the thumb had to make up is sprung ([catchUp]). When the finger
  * lifts, the spring takes over again exactly where the finger left the thumb. [fraction] is read in
  * draw and layout lambdas only, so a moving thumb never recomposes the slider (R-MOT-4).
+ *
+ * Every hand-over — [hold], [release] — happens **synchronously**, in the caller's frame: who owns
+ * the thumb and where it is are plain snapshot writes made before any coroutine runs, and the
+ * springs are started afterwards. Nothing waits on an `Animatable`, which would let a release
+ * overtake a hold still pending and leave the thumb in a finger's hold for good.
  */
 @Stable
 internal class MetoSliderMotion(
     initial: Float,
     private val spec: FiniteAnimationSpec<Float>,
-    private val scope: CoroutineScope,
+    scope: CoroutineScope,
 ) {
-    /** The thumb's place while no finger holds it: at the value, or springing to it. */
-    private val settle = Animatable(initial)
+    /** The thumb's springs run as children of one job, so a hand-over stops them all at once. */
+    private val animations = CoroutineScope(scope.coroutineContext + Job(scope.coroutineContext[Job]))
 
-    /** While held: how far the thumb still is from the finger, springing to 0. */
-    private val catchUp = Animatable(0f)
+    /**
+     * The thumb's place while no finger holds it: at the value, or springing to it. A fresh
+     * `Animatable` at each release, so the spring starts where the finger left the thumb without
+     * suspending on a `snapTo`.
+     */
+    private val settle = mutableStateOf(Animatable(initial))
+
+    /** While held: how far the thumb still is from the finger, springing to 0. Fresh at each hold. */
+    private val catchUp = mutableStateOf(Animatable(0f))
     private val finger = mutableFloatStateOf(initial)
     private val held = mutableStateOf(false)
 
     /** The thumb's place: the finger plus what is left to catch up while held, else the spring. */
     val fraction: Float
-        get() = (if (held.value) finger.floatValue + catchUp.value else settle.value).coerceIn(0f, 1f)
+        get() {
+            val place = if (held.value) finger.floatValue + catchUp.value.value else settle.value.value
+            return place.coerceIn(0f, 1f)
+        }
 
     /**
-     * Springs the thumb to [target] from wherever it is, interrupting any spring under way. Ignored
-     * while a finger holds the thumb: the release settles it. Suspends until it arrives or a newer
-     * target interrupts it.
+     * Springs the thumb to [target] from wherever it is, with the velocity it has. A spring under
+     * way is retargeted, not restarted: the new animation is begun while the old one still runs, so
+     * `Animatable` carries its frame time and velocity over and a value that ticks every frame keeps
+     * the thumb moving. Ignored while a finger holds the thumb: the release settles it.
      */
-    suspend fun settleTo(target: Float) {
+    fun settleTo(target: Float) {
         if (held.value) return
-        settle.animateTo(target, spec)
+        val spring = settle.value
+        if (spring.targetValue == target && (spring.isRunning || spring.value == target)) return
+        animations.launch { spring.animateTo(target, spec) }
     }
 
     /**
@@ -68,15 +87,17 @@ internal class MetoSliderMotion(
             moveTo(at)
             return
         }
+        val spring = settle.value
+        val from = spring.value
+        val velocity = spring.velocity
+        animations.coroutineContext.cancelChildren()
+        // The catch-up starts at the distance to the thumb's place now, so no frame reads the
+        // finger without it: the hand-over is invisible.
+        val lag = Animatable(from - at)
+        catchUp.value = lag
         finger.floatValue = at
-        // UNDISPATCHED: the hand-over happens in this frame. `held` flips only once the catch-up is
-        // set from the place the spring stopped at, so no frame reads the finger without it.
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            settle.stop()
-            catchUp.snapTo(settle.value - at)
-            held.value = true
-            catchUp.animateTo(0f, spec)
-        }
+        held.value = true
+        animations.launch { lag.animateTo(0f, spec, initialVelocity = velocity) }
     }
 
     /** The finger moved to [at]; the thumb moves with it, keeping whatever catch-up it has left. */
@@ -91,14 +112,16 @@ internal class MetoSliderMotion(
      */
     fun release(rest: State<Float>) {
         if (!held.value) return
-        scope.launch(start = CoroutineStart.UNDISPATCHED) {
-            val velocity = catchUp.velocity
-            catchUp.stop()
-            settle.snapTo(fraction)
-            held.value = false
-            val target = finger.floatValue
-            settle.animateTo(target, spec, initialVelocity = velocity)
-            if (rest.value != target) settle.animateTo(rest.value, spec)
+        val from = fraction
+        val velocity = catchUp.value.velocity
+        val target = finger.floatValue
+        animations.coroutineContext.cancelChildren()
+        val spring = Animatable(from)
+        settle.value = spring
+        held.value = false
+        animations.launch {
+            spring.animateTo(target, spec, initialVelocity = velocity)
+            if (rest.value != target) spring.animateTo(rest.value, spec)
         }
     }
 }
@@ -150,21 +173,24 @@ internal fun valueOf(fraction: Float, range: ClosedFloatingPointRange<Float>): F
     range.start + (range.endInclusive - range.start) * fraction.coerceIn(0f, 1f)
 
 /**
- * The thumb's centre for [fraction] on a track [width] by [height] px: concentric with the start
- * cap at 0 and with the end cap at 1, so the thumb never leaves the pill; [mirrored], the start is
- * the right end.
+ * The thumb's centre for [fraction] on a track [width] by [height] px: [THUMB_INSET_FRACTION]
+ * heights in from the start end at 0 and from the end at 1, so the thumb's end cap sits inside the
+ * track's with the same margin round it as above and below it, and the thumb never leaves the
+ * pill; [mirrored], the start is the right end.
  */
 internal fun thumbCenterX(fraction: Float, width: Float, height: Float, mirrored: Boolean): Float {
-    val x = height / 2f + (width - height).coerceAtLeast(0f) * fraction.coerceIn(0f, 1f)
+    val inset = height * THUMB_INSET_FRACTION
+    val x = inset + (width - 2f * inset).coerceAtLeast(0f) * fraction.coerceIn(0f, 1f)
     return if (mirrored) width - x else x
 }
 
 /** The fraction under a finger at [x]: the inverse of [thumbCenterX], clamped to the travel. */
 internal fun fractionAt(x: Float, width: Float, height: Float, mirrored: Boolean): Float {
-    val travel = width - height
+    val inset = height * THUMB_INSET_FRACTION
+    val travel = width - 2f * inset
     if (travel <= 0f) return 0f
     val along = if (mirrored) width - x else x
-    return ((along - height / 2f) / travel).coerceIn(0f, 1f)
+    return ((along - inset) / travel).coerceIn(0f, 1f)
 }
 
 /**
@@ -198,11 +224,26 @@ internal fun keyboardTarget(key: Key, fraction: Float, mirrored: Boolean): Float
     return target.coerceIn(0f, 1f)
 }
 
-/** The thumb's diameter at rest as a share of the track's height: inside the pill, the toggle's disc. */
-internal const val THUMB_DIAMETER_FRACTION = 0.625f
+/** The resting thumb's height as a share of the track's: inside the pill, the toggle's disc. */
+internal const val THUMB_HEIGHT_FRACTION = 0.625f
 
-/** The lens' diameter as a share of the track's height: past the pill, the press lens' own swell. */
-internal const val LENS_DIAMETER_FRACTION = 1.5f
+/**
+ * Width over height of the thumb, at rest and as the lens: a short pill lying along the track —
+ * the toggle's unlit disc's proportions ([DISC_ASPECT]) — so the slider's thumb is the toggle's.
+ */
+internal const val THUMB_ASPECT = DISC_ASPECT
+
+/** The lens' height as a share of the track's: past the pill, the press lens' own swell. */
+internal const val LENS_HEIGHT_FRACTION = 1.5f
+
+/**
+ * The resting thumb's centre at either end of the range, in from the track's end, as a share of
+ * the track height: the margin between the thumb's end cap and the track's is the one above and
+ * below the thumb, so the two caps are concentric, as the toggle's disc sits in its track.
+ * Derived, so it follows the thumb's size.
+ */
+internal const val THUMB_INSET_FRACTION =
+    (1f - THUMB_HEIGHT_FRACTION) / 2f + THUMB_HEIGHT_FRACTION * THUMB_ASPECT / 2f
 
 /** The travel over which the light comes on: about half a cap's width on a track of usual length. */
 private const val BEAM_FADE_IN = 0.04f

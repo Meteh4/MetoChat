@@ -12,9 +12,9 @@ left in an interface whose every other control had been rebuilt in the app's own
 glass toggle with its light behind the glass ([ADR 0015](0015-light-under-glass.md)), the selection
 controls with the tab bar's lens as press feedback ([ADR 0016](0016-press-lens.md)), the tiles and
 discs of the settings. The request was for a slider that belongs with them: Material's size kept,
-the progress colour changed a little, a round thumb that looks like the toggle's unlit disc and
-sits inside the bar, glides to a tapped place with a proper animation, and grows into glass while
-a finger holds it.
+the progress colour changed a little, a thumb that looks like the toggle's unlit disc — a small
+pill — and sits inside the bar, glides to a tapped place with a proper animation, and grows into
+glass while a finger holds it.
 
 ## Decisions
 
@@ -30,29 +30,50 @@ a finger holds it.
    colour, as asked, that is still unmistakably the app's "on" — and the whole light comes on over
    the first 4 % of travel, so an empty slider shows none. `MetoSliderDefaults.colors` keeps the set
    in one place; a slider that belongs to a coloured subject may pass its own core and glow.
-3. **The thumb is the toggle's unlit disc, round, inside the pill.** At rest it is a solid disc in
-   the theme's `outline` (0.625 of the track height), drawn over the glass as its content, crisp.
-   There is no Material handle and no gap in the track.
+3. **The thumb is the toggle's unlit disc, a small pill, inside the track.** At rest it is a solid
+   pill in the theme's `outline` — 0.625 of the track height tall and, like the toggle's disc, 1.45
+   times as wide as it is tall, its end cap concentric with the track's at either end of the range
+   so the margin round it is even — drawn over the glass as its content, crisp. There is no Material
+   handle and no gap in the track. (Amended 2026-10-15: the first version drew a round disc; the
+   user asked for the pill.)
 4. **Under a finger the thumb becomes the lens.** On touch the press lens of the selection controls
-   grows out of the disc to 1.5 track heights while the disc dissolves into it (its alpha is one
-   minus the swell), stays while the finger does and shrinks back into the disc when it lifts; a
+   grows out of the pill, keeping its proportions, to 1.5 track heights while the pill dissolves
+   into it (its alpha is one minus the swell), stays while the finger does and shrinks back into
+   the pill when it lifts; a
    quick tap sees the whole motion. It is the same choreography and the same glass as ADR 0016's —
    `MetoPressLens` was split into `rememberPressLensSwell` (the swell) and `pressLensGlass` (the
    glass) so the slider shares them instead of re-implementing them (R-COMP-45) — only laid out at
    the thumb's place rather than at a control's centre, at its size, not scaled. The lens refracts
-   the track alone: the track (light, glass, border and disc) is captured as a second backdrop the
+   the track alone: the track (light, glass, border and thumb) is captured as a second backdrop the
    slider owns, so the lens shows the pill's edge and the beam's hot end bent at its rim wherever
    the slider is placed, and never samples the page. Where liquid glass cannot be drawn the lens is
-   the faint tinted disc of ADR 0016 and the thumb does not dissolve.
+   the faint tinted pill of ADR 0016's fallback and the thumb does not dissolve.
 5. **The thumb never jumps.** `MetoSliderMotion` holds one place fraction. A value set by the
    caller — a tap, a key, a player's position ticks, a reset — springs the thumb there on the
-   motion scheme's default spatial spring, from wherever it is and with the velocity it has, so
-   rapid changes retarget one animation. A finger that takes the track makes the thumb glide from
-   where it is to the finger on the same spring and then carries it 1:1: the value is reported from
-   the finger at once, the thumb catches up on a second `Animatable` that springs the remaining
-   distance to zero, and on release the spring takes over exactly where the finger left the thumb,
-   finishing on the caller's value should that differ (a caller that rounds, clamps or kept its
-   value). The fraction is read in draw and layout only; moving the thumb recomposes nothing.
+   motion scheme's spatial spring, from wherever it is and with the velocity it has, so rapid
+   changes retarget one animation. A finger that takes the track makes the thumb glide from where
+   it is to the finger on the same spring and then carries it 1:1: the value follows the finger at
+   once, the thumb catches up on a second `Animatable` that springs the remaining distance to zero,
+   and on release the spring takes over exactly where the finger left the thumb, finishing on the
+   caller's value should that differ (a caller that rounds, clamps or kept its value). The fraction
+   is read in draw and layout only; moving the thumb recomposes nothing.
+   *Amended 2026-10-15.* The first version handed the thumb over inside coroutines launched
+   `UNDISPATCHED` that first called `Animatable.stop()`/`snapTo()`. Those **suspend** whenever another
+   coroutine is animating the same `Animatable` (the mutator mutex cancels it and waits), so on a
+   playing video — whose position ticks kept the settle spring running — a tap's hold flipped its
+   "held" flag only after the release had already run and found nothing to let go: the thumb stayed
+   in a finger's hold for good and ignored the value from then on. Hand-overs are now synchronous
+   snapshot writes: a hold reads the spring's place and velocity, cancels the springs, installs a
+   fresh catch-up `Animatable` at the distance to the finger and flips the flag, all in the caller's
+   frame; a release does the same with a fresh settle `Animatable` where the thumb is. The springs
+   run as children of one job, cancelled together at each hand-over. The settle spring is also no
+   longer driven by a `LaunchedEffect` keyed on the value, which a player's 16ms ticks restarted
+   every frame — each restart cancelled the old animation before the new one began, losing its frame
+   time and velocity, so the thumb could stall. One `snapshotFlow` collector for the slider's life
+   calls `settleTo`, which starts the new animation while the old one still runs, so `Animatable`
+   carries both over. `MetoSliderMotionTest` drives the motion on a `BroadcastFrameClock` and pins
+   these down: a hold and a release in one frame leave the thumb free, a value that changes every
+   frame keeps it moving, and no hand-over jumps.
 6. **A touch is claimed horizontally.** The gesture emits the press at once (the lens grows) but
    takes the value only after a horizontal touch slop or on a lift without one (a tap), so a vertical
    scroll or a pager's swipe that starts on the track can still take the pointer; once claimed, every
@@ -75,5 +96,5 @@ a finger holds it.
   ticks continuously rebuilds two brushes per tick (`drawWithCache`), nothing more.
 - The pure mappings — value to fraction and back, the thumb's place and the finger's place in both
   layout directions, the light's fade-in, the keyboard targets — are covered by `MetoSliderTest`.
-- Dropping the Material handle means a thumb at rest is a 10dp disc; the 48dp touch target and the
-  lens that grows on touch carry the affordance, as they do for the toggle.
+- Dropping the Material handle means a thumb at rest is a 10dp by 14.5dp pill; the 48dp touch
+  target and the lens that grows on touch carry the affordance, as they do for the toggle.

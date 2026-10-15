@@ -9,8 +9,8 @@ import androidx.compose.ui.graphics.lerp
 /**
  * The colours of a [MetoSlider]. The filled part of the track is a light under the track's glass:
  * [coreColor] is its source, under the thumb, and the beam behind the thumb fades towards
- * [glowColor] along the track. The thumb at rest is a solid disc in [thumbColor], the theme's
- * neutral — the toggle's unlit disc, round — and the glass lens it becomes under a finger is tinted
+ * [glowColor] along the track. The thumb at rest is a solid pill in [thumbColor], the theme's
+ * neutral — the toggle's unlit disc — and the glass lens it becomes under a finger is tinted
  * with [coreColor]. The `disabled…` colours are their muted counterparts.
  *
  * The light is the theme's `primary`, like the toggle's lamp and every other "on" in the app, and

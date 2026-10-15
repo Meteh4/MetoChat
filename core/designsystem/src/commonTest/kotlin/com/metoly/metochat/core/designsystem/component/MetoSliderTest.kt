@@ -41,17 +41,32 @@ class MetoSliderTest {
     }
 
     @Test
-    fun `the thumb rests in the end caps and never leaves the pill`() {
-        assertEquals(8f, thumbCenterX(0f, width = 300f, height = 16f, mirrored = false))
-        assertEquals(292f, thumbCenterX(1f, width = 300f, height = 16f, mirrored = false))
-        assertEquals(150f, thumbCenterX(0.5f, width = 300f, height = 16f, mirrored = false))
-        assertEquals(292f, thumbCenterX(-1f, width = 300f, height = 16f, mirrored = true))
+    fun `the thumb rests inside the end caps and never leaves the pill`() {
+        // A 16px track: a 10px by 14.5px thumb, 3px in from the track's end at either end of the range.
+        val inset = 16f * THUMB_INSET_FRACTION
+        assertEquals(10.25f, inset, 0.001f)
+        assertEquals(inset, thumbCenterX(0f, width = 300f, height = 16f, mirrored = false), 0.001f)
+        assertEquals(300f - inset, thumbCenterX(1f, width = 300f, height = 16f, mirrored = false), 0.001f)
+        assertEquals(150f, thumbCenterX(0.5f, width = 300f, height = 16f, mirrored = false), 0.001f)
+        assertEquals(300f - inset, thumbCenterX(-1f, width = 300f, height = 16f, mirrored = true), 0.001f)
+    }
+
+    @Test
+    fun `the thumb's end cap is concentric with the track's at either end of the range`() {
+        val height = 16f
+        val thumbHeight = height * THUMB_HEIGHT_FRACTION
+        val thumbWidth = thumbHeight * THUMB_ASPECT
+        val center = thumbCenterX(0f, width = 300f, height = height, mirrored = false)
+        assertEquals(height / 2f, center - (thumbWidth - thumbHeight) / 2f, 0.001f)
+        // The margin round the thumb's end is the one above and below it.
+        assertEquals((height - thumbHeight) / 2f, center - thumbWidth / 2f, 0.001f)
     }
 
     @Test
     fun `right to left the range starts at the right`() {
-        assertEquals(292f, thumbCenterX(0f, width = 300f, height = 16f, mirrored = true))
-        assertEquals(8f, thumbCenterX(1f, width = 300f, height = 16f, mirrored = true))
+        val inset = 16f * THUMB_INSET_FRACTION
+        assertEquals(300f - inset, thumbCenterX(0f, width = 300f, height = 16f, mirrored = true), 0.001f)
+        assertEquals(inset, thumbCenterX(1f, width = 300f, height = 16f, mirrored = true), 0.001f)
     }
 
     @Test
@@ -68,7 +83,7 @@ class MetoSliderTest {
     fun `a finger past the caps is clamped and a track without travel rests at the start`() {
         assertEquals(0f, fractionAt(-40f, width = 300f, height = 16f, mirrored = false))
         assertEquals(1f, fractionAt(340f, width = 300f, height = 16f, mirrored = false))
-        assertEquals(0f, fractionAt(5f, width = 10f, height = 16f, mirrored = false))
+        assertEquals(0f, fractionAt(5f, width = 20f, height = 16f, mirrored = false))
     }
 
     @Test
