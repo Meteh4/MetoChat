@@ -6,6 +6,8 @@ export interface ProfileRow {
   id: string;
   username: string;
   display_name: string | null;
+  /** Public URL of the profile photo (the `avatars` bucket is public), when there is one. */
+  avatar_url?: string | null;
 }
 
 export interface MessageRow {
@@ -23,6 +25,24 @@ export interface ConversationRow {
   id: string;
   kind: string;
   title: string | null;
+  /** Object path of the group photo in the private `chat-media` bucket, when the group has one. */
+  group_photo_path?: string | null;
+}
+
+/** The first file of a message (`message_attachments`, position 0). */
+export interface AttachmentRow {
+  message_id: string;
+  position: number;
+  storage_path: string;
+  mime_type: string;
+  /** Poster frame of a video, an image in the same folder. */
+  thumbnail_path?: string | null;
+}
+
+/** An image the app may show inside the notification: an object of the private `chat-media` bucket. */
+export interface NotificationAttachment {
+  path: string;
+  mimeType: string;
 }
 
 export interface NotificationContent {
@@ -32,6 +52,24 @@ export interface NotificationContent {
   /** `metochat://chat/<id>`: what a tap opens (R-NAV-13). */
   deepLink: string;
   conversationId: string;
+}
+
+/**
+ * A message notification in parts, for apps that draw a conversation themselves (Android's
+ * messaging style, ADR 0023): the sender and the preview separately, the kind of chat, and the
+ * image the message carries. `title` and `body` stay what an older app shows.
+ */
+export interface MessageNotificationContent extends NotificationContent {
+  senderName: string;
+  /** What the message says — or what kind of message it is, while previews are off. */
+  preview: string;
+  isGroup: boolean;
+  /** The group's name; `null` for a direct chat. */
+  conversationTitle: string | null;
+  /** The photo, the video poster or the uploaded sticker of the message; `null` while previews are off. */
+  attachment: NotificationAttachment | null;
+  /** The id of a sticker shipped with the app; `null` while previews are off. */
+  bundledStickerId: string | null;
 }
 
 const MAX_PREVIEW_LENGTH = 140;
@@ -66,7 +104,8 @@ export function messagePreview(message: MessageRow, previewEnabled: boolean): st
   // Membership events are answered by their own notification (`group_member_added`).
   if (message.kind === "system") return null;
 
-  const text = message.body?.trim() || message.location_label?.trim() || "";
+  // A bundled sticker's body is its id ("heart"), not something to read out.
+  const text = message.kind === "sticker" ? "" : message.body?.trim() || message.location_label?.trim() || "";
   if (previewEnabled && text.length > 0) return truncate(text);
 
   switch (message.kind) {
@@ -93,24 +132,68 @@ export function messagePreview(message: MessageRow, previewEnabled: boolean): st
   }
 }
 
+/**
+ * The image a notification may show for a message: the photo (the first of an album), the poster
+ * frame of a video, or the uploaded sticker. Nothing while previews are off — a user who hides the
+ * text of a message hides its picture too — and nothing for kinds without a picture.
+ */
+export function notificationAttachment(
+  message: MessageRow,
+  attachment: AttachmentRow | null,
+  previewEnabled: boolean,
+): NotificationAttachment | null {
+  if (!previewEnabled || !attachment || attachment.message_id !== message.id) return null;
+  switch (message.kind) {
+    case "image":
+    case "multi_image":
+    case "sticker":
+      return attachment.mime_type.startsWith("image/")
+        ? { path: attachment.storage_path, mimeType: attachment.mime_type }
+        : null;
+    case "video":
+      return attachment.thumbnail_path ? { path: attachment.thumbnail_path, mimeType: "image/jpeg" } : null;
+    default:
+      return null;
+  }
+}
+
+/** The id of a bundled sticker message (its body), while previews are on. */
+export function bundledStickerId(
+  message: MessageRow,
+  attachment: AttachmentRow | null,
+  previewEnabled: boolean,
+): string | null {
+  if (!previewEnabled || message.kind !== "sticker" || attachment) return null;
+  const id = message.body?.trim() ?? "";
+  return /^[a-z0-9_-]{1,64}$/.test(id) ? id : null;
+}
+
 /** A message of someone else: the group name and the sender above the preview, or the sender alone. */
 export function messageNotification(options: {
   message: MessageRow;
   conversation: ConversationRow | null;
   sender: ProfileRow | null;
   previewEnabled: boolean;
-}): NotificationContent | null {
+  attachment?: AttachmentRow | null;
+}): MessageNotificationContent | null {
   const preview = messagePreview(options.message, options.previewEnabled);
   if (preview === null) return null;
 
   const senderName = personName(options.sender, "Someone");
   const isGroup = options.conversation?.kind === "group";
+  const attachment = options.attachment ?? null;
 
   return {
     title: isGroup ? groupTitle(options.conversation) : senderName,
     body: isGroup ? `${senderName}: ${preview}` : preview,
     deepLink: `metochat://chat/${options.message.conversation_id}`,
     conversationId: options.message.conversation_id,
+    senderName,
+    preview,
+    isGroup,
+    conversationTitle: isGroup ? groupTitle(options.conversation) : null,
+    attachment: notificationAttachment(options.message, attachment, options.previewEnabled),
+    bundledStickerId: bundledStickerId(options.message, attachment, options.previewEnabled),
   };
 }
 

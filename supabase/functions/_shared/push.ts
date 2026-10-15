@@ -13,4 +13,10 @@ export interface PushNotification {
   collapseKey: string;
   /** App icon badge after this notification (unread messages of the recipient). */
   badge: number;
+  /**
+   * A push nobody sees: no alert, no sound, normal priority. The app acts on `data` alone — today it
+   * dismisses the notifications of a conversation the user read on another device (ADR 0023) — so
+   * `title` and `body` are ignored.
+   */
+  silent?: boolean;
 }

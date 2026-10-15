@@ -1,9 +1,11 @@
 // send-push: the only place that decides whether a notification leaves the server (ADR 0013).
 //
-// The database triggers (`20261016120000_notifications.sql`) forward identifiers through pg_net:
+// The database triggers (`20261016120000_notifications.sql`, `20261023120000_read_receipt_push.sql`)
+// forward identifiers through pg_net:
 //   { "type": "message",            "conversation_id": …, "message_id": …, "sender_id": … }
 //   { "type": "friend_request",     "friendship_id": …, "requester_id": …, "addressee_id": … }
 //   { "type": "group_member_added", "conversation_id": …, "member_id": …, "actor_id": … }
+//   { "type": "conversation_read",  "conversation_id": …, "user_id": … }
 //
 // Everything else — participants, mutes, preferences, devices, wording, badge, provider payload —
 // is resolved here with the service role. Delivery is best effort: one failing device never stops
@@ -16,13 +18,14 @@ import {
   friendRequestNotification,
   groupMemberAddedNotification,
   messageNotification,
+  type AttachmentRow,
   type ConversationRow,
   type MessageRow,
   type ProfileRow,
 } from "../_shared/content.ts";
 import { sendToInstallation } from "../_shared/fcm.ts";
 import { sendToDevice } from "../_shared/apns.ts";
-import type { PushResult } from "../_shared/push.ts";
+import type { PushNotification, PushResult } from "../_shared/push.ts";
 
 /** Notifications about older messages only annoy: the app already showed them when it was opened. */
 const MAX_MESSAGE_AGE_MS = 10 * 60 * 1000;
@@ -81,6 +84,8 @@ Deno.serve(async (request: Request): Promise<Response> => {
         return json(await handleFriendRequest(config, rest, event));
       case "group_member_added":
         return json(await handleGroupMemberAdded(config, rest, event));
+      case "conversation_read":
+        return json(await handleConversationRead(config, rest, event));
       default:
         console.warn(`Ignoring unknown event type: ${JSON.stringify(event)}`);
         return json({ ignored: "unknown_type" });
@@ -114,7 +119,7 @@ async function handleMessage(
 
   const conversations = await rest.select<ConversationRow>("conversations", {
     id: `eq.${conversationId}`,
-    select: "id,kind,title",
+    select: "id,kind,title,group_photo_path",
     limit: "1",
   });
   const conversation = conversations[0] ?? null;
@@ -131,10 +136,10 @@ async function handleMessage(
   if (recipients.length === 0) return { delivered: 0, reason: "nobody_to_notify" };
 
   const recipientIds = recipients.map((participant) => participant.user_id);
-  const [senders, preferences, devices] = await Promise.all([
+  const [senders, preferences, devices, attachment] = await Promise.all([
     rest.select<ProfileRow>("profiles", {
       id: `eq.${message.sender_id}`,
-      select: "id,username,display_name",
+      select: "id,username,display_name,avatar_url",
       limit: "1",
     }),
     rest.select<{
@@ -147,6 +152,7 @@ async function handleMessage(
       select: "user_id,messages_enabled,groups_enabled,preview_enabled",
     }),
     loadDevices(rest, recipientIds),
+    loadFirstAttachment(rest, message),
   ]);
   const sender = senders[0] ?? null;
 
@@ -166,23 +172,83 @@ async function handleMessage(
       conversation,
       sender,
       previewEnabled: previewAllowed.get(participant.user_id) ?? true,
+      attachment,
     });
     if (!content) return 0;
     return await deliver(config, rest, participant.user_id, devices, {
       title: content.title,
       body: content.body,
-      data: {
+      // The parts an app needs to draw the conversation itself (Android, ADR 0023); `title` and
+      // `body` stay for older apps. Empty values are left out: FCM data is text only.
+      data: withoutEmpty({
         type: "message",
         conversation_id: content.conversationId,
         message_id: message.id,
         sender_id: message.sender_id,
         deep_link: content.deepLink,
-      },
+        sent_at: `${Date.parse(message.created_at)}`,
+        conversation_kind: content.isGroup ? "group" : "direct",
+        conversation_title: content.conversationTitle ?? "",
+        conversation_photo_path: conversation?.group_photo_path ?? "",
+        sender_name: content.senderName,
+        sender_avatar_url: sender?.avatar_url ?? "",
+        message_kind: message.kind,
+        preview: content.preview,
+        attachment_path: content.attachment?.path ?? "",
+        attachment_mime: content.attachment?.mimeType ?? "",
+        sticker_id: content.bundledStickerId ?? "",
+      }),
       collapseKey: `conversation:${content.conversationId}`,
     });
   }));
 
   return { delivered: delivery.reduce((total, count) => total + count, 0) };
+}
+
+/**
+ * The first file of a message, for the kinds whose notification can show a picture. Other kinds
+ * skip the query; a failure only costs the picture, never the notification.
+ */
+async function loadFirstAttachment(rest: RestClient, message: MessageRow): Promise<AttachmentRow | null> {
+  if (!["image", "multi_image", "video", "sticker"].includes(message.kind)) return null;
+  try {
+    const attachments = await rest.select<AttachmentRow>("message_attachments", {
+      message_id: `eq.${message.id}`,
+      position: "eq.0",
+      select: "message_id,position,storage_path,mime_type,thumbnail_path",
+      limit: "1",
+    });
+    return attachments[0] ?? null;
+  } catch (error) {
+    console.warn(`Reading the attachment of message ${message.id} failed: ${error}`);
+    return null;
+  }
+}
+
+/**
+ * A conversation read on one device: the reader's other devices drop its notifications (and iOS
+ * lowers the badge). Silent, so nothing is checked but the devices — a dismissal is always welcome.
+ */
+async function handleConversationRead(
+  config: PushConfig,
+  rest: RestClient,
+  event: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const conversationId = asText(event.conversation_id);
+  const userId = asText(event.user_id);
+  if (!conversationId || !userId) return { ignored: "missing_ids" };
+
+  const devices = await loadDevices(rest, [userId]);
+  if (devices.length === 0) return { delivered: 0, reason: "no_devices" };
+
+  const delivered = await deliver(config, rest, userId, devices, {
+    title: "",
+    body: "",
+    data: { type: "conversation_read", conversation_id: conversationId },
+    collapseKey: `read:${conversationId}`,
+    silent: true,
+  });
+  return { delivered };
 }
 
 async function handleFriendRequest(
@@ -229,16 +295,19 @@ async function handleFriendRequest(
     loadDevices(rest, [friendship.addressee_id]),
   ]);
 
-  const content = friendRequestNotification(requesters[0] ?? null);
+  const requester = requesters[0] ?? null;
+  const content = friendRequestNotification(requester);
   const delivered = await deliver(config, rest, friendship.addressee_id, devices, {
     title: content.title,
     body: content.body,
-    data: {
+    data: withoutEmpty({
       type: "friend_request",
       friendship_id: friendship.id,
       sender_id: friendship.requester_id,
+      sender_name: content.title,
+      sender_avatar_url: requester?.avatar_url ?? "",
       deep_link: content.deepLink,
-    },
+    }),
     collapseKey: "friend-requests",
   });
   return { delivered };
@@ -276,7 +345,7 @@ async function handleGroupMemberAdded(
   const [conversations, actors, devices] = await Promise.all([
     rest.select<ConversationRow>("conversations", {
       id: `eq.${conversationId}`,
-      select: "id,kind,title",
+      select: "id,kind,title,group_photo_path",
       limit: "1",
     }),
     actorId
@@ -292,12 +361,15 @@ async function handleGroupMemberAdded(
   const delivered = await deliver(config, rest, memberId, devices, {
     title: content.title,
     body: content.body,
-    data: {
+    data: withoutEmpty({
       type: "group_member_added",
       conversation_id: content.conversationId,
       sender_id: actorId ?? "",
+      conversation_kind: "group",
+      conversation_title: content.title,
+      conversation_photo_path: conversation.group_photo_path ?? "",
       deep_link: content.deepLink,
-    },
+    }),
     collapseKey: `conversation:${content.conversationId}`,
   });
   return { delivered };
@@ -309,14 +381,14 @@ async function deliver(
   rest: RestClient,
   userId: string,
   devices: DeviceRow[],
-  notification: { title: string; body: string; data: Record<string, string>; collapseKey: string },
+  notification: Omit<PushNotification, "badge">,
 ): Promise<number> {
   const targets = devices.filter((device) => device.user_id === userId);
   if (targets.length === 0) return 0;
 
   const badge = await unreadBadge(rest, userId);
   const results = await Promise.all(targets.map(async (device) => {
-    const payload = { ...notification, badge };
+    const payload: PushNotification = { ...notification, badge };
     try {
       const result: PushResult = device.platform === "ios"
         ? await sendWithApns(config, device, payload)
@@ -342,7 +414,7 @@ async function deliver(
 async function sendWithFcm(
   config: PushConfig,
   device: DeviceRow,
-  notification: { title: string; body: string; data: Record<string, string>; collapseKey: string; badge: number },
+  notification: PushNotification,
 ): Promise<PushResult> {
   if (!config.fcm) {
     warnMissingProvider("FCM", "FCM_SERVICE_ACCOUNT");
@@ -354,7 +426,7 @@ async function sendWithFcm(
 async function sendWithApns(
   config: PushConfig,
   device: DeviceRow,
-  notification: { title: string; body: string; data: Record<string, string>; collapseKey: string; badge: number },
+  notification: PushNotification,
 ): Promise<PushResult> {
   if (!config.apns) {
     warnMissingProvider("APNs", "APNS_KEY_P8, APNS_KEY_ID, APNS_TEAM_ID and APNS_BUNDLE_ID");
@@ -412,6 +484,11 @@ function isMuted(mutedUntil: string | null, now: number): boolean {
 
 function asText(value: unknown): string | null {
   return typeof value === "string" && value.length > 0 ? value : null;
+}
+
+/** FCM data is a map of strings: an absent value is left out rather than sent as an empty string. */
+function withoutEmpty(data: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(data).filter(([, value]) => value.length > 0));
 }
 
 function json(body: unknown, status = 200): Response {

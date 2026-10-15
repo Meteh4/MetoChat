@@ -7,6 +7,7 @@ import {
   messageNotification,
   messagePreview,
   truncate,
+  type AttachmentRow,
   type ConversationRow,
   type MessageRow,
   type ProfileRow,
@@ -29,6 +30,10 @@ function message(overrides: Partial<MessageRow> = {}): MessageRow {
     deleted_at: null,
     ...overrides,
   };
+}
+
+function attachment(path: string, mimeType: string): AttachmentRow {
+  return { message_id: "message-1", position: 0, storage_path: path, mime_type: mimeType };
 }
 
 Deno.test("a direct message shows the sender and the text", () => {
@@ -94,6 +99,97 @@ Deno.test("long previews are shortened", () => {
   assertEquals(preview?.length, 140);
   assertEquals(preview?.endsWith("…"), true);
   assertEquals(truncate("line\nbreak"), "line break");
+});
+
+Deno.test("the parts of a message notification name the sender and the chat separately", () => {
+  const content = messageNotification({
+    message: message({ conversation_id: group.id }),
+    conversation: group,
+    sender: ada,
+    previewEnabled: true,
+  });
+  assertEquals(content?.senderName, "Ada Lovelace");
+  assertEquals(content?.preview, "Hello there");
+  assertEquals(content?.isGroup, true);
+  assertEquals(content?.conversationTitle, "Trip");
+  assertEquals(content?.attachment, null);
+
+  const oneToOne = messageNotification({
+    message: message(),
+    conversation: direct,
+    sender: ada,
+    previewEnabled: true,
+  });
+  assertEquals(oneToOne?.conversationTitle, null);
+  assertEquals(oneToOne?.isGroup, false);
+});
+
+Deno.test("a photo, a video poster and an uploaded sticker travel as the notification's picture", () => {
+  const photo = attachment("c/u/m/a.jpg", "image/jpeg");
+  const content = messageNotification({
+    message: message({ kind: "image", body: null }),
+    conversation: direct,
+    sender: ada,
+    previewEnabled: true,
+    attachment: photo,
+  });
+  assertEquals(content?.preview, "Photo");
+  assertEquals(content?.attachment, { path: "c/u/m/a.jpg", mimeType: "image/jpeg" });
+  assertEquals(content?.bundledStickerId, null);
+
+  const video: AttachmentRow = { ...attachment("c/u/m/v.mp4", "video/mp4"), thumbnail_path: "c/u/m/v.jpg" };
+  const poster = messageNotification({
+    message: message({ kind: "video", body: null }),
+    conversation: direct,
+    sender: ada,
+    previewEnabled: true,
+    attachment: video,
+  });
+  assertEquals(poster?.attachment, { path: "c/u/m/v.jpg", mimeType: "image/jpeg" });
+
+  const sticker = attachment("c/u/m/s.gif", "image/gif");
+  const uploaded = messageNotification({
+    message: message({ kind: "sticker", body: null }),
+    conversation: direct,
+    sender: ada,
+    previewEnabled: true,
+    attachment: sticker,
+  });
+  assertEquals(uploaded?.preview, "Sticker");
+  assertEquals(uploaded?.attachment, { path: "c/u/m/s.gif", mimeType: "image/gif" });
+});
+
+Deno.test("a bundled sticker says Sticker and names its id, never its body", () => {
+  const content = messageNotification({
+    message: message({ kind: "sticker", body: "heart" }),
+    conversation: direct,
+    sender: ada,
+    previewEnabled: true,
+  });
+  assertEquals(content?.preview, "Sticker");
+  assertEquals(content?.body, "Sticker");
+  assertEquals(content?.bundledStickerId, "heart");
+  assertEquals(content?.attachment, null);
+});
+
+Deno.test("previews off hide the picture and the sticker as well as the text", () => {
+  const photo = attachment("c/u/m/a.jpg", "image/jpeg");
+  const content = messageNotification({
+    message: message({ kind: "image", body: "Look at this" }),
+    conversation: direct,
+    sender: ada,
+    previewEnabled: false,
+    attachment: photo,
+  });
+  assertEquals(content?.preview, "Photo");
+  assertEquals(content?.attachment, null);
+  const bundled = messageNotification({
+    message: message({ kind: "sticker", body: "heart" }),
+    conversation: direct,
+    sender: ada,
+    previewEnabled: false,
+  });
+  assertEquals(bundled?.bundledStickerId, null);
 });
 
 Deno.test("friend requests and group membership", () => {

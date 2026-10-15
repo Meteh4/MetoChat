@@ -3,8 +3,9 @@
 // iOS installations are targeted by their APNs device token (hex, as the app receives it in
 // `didRegisterForRemoteNotificationsWithDeviceToken`). Unlike Android, the payload carries the
 // visible alert: iOS shows it without waking the app, which is exactly what a backgrounded app
-// needs. Foreground delivery is suppressed by the app's notification delegate, where the in-app
-// banner takes over.
+// needs. Whether a push that arrives while the app is on screen is shown is decided by the app's
+// notification delegate (the chat on screen stays quiet, ADR 0023). A silent push
+// (`PushNotification.silent`) is a background push: no alert, the app acts on the data.
 
 import type { ApnsConfig } from "./config.ts";
 import { signJwt } from "./jwt.ts";
@@ -36,25 +37,43 @@ export async function sendToDevice(
   const host = config.environment === "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com";
   const response = await fetch(`https://${host}/3/device/${deviceToken}`, {
     method: "POST",
-    headers: {
-      authorization: `bearer ${providerToken}`,
-      "apns-topic": config.bundleId,
-      "apns-push-type": "alert",
-      "apns-priority": "10",
-      // A stale message is worse than no message; Apple may drop it after this window.
-      "apns-expiration": `${Math.floor(Date.now() / 1000) + 600}`,
-      "apns-collapse-id": notification.collapseKey,
-    },
-    body: JSON.stringify({
-      aps: {
-        alert: { title: notification.title, body: notification.body },
-        sound: "default",
-        badge: notification.badge,
-        // The chat is the conversation: iOS groups notifications of one chat together.
-        "thread-id": notification.collapseKey,
+    headers: notification.silent
+      ? {
+        authorization: `bearer ${providerToken}`,
+        "apns-topic": config.bundleId,
+        // A background push: iOS wakes the app briefly (it needs the `remote-notification`
+        // background mode) and shows nothing. Apple requires priority 5 for this type.
+        "apns-push-type": "background",
+        "apns-priority": "5",
+        "apns-expiration": `${Math.floor(Date.now() / 1000) + 300}`,
+      }
+      : {
+        authorization: `bearer ${providerToken}`,
+        "apns-topic": config.bundleId,
+        "apns-push-type": "alert",
+        "apns-priority": "10",
+        // A stale message is worse than no message; Apple may drop it after this window.
+        "apns-expiration": `${Math.floor(Date.now() / 1000) + 600}`,
+        "apns-collapse-id": notification.collapseKey,
       },
-      ...notification.data,
-    }),
+    body: JSON.stringify(
+      notification.silent
+        ? {
+          // The badge still follows: a chat read on another device lowers the count here too.
+          aps: { "content-available": 1, badge: notification.badge },
+          ...notification.data,
+        }
+        : {
+          aps: {
+            alert: { title: notification.title, body: notification.body },
+            sound: "default",
+            badge: notification.badge,
+            // The chat is the conversation: iOS groups notifications of one chat together.
+            "thread-id": notification.collapseKey,
+          },
+          ...notification.data,
+        },
+    ),
   });
 
   if (response.ok) return "sent";

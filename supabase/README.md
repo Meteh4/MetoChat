@@ -259,11 +259,18 @@ identifiers of a new message, friend request or group membership to the `send-pu
 [ADR 0013](../docs/adr/0013-notifications.md) for the design; the steps below make it work.
 
 ```
-send_message / send_friend_request / add_group_members
-        └── trigger → public.dispatch_notification_push(jsonb)      (20261016120000_notifications.sql)
+send_message / send_friend_request / add_group_members / mark_conversation_read
+        └── trigger → public.dispatch_notification_push(jsonb)      (20261016120000_notifications.sql,
+                        │                                            20261023120000_read_receipt_push.sql)
                         └── net.http_post (x-metochat-push-secret)  →  send-push (Edge Function)
                                 └── FCM (Android, by installation id) / APNs (iOS, by device token)
 ```
+
+A read cursor that moved (`conversation_participants.last_read_at`) sends a **silent** push to the
+reader's own phones, so the chat's notification leaves every device ([ADR 0023](../docs/adr/0023-conversation-notifications.md));
+the message push carries the parts of a conversation notification (sender, avatar, picture) next to
+the plain `title`/`body` older builds read. **After pulling these changes, redeploy the function and
+push the migration** — in that order or the other, both are backward compatible with the apps.
 
 Everything is optional: `send-push` skips a provider whose secrets are missing, and without the Vault
 secrets the triggers return immediately. Push also needs the app to be built with the platform values
