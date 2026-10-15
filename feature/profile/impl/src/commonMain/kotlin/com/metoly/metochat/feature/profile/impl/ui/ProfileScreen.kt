@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
@@ -108,18 +109,21 @@ internal fun ProfileDestination(
         }
     }
 
-    ProfileScreen(
-        state = state,
-        toastState = toastState,
-        onAction = viewModel::onAction,
-        onRequestNotificationPermission = {
-            hasAnsweredThePrompt = true
-            requestNotifications()
-        },
-        onOpenNotificationSettings = openNotificationSettings,
-        canPromptForNotifications = !hasAnsweredThePrompt,
-        onOpenStorage = onOpenStorage,
-    )
+    // The screen's toasts: a failure reported while one of its sheets is open is shown on the sheet.
+    CompositionLocalProvider(LocalMetoToastState provides toastState) {
+        ProfileScreen(
+            state = state,
+            toastState = toastState,
+            onAction = viewModel::onAction,
+            onRequestNotificationPermission = {
+                hasAnsweredThePrompt = true
+                requestNotifications()
+            },
+            onOpenNotificationSettings = openNotificationSettings,
+            canPromptForNotifications = !hasAnsweredThePrompt,
+            onOpenStorage = onOpenStorage,
+        )
+    }
 }
 
 /**

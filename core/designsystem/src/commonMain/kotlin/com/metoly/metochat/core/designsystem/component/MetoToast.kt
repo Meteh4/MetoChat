@@ -18,9 +18,12 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -58,7 +61,12 @@ public enum class MetoToastKind {
 
 /**
  * Short, non-interactive feedback message (toast) shown by [MetoToastHost].
- * Works inside modal bottom sheets, where a screen-level snackbar would be hidden by the sheet.
+ *
+ * One state may be hosted on several layers at once — a screen and the modal sheet open over it
+ * (see [LocalMetoToastState]) — and only the **topmost** host draws and plays its toasts: a toast
+ * is never hidden under a sheet, and its haptic plays once. The topmost host is the one on the
+ * deepest layer ([LocalMetoToastLayer]); on one layer, the host composed last, which is drawn over
+ * the others.
  */
 @Stable
 public class MetoToastState {
@@ -68,6 +76,26 @@ public class MetoToastState {
 
     private val mutex = Mutex()
     private var nextId = 0L
+
+    /** The hosts showing this state, in the order they appeared. */
+    private val hosts = mutableStateListOf<MetoToastHostHandle>()
+
+    internal fun attach(host: MetoToastHostHandle) {
+        hosts += host
+    }
+
+    internal fun detach(host: MetoToastHostHandle) {
+        hosts -= host
+    }
+
+    /** Whether [host] is the one that draws this state's toasts now. */
+    internal fun isTopmost(host: MetoToastHostHandle): Boolean {
+        var topmost: MetoToastHostHandle? = null
+        for (candidate in hosts) {
+            if (topmost == null || candidate.layer >= topmost.layer) topmost = candidate
+        }
+        return topmost === host
+    }
 
     /**
      * Shows [message] for [duration] (longer for errors). Calls are queued, so rapid messages are
@@ -98,6 +126,9 @@ public class MetoToastState {
 /** A message currently displayed by [MetoToastState]. Identity-based on purpose: equal texts are distinct toasts. */
 internal class MetoToastMessage(val id: Long, val text: String, val kind: MetoToastKind)
 
+/** One [MetoToastHost] of a state and the layer it is on; identity is the host's. */
+internal class MetoToastHostHandle(val layer: Int)
+
 @Composable
 public fun rememberMetoToastState(): MetoToastState = remember { MetoToastState() }
 
@@ -114,15 +145,28 @@ public fun rememberMetoToastState(): MetoToastState = remember { MetoToastState(
  * sheet — falls back to it. The pill is tinted like the other glass chrome that carries text, so
  * it stays readable over bright or busy content; with no backdrop at all it is an opaque pill.
  * Success and error toasts play their haptic as they appear.
+ *
+ * When [state] is hosted on several layers, only the topmost host shows it (see [MetoToastState]):
+ * a host under an open modal sheet stays empty while the sheet hosts the same state, and takes the
+ * toast back when the sheet closes.
  */
 @Composable
 public fun MetoToastHost(
     state: MetoToastState,
     modifier: Modifier = Modifier,
 ) {
+    val layer = LocalMetoToastLayer.current
+    val handle = remember(layer) { MetoToastHostHandle(layer) }
+    DisposableEffect(state, handle) {
+        state.attach(handle)
+        onDispose { state.detach(handle) }
+    }
+    val isTopmost by remember(state, handle) { derivedStateOf { state.isTopmost(handle) } }
     val haptics = rememberMetoHaptics()
     val current = state.current
     LaunchedEffect(current) {
+        // The host on top when the toast appears plays it; a host taking it over later does not.
+        if (!isTopmost) return@LaunchedEffect
         when (current?.kind) {
             MetoToastKind.Success -> haptics.success()
             MetoToastKind.Error -> haptics.error()
@@ -130,7 +174,7 @@ public fun MetoToastHost(
         }
     }
     AnimatedContent(
-        targetState = state.current,
+        targetState = if (isTopmost) current else null,
         modifier = modifier,
         transitionSpec = {
             (fadeIn() + slideInVertically { height -> height / 2 }) togetherWith

@@ -53,6 +53,7 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
+import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -271,30 +272,33 @@ internal fun ChatDestination(
         }
     }
 
-    ChatScreen(
-        state = state,
-        recording = { recording.value },
-        toastState = toastState,
-        stickerToastState = stickerToastState,
-        playback = playback,
-        downloads = viewModel.downloads,
-        pickers = pickers,
-        onImportStickers = { packId ->
-            stickerImportTarget = packId
-            pickers.pickStickers()
-        },
-        onCreateStickerFromPhoto = { packId ->
-            stickerImportTarget = packId
-            pickers.pickStickerPhoto()
-        },
-        requestMicrophone = requestMicrophone,
-        photoAccess = photoAccess,
-        onAction = onAction,
-        navigation = navigation,
-        composerState = composerState,
-        composerFocus = composerFocus,
-        stickerSheetState = stickerSheetState,
-    )
+    // The screen's toasts: a failure reported while one of its sheets is open is shown on the sheet.
+    CompositionLocalProvider(LocalMetoToastState provides toastState) {
+        ChatScreen(
+            state = state,
+            recording = { recording.value },
+            toastState = toastState,
+            stickerToastState = stickerToastState,
+            playback = playback,
+            downloads = viewModel.downloads,
+            pickers = pickers,
+            onImportStickers = { packId ->
+                stickerImportTarget = packId
+                pickers.pickStickers()
+            },
+            onCreateStickerFromPhoto = { packId ->
+                stickerImportTarget = packId
+                pickers.pickStickerPhoto()
+            },
+            requestMicrophone = requestMicrophone,
+            photoAccess = photoAccess,
+            onAction = onAction,
+            navigation = navigation,
+            composerState = composerState,
+            composerFocus = composerFocus,
+            stickerSheetState = stickerSheetState,
+        )
+    }
 }
 
 /**

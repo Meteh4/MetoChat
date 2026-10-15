@@ -22,6 +22,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.setSingletonImageLoaderFactory
 import com.metoly.metochat.app.AppViewModel
 import com.metoly.metochat.app.RootState
+import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.LocalMetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoLoadingScreen
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
@@ -94,7 +95,13 @@ private fun AppToastLayer(content: @Composable () -> Unit) {
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize().metoBackdropSource(backdrop)) {
-            CompositionLocalProvider(LocalMetoToaster provides toaster, content = content)
+            // The app's toasts are the toasts of every layer that has none of its own: a modal
+            // sheet opened over such a layer hosts them itself (R-COMP-43).
+            CompositionLocalProvider(
+                LocalMetoToaster provides toaster,
+                LocalMetoToastState provides toastState,
+                content = content,
+            )
         }
         CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
             MetoToastHost(

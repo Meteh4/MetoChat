@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
+import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -112,14 +113,17 @@ internal fun ConversationsDestination(
         }
     }
 
-    ConversationsScreen(
-        state = state,
-        toastState = toastState,
-        onConversationClick = onConversationClick,
-        onAddFriendClick = onAddFriendClick,
-        onCreateChatClick = onCreateChatClick,
-        onAction = viewModel::onAction,
-    )
+    // The screen's toasts, for a modal sheet opened over it to keep in sight (R-COMP-43).
+    CompositionLocalProvider(LocalMetoToastState provides toastState) {
+        ConversationsScreen(
+            state = state,
+            toastState = toastState,
+            onConversationClick = onConversationClick,
+            onAddFriendClick = onAddFriendClick,
+            onCreateChatClick = onCreateChatClick,
+            onAction = viewModel::onAction,
+        )
+    }
 }
 
 /** The "Chats" tab: the signed-in user's direct conversations with live online status. */
