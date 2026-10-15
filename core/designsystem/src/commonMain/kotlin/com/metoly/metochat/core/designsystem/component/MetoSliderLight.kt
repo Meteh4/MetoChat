@@ -41,7 +41,7 @@ internal class SliderLight(
     /** How strongly the light is cast: none at the start of the range. */
     val alpha: Float = beamAlpha(fraction)
 
-    /** The resting thumb: a solid pill filling the track inside its ring, the toggle's unlit disc. */
+    /** The resting thumb: a solid pill as tall as the track, under its ring — the toggle's unlit disc. */
     val thumbSize: Size = thumbSizeFor(thumbHeight)
     val thumbColor: Color = colors.thumbColorFor(enabled)
 
@@ -78,8 +78,8 @@ internal fun DrawScope.drawSliderBeam(light: SliderLight) {
 
 /**
  * The resting thumb over the glass — the glass's content, one flat colour to a crisp edge, a pill
- * lying along the track and filling it from ring to ring — at [alpha]: 1 at rest, dissolving to 0
- * as the press lens grows out of it and takes its place.
+ * lying along the track and filling its whole height, the ring drawn over its edges — at [alpha]:
+ * 1 at rest, dissolving to 0 as the press lens grows out of it and takes its place.
  */
 internal fun DrawScope.drawSliderThumb(light: SliderLight, alpha: Float) {
     if (alpha <= 0f) return

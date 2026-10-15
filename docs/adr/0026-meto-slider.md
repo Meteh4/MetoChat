@@ -34,13 +34,15 @@ glass while a finger holds it.
    colour, as asked, that is still unmistakably the app's "on" — and the whole light comes on over
    the first 4 % of travel, so an empty slider shows none. `MetoSliderDefaults.colors` keeps the set
    in one place; a slider that belongs to a coloured subject may pass its own core and glow.
-3. **The thumb is the toggle's unlit disc, a pill filling the track, inside its ring.** At rest it
-   is a solid pill in the theme's `outline` — as tall as the track inside the shared ring
-   (`MetoBorder.width` on each side: 12dp of 16dp) and, like the toggle's disc, 1.45 times as wide
-   as it is tall, its end cap concentric with the track's at either end of the range so the ring's
-   width is the margin all round it — drawn over the glass as its content, crisp. There is no
-   Material handle and no gap in the track. (Amended 2026-10-15, twice: the first version drew a
-   10dp round disc; the user asked for a pill, then for one that fills the track's height.)
+3. **The thumb is the toggle's unlit disc, a pill filling the track's height, under its ring.** At
+   rest it is a solid pill in the theme's `outline` — as tall as the track (16dp) and, like the
+   toggle's disc, 1.45 times as wide as it is tall, its end cap concentric with the track's at
+   either end of the range so its end lies on the track's end — drawn over the glass as its
+   content, crisp, with the shared ring drawn over it: the ring is faint (`MetoBorder.alpha`), so
+   the thumb shows through it to the track's edge and the ring is never broken where the thumb
+   is. There is no Material handle and no gap in the track. (Amended 2026-10-15, three times: the
+   first version drew a 10dp round disc; the user asked for a pill, then for one that fills the
+   track inside the ring (12dp), then for a bigger one still — the whole height, under the ring.)
 4. **Under a finger the thumb becomes the lens.** On touch the press lens of the selection controls
    grows out of the pill, keeping its proportions, to 1.75 track heights (28dp by 40dp on the
    standard track; 1.5 at first, enlarged on request) while the pill dissolves into it (its alpha

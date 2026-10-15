@@ -17,9 +17,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
-import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -162,8 +160,8 @@ internal fun thumbSpring(scheme: FiniteAnimationSpec<Float>): FiniteAnimationSpe
 }
 
 /**
- * The track of a [MetoSlider] as a touch and the thumb see it, in pixels: its height, the thumb's
- * height — the track's inside its ring — from which the thumb's travel follows (the thumb's centre
+ * The track of a [MetoSlider] as a touch and the thumb see it, in pixels: its height, the resting
+ * thumb's height — the track's own — from which the thumb's travel follows (the thumb's centre
  * moves from [inset] in from one end to [inset] in from the other), and whether it reads right to
  * left, so the range's start is at the right.
  */
@@ -190,17 +188,10 @@ internal fun rememberSliderGeometry(): SliderGeometry {
     return remember(density, mirrored) {
         with(density) {
             val track = MetoSpacing.sliderTrackHeight.toPx()
-            SliderGeometry(trackHeightPx = track, thumbHeightPx = thumbHeightIn(track), mirrored = mirrored)
+            SliderGeometry(trackHeightPx = track, thumbHeightPx = track, mirrored = mirrored)
         }
     }
 }
-
-/**
- * The resting thumb's height on a track [trackHeight] px tall: the track's height inside the
- * shared ring ([MetoBorder.width] on each side), so the thumb fills the track from ring to ring.
- */
-internal fun Density.thumbHeightIn(trackHeight: Float): Float =
-    (trackHeight - 2f * MetoBorder.width.toPx()).coerceAtLeast(0f)
 
 /** Where [value] lies in [range] as a fraction of it, clamped to the range; 0 for an empty range. */
 internal fun fractionOf(value: Float, range: ClosedFloatingPointRange<Float>): Float {
@@ -219,8 +210,8 @@ internal fun thumbSizeFor(thumbHeight: Float): Size = Size(width = thumbHeight *
 /**
  * The resting thumb's centre at either end of the range, in from the track's end, on a track
  * [trackHeight] px tall with a thumb [thumbHeight] px tall: the margin between the thumb's end
- * cap and the track's is the one above and below the thumb, so the two caps are concentric, as
- * the toggle's disc sits in its track.
+ * cap and the track's is the one above and below the thumb — none for a thumb as tall as the
+ * track — so the two caps are concentric, as the toggle's disc sits in its track.
  */
 internal fun thumbInset(trackHeight: Float, thumbHeight: Float): Float =
     (trackHeight - thumbHeight) / 2f + thumbHeight * THUMB_ASPECT / 2f

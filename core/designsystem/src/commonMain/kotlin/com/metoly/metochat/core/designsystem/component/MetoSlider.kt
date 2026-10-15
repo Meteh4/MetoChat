@@ -54,7 +54,7 @@ import kotlin.math.roundToInt
  * colour behind it, so progress reads as lit rather than painted.
  *
  * The **thumb** is a solid pill inside the track — the toggle's unlit disc, lying along the track
- * and filling it from ring to ring — drawn over the glass as its content. When a finger touches
+ * and filling its whole height, under the ring — drawn over the glass as its content. When a finger touches
  * the track the thumb becomes glass: the tab bar's lens grows out of the pill, in the pill's own
  * proportions, to past the track while the pill dissolves into it ([SliderThumbLens], R-COMP-45),
  * stays as long as the finger does, and shrinks back into the pill when it lifts; a quick tap
@@ -176,19 +176,21 @@ private fun SliderTrack(
                     onDrawBehind { drawSliderBeam(light) }
                 },
         )
-        // 2. The glass over the light, ringed by the shared border.
+        // 2. The glass over the light.
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .clip(TrackShape)
-                .then(fill.modifier)
-                .border(width = MetoBorder.width, color = MetoBorder.color, shape = TrackShape),
+                .then(fill.modifier),
         )
-        // 3. The thumb over the glass — the glass's content — dissolving into the lens as it grows.
+        // 3. The thumb over the glass — the glass's content — dissolving into the lens as it grows,
+        //    and the shared ring over both, so the thumb fills the track's height under the ring
+        //    and the ring is never broken by it.
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .clip(TrackShape)
+                .border(width = MetoBorder.width, color = MetoBorder.color, shape = TrackShape)
                 .drawWithCache {
                     val light = sliderLight(motion, colors, enabled)
                     onDrawBehind { drawSliderThumb(light, alpha = if (dissolves) 1f - swell.value else 1f) }
@@ -282,7 +284,7 @@ private fun CacheDrawScope.sliderLight(motion: MetoSliderMotion, colors: MetoSli
         fraction = motion.fraction,
         trackWidth = size.width,
         trackHeight = size.height,
-        thumbHeight = thumbHeightIn(size.height),
+        thumbHeight = size.height,
         mirrored = layoutDirection == LayoutDirection.Rtl,
         colors = colors,
         enabled = enabled,
