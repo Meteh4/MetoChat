@@ -35,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -167,7 +166,7 @@ internal fun ReportUserSheet(
         skipPartiallyExpanded = true,
         confirmValueChange = { target -> !isBusyState.value || target != SheetValue.Hidden },
     )
-    var reason by rememberSaveable { mutableStateOf<ReportReason?>(null) }
+    var reason by remember { mutableStateOf<ReportReason?>(null) }
     val details = rememberTextFieldState()
     MetoGlassModalBottomSheet(
         onDismissRequest = { if (!isBusyState.value) onDismiss() },

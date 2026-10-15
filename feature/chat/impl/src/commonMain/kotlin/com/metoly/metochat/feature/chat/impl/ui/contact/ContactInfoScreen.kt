@@ -169,6 +169,8 @@ internal fun ContactInfoScreen(
 @Composable
 private fun ContactOptionsMenu(state: ContactInfoUi, onAction: (ContactInfoAction) -> Unit) {
     var isOpen by remember { mutableStateOf(false) }
+    // Resolved here: the menu's content is not composable.
+    val reportLabel = stringResource(Res.string.chat_contact_report, state.profile?.handle.orEmpty())
     Box {
         IconButton(onClick = { isOpen = true }) {
             Icon(
@@ -181,11 +183,7 @@ private fun ContactOptionsMenu(state: ContactInfoUi, onAction: (ContactInfoActio
                 isOpen = false
                 onAction(ContactInfoAction.CopyUsername)
             }
-            item(
-                label = stringResource(Res.string.chat_contact_report, state.profile?.handle.orEmpty()),
-                icon = MetoIcons.Error,
-                isDestructive = true,
-            ) {
+            item(label = reportLabel, icon = MetoIcons.Error, isDestructive = true) {
                 isOpen = false
                 onAction(ContactInfoAction.Report)
             }
