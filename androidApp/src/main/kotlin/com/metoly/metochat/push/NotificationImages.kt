@@ -18,7 +18,6 @@ import androidx.core.graphics.createBitmap
 import androidx.core.graphics.drawable.toBitmap
 import java.io.File
 import java.io.FileOutputStream
-import kotlin.math.abs
 
 /**
  * Bitmaps for the notification panel: decoding within a size budget, round avatars, a lettered
@@ -65,7 +64,7 @@ internal object NotificationImages {
         val output = createBitmap(size, size)
         val canvas = Canvas(output)
         val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        paint.color = AVATAR_COLOURS[abs(name.hashCode()) % AVATAR_COLOURS.size]
+        paint.color = AVATAR_COLOURS[name.hashCode().mod(AVATAR_COLOURS.size)]
         canvas.drawOval(RectF(0f, 0f, size.toFloat(), size.toFloat()), paint)
         val letter = name.trim().firstOrNull { it.isLetterOrDigit() }?.uppercaseChar()?.toString() ?: "?"
         paint.color = Color.WHITE
