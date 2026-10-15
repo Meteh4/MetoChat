@@ -1,6 +1,7 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -15,8 +16,10 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontStyle
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
@@ -48,6 +51,8 @@ internal fun StickerBody(
     listState: LazyListState,
     onLoadStickerAsset: (messageKey: String, source: MediaSource) -> Unit,
     onUnloadStickerAsset: (messageKey: String) -> Unit,
+    enabled: Boolean,
+    onOpen: () -> Unit,
 ) {
     val uploaded = sticker as? StickerUi.Uploaded
     // Scroll state changes only at gesture start/end; the sticker scope can pause work without
@@ -68,7 +73,11 @@ internal fun StickerBody(
     val currentAsset = stickerAsset?.takeIf { isScreenVisible && it.source == uploaded?.image?.source }
 
     Column(modifier = Modifier.padding(horizontal = MetoSpacing.xs)) {
-        Box(modifier = Modifier.size(StickerSize), contentAlignment = Alignment.Center) {
+        // A tap opens the sticker large with the packs to keep it in; no ripple, as nowhere else.
+        Box(
+            modifier = Modifier.size(StickerSize).clip(MaterialTheme.shapes.medium).openOnTap(enabled, onOpen),
+            contentAlignment = Alignment.Center,
+        ) {
             when (sticker) {
                 is StickerUi.Uploaded -> StickerImage(
                     source = sticker.image.source,
@@ -90,6 +99,9 @@ internal fun StickerBody(
         )
     }
 }
+
+private fun Modifier.openOnTap(enabled: Boolean, onOpen: () -> Unit): Modifier =
+    clickable(interactionSource = null, indication = null, enabled = enabled, role = Role.Button, onClick = onOpen)
 
 @Composable
 private fun StickerImage(

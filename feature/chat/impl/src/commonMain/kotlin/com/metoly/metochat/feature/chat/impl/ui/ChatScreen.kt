@@ -27,6 +27,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -94,6 +95,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expire
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_unmuted
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_animation_too_long
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_cutout_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_file_too_large
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_file_unreadable
@@ -103,6 +105,11 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_proces
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_storage_failure
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_sticker_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_unsupported_file
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_added_to_pack
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_import_skipped
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_imported
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_removed
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_saved
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
 import com.metoly.metochat.feature.chat.impl.resources.chat_search_result_missing
 import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
@@ -137,13 +144,15 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.poll.CreatePollSheet
-import com.metoly.metochat.feature.chat.impl.ui.sticker.StickerPickerSheet
+import com.metoly.metochat.feature.chat.impl.ui.sticker.ChatStickerSheets
+import com.metoly.metochat.feature.chat.impl.ui.sticker.OpenedSticker
 import com.metoly.metochat.feature.chat.impl.ui.sticker.editor.StickerEditorScreen
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.openFileWithDefaultApplication
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -177,8 +186,10 @@ internal fun ChatDestination(
     // Read by the recording bar only (ten updates per second).
     val recording = viewModel.recording.collectAsStateWithLifecycle()
     val toastState = rememberMetoToastState()
-    // The sticker editor covers the chat and its toasts; sticker feedback goes to a host of its own.
+    // The sticker editor and picker cover the chat and its toasts; sticker feedback goes to a
+    // host of their own, which each of them shows.
     val stickerToastState = rememberMetoToastState()
+    val stickerSheetState = rememberSaveable { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val playback = rememberAudioPlayback()
     val onAction: (ChatAction) -> Unit = remember(viewModel) { viewModel::onAction }
@@ -227,8 +238,26 @@ internal fun ChatDestination(
             }
             ChatEffect.ChatDeleted -> navigation.onBack()
             is ChatEffect.ShowStickerLibraryError -> scope.launch {
-                val host = if (state.stickerEditor != null) stickerToastState else toastState
+                val host = if (state.stickerEditor != null || stickerSheetState.value) stickerToastState else toastState
                 host.show(effect.message(), MetoToastKind.Error)
+            }
+            is ChatEffect.StickerSaved -> {
+                // The editor is gone; the picker comes back, open on the pack the sticker went into.
+                stickerSheetState.value = true
+                scope.launch {
+                    stickerToastState.show(getString(Res.string.chat_sticker_toast_saved), MetoToastKind.Success)
+                }
+            }
+            is ChatEffect.StickerAddedToPack -> scope.launch {
+                val host = if (stickerSheetState.value) stickerToastState else toastState
+                val text = getString(Res.string.chat_sticker_toast_added_to_pack, effect.packName)
+                host.show(text, MetoToastKind.Success)
+            }
+            is ChatEffect.StickersImported -> scope.launch {
+                stickerToastState.show(effect.text(), MetoToastKind.Success)
+            }
+            ChatEffect.StickerRemoved -> scope.launch {
+                stickerToastState.show(getString(Res.string.chat_sticker_toast_removed), MetoToastKind.Success)
             }
             // Every other effect reports a failure.
             else -> scope.launch { toastState.show(effect.message(), MetoToastKind.Error) }
@@ -264,6 +293,7 @@ internal fun ChatDestination(
         navigation = navigation,
         composerState = composerState,
         composerFocus = composerFocus,
+        stickerSheetState = stickerSheetState,
     )
 }
 
@@ -294,6 +324,7 @@ internal fun ChatScreen(
     followState: MessageListFollowState = rememberMessageListFollowState(),
     composerState: TextFieldState = rememberTextFieldState(),
     composerFocus: FocusRequester = remember { FocusRequester() },
+    stickerSheetState: MutableState<Boolean> = rememberSaveable { mutableStateOf(false) },
 ) {
     val scope = rememberCoroutineScope()
     val keyboard = LocalSoftwareKeyboardController.current
@@ -303,8 +334,9 @@ internal fun ChatScreen(
     // Recording starts after the permission prompt, so it is felt when it really begins.
     HapticOnNewValue(isRecording.takeIf { it }) { started() }
     var attachPanel by rememberSaveable { mutableStateOf(AttachPanelState.Closed) }
-    var isStickerSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var isStickerSheetOpen by stickerSheetState
     var isPollSheetOpen by rememberSaveable { mutableStateOf(false) }
+    var openedSticker by remember { mutableStateOf<OpenedSticker?>(null) }
     var highlightedKey by remember { mutableStateOf<String?>(null) }
     val searchFieldState = rememberTextFieldState()
     val searchFocus = remember { FocusRequester() }
@@ -425,6 +457,7 @@ internal fun ChatScreen(
             isScreenVisible = { currentScreenVisible },
             onLoadStickerAsset = { key, source -> onAction(ChatAction.LoadStickerAsset(key, source)) },
             onUnloadStickerAsset = { key -> onAction(ChatAction.UnloadStickerAsset(key)) },
+            onOpenSticker = { key, sticker -> openedSticker = OpenedSticker(key, sticker) },
         )
     }
     val selectedDeletableKeys = remember(selectedMessages) {
@@ -738,30 +771,17 @@ internal fun ChatScreen(
         }
     }
 
-    if (isStickerSheetOpen) {
-        StickerPickerSheet(
-            packs = state.stickerPacks,
-            activePackId = state.activeStickerPackId,
-            onSelectPack = { packId -> onAction(ChatAction.SelectStickerPack(packId)) },
-            onCreatePack = { name -> onAction(ChatAction.CreateStickerPack(name)) },
-            onDeletePack = { packId -> onAction(ChatAction.DeleteStickerPack(packId)) },
-            onImportStickers = onImportStickers,
-            onCreateFromPhoto = { packId ->
-                isStickerSheetOpen = false
-                onCreateStickerFromPhoto(packId)
-            },
-            onRemoveSticker = { packId, stickerId -> onAction(ChatAction.RemoveSticker(packId, stickerId)) },
-            onPickSticker = { item ->
-                isStickerSheetOpen = false
-                onAction(ChatAction.SendSticker(MessageDraft.UploadedSticker(item.toLocalFile())))
-            },
-            onPickBundled = { id ->
-                isStickerSheetOpen = false
-                onAction(ChatAction.SendSticker(MessageDraft.BundledSticker(id)))
-            },
-            onDismiss = { isStickerSheetOpen = false },
-        )
-    }
+    ChatStickerSheets(
+        state = state,
+        isPickerOpen = isStickerSheetOpen,
+        onClosePicker = { isStickerSheetOpen = false },
+        openedSticker = openedSticker,
+        onCloseOpenedSticker = { openedSticker = null },
+        pickerToastState = stickerToastState,
+        onImportStickers = onImportStickers,
+        onCreateStickerFromPhoto = onCreateStickerFromPhoto,
+        onAction = onAction,
+    )
 
     if (isPollSheetOpen) {
         CreatePollSheet(
@@ -927,8 +947,16 @@ private suspend fun ChatEffect.message(): String = when (this) {
     }
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer, ChatEffect.ChatDeleted,
-    is ChatEffect.ConversationMuteChanged,
+    is ChatEffect.ConversationMuteChanged, is ChatEffect.StickerSaved, is ChatEffect.StickerAddedToPack,
+    is ChatEffect.StickersImported, ChatEffect.StickerRemoved,
     -> ""
+}
+
+/** "3 stickers added", or with how many files could not be read when some were skipped. */
+private suspend fun ChatEffect.StickersImported.text(): String = if (skipped == 0) {
+    getPluralString(Res.plurals.chat_sticker_toast_imported, count, count)
+} else {
+    getString(Res.string.chat_sticker_toast_import_skipped, count, skipped)
 }
 
 private suspend fun MediaError.message(): String = when (this) {

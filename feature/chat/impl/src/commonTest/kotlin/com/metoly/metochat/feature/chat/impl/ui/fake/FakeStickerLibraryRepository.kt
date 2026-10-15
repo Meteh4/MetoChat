@@ -28,6 +28,7 @@ internal class FakeStickerLibraryRepository : StickerLibraryRepository {
     }
 
     override suspend fun renamePack(packId: String, name: String): EmptyResult<StickerLibraryError> {
+        if (name.isBlank()) return AppResult.Failure(StickerLibraryError.InvalidPackName)
         if (packs.value.none { it.id == packId }) return AppResult.Failure(StickerLibraryError.PackNotFound)
         packs.value = packs.value.map { if (it.id == packId) it.copy(name = name.trim()) else it }
         return AppResult.Success(Unit)

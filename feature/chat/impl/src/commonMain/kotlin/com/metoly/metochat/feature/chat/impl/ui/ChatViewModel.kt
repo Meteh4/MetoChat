@@ -22,6 +22,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.sticker.StickerPack
+import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
@@ -60,6 +61,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
 import com.metoly.metochat.feature.chat.impl.ui.model.toRecentMediaItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toReplyUi
 import com.metoly.metochat.feature.chat.impl.ui.sticker.BoundedLruCache
+import com.metoly.metochat.feature.chat.impl.ui.sticker.stickerMimeTypeOf
 import com.metoly.metochat.feature.chat.impl.ui.typing.toTypingSignals
 import kotlin.time.Clock
 import kotlinx.collections.immutable.ImmutableList
@@ -183,8 +185,15 @@ private data class ScreenState(
     val local: LocalState,
     val loadOlderStatus: LoadMoreStatus,
     val isOffline: Boolean,
-    val stickerPacks: ImmutableList<StickerPackUi>,
+    val stickers: StickerLibraryState,
     val isScreenVisible: Boolean,
+)
+
+/** The on-device sticker library as the picker shows it: the packs and what was sent lately. */
+@Serializable
+private data class StickerLibraryState(
+    val packs: ImmutableList<StickerPackUi> = persistentListOf(),
+    val recents: ImmutableList<StickerRef> = persistentListOf(),
 )
 
 /**
@@ -274,19 +283,35 @@ internal class ChatViewModel(
             emit(persistentListOf())
         }
 
+    /** Recent uses that still point at a sticker; one whose pack or sticker is gone is dropped. */
+    private val stickerLibrary: Flow<StickerLibraryState> = combine(
+        stickerPacks,
+        useCases.stickers.observeRecent().catch { emit(emptyList()) },
+    ) { packs, recents ->
+        val kept = recents.map { it.ref }.filter { ref ->
+            when (ref) {
+                is StickerRef.Bundled -> true
+                is StickerRef.Library -> packs.any { pack ->
+                    pack.id == ref.packId && pack.stickers.any { it.id == ref.stickerId }
+                }
+            }
+        }
+        StickerLibraryState(packs = packs, recents = kept.toImmutableList())
+    }
+
     /** Screen-local state with paging, connectivity, and the on-device sticker library. */
     private val screen: Flow<ScreenState> = combine(
         localState,
         olderMessages.status,
         useCases.observeConnectivity().onStart { emit(true) },
-        stickerPacks,
+        stickerLibrary,
         isVisible,
-    ) { local, loadOlderStatus, isOnline, packs, isScreenVisible ->
+    ) { local, loadOlderStatus, isOnline, stickers, isScreenVisible ->
         ScreenState(
             local = local,
             loadOlderStatus = loadOlderStatus,
             isOffline = !isOnline,
-            stickerPacks = packs,
+            stickers = stickers,
             isScreenVisible = isScreenVisible,
         )
     }
@@ -399,7 +424,8 @@ internal class ChatViewModel(
             recentMedia = local.recentMedia,
             selectedRecentMedia = local.attachments.mapNotNull { it.libraryId }.toImmutableList(),
             importingRecentMedia = local.importingRecentMedia,
-            stickerPacks = screen.stickerPacks,
+            stickerPacks = screen.stickers.packs,
+            recentStickers = screen.stickers.recents,
             stickerAssets = local.stickerAssets,
             isScreenVisible = screen.isScreenVisible,
             activeStickerPackId = local.activeStickerPackId,
@@ -430,12 +456,14 @@ internal class ChatViewModel(
     fun onAction(action: ChatAction) {
         when (action) {
             is ChatAction.SendMessage -> send(action.text)
-            is ChatAction.SendSticker -> sendOne(action.draft)
+            is ChatAction.SendSticker -> sendSticker(action.draft, action.ref)
             is ChatAction.LoadStickerAsset -> loadStickerAsset(action.messageKey, action.source)
             is ChatAction.UnloadStickerAsset -> unloadStickerAsset(action.messageKey)
             is ChatAction.SelectStickerPack -> localState.update { it.copy(activeStickerPackId = action.packId) }
             is ChatAction.CreateStickerPack -> createStickerPack(action.name)
             is ChatAction.DeleteStickerPack -> deleteStickerPack(action.packId)
+            is ChatAction.RenameStickerPack -> renameStickerPack(action.packId, action.name)
+            is ChatAction.SaveStickerToPack -> saveStickerToPack(action)
             is ChatAction.ImportStickerFiles -> importStickerFiles(action)
             is ChatAction.RemoveSticker -> removeSticker(action.packId, action.stickerId)
             is ChatAction.CreateStickerFromPhoto -> createStickerFromPhoto(action.packId, action.file)
@@ -513,6 +541,22 @@ internal class ChatViewModel(
         useCases.sendMessage(conversationId, normalized, replyTo = localState.value.replyTo)
             .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         localState.update { it.copy(replyTo = null) }
+    }
+
+    /** A picked sticker goes out at once and is remembered among the recent ones. */
+    private fun sendSticker(draft: MessageDraft, ref: StickerRef?) {
+        sendOne(draft)
+        if (ref != null) {
+            viewModelScope.launch {
+                try {
+                    useCases.stickers.recordUse(ref)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    log.w(error) { "Remembering a recent sticker failed" }
+                }
+            }
+        }
     }
 
     /** Fetches source bytes while the message is visible and the list is idle, primarily for animated stickers. */
@@ -612,6 +656,15 @@ internal class ChatViewModel(
         }
     }
 
+    private fun renameStickerPack(packId: String, name: String) {
+        viewModelScope.launch {
+            when (val result = useCases.stickers.renamePack(packId, name)) {
+                is AppResult.Success -> Unit
+                is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(result.error))
+            }
+        }
+    }
+
     private fun importStickerFiles(action: ChatAction.ImportStickerFiles) {
         if (action.files.isEmpty()) {
             if (action.unreadableCount > 0) emit(ChatEffect.ShowStickerLibraryError(StickerLibraryError.FileUnreadable))
@@ -619,9 +672,7 @@ internal class ChatViewModel(
         }
         viewModelScope.launch {
             when (val result = useCases.stickers.importStickers(action.packId, action.files)) {
-                is AppResult.Success -> if (action.unreadableCount > 0) {
-                    emit(ChatEffect.ShowStickerLibraryError(StickerLibraryError.FileUnreadable))
-                }
+                is AppResult.Success -> emit(ChatEffect.StickersImported(action.files.size, action.unreadableCount))
                 is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(result.error))
             }
         }
@@ -630,8 +681,38 @@ internal class ChatViewModel(
     private fun removeSticker(packId: String, stickerId: String) {
         viewModelScope.launch {
             when (val result = useCases.stickers.removeSticker(packId, stickerId)) {
-                is AppResult.Success -> Unit
+                is AppResult.Success -> emit(ChatEffect.StickerRemoved)
                 is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(result.error))
+            }
+        }
+    }
+
+    /**
+     * Keeps a sticker from the chat: its bytes (the ones already loaded for its bubble when there
+     * are any) go into the pack under their own format, so an animated sticker stays animated.
+     */
+    private fun saveStickerToPack(action: ChatAction.SaveStickerToPack) {
+        val packName = state.value.stickerPacks.firstOrNull { it.id == action.packId }?.name ?: return
+        viewModelScope.launch {
+            val bytes = cachedStickerBytes.get(action.source)
+                ?: when (val loaded = useCases.stickers.loadImageBytes(action.source)) {
+                    is AppResult.Success -> loaded.data
+                    is AppResult.Failure -> {
+                        emit(ChatEffect.ShowStickerLibraryError(StickerLibraryError.FileUnreadable))
+                        return@launch
+                    }
+                }
+            val mimeType = stickerMimeTypeOf(bytes)
+            if (mimeType == null) {
+                emit(ChatEffect.ShowStickerLibraryError(StickerLibraryError.UnsupportedFile))
+                return@launch
+            }
+            when (val saved = useCases.stickers.saveSticker(action.packId, action.name, mimeType, bytes)) {
+                is AppResult.Success -> {
+                    localState.update { it.copy(activeStickerPackId = action.packId) }
+                    emit(ChatEffect.StickerAddedToPack(packName))
+                }
+                is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(saved.error))
             }
         }
     }
@@ -683,8 +764,9 @@ internal class ChatViewModel(
         localState.update { it.copy(stickerEditor = editor.copy(isSaving = true)) }
         viewModelScope.launch {
             when (val saved = useCases.stickers.saveSticker(action.packId, action.name, "image/png", action.pngBytes)) {
-                is AppResult.Success -> localState.update {
-                    it.copy(stickerEditor = null, activeStickerPackId = action.packId)
+                is AppResult.Success -> {
+                    localState.update { it.copy(stickerEditor = null, activeStickerPackId = action.packId) }
+                    emit(ChatEffect.StickerSaved(action.packId))
                 }
                 is AppResult.Failure -> {
                     localState.update { current ->

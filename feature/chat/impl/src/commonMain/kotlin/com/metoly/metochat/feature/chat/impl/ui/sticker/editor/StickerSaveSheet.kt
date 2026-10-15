@@ -18,7 +18,6 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -53,6 +52,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_save_
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_save_subtitle
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_editor_save_title
 import com.metoly.metochat.feature.chat.impl.ui.StickerEditorUi
+import com.metoly.metochat.feature.chat.impl.ui.component.ChatSheetHeader
 import com.metoly.metochat.feature.chat.impl.ui.sticker.encodeEditedStickerPng
 import com.metoly.metochat.feature.chat.impl.ui.sticker.renderEditedSticker
 import com.metoly.metochat.feature.chat.impl.ui.sticker.toComposeImageBitmap
@@ -143,7 +143,10 @@ private fun SaveSheetForm(
             .padding(horizontal = MetoSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {
-        SaveSheetHeader()
+        ChatSheetHeader(
+            title = stringResource(Res.string.chat_sticker_editor_save_title),
+            subtitle = stringResource(Res.string.chat_sticker_editor_save_subtitle),
+        )
         StickerPreviewTile(preview = preview, modifier = Modifier.align(Alignment.CenterHorizontally))
         OutlineSwitchRow(state = state, enabled = !locked)
         MetoTextField(
@@ -169,18 +172,6 @@ private fun SaveSheetForm(
             enabled = canSave,
             loading = locked,
             modifier = Modifier.padding(top = MetoSpacing.sm, bottom = MetoSpacing.lg),
-        )
-    }
-}
-
-@Composable
-private fun SaveSheetHeader() {
-    Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs)) {
-        Text(stringResource(Res.string.chat_sticker_editor_save_title), style = MaterialTheme.typography.titleLarge)
-        Text(
-            text = stringResource(Res.string.chat_sticker_editor_save_subtitle),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
 }

@@ -5,8 +5,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.KeyboardActionHandler
@@ -31,7 +29,6 @@ import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
-import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_add_option
@@ -56,19 +53,6 @@ private val QuestionInputTransformation: InputTransformation =
     InputTransformation.maxLength(MessageLimits.MAX_POLL_QUESTION_LENGTH)
 private val OptionInputTransformation: InputTransformation =
     InputTransformation.maxLength(MessageLimits.MAX_POLL_OPTION_LENGTH)
-
-/** The sheet's title and what it is for under it, as every glass sheet of the app opens. */
-@Composable
-internal fun PollSheetHeader(title: String, subtitle: String, modifier: Modifier = Modifier) {
-    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs)) {
-        Text(title, style = MaterialTheme.typography.titleLarge)
-        Text(
-            text = subtitle,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
 
 /** The question: a growing field with its character counter, capped at the server's limit. */
 @Composable

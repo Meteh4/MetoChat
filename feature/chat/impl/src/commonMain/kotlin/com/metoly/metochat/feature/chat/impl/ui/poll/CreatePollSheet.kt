@@ -38,6 +38,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_poll_section_options
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_section_question
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_section_settings
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_send
+import com.metoly.metochat.feature.chat.impl.ui.component.ChatSheetHeader
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 
@@ -88,7 +89,7 @@ internal fun CreatePollSheet(
                 .padding(horizontal = MetoSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
         ) {
-            PollSheetHeader(
+            ChatSheetHeader(
                 title = stringResource(Res.string.chat_poll_create_title),
                 subtitle = stringResource(Res.string.chat_poll_create_subtitle),
             )

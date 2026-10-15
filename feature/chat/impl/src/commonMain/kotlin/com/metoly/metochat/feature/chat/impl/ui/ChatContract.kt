@@ -8,6 +8,7 @@ import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
+import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
@@ -163,6 +164,8 @@ internal data class ChatUiState(
     val selectedRecentMedia: ImmutableList<String> = persistentListOf(),
     val importingRecentMedia: ImmutableList<String> = persistentListOf(),
     val stickerPacks: ImmutableList<StickerPackUi> = persistentListOf(),
+    /** Stickers sent lately, newest first; only ones that still exist in a pack or the app. */
+    val recentStickers: ImmutableList<StickerRef> = persistentListOf(),
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
     val isScreenVisible: Boolean = false,
     val activeStickerPackId: String? = null,
@@ -179,9 +182,15 @@ internal sealed interface ChatAction {
     @Serializable
     data class SendMessage(val text: String) : ChatAction
 
-    /** Sends a sticker at once: stickers are never staged above the composer. */
+    /**
+     * Sends a sticker at once: stickers are never staged above the composer. [ref] names the
+     * library or bundled sticker it was picked from, so it is remembered among the recent ones.
+     */
     @Serializable
-    data class SendSticker(val draft: com.metoly.metochat.core.model.message.MessageDraft) : ChatAction
+    data class SendSticker(
+        val draft: com.metoly.metochat.core.model.message.MessageDraft,
+        val ref: StickerRef? = null,
+    ) : ChatAction
 
     /** Loads the original bytes of a visible uploaded sticker so animated WebP can be rendered. */
     @Serializable
@@ -200,6 +209,13 @@ internal sealed interface ChatAction {
 
     @Serializable
     data class DeleteStickerPack(val packId: String) : ChatAction
+
+    @Serializable
+    data class RenameStickerPack(val packId: String, val name: String) : ChatAction
+
+    /** Keeps a sticker received in the chat in one of the user's packs. */
+    @Serializable
+    data class SaveStickerToPack(val packId: String, val source: MediaSource, val name: String) : ChatAction
 
     /** Imports files copied from the system picker into the selected device-local pack. */
     @Serializable
@@ -446,6 +462,21 @@ internal sealed interface ChatEffect {
 
     @Serializable
     data class ShowStickerLibraryError(val error: StickerLibraryError) : ChatEffect
+
+    /** The editor's sticker is in [packId]; the screen returns to the library on that pack. */
+    @Serializable
+    data class StickerSaved(val packId: String) : ChatEffect
+
+    /** A sticker from the chat was kept in the pack named [packName]. */
+    @Serializable
+    data class StickerAddedToPack(val packName: String) : ChatEffect
+
+    /** Imported sticker files are in their pack (some may have been left out as unreadable). */
+    @Serializable
+    data class StickersImported(val count: Int, val skipped: Int) : ChatEffect
+
+    @Serializable
+    data object StickerRemoved : ChatEffect
 
     /** The voice message of message [key] cannot be played. */
     @Serializable

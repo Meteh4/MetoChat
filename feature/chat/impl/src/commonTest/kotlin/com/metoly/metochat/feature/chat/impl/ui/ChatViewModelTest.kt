@@ -74,6 +74,7 @@ import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
+import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
@@ -100,6 +101,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
+import io.github.yuroyami.imagekodec.ImageKodec
+import io.github.yuroyami.imagekodec.KiteBitmap
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -400,7 +403,82 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.SendSticker(MessageDraft.UploadedSticker(item.toLocalFile())))
         runCurrent()
         assertEquals(listOf<MessageDraft>(MessageDraft.UploadedSticker(item.toLocalFile())), messages.sent)
+        assertEquals(listOf<ChatEffect>(ChatEffect.StickersImported(count = 1, skipped = 0)), effects)
+    }
+
+    @Test
+    fun sendingAStickerRemembersItAmongTheRecentOnesUntilItIsGone() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.CreateStickerPack("Faces"))
+        advanceUntilIdle()
+        val pack = viewModel.state.value.stickerPacks.single()
+        viewModel.onAction(ChatAction.ImportStickerFiles(pack.id, listOf(photo(1), photo(2))))
+        advanceUntilIdle()
+        val first = viewModel.state.value.stickerPacks.single().stickers.first()
+        val firstRef = StickerRef.Library(pack.id, first.id)
+
+        viewModel.onAction(ChatAction.SendSticker(MessageDraft.UploadedSticker(first.toLocalFile()), firstRef))
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.SendSticker(MessageDraft.BundledSticker("wave"), StickerRef.Bundled("wave")))
+        advanceUntilIdle()
+
+        // Newest first; the message itself went out as before.
+        assertEquals(listOf<StickerRef>(StickerRef.Bundled("wave"), firstRef), viewModel.state.value.recentStickers)
+        assertEquals(2, messages.sent.size)
+
+        // A sticker removed from its pack leaves the recent ones with it.
+        viewModel.onAction(ChatAction.RemoveSticker(pack.id, first.id))
+        advanceUntilIdle()
+        assertEquals(listOf<StickerRef>(StickerRef.Bundled("wave")), viewModel.state.value.recentStickers)
+        assertEquals(ChatEffect.StickerRemoved, effects.last())
+    }
+
+    @Test
+    fun renamingAPackChangesItsNameAndReportsABlankOne() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.CreateStickerPack("Faces"))
+        advanceUntilIdle()
+        val pack = viewModel.state.value.stickerPacks.single()
+
+        viewModel.onAction(ChatAction.RenameStickerPack(pack.id, "  Reactions "))
+        advanceUntilIdle()
+        assertEquals("Reactions", viewModel.state.value.stickerPacks.single().name)
         assertTrue(effects.isEmpty())
+
+        viewModel.onAction(ChatAction.RenameStickerPack(pack.id, "   "))
+        advanceUntilIdle()
+        assertEquals(ChatEffect.ShowStickerLibraryError(StickerLibraryError.InvalidPackName), effects.single())
+    }
+
+    @Test
+    fun aReceivedStickerIsKeptInAPackInItsOwnFormat() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.CreateStickerPack("Kept"))
+        advanceUntilIdle()
+        val pack = viewModel.state.value.stickerPacks.single()
+        val gif = ImageKodec.encodeGif(KiteBitmap(2, 2, IntArray(4) { 0xFF2BAA55.toInt() }))
+        media.imageBytesResult = AppResult.Success(gif)
+        val source = MediaSource.Remote("stickers/received.gif")
+
+        viewModel.onAction(ChatAction.SaveStickerToPack(pack.id, source, "received.gif"))
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(FakeStickerLibraryRepository.SavedSticker(pack.id, "received.gif", "image/gif", gif.size)),
+            stickers.savedStickers,
+        )
+        assertEquals(ChatEffect.StickerAddedToPack("Kept"), effects.last())
+        assertEquals(pack.id, viewModel.state.value.activeStickerPackId)
+
+        // Bytes that are not an image the library can hold are refused before anything is written.
+        media.imageBytesResult = AppResult.Success(byteArrayOf(1, 2, 3))
+        viewModel.onAction(ChatAction.SaveStickerToPack(pack.id, source, "noise.bin"))
+        advanceUntilIdle()
+        assertEquals(1, stickers.savedStickers.size)
+        assertEquals(ChatEffect.ShowStickerLibraryError(StickerLibraryError.UnsupportedFile), effects.last())
     }
 
     @Test
