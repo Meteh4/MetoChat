@@ -5,6 +5,7 @@ import com.metoly.metochat.core.domain.friend.usecase.LoadMoreIncomingFriendRequ
 import com.metoly.metochat.core.domain.friend.usecase.ObserveIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
+import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.SearchUserByUsernameUseCase
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.friend.FriendRequestId
@@ -65,6 +66,7 @@ class AddFriendViewModelTest {
             ),
             sendFriendRequest = SendFriendRequestUseCase(friends),
             respondToFriendRequest = RespondToFriendRequestUseCase(friends),
+            observeCurrentUserProfile = ObserveCurrentUserProfileUseCase(FakeUserRepository()),
         )
         val effects = mutableListOf<AddFriendEffect>()
         backgroundScope.launch { viewModel.state.collect {} }

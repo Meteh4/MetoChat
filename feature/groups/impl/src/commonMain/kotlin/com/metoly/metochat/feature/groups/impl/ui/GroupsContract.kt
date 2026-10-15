@@ -4,11 +4,14 @@ package com.metoly.metochat.feature.groups.impl.ui
 
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
+import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.group.GroupError
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.core.ui.time.DateLabel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
@@ -58,6 +61,11 @@ internal data class GroupMemberUi(
 @Serializable
 internal sealed interface GroupDialogUi {
 
+    /**
+     * A new group: its name, an optional photo picked on the device ([photoUri], uploaded once the
+     * group exists) and the friends chosen so far — [selectedFriends] in the order they were
+     * picked, whatever the list below shows, so a search cannot hide a choice already made.
+     */
     @Serializable
     data class Create(
         val title: String,
@@ -71,17 +79,28 @@ internal sealed interface GroupDialogUi {
         val friendQuery: String = "",
         /** The device knows friends at all — without them there is nothing to search. */
         val hasFriends: Boolean = false,
+        val selectedFriends: ImmutableList<GroupFriendUi> = persistentListOf(),
+        val photoUri: String? = null,
     ) : GroupDialogUi
 
+    /**
+     * A group's settings (ADR 0018): the overview sheet and, over it, whichever [page] is open.
+     * [title] is the group's name as stored; the rename page keeps its own draft.
+     *
+     * @property members Administrators first, then the rest in list order.
+     * @property pendingRemoval The member the administrator is about to remove, while asked to confirm.
+     */
     @Serializable
     data class Manage(
         val groupId: String,
         val title: String,
-        val currentTitle: String,
         val members: ImmutableList<GroupMemberUi>,
+        val adminCount: Int,
         val photoPath: String? = null,
         val canManage: Boolean,
         val currentUserId: String?,
+        val page: GroupSettingsPage = GroupSettingsPage.Overview,
+        val notifications: GroupNotificationsUi = GroupNotificationsUi(),
         val friends: ImmutableList<GroupFriendUi>,
         val isFriendsLoading: Boolean,
         val selectedFriendIds: Set<String>,
@@ -91,18 +110,48 @@ internal sealed interface GroupDialogUi {
         val isSavingTitle: Boolean,
         val isSavingMembers: Boolean,
         val isSavingPhoto: Boolean = false,
+        val pendingRemoval: GroupMemberUi? = null,
+        val isLeaveConfirmationVisible: Boolean = false,
+        val isLeaving: Boolean = false,
         /** The normalized term [friends] are the matches of; blank lists everybody. */
         val friendQuery: String = "",
         /** The device knows friends at all — without them there is nothing to add. */
         val hasFriends: Boolean = false,
-    ) : GroupDialogUi
+        /** The friends chosen to add, in the order they were picked, whatever [friends] shows. */
+        val selectedFriends: ImmutableList<GroupFriendUi> = persistentListOf(),
+    ) : GroupDialogUi {
+        /** A request is on its way; the sheets wait for it and cannot be dismissed meanwhile. */
+        val isBusy: Boolean
+            get() = isSavingTitle || isSavingMembers || isSavingPhoto || notifications.isSaving || isLeaving
+    }
+}
+
+/** Which sheet of the group settings is open over the overview. */
+@Serializable
+internal enum class GroupSettingsPage { Overview, Photo, Name, Members }
+
+/**
+ * Whether this group is silenced for the signed-in user, and until when.
+ *
+ * @property mutedUntil When the mute ends, or `null` while not muted or muted until further notice.
+ */
+@Immutable
+@Serializable
+internal data class GroupNotificationsUi(
+    val isMuted: Boolean = false,
+    val mutedUntil: MuteEndUi? = null,
+    val isSaving: Boolean = false,
+)
+
+/** The end of a mute, ready to show: a time today, or a day and a time. */
+@Immutable
+@Serializable
+internal sealed interface MuteEndUi {
+    @Serializable
+    data class Today(val time: String) : MuteEndUi
 
     @Serializable
-    data class ConfirmLeave(
-        val groupId: String,
-        val title: String,
-        val isLeaving: Boolean,
-    ) : GroupDialogUi
+    data class OnDay(val day: DateLabel, val time: String) : MuteEndUi
 }
 
 @Serializable
@@ -126,14 +175,32 @@ internal sealed interface GroupsAction {
     @Serializable
     data class ManageClicked(val groupId: String) : GroupsAction
 
+    /** A member of the open group was tapped: their contact info opens (ADR 0029). */
     @Serializable
-    data class ManageTitleChanged(val title: String) : GroupsAction
+    data class OpenMember(val memberId: String) : GroupsAction
+
+    /** Opens one of the group settings sheets over the overview. */
+    @Serializable
+    data class OpenSettingsPage(val page: GroupSettingsPage) : GroupsAction
+
+    /** Closes the open settings sheet; the overview stays. */
+    @Serializable
+    data object CloseSettingsPage : GroupsAction
 
     @Serializable
-    data object SaveTitle : GroupsAction
+    data class SaveTitle(val title: String) : GroupsAction
 
     @Serializable
     data class GroupPhotoSelected(val photo: LocalFile) : GroupsAction
+
+    @Serializable
+    data object RemoveGroupPhoto : GroupsAction
+
+    @Serializable
+    data class MuteGroup(val duration: MuteDuration) : GroupsAction
+
+    @Serializable
+    data object UnmuteGroup : GroupsAction
 
     @Serializable
     data object ToggleAddMembers : GroupsAction
@@ -144,8 +211,15 @@ internal sealed interface GroupsAction {
     @Serializable
     data object ConfirmAddMembers : GroupsAction
 
+    /** Asks to confirm removing this member; [ConfirmRemoveMember] removes them. */
     @Serializable
     data class RemoveMember(val memberId: String) : GroupsAction
+
+    @Serializable
+    data object ConfirmRemoveMember : GroupsAction
+
+    @Serializable
+    data object DismissRemoveMember : GroupsAction
 
     @Serializable
     data class ChangeRole(val memberId: String, val role: ConversationRole) : GroupsAction
@@ -155,6 +229,9 @@ internal sealed interface GroupsAction {
 
     @Serializable
     data object ConfirmLeave : GroupsAction
+
+    @Serializable
+    data object DismissLeave : GroupsAction
 
     @Serializable
     data object LoadMoreGroups : GroupsAction
@@ -179,9 +256,28 @@ internal sealed interface GroupsEffect {
     @Serializable
     data class OpenChat(val conversationId: String) : GroupsEffect
 
+    /** The contact info of a member (ADR 0029). */
+    @Serializable
+    data class OpenContact(val userId: String) : GroupsEffect
+
+    /** The signed-in user left the group: whatever showed it is left too. */
+    @Serializable
+    data class LeftGroup(val conversationId: String) : GroupsEffect
+
     @Serializable
     data class ShowGroupError(val error: GroupError) : GroupsEffect
 
     @Serializable
     data class ShowFriendError(val error: FriendError) : GroupsEffect
+
+    /** Silencing the group, or switching its notifications back on, was refused. */
+    @Serializable
+    data class ShowMuteError(val error: ConversationError) : GroupsEffect
+
+    /**
+     * The group exists and opens, but the photo picked for it could not be uploaded; it can be
+     * added from the group's settings. Sent after [OpenChat], so it is shown over the chat.
+     */
+    @Serializable
+    data object ShowGroupPhotoNotUploaded : GroupsEffect
 }

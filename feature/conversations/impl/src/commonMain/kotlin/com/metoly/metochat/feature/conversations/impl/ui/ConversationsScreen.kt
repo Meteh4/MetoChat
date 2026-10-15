@@ -20,8 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
@@ -44,6 +42,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
+import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
+import com.metoly.metochat.core.designsystem.component.MetoDialogAction
+import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -112,14 +113,17 @@ internal fun ConversationsDestination(
         }
     }
 
-    ConversationsScreen(
-        state = state,
-        toastState = toastState,
-        onConversationClick = onConversationClick,
-        onAddFriendClick = onAddFriendClick,
-        onCreateChatClick = onCreateChatClick,
-        onAction = viewModel::onAction,
-    )
+    // The screen's toasts, for a modal sheet opened over it to keep in sight (R-COMP-43).
+    CompositionLocalProvider(LocalMetoToastState provides toastState) {
+        ConversationsScreen(
+            state = state,
+            toastState = toastState,
+            onConversationClick = onConversationClick,
+            onAddFriendClick = onAddFriendClick,
+            onCreateChatClick = onCreateChatClick,
+            onAction = viewModel::onAction,
+        )
+    }
 }
 
 /** The "Chats" tab: the signed-in user's direct conversations with live online status. */
@@ -174,9 +178,11 @@ internal fun ConversationsScreen(
                     )
                 }
             }
-            // Glass blurs what is drawn behind it, so the button sits here beside the list, as
-            // ChatScreen draws its glass, instead of in the Scaffold's FAB slot: that slot is a
-            // separate subcomposition outside the backdrop source's subtree.
+            // Glass blurs what is drawn behind it, so the button and the toast sit here beside the
+            // list, as ChatScreen draws its glass, instead of in the Scaffold's FAB slot: that slot
+            // is a separate subcomposition outside the backdrop source's subtree. The list is the
+            // toast's backdrop too (R-COMP-43): the graph's own capture is not one a toast drawn
+            // inside the graph can blur.
             CompositionLocalProvider(LocalMetoBackdropState provides conversationsBackdrop) {
                 MetoGlassFab(
                     onClick = onCreateChatClick,
@@ -194,16 +200,16 @@ internal fun ConversationsScreen(
                         contentDescription = stringResource(Res.string.conversations_action_create_chat),
                     )
                 }
-            }
 
-            // Feedback on the whole screen, so it is drawn last: nothing covers a toast.
-            MetoToastHost(
-                state = toastState,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = bottomBarInset + MetoSpacing.md)
-                    .padding(horizontal = MetoSpacing.lg),
-            )
+                // Feedback on the whole screen, so it is drawn last: nothing covers a toast.
+                MetoToastHost(
+                    state = toastState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = bottomBarInset + MetoSpacing.md)
+                        .padding(horizontal = MetoSpacing.lg),
+                )
+            }
         }
     }
 
@@ -258,25 +264,19 @@ private val EmptyIconSize = 48.dp
 /** Confirms deleting the chat with [title]; disabled while it runs. */
 @Composable
 private fun DeleteConversationDialog(title: String, isDeleting: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    MetoAlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(painter = painterResource(MetoIcons.Delete), contentDescription = null) },
-        title = { Text(stringResource(Res.string.conversations_delete_title, title)) },
-        text = { Text(stringResource(Res.string.conversations_delete_body)) },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                enabled = !isDeleting,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-                Text(stringResource(Res.string.conversations_delete_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !isDeleting) {
-                Text(stringResource(Res.string.conversations_delete_cancel))
-            }
-        },
+        title = stringResource(Res.string.conversations_delete_title, title),
+        body = stringResource(Res.string.conversations_delete_body),
+        icon = MetoIcons.Delete,
+        tint = MaterialTheme.colorScheme.error,
+        confirm = MetoDialogAction(
+            text = stringResource(Res.string.conversations_delete_confirm),
+            onClick = onConfirm,
+            loading = isDeleting,
+            isDestructive = true,
+        ),
+        dismiss = MetoDialogAction(text = stringResource(Res.string.conversations_delete_cancel), onClick = onDismiss),
     )
 }
 
@@ -358,5 +358,5 @@ private fun ConversationList(
 private fun ConversationError.message(): StringResource = when (this) {
     ConversationError.Network -> Res.string.conversations_error_network
     ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
-    ConversationError.NotFriends, ConversationError.Unknown -> Res.string.conversations_error_unknown
+    ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown -> Res.string.conversations_error_unknown
 }

@@ -4,13 +4,14 @@ import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityU
 import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
+import com.metoly.metochat.core.domain.friend.usecase.BlockUserUseCase
+import com.metoly.metochat.core.domain.friend.usecase.ObserveUserRelationshipUseCase
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
-import com.metoly.metochat.core.domain.media.usecase.ImportDeviceMediaUseCase
-import com.metoly.metochat.core.domain.media.usecase.LoadRecentDeviceMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
+import com.metoly.metochat.core.domain.media.usecase.PreviewVideoUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
@@ -56,11 +57,18 @@ internal class ChatUseCases(
     val setActiveConversation: SetActiveConversationUseCase,
     val media: ChatMediaUseCases,
     val stickers: ChatStickerUseCases,
+    val peer: ChatPeerUseCases,
+)
+
+/** The other side of a direct chat: where the signed-in user stands with them (ADR 0029). */
+internal class ChatPeerUseCases(
+    val observeRelationship: ObserveUserRelationshipUseCase,
+    val blockUser: BlockUserUseCase,
 )
 
 /**
- * Voice messages, the files of messages — downloading what this device does not hold and watching
- * what it does — and the device photo library.
+ * Voice messages and the files of messages — downloading what this device does not hold and
+ * watching what it does.
  */
 internal class ChatMediaUseCases(
     val startVoiceRecording: StartVoiceRecordingUseCase,
@@ -70,6 +78,5 @@ internal class ChatMediaUseCases(
     val observeStoredMedia: ObserveStoredMediaUseCase,
     val getPlayableUrl: GetPlayableUrlUseCase,
     val getOpenableFile: GetOpenableFileUseCase,
-    val loadRecentDeviceMedia: LoadRecentDeviceMediaUseCase,
-    val importDeviceMedia: ImportDeviceMediaUseCase,
+    val previewVideo: PreviewVideoUseCase,
 )

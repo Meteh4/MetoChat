@@ -1,6 +1,8 @@
 package com.metoly.metochat.feature.chat.impl.ui.model
 
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.MediaQuality
+import com.metoly.metochat.core.model.media.VideoEdits
 import com.metoly.metochat.core.model.message.MessageDraft
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -41,6 +43,30 @@ class AttachmentUiTest {
     }
 
     @Test
+    fun onlyPhotosSentInHighQualityAreListedInTheAlbum() {
+        val edited = StagedAttachmentUi(
+            file = file("1-edited.jpg"),
+            kind = AttachmentKind.Image,
+            original = file("1.jpg"),
+            edits = ImageEditsUi(mirrored = true),
+            quality = MediaQuality.High,
+        )
+        assertEquals("/picked/1.jpg", edited.key)
+
+        val drafts = buildDrafts(listOf(edited, staged("2.jpg", AttachmentKind.Image)), "")
+
+        assertEquals(
+            listOf<MessageDraft>(
+                MessageDraft.Images(
+                    files = listOf(file("1-edited.jpg"), file("2.jpg")),
+                    qualities = mapOf("/picked/1-edited.jpg" to MediaQuality.High),
+                ),
+            ),
+            drafts,
+        )
+    }
+
+    @Test
     fun videosAndDocumentsAreSentOneByOneAfterThePhotos() {
         val drafts = buildDrafts(
             listOf(
@@ -59,6 +85,17 @@ class AttachmentUiTest {
             ),
             drafts,
         )
+    }
+
+    @Test
+    fun videoEditsAndQualityTravelInTheDraft() {
+        val edits = VideoEditsUi(trimStartMillis = 1_000, trimEndMillis = 4_000, muted = true)
+        val staged = staged("clip.mp4", AttachmentKind.Video).copy(videoEdits = edits, quality = MediaQuality.High)
+
+        val drafts = buildDrafts(listOf(staged), text = "")
+
+        val expected = VideoEdits(1_000, trimEndMillis = 4_000, muted = true, quality = MediaQuality.High)
+        assertEquals(listOf(MessageDraft.Video(file("clip.mp4"), edits = expected)), drafts)
     }
 
     @Test

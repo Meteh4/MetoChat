@@ -170,6 +170,38 @@ internal object MetoDatabaseMigrations {
         )
     }
 
+    /**
+     * 9 → 10, profile editing: the signed-in user's stored profile gains the first name, last name
+     * and bio the profile screen edits. The row is kept (the columns are nullable) and the next
+     * refresh fills them in from the server.
+     */
+    val MIGRATION_9_10: Migration = Migration(9, 10) { connection ->
+        connection.execAll(
+            "ALTER TABLE `profiles` ADD COLUMN `first_name` TEXT",
+            "ALTER TABLE `profiles` ADD COLUMN `last_name` TEXT",
+            "ALTER TABLE `profiles` ADD COLUMN `bio` TEXT",
+        )
+    }
+
+    /**
+     * 10 → 11, the picker's recent stickers: a new device-local table of the stickers sent lately
+     * (user-authored data next to the sticker library, so it ships a migration like it, R-OFF-7).
+     */
+    val MIGRATION_10_11: Migration = Migration(10, 11) { connection ->
+        connection.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `sticker_recent_uses` (
+                `key` TEXT NOT NULL,
+                `pack_id` TEXT,
+                `sticker_id` TEXT,
+                `bundled_id` TEXT,
+                `used_at_millis` INTEGER NOT NULL,
+                PRIMARY KEY(`key`)
+            )
+            """.trimIndent(),
+        )
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -179,6 +211,8 @@ internal object MetoDatabaseMigrations {
         MIGRATION_6_7,
         MIGRATION_7_8,
         MIGRATION_8_9,
+        MIGRATION_9_10,
+        MIGRATION_10_11,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

@@ -22,8 +22,13 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 
 /**
- * Single-line outlined text field with large rounded corners and a soft neon glow while focused.
- * Supporting / error text animates in below the field.
+ * Outlined text field with large rounded corners and a soft neon glow while focused; single-line
+ * unless [lineLimits] asks for a growing multi-line area (a bio, a description). Supporting /
+ * error text animates in below the field.
+ *
+ * @param lineLimits [TextFieldLineLimits.SingleLine] by default; [TextFieldLineLimits.MultiLine]
+ *   makes the field grow with its text between the given line counts, with Enter inserting a line
+ *   break instead of acting.
  */
 @Composable
 public fun MetoTextField(
@@ -38,6 +43,7 @@ public fun MetoTextField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     onKeyboardAction: KeyboardActionHandler? = null,
     inputTransformation: InputTransformation? = null,
+    lineLimits: TextFieldLineLimits = TextFieldLineLimits.SingleLine,
     trailingIcon: (@Composable () -> Unit)? = null,
 ) {
     val interactionSource = remember { MutableInteractionSource() }
@@ -60,7 +66,7 @@ public fun MetoTextField(
             inputTransformation = inputTransformation,
             keyboardOptions = keyboardOptions,
             onKeyboardAction = onKeyboardAction,
-            lineLimits = TextFieldLineLimits.SingleLine,
+            lineLimits = lineLimits,
             shape = shape,
             interactionSource = interactionSource,
         )

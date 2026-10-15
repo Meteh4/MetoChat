@@ -34,6 +34,9 @@ internal object RemoteErrorCodes {
     const val GROUP_TOO_MANY_MEMBERS: String = "MC015"
     const val GROUP_MEMBER_REQUIRED: String = "MC016"
 
+    /** One of the two users has blocked the other: no message, request or direct chat passes (ADR 0029). */
+    const val USER_BLOCKED: String = "MC017"
+
     /** `register_device_token`: the platform or the push target is not usable. */
     const val INVALID_DEVICE_TOKEN: String = "MC020"
 

@@ -1,5 +1,28 @@
 <resources>
     <string name="app_name">MetoChat</string>
+
+    <!-- Notification channels (Android 8+). Each is a switch in the system settings (ADR 0023). -->
     <string name="notification_channel_messages">Messages</string>
-    <string name="notification_channel_messages_description">New messages and friend requests.</string>
+    <string name="notification_channel_messages_description">New messages in your chats.</string>
+    <string name="notification_channel_groups">Groups</string>
+    <string name="notification_channel_groups_description">New messages and invitations in group chats.</string>
+    <string name="notification_channel_friend_requests">Friend requests</string>
+    <string name="notification_channel_friend_requests_description">People who want to add you.</string>
+
+    <!-- Conversation notifications. -->
+    <string name="notification_you">You</string>
+    <string name="notification_action_reply">Reply</string>
+    <string name="notification_reply_hint">Message</string>
+    <string name="notification_action_mark_read">Mark as read</string>
+    <string name="notification_reply_failed">Your reply could not be sent. Open the chat to try again.</string>
+    <plurals name="notification_summary_messages">
+        <item quantity="one">%d new message</item>
+        <item quantity="other">%d new messages</item>
+    </plurals>
+
+    <!-- Friend requests. -->
+    <string name="notification_action_accept">Accept</string>
+    <string name="notification_action_decline">Decline</string>
+    <string name="notification_friend_accepted">You and %1$s are now friends</string>
+    <string name="notification_friend_request_failed">That did not work. Open the app to answer the request.</string>
 </resources>

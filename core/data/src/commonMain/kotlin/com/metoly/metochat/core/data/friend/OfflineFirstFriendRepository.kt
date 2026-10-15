@@ -24,11 +24,14 @@ import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.entity.FriendEntity
 import com.metoly.metochat.core.database.entity.FriendRequestEntity
 import com.metoly.metochat.core.domain.friend.repository.FriendRepository
+import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.friend.FriendCursor
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.friend.FriendRequest
 import com.metoly.metochat.core.model.friend.FriendRequestId
 import com.metoly.metochat.core.model.friend.FriendRequestOutcome
+import com.metoly.metochat.core.model.friend.ReportReason
+import com.metoly.metochat.core.model.friend.UserRelationship
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
@@ -55,6 +58,7 @@ internal class OfflineFirstFriendRepository(
     private val owner: LocalDataOwner,
     private val network: NetworkMonitor,
     private val applicationScope: CoroutineScope,
+    private val relationships: FriendRelationships = FriendRelationships(remote, owner, network),
 ) : FriendRepository {
 
     private val log = Logger.withTag("FriendRepository")
@@ -204,6 +208,22 @@ internal class OfflineFirstFriendRepository(
                 AppResult.Failure(error.toFriendError())
             },
         )
+
+    override fun observeRelationship(userId: UserId): Flow<AppResult<UserRelationship, FriendError>> =
+        relationships.observe(userId)
+
+    override suspend fun removeFriend(userId: UserId): EmptyResult<FriendError> = relationships.removeFriend(userId)
+
+    override suspend fun blockUser(userId: UserId): EmptyResult<FriendError> = relationships.block(userId)
+
+    override suspend fun unblockUser(userId: UserId): EmptyResult<FriendError> = relationships.unblock(userId)
+
+    override suspend fun reportUser(
+        userId: UserId,
+        reason: ReportReason,
+        details: String?,
+        conversationId: ConversationId?,
+    ): EmptyResult<FriendError> = relationships.report(userId, reason, details, conversationId)
 
     private suspend fun loadMore(what: String, block: suspend (userId: String) -> Unit): EmptyResult<FriendError> {
         val userId = owner.userId.value ?: return AppResult.Failure(FriendError.SessionExpired)

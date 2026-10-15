@@ -6,8 +6,9 @@ import org.koin.core.module.Module
  * Platform specific data bindings: the
  * [com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource], the media toolkits
  * ([com.metoly.metochat.core.data.media.VideoInspector],
- * [com.metoly.metochat.core.domain.media.recording.VoiceRecorder],
- * [com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary]), the
+ * [com.metoly.metochat.core.domain.media.video.VideoToolkit],
+ * [com.metoly.metochat.core.data.media.VideoTranscoder],
+ * [com.metoly.metochat.core.domain.media.recording.VoiceRecorder]), the
  * [com.metoly.metochat.core.data.location.DeviceLocationProvider], the
  * [com.metoly.metochat.core.data.connectivity.NetworkMonitor] and the [IO_DISPATCHER].
  */

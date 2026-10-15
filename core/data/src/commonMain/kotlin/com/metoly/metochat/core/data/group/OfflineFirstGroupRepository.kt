@@ -247,6 +247,31 @@ internal class OfflineFirstGroupRepository(
         return AppResult.Success(Unit)
     }
 
+    override suspend fun removeGroupPhoto(conversationId: ConversationId): EmptyResult<GroupError> {
+        if (owner.userId.value == null) return AppResult.Failure(GroupError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
+        val error = suspendRunCatching {
+            val current = remote.fetchGroup(conversationId.value)
+                ?: throw GroupOperationException(GroupError.NotFound)
+            if (current.currentUserRole != ConversationRole.Admin.value) {
+                throw GroupOperationException(GroupError.PermissionDenied)
+            }
+            remote.removeGroupPhoto(conversationId.value)
+            // The row no longer points at the object: deleting it is housekeeping, as when a photo
+            // is replaced, and a refusal (another admin uploaded it) must not undo the removal.
+            current.groupPhotoPath?.let { oldPath ->
+                suspendRunCatching { media.delete(listOf(oldPath)) }
+                    .onFailure { log.w(it) { "Deleting the removed group photo failed" } }
+            }
+        }.exceptionOrNull()
+        if (error != null) {
+            log.w(error) { "Removing a group photo failed" }
+            return AppResult.Failure(error.toGroupError())
+        }
+        refreshCachedGroup(conversationId.value)
+        return AppResult.Success(Unit)
+    }
+
     override suspend fun addMembers(conversationId: ConversationId, memberIds: List<UserId>): EmptyResult<GroupError> =
         mutate(conversationId) {
             remote.addMembers(conversationId.value, memberIds.distinct().map(UserId::value))

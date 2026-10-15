@@ -18,6 +18,8 @@ import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.friend.FriendRequest
 import com.metoly.metochat.core.model.friend.FriendRequestId
 import com.metoly.metochat.core.model.friend.FriendRequestOutcome
+import com.metoly.metochat.core.model.friend.ReportReason
+import com.metoly.metochat.core.model.friend.UserRelationship
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
@@ -46,6 +48,8 @@ class FakeUserRepository(private val users: List<UserProfile> = emptyList()) : U
     override fun observeCurrentUserProfile(): Flow<UserProfile?> = flowOf(null)
     override suspend fun findByUsername(username: String): AppResult<UserProfile?, FriendError> =
         AppResult.Success(users.firstOrNull { it.username == username })
+    override suspend fun getProfile(userId: UserId): AppResult<UserProfile?, FriendError> =
+        AppResult.Success(users.firstOrNull { it.id == userId })
 }
 
 fun <T> loaded(vararg items: T, hasMore: Boolean = false): AppResult.Success<PagedList<T>> =
@@ -96,6 +100,41 @@ class FakeFriendRepository : FriendRepository {
     override suspend fun respondToFriendRequest(requestId: FriendRequestId, accept: Boolean): EmptyResult<FriendError> {
         responses += requestId to accept
         return respondResult
+    }
+
+    val relationship = MutableStateFlow<AppResult<UserRelationship, FriendError>>(
+        AppResult.Success(UserRelationship.None),
+    )
+    val removedFriends = mutableListOf<UserId>()
+    val blockedUsers = mutableListOf<UserId>()
+    val unblockedUsers = mutableListOf<UserId>()
+    val reports = mutableListOf<Triple<UserId, ReportReason, String?>>()
+
+    override fun observeRelationship(userId: UserId): Flow<AppResult<UserRelationship, FriendError>> = relationship
+
+    override suspend fun removeFriend(userId: UserId): EmptyResult<FriendError> {
+        removedFriends += userId
+        return AppResult.Success(Unit)
+    }
+
+    override suspend fun blockUser(userId: UserId): EmptyResult<FriendError> {
+        blockedUsers += userId
+        return AppResult.Success(Unit)
+    }
+
+    override suspend fun unblockUser(userId: UserId): EmptyResult<FriendError> {
+        unblockedUsers += userId
+        return AppResult.Success(Unit)
+    }
+
+    override suspend fun reportUser(
+        userId: UserId,
+        reason: ReportReason,
+        details: String?,
+        conversationId: ConversationId?,
+    ): EmptyResult<FriendError> {
+        reports += Triple(userId, reason, details)
+        return AppResult.Success(Unit)
     }
 }
 

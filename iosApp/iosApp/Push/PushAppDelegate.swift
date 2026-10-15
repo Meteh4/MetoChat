@@ -27,6 +27,6 @@ final class PushAppDelegate: NSObject, UIApplicationDelegate {
         didReceiveRemoteNotification userInfo: [AnyHashable: Any],
         fetchCompletionHandler completionHandler: @escaping (UIBackgroundFetchResult) -> Void
     ) {
-        PushBridge.shared.didReceiveRemoteNotification(completionHandler: completionHandler)
+        PushBridge.shared.didReceiveRemoteNotification(userInfo: userInfo, completionHandler: completionHandler)
     }
 }

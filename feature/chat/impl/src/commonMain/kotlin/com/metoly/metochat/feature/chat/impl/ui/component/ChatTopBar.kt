@@ -1,10 +1,13 @@
 package com.metoly.metochat.feature.chat.impl.ui.component
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +27,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
@@ -34,8 +38,10 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_open
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_one
@@ -65,6 +71,9 @@ private val TitlePlaceholderWidth = 120.dp
 private val TitlePlaceholderHeight = 16.dp
 private val MutedIconSize = 14.dp
 
+/** How far the pill shrinks under the finger (R-COMP-24). */
+private const val PRESSED_SCALE = 0.96f
+
 /** As tall as the round glass buttons beside it, with the avatar in its start cap. */
 private val PeerPillMinHeight = 48.dp
 private val PeerPillAvatarInset = (PeerPillMinHeight - AvatarSize) / 2
@@ -73,9 +82,10 @@ private enum class PeerStatus { Typing, Online, Offline }
 
 /**
  * Floating glass top bar, like iOS: a round back button, the peer in a glass pill (avatar, name
- * and a live status line: "typing…", "Online" or the handle) and a round button for the overflow
- * menu (search the chat, the starred messages, mute or delete). All of it is tinted glass ([MetoGlassDefaults.chromeTint]) that
- * blurs the messages scrolling under it (the nearest `LocalMetoBackdropState`); the bar has no
+ * and a live status line: "typing…", "Online" or the handle — a tap opens the contact info,
+ * [onOpenPeer], ADR 0029) and a round button for the overflow menu (search the chat, the starred
+ * messages, mute or delete). All of it is tinted glass ([MetoGlassDefaults.chromeTint]) that blurs
+ * the messages scrolling under it (the nearest `LocalMetoBackdropState`); the bar has no
  * background of its own.
  */
 @Composable
@@ -85,6 +95,7 @@ internal fun ChatTopBar(
     isPeerTyping: Boolean,
     isMuted: Boolean,
     onBack: () -> Unit,
+    onOpenPeer: (() -> Unit)?,
     onOpenSearch: () -> Unit,
     onOpenStarred: () -> Unit,
     onOpenMuteDialog: () -> Unit,
@@ -109,7 +120,13 @@ internal fun ChatTopBar(
             modifier = Modifier.weight(1f).padding(horizontal = MetoSpacing.sm),
             contentAlignment = Alignment.CenterStart,
         ) {
-            PeerPill(peer = peer, isPeerOnline = isPeerOnline, isPeerTyping = isPeerTyping, isMuted = isMuted)
+            PeerPill(
+                peer = peer,
+                isPeerOnline = isPeerOnline,
+                isPeerTyping = isPeerTyping,
+                isMuted = isMuted,
+                onClick = onOpenPeer,
+            )
         }
         if (peer != null) {
             ChatOptionsMenu(
@@ -200,10 +217,50 @@ internal fun MessageSelectionTopBar(
     }
 }
 
-/** Avatar, name and status in a tinted glass pill; a shimmer stands in for the name while loading. */
+/**
+ * Avatar, name and status in a tinted glass pill; a shimmer stands in for the name while loading.
+ * With [onClick] the pill is a button (the contact info), shrinking under the finger like the
+ * app's other glass controls, without a ripple.
+ */
 @Composable
-private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boolean, isMuted: Boolean) {
-    MetoGlassSurface(shape = CircleShape, tint = MetoGlassDefaults.chromeTint, fullyBlurred = true) {
+private fun PeerPill(
+    peer: ChatPeerUi?,
+    isPeerOnline: Boolean,
+    isPeerTyping: Boolean,
+    isMuted: Boolean,
+    onClick: (() -> Unit)?,
+) {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed) PRESSED_SCALE else 1f,
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
+        label = "peerPillPress",
+    )
+    val openLabel = stringResource(Res.string.chat_contact_open)
+    MetoGlassSurface(
+        shape = CircleShape,
+        tint = MetoGlassDefaults.chromeTint,
+        fullyBlurred = true,
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .then(
+                if (onClick != null) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClickLabel = openLabel,
+                        role = Role.Button,
+                        onClick = onClick,
+                    )
+                } else {
+                    Modifier
+                },
+            ),
+    ) {
         Row(
             modifier = Modifier
                 .heightIn(min = PeerPillMinHeight)
@@ -212,19 +269,14 @@ private fun PeerPill(peer: ChatPeerUi?, isPeerOnline: Boolean, isPeerTyping: Boo
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (peer?.isGroup == true) {
-                Box(
-                    modifier = Modifier
-                        .size(AvatarSize)
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.secondaryContainer),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = painterResource(MetoIcons.Groups),
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    )
-                }
+                // The group's photo as in the Groups tab; the groups glyph while it has none.
+                MetoAvatar(
+                    imageUrl = null,
+                    contentDescription = null,
+                    size = AvatarSize,
+                    imageSource = peer.groupPhotoPath?.let(MediaSource::Remote),
+                    placeholderPainter = painterResource(MetoIcons.Groups),
+                )
             } else {
                 MetoAvatar(
                     imageUrl = peer?.avatarUrl,

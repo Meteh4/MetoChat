@@ -1,38 +1,18 @@
 package com.metoly.metochat.feature.chat.impl.ui.location
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -41,45 +21,45 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.metoly.metochat.core.designsystem.component.MetoToastHost
+import androidx.navigationevent.NavigationEventInfo
+import androidx.navigationevent.compose.NavigationBackHandler
+import androidx.navigationevent.compose.rememberNavigationEventState
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
-import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
+import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
+import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.location.LocationError
-import com.metoly.metochat.core.model.location.Place
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.ui.map.OsmMap
+import com.metoly.metochat.core.ui.map.OsmMapMarker
 import com.metoly.metochat.core.ui.map.OsmMapState
 import com.metoly.metochat.core.ui.map.rememberOsmMapState
 import com.metoly.metochat.core.ui.permission.AppPermission
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.feature.chat.impl.resources.Res
-import com.metoly.metochat.feature.chat.impl.resources.chat_navigate_back
 import com.metoly.metochat.feature.chat.impl.resources.location_error_disabled
 import com.metoly.metochat.feature.chat.impl.resources.location_error_network
 import com.metoly.metochat.feature.chat.impl.resources.location_error_permission
 import com.metoly.metochat.feature.chat.impl.resources.location_error_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.location_error_unknown
-import com.metoly.metochat.feature.chat.impl.resources.location_picker_clear_search
-import com.metoly.metochat.feature.chat.impl.resources.location_picker_no_results
-import com.metoly.metochat.feature.chat.impl.resources.location_picker_resolving
-import com.metoly.metochat.feature.chat.impl.resources.location_picker_search_placeholder
-import com.metoly.metochat.feature.chat.impl.resources.location_picker_send
 import com.metoly.metochat.feature.chat.impl.resources.location_picker_title
-import com.metoly.metochat.feature.chat.impl.resources.location_picker_unnamed
+import com.metoly.metochat.feature.chat.impl.ui.component.location.DeviceLocationDot
 import com.metoly.metochat.feature.chat.impl.ui.component.location.MapPin
 import com.metoly.metochat.feature.chat.impl.ui.messageErrorText
 import kotlin.math.max
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
-import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -105,10 +85,20 @@ internal fun LocationPickerDestination(
 
     ObserveAsEvents(viewModel.effects) { effect ->
         when (effect) {
-            is LocationPickerEffect.MoveCamera ->
-                mapState.moveTo(effect.center, zoom = max(mapState.zoom, OsmMapState.STREET_ZOOM))
-            is LocationPickerEffect.ShowLocationError -> scope.launch { toastState.show(effect.error.message(), MetoToastKind.Error) }
-            is LocationPickerEffect.ShowMessageError -> scope.launch { toastState.show(messageErrorText(effect.error), MetoToastKind.Error) }
+            is LocationPickerEffect.MoveCamera -> {
+                val zoom = max(mapState.zoom, OsmMapState.STREET_ZOOM)
+                if (effect.fly) {
+                    scope.launch { mapState.animateTo(effect.center, zoom) }
+                } else {
+                    mapState.moveTo(effect.center, zoom)
+                }
+            }
+            is LocationPickerEffect.ShowLocationError -> scope.launch {
+                toastState.show(effect.error.message(), MetoToastKind.Error)
+            }
+            is LocationPickerEffect.ShowMessageError -> scope.launch {
+                toastState.show(messageErrorText(effect.error), MetoToastKind.Error)
+            }
             LocationPickerEffect.Sent -> onClose()
         }
     }
@@ -132,10 +122,13 @@ internal fun LocationPickerDestination(
 }
 
 /**
- * Choosing a location to send: a map with a fixed pin in the middle (move the map under it), the
- * address of that spot, place search and the device location.
+ * Choosing a location to send: a full-bleed map with a pin fixed in the middle (move the map
+ * under it; the pin lifts while the map moves and drops when it rests), the device's blue dot,
+ * and floating glass chrome over the map, which is the backdrop it blurs — the back button and
+ * the search pill at the top, the zoom and locate buttons and the card naming the pinned place
+ * at the bottom. Searching replaces the map with an opaque results panel under the pill; the
+ * system back gesture closes that panel before it closes the screen.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun LocationPickerScreen(
     state: LocationPickerUiState,
@@ -150,154 +143,80 @@ internal fun LocationPickerScreen(
     LaunchedEffect(mapState) {
         snapshotFlow { mapState.center }.collect { onAction(LocationPickerAction.CenterChanged(it)) }
     }
-
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(Res.string.location_picker_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onClose) {
-                        Icon(painter = painterResource(MetoIcons.ArrowBack), contentDescription = stringResource(Res.string.chat_navigate_back))
-                    }
-                },
-            )
-        },
-    ) { innerPadding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding)
-                .consumeWindowInsets(innerPadding)
-                .imePadding(),
-        ) {
-            SearchField(state = searchState, isSearching = state.isSearching, onAction = onAction)
-            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                OsmMap(state = mapState, modifier = Modifier.fillMaxSize()) {
-                    MapPin(modifier = Modifier.align(Alignment.Center))
-                    MapControls(
-                        mapState = mapState,
-                        isLocating = state.isLocating,
-                        onLocate = onLocate,
-                        modifier = Modifier.align(Alignment.BottomEnd).padding(end = MetoSpacing.md, bottom = MetoSpacing.xxl),
-                    )
-                }
-                if (state.results.isNotEmpty() || state.hasSearched) {
-                    SearchResults(results = state.results, onSelect = { onAction(LocationPickerAction.SelectPlace(it)) })
-                }
-                MetoToastHost(state = toastState, modifier = Modifier.align(Alignment.BottomCenter).padding(MetoSpacing.md))
-            }
-            SelectionPanel(
-                state = state,
-                onSend = { onAction(LocationPickerAction.Send(mapState.center)) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun SearchField(state: TextFieldState, isSearching: Boolean, onAction: (LocationPickerAction) -> Unit) {
+    val backdrop = rememberMetoBackdropState()
     val focusManager = LocalFocusManager.current
-    Column(modifier = Modifier.fillMaxWidth()) {
-        OutlinedTextField(
-            state = state,
-            placeholder = { Text(stringResource(Res.string.location_picker_search_placeholder)) },
-            leadingIcon = { Icon(painter = painterResource(MetoIcons.Search), contentDescription = null) },
-            trailingIcon = {
-                if (state.text.isNotEmpty()) {
-                    IconButton(
-                        onClick = {
-                            state.clearText()
-                            onAction(LocationPickerAction.ClearSearch)
-                        },
-                    ) {
-                        Icon(painter = painterResource(MetoIcons.Close), contentDescription = stringResource(Res.string.location_picker_clear_search))
-                    }
-                }
-            },
-            lineLimits = TextFieldLineLimits.SingleLine,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-            onKeyboardAction = {
-                focusManager.clearFocus()
-                onAction(LocationPickerAction.Search(state.text.toString()))
-            },
-            shape = MaterialTheme.shapes.extraLarge,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm),
-        )
-        if (isSearching) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+    var isSearchFocused by remember { mutableStateOf(false) }
+    val isSearchOpen = isSearchFocused || state.results.isNotEmpty() || state.hasSearched
+    val closeSearch = {
+        focusManager.clearFocus()
+        searchState.clearText()
+        onAction(LocationPickerAction.ClearSearch)
     }
-}
+    NavigationBackHandler(
+        state = rememberNavigationEventState(NavigationEventInfo.None),
+        isBackEnabled = isSearchOpen,
+        onBackCompleted = closeSearch,
+    )
+    var cardHeightPx by remember { mutableIntStateOf(0) }
+    val cardHeight = with(LocalDensity.current) { cardHeightPx.toDp() }
+    val title = stringResource(Res.string.location_picker_title)
 
-@Composable
-private fun SearchResults(results: List<Place>, onSelect: (Place) -> Unit) {
-    Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-        if (results.isEmpty()) {
-            Box(modifier = Modifier.fillMaxSize().padding(MetoSpacing.xl), contentAlignment = Alignment.TopCenter) {
-                Text(
-                    text = stringResource(Res.string.location_picker_no_results),
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        } else {
-            LazyColumn(modifier = Modifier.fillMaxSize()) {
-                items(items = results, key = { "${it.point.latitude},${it.point.longitude},${it.name}" }) { place ->
-                    ListItem(
-                        headlineContent = { Text(place.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                        supportingContent = place.address?.let { address -> placeAddress(address) },
-                        leadingContent = { Icon(painter = painterResource(MetoIcons.LocationOn), contentDescription = null) },
-                        modifier = Modifier.clickable { onSelect(place) },
-                    )
-                    HorizontalDivider()
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.surface)
+            // The screen has no visible title (the search pill takes the top row); it is announced.
+            .semantics { paneTitle = title },
+    ) {
+        // The map is the backdrop of all the glass over it, so the glass is a sibling, never a child.
+        Box(modifier = Modifier.fillMaxSize().metoBackdropSource(backdrop)) {
+            OsmMap(
+                state = mapState,
+                modifier = Modifier.fillMaxSize(),
+                attributionInsets = PaddingValues(bottom = cardHeight),
+            ) {
+                state.deviceLocation?.let { device ->
+                    OsmMapMarker(state = mapState, point = device) { DeviceLocationDot() }
                 }
+                CenterPin(mapState = mapState, modifier = Modifier.align(Alignment.Center))
             }
         }
-    }
-}
-
-private fun placeAddress(address: String): @Composable () -> Unit = {
-    Text(address, maxLines = 2, overflow = TextOverflow.Ellipsis)
-}
-
-/** What is under the pin and the send button. */
-@Composable
-private fun SelectionPanel(state: LocationPickerUiState, onSend: () -> Unit) {
-    Surface(tonalElevation = MetoSpacing.xxs) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(MetoSpacing.lg),
-            verticalArrangement = Arrangement.spacedBy(MetoSpacing.md),
-        ) {
-            val place = state.place
-            Text(
-                text = when {
-                    place != null -> place.name
-                    state.isResolving -> stringResource(Res.string.location_picker_resolving)
-                    else -> stringResource(Res.string.location_picker_unnamed)
-                },
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+        CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
+            LocationPickerChrome(
+                state = state,
+                mapState = mapState,
+                toastState = toastState,
+                searchState = searchState,
+                isSearchOpen = isSearchOpen,
+                cardHeight = cardHeight,
+                onAction = onAction,
+                onLocate = onLocate,
+                onClose = onClose,
+                onCloseSearch = closeSearch,
+                onSearchFocusChanged = { isSearchFocused = it },
+                onCardHeightChanged = { cardHeightPx = it },
             )
-            place?.address?.let { address ->
-                Text(
-                    text = address,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Button(onClick = onSend, modifier = Modifier.fillMaxWidth()) {
-                Text(stringResource(Res.string.location_picker_send))
-            }
         }
     }
 }
 
-private suspend fun LocationError.message(): String = when (this) {
+/**
+ * The pin in the middle of the picker. Only this reads whether the map is moving, so the lift
+ * and the drop never recompose the screen; the drop is felt as a selection tick.
+ */
+@Composable
+private fun CenterPin(mapState: OsmMapState, modifier: Modifier = Modifier) {
+    val haptics = rememberMetoHaptics()
+    LaunchedEffect(mapState) {
+        snapshotFlow { mapState.isMoving }
+            .drop(1)
+            .filter { isMoving -> !isMoving }
+            .collect { haptics.selectionChanged() }
+    }
+    MapPin(modifier = modifier, lifted = mapState.isMoving)
+}
+
+internal suspend fun LocationError.message(): String = when (this) {
     LocationError.PermissionDenied -> getString(Res.string.location_error_permission)
     LocationError.Disabled -> getString(Res.string.location_error_disabled)
     LocationError.Unavailable -> getString(Res.string.location_error_unavailable)

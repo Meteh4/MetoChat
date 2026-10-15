@@ -10,6 +10,7 @@ import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.location.LocationError
+import com.metoly.metochat.core.model.location.distanceTo
 import com.metoly.metochat.core.model.message.MessageDraft
 import kotlin.math.abs
 import kotlinx.collections.immutable.persistentListOf
@@ -86,13 +87,16 @@ internal class LocationPickerViewModel(
     }
 
     private fun onCenterChanged(point: GeoPoint) {
+        val device = _state.value.deviceLocation
+        val isAtDevice = device != null && device.distanceTo(point) <= AT_DEVICE_METRES
         val known = _state.value.place
         // The camera arriving at a picked place: keep its name.
         if (known != null && known.point.isNear(point)) {
             center.value = null
+            _state.update { it.copy(isAtDeviceLocation = isAtDevice) }
             return
         }
-        _state.update { it.copy(place = null, isResolving = true) }
+        _state.update { it.copy(place = null, isResolving = true, isAtDeviceLocation = isAtDevice) }
         center.value = point
     }
 
@@ -132,7 +136,10 @@ internal class LocationPickerViewModel(
         locateJob = viewModelScope.launch {
             try {
                 when (val result = getCurrentLocation()) {
-                    is AppResult.Success -> emit(LocationPickerEffect.MoveCamera(result.data))
+                    is AppResult.Success -> {
+                        _state.update { it.copy(deviceLocation = result.data) }
+                        emit(LocationPickerEffect.MoveCamera(result.data, fly = true))
+                    }
                     is AppResult.Failure -> emit(LocationPickerEffect.ShowLocationError(result.error))
                 }
             } finally {
@@ -164,6 +171,9 @@ internal class LocationPickerViewModel(
 
         /** About a metre: the same spot. */
         const val SAME_SPOT_DEGREES = 0.00001
+
+        /** Within a few steps of the device: "your location", not a spot next to it. */
+        const val AT_DEVICE_METRES = 25.0
     }
 
     private fun GeoPoint.isNear(other: GeoPoint): Boolean =

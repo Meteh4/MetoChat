@@ -40,7 +40,5 @@
 		<!-- Push notifications: the app is woken for a message, not only when the user opens it. -->
 		<string>remote-notification</string>
 	</array>
-	<key>NSPhotoLibraryUsageDescription</key>
-	<string>MetoChat shows your recent photos and videos so you can send them in chats.</string>
 </dict>
 </plist>

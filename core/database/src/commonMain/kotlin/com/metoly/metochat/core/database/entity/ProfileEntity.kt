@@ -18,4 +18,10 @@ public data class ProfileEntity(
     val displayName: String?,
     @ColumnInfo(name = "avatar_url")
     val avatarUrl: String?,
+    @ColumnInfo(name = "first_name")
+    val firstName: String? = null,
+    @ColumnInfo(name = "last_name")
+    val lastName: String? = null,
+    @ColumnInfo(name = "bio")
+    val bio: String? = null,
 )

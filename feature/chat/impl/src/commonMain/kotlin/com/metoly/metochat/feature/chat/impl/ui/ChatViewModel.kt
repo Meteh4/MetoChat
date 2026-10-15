@@ -12,16 +12,17 @@ import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.TypingTimings
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
 import com.metoly.metochat.core.domain.validation.MessageLimits
+import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
-import com.metoly.metochat.core.model.media.DeviceMedia
+import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.media.LocalFile
-import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.sticker.StickerPack
+import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
@@ -41,14 +42,18 @@ import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.media.fileKey
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
+import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
-import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoFrameUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toUi
@@ -57,9 +62,9 @@ import com.metoly.metochat.feature.chat.impl.ui.model.buildChatItems
 import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
-import com.metoly.metochat.feature.chat.impl.ui.model.toRecentMediaItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toReplyUi
 import com.metoly.metochat.feature.chat.impl.ui.sticker.BoundedLruCache
+import com.metoly.metochat.feature.chat.impl.ui.sticker.stickerMimeTypeOf
 import com.metoly.metochat.feature.chat.impl.ui.typing.toTypingSignals
 import kotlin.time.Clock
 import kotlinx.collections.immutable.ImmutableList
@@ -88,6 +93,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -123,11 +129,11 @@ private sealed interface ConversationState {
  * State that only this screen changes (composer, document opening, message and chat actions).
  *
  * @property replyTo what the next message quotes; set together with [ComposerModeUi.Replying].
- * @property recentMedia the recent photos of the attachment panel.
- * @property importingRecentMedia recent photos being prepared before they are staged.
  * @property search what the user is searching for in this chat, and what that found.
  * @property pendingJumpMessageId the message the timeline must scroll to after a search result was
  *   picked; `null` while there is nothing to jump to.
+ * @property votingPollIds polls whose vote is on its way to the server.
+ * @property videoPreviews what was read of the staged videos for the editor's video tools, by key.
  */
 @Serializable
 private data class LocalState(
@@ -140,13 +146,14 @@ private data class LocalState(
     val isDeleteChatDialogVisible: Boolean = false,
     val isDeletingChat: Boolean = false,
     val isMuteDialogVisible: Boolean = false,
-    val recentMedia: RecentMediaUi = RecentMediaUi.Hidden,
-    val importingRecentMedia: ImmutableList<String> = persistentListOf(),
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
     val activeStickerPackId: String? = null,
     val stickerEditor: StickerEditorUi? = null,
+    val mediaEditor: MediaEditorUi? = null,
     val search: SearchState = SearchState(),
     val pendingJumpMessageId: String? = null,
+    val votingPollIds: ImmutableList<String> = persistentListOf(),
+    val videoPreviews: ImmutableList<VideoPreviewUi> = persistentListOf(),
 )
 
 /**
@@ -181,8 +188,16 @@ private data class ScreenState(
     val local: LocalState,
     val loadOlderStatus: LoadMoreStatus,
     val isOffline: Boolean,
-    val stickerPacks: ImmutableList<StickerPackUi>,
+    val stickers: StickerLibraryState,
     val isScreenVisible: Boolean,
+    val isPeerBlocked: Boolean,
+)
+
+/** The on-device sticker library as the picker shows it: the packs and what was sent lately. */
+@Serializable
+private data class StickerLibraryState(
+    val packs: ImmutableList<StickerPackUi> = persistentListOf(),
+    val recents: ImmutableList<StickerRef> = persistentListOf(),
 )
 
 /**
@@ -225,6 +240,8 @@ internal class ChatViewModel(
     private val downloadScope: CoroutineScope,
     private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
     mappingDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** What another screen asked of this chat (the contact info's "search in chat"). */
+    private val chatIntents: ChatOpenIntents = ChatOpenIntents(),
 ) : ViewModel() {
 
     private val log = Logger.withTag("ChatViewModel")
@@ -235,6 +252,8 @@ internal class ChatViewModel(
     private val isVisible = MutableStateFlow(false)
     private val localState = MutableStateFlow(LocalState())
     private val stickerAssetJobs = mutableMapOf<String, Job>()
+    // The latest choice made on a poll while its earlier vote is still on its way (see votePoll).
+    private val waitingVotes = mutableMapOf<String, List<String>>()
     // Lazy list rows are disposed while scrolling; keep a small byte cache so revisiting a sticker
     // does not reread its full file on every pass. It is cleared as soon as the chat is hidden.
     private val cachedStickerBytes = BoundedLruCache<MediaSource, ByteArray>(
@@ -249,9 +268,6 @@ internal class ChatViewModel(
 
     /** The voice recording in progress, `null` when not recording. */
     val recording: StateFlow<RecordingUi?> = _recording.asStateFlow()
-    /** The recent photos last loaded, by id (what [ChatAction.ToggleRecentMedia] imports). */
-    private var recentDeviceMedia: Map<String, DeviceMedia> = emptyMap()
-    private var recentMediaJob: Job? = null
     private val composerEdits = MutableSharedFlow<Boolean>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** How many photos may be fetched at once; the rest of an album waits its turn. */
@@ -270,20 +286,40 @@ internal class ChatViewModel(
             emit(persistentListOf())
         }
 
+    /** Recent uses that still point at a sticker; one whose pack or sticker is gone is dropped. */
+    private val stickerLibrary: Flow<StickerLibraryState> = combine(
+        stickerPacks,
+        useCases.stickers.observeRecent().catch { emit(emptyList()) },
+    ) { packs, recents ->
+        val kept = recents.map { it.ref }.filter { ref ->
+            when (ref) {
+                is StickerRef.Bundled -> true
+                is StickerRef.Library -> packs.any { pack ->
+                    pack.id == ref.packId && pack.stickers.any { it.id == ref.stickerId }
+                }
+            }
+        }
+        StickerLibraryState(packs = packs, recents = kept.toImmutableList())
+    }
+
     /** Screen-local state with paging, connectivity, and the on-device sticker library. */
+    /** Whether the signed-in user has blocked the peer of this direct chat (ADR 0029). */
+    private val isPeerBlocked = MutableStateFlow(false)
+
     private val screen: Flow<ScreenState> = combine(
         localState,
         olderMessages.status,
         useCases.observeConnectivity().onStart { emit(true) },
-        stickerPacks,
-        isVisible,
-    ) { local, loadOlderStatus, isOnline, packs, isScreenVisible ->
+        stickerLibrary,
+        combine(isVisible, isPeerBlocked) { visible, blocked -> visible to blocked },
+    ) { local, loadOlderStatus, isOnline, stickers, (isScreenVisible, isPeerBlocked) ->
         ScreenState(
             local = local,
             loadOlderStatus = loadOlderStatus,
             isOffline = !isOnline,
-            stickerPacks = packs,
+            stickers = stickers,
             isScreenVisible = isScreenVisible,
+            isPeerBlocked = isPeerBlocked,
         )
     }
 
@@ -383,6 +419,8 @@ internal class ChatViewModel(
             loadOlderStatus = screen.loadOlderStatus,
             attachments = local.attachments,
             canRecordVoice = useCases.media.startVoiceRecording.isSupported,
+            canEditVideos = useCases.media.previewVideo.isSupported,
+            videoPreviews = local.videoPreviews,
             openingDocumentKey = local.openingDocumentKey,
             isOffline = screen.isOffline,
             composerMode = local.composerMode,
@@ -392,21 +430,25 @@ internal class ChatViewModel(
             isDeletingChat = local.isDeletingChat,
             isMuted = loaded?.preview?.mutedUntil?.let { mutedUntil -> mutedUntil > clock.now() } ?: false,
             isMuteDialogVisible = local.isMuteDialogVisible,
-            recentMedia = local.recentMedia,
-            selectedRecentMedia = local.attachments.mapNotNull { it.libraryId }.toImmutableList(),
-            importingRecentMedia = local.importingRecentMedia,
-            stickerPacks = screen.stickerPacks,
+            stickerPacks = screen.stickers.packs,
+            recentStickers = screen.stickers.recents,
             stickerAssets = local.stickerAssets,
             isScreenVisible = screen.isScreenVisible,
+            isPeerBlocked = screen.isPeerBlocked,
             activeStickerPackId = local.activeStickerPackId,
             stickerEditor = local.stickerEditor,
+            mediaEditor = local.mediaEditor,
             search = searchUi(search = local.search, preview = loaded?.preview, viewerId = messages.viewerId),
             pendingJumpMessageId = local.pendingJumpMessageId,
+            votingPollIds = local.votingPollIds,
         )
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-        ChatUiState(canRecordVoice = useCases.media.startVoiceRecording.isSupported),
+        ChatUiState(
+            canRecordVoice = useCases.media.startVoiceRecording.isSupported,
+            canEditVideos = useCases.media.previewVideo.isSupported,
+        ),
     )
 
     init {
@@ -414,6 +456,47 @@ internal class ChatViewModel(
         publishTypingSignals()
         trackActiveConversation()
         publishDownloadedFiles()
+        followPeerRelationship()
+        answerOpenIntents()
+    }
+
+    /** Whether the peer of a direct chat is blocked by the signed-in user, kept current (ADR 0029). */
+    private fun followPeerRelationship() {
+        viewModelScope.launch {
+            conversation
+                .map { (it as? ConversationState.Loaded)?.preview?.peer?.id }
+                .distinctUntilChanged()
+                .flatMapLatest { peerId ->
+                    if (peerId == null) flowOf(null) else useCases.peer.observeRelationship(peerId)
+                }
+                .collect { result -> isPeerBlocked.value = (result as? AppResult.Success)?.data?.isBlockedByMe == true }
+        }
+    }
+
+    /** What another screen asked of this chat, taken once and only while fresh. */
+    private fun answerOpenIntents() {
+        viewModelScope.launch {
+            chatIntents.observe(conversationId).collect { intent ->
+                if (chatIntents.consume(intent, clock.now())) {
+                    when (intent) {
+                        is ChatOpenIntent.Search -> openSearch()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun unblockPeer() {
+        val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id ?: return
+        viewModelScope.launch {
+            when (val result = useCases.peer.blockUser(peerId, blocked = false)) {
+                is AppResult.Success -> {
+                    isPeerBlocked.value = false
+                    emit(ChatEffect.PeerUnblocked)
+                }
+                is AppResult.Failure -> emit(ChatEffect.ShowConversationError(result.error.toConversationError()))
+            }
+        }
     }
 
     override fun onCleared() {
@@ -425,15 +508,18 @@ internal class ChatViewModel(
     fun onAction(action: ChatAction) {
         when (action) {
             is ChatAction.SendMessage -> send(action.text)
-            is ChatAction.SendSticker -> sendOne(action.draft)
+            is ChatAction.SendSticker -> sendSticker(action.draft, action.ref)
             is ChatAction.LoadStickerAsset -> loadStickerAsset(action.messageKey, action.source)
             is ChatAction.UnloadStickerAsset -> unloadStickerAsset(action.messageKey)
             is ChatAction.SelectStickerPack -> localState.update { it.copy(activeStickerPackId = action.packId) }
             is ChatAction.CreateStickerPack -> createStickerPack(action.name)
             is ChatAction.DeleteStickerPack -> deleteStickerPack(action.packId)
+            is ChatAction.RenameStickerPack -> renameStickerPack(action.packId, action.name)
+            is ChatAction.SaveStickerToPack -> saveStickerToPack(action)
             is ChatAction.ImportStickerFiles -> importStickerFiles(action)
             is ChatAction.RemoveSticker -> removeSticker(action.packId, action.stickerId)
             is ChatAction.CreateStickerFromPhoto -> createStickerFromPhoto(action.packId, action.file)
+            ChatAction.RemoveStickerBackground -> removeStickerBackground()
             is ChatAction.SaveStickerEdits -> saveStickerEdits(action)
             ChatAction.CancelStickerEditor -> localState.update { it.copy(stickerEditor = null) }
             is ChatAction.SendPoll -> sendOne(action.draft)
@@ -441,6 +527,14 @@ internal class ChatViewModel(
             is ChatAction.InputChanged -> composerEdits.tryEmit(action.hasText)
             is ChatAction.AttachFiles -> attach(action.files, action.source, action.unreadableCount)
             is ChatAction.RemoveAttachment -> removeAttachment(action.key)
+            is ChatAction.MoveAttachment -> moveAttachment(action.key, action.toIndex)
+            is ChatAction.OpenMediaEditor -> openMediaEditor(action.key)
+            ChatAction.CloseMediaEditor -> localState.update { it.copy(mediaEditor = null) }
+            is ChatAction.ApplyImageEdits -> applyImageEdits(action.key, action.edits, action.rendered)
+            is ChatAction.ClearImageEdits -> clearImageEdits(action.key)
+            is ChatAction.SetAttachmentQuality -> updateAttachment(action.key) { it.copy(quality = action.quality) }
+            is ChatAction.SetVideoEdits -> updateAttachment(action.key) { it.copy(videoEdits = action.edits) }
+            is ChatAction.LoadVideoPreview -> loadVideoPreview(action.key)
             ChatAction.StartRecording -> startRecording()
             is ChatAction.StopRecording -> stopRecording(send = action.send)
             ChatAction.MicrophonePermissionDenied -> emit(ChatEffect.ShowRecordingError(RecordingError.PermissionDenied))
@@ -473,10 +567,8 @@ internal class ChatViewModel(
             ChatAction.DismissChatDeletion -> localState.update { local ->
                 if (local.isDeletingChat) local else local.copy(isDeleteChatDialogVisible = false)
             }
-            ChatAction.LoadRecentMedia -> loadRecentMedia()
-            ChatAction.PhotoAccessDenied -> localState.update { it.copy(recentMedia = RecentMediaUi.NeedsAccess(isDenied = true)) }
-            is ChatAction.ToggleRecentMedia -> toggleRecentMedia(action.id)
             ChatAction.OpenSearch -> openSearch()
+            ChatAction.UnblockPeer -> unblockPeer()
             ChatAction.CloseSearch -> closeSearch()
             is ChatAction.SearchQueryChanged -> searchMessages(action.query)
             ChatAction.LoadMoreSearchResults -> loadMoreSearchResults()
@@ -485,8 +577,6 @@ internal class ChatViewModel(
             ChatAction.SearchJumpHandled -> localState.update { it.copy(pendingJumpMessageId = null) }
             is ChatAction.VisibilityChanged -> {
                 isVisible.value = action.isVisible
-                // Back from the system settings or another app: the access or the photos may have changed.
-                if (action.isVisible && localState.value.recentMedia != RecentMediaUi.Hidden) loadRecentMedia()
                 if (!action.isVisible) {
                     unloadAllStickerAssets()
                     composerEdits.tryEmit(false)
@@ -507,6 +597,22 @@ internal class ChatViewModel(
         useCases.sendMessage(conversationId, normalized, replyTo = localState.value.replyTo)
             .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         localState.update { it.copy(replyTo = null) }
+    }
+
+    /** A picked sticker goes out at once and is remembered among the recent ones. */
+    private fun sendSticker(draft: MessageDraft, ref: StickerRef?) {
+        sendOne(draft)
+        if (ref != null) {
+            viewModelScope.launch {
+                try {
+                    useCases.stickers.recordUse(ref)
+                } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                    throw cancelled
+                } catch (error: Exception) {
+                    log.w(error) { "Remembering a recent sticker failed" }
+                }
+            }
+        }
     }
 
     /** Fetches source bytes while the message is visible and the list is idle, primarily for animated stickers. */
@@ -606,6 +712,15 @@ internal class ChatViewModel(
         }
     }
 
+    private fun renameStickerPack(packId: String, name: String) {
+        viewModelScope.launch {
+            when (val result = useCases.stickers.renamePack(packId, name)) {
+                is AppResult.Success -> Unit
+                is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(result.error))
+            }
+        }
+    }
+
     private fun importStickerFiles(action: ChatAction.ImportStickerFiles) {
         if (action.files.isEmpty()) {
             if (action.unreadableCount > 0) emit(ChatEffect.ShowStickerLibraryError(StickerLibraryError.FileUnreadable))
@@ -613,9 +728,7 @@ internal class ChatViewModel(
         }
         viewModelScope.launch {
             when (val result = useCases.stickers.importStickers(action.packId, action.files)) {
-                is AppResult.Success -> if (action.unreadableCount > 0) {
-                    emit(ChatEffect.ShowStickerLibraryError(StickerLibraryError.FileUnreadable))
-                }
+                is AppResult.Success -> emit(ChatEffect.StickersImported(action.files.size, action.unreadableCount))
                 is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(result.error))
             }
         }
@@ -624,8 +737,38 @@ internal class ChatViewModel(
     private fun removeSticker(packId: String, stickerId: String) {
         viewModelScope.launch {
             when (val result = useCases.stickers.removeSticker(packId, stickerId)) {
-                is AppResult.Success -> Unit
+                is AppResult.Success -> emit(ChatEffect.StickerRemoved)
                 is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(result.error))
+            }
+        }
+    }
+
+    /**
+     * Keeps a sticker from the chat: its bytes (the ones already loaded for its bubble when there
+     * are any) go into the pack under their own format, so an animated sticker stays animated.
+     */
+    private fun saveStickerToPack(action: ChatAction.SaveStickerToPack) {
+        val packName = state.value.stickerPacks.firstOrNull { it.id == action.packId }?.name ?: return
+        viewModelScope.launch {
+            val bytes = cachedStickerBytes.get(action.source)
+                ?: when (val loaded = useCases.stickers.loadImageBytes(action.source)) {
+                    is AppResult.Success -> loaded.data
+                    is AppResult.Failure -> {
+                        emit(ChatEffect.ShowStickerLibraryError(StickerLibraryError.FileUnreadable))
+                        return@launch
+                    }
+                }
+            val mimeType = stickerMimeTypeOf(bytes)
+            if (mimeType == null) {
+                emit(ChatEffect.ShowStickerLibraryError(StickerLibraryError.UnsupportedFile))
+                return@launch
+            }
+            when (val saved = useCases.stickers.saveSticker(action.packId, action.name, mimeType, bytes)) {
+                is AppResult.Success -> {
+                    localState.update { it.copy(activeStickerPackId = action.packId) }
+                    emit(ChatEffect.StickerAddedToPack(packName))
+                }
+                is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(saved.error))
             }
         }
     }
@@ -636,13 +779,40 @@ internal class ChatViewModel(
                 is AppResult.Failure -> emit(ChatEffect.ShowStickerLibraryError(photo.error))
                 is AppResult.Success -> {
                     val name = file.name.substringAfterLast('/').substringBeforeLast('.').takeIf(String::isNotBlank) ?: "Sticker"
-                    localState.update {
-                        it.copy(stickerEditor = StickerEditorUi(packId = packId, name = name, sourceBytes = photo.data))
-                    }
+                    val editor = StickerEditorUi(
+                        packId = packId,
+                        name = name,
+                        sourceBytes = photo.data,
+                        sourceFile = file,
+                        canAutoCutout = useCases.stickers.removeBackground.isSupported,
+                    )
+                    localState.update { it.copy(stickerEditor = editor) }
                 }
             }
         }
     }
+
+    /**
+     * The automatic cut-out runs on the original file and hands the editor a transparent PNG; the
+     * editor turns it into a mask over its own canvas, so crop, strokes and undo keep working.
+     */
+    private fun removeStickerBackground() {
+        val editor = localState.value.stickerEditor ?: return
+        val file = editor.sourceFile ?: return
+        if (editor.isCuttingOut || editor.isSaving || !editor.canAutoCutout) return
+        localState.update { it.copy(stickerEditor = editor.copy(isCuttingOut = true)) }
+        viewModelScope.launch {
+            val result = useCases.stickers.removeBackground(file)
+            localState.update { current ->
+                val open = current.stickerEditor?.takeIf { it.packId == editor.packId } ?: return@update current
+                val cutout = (result as? AppResult.Success)?.let { StickerCutoutUi(open.cutoutRevision(), it.data) }
+                current.copy(stickerEditor = open.copy(isCuttingOut = false, cutout = cutout ?: open.cutout))
+            }
+            if (result is AppResult.Failure) emit(ChatEffect.ShowStickerLibraryError(result.error))
+        }
+    }
+
+    private fun StickerEditorUi.cutoutRevision(): Int = (cutout?.revision ?: 0) + 1
 
     private fun saveStickerEdits(action: ChatAction.SaveStickerEdits) {
         val editor = localState.value.stickerEditor ?: return
@@ -650,8 +820,9 @@ internal class ChatViewModel(
         localState.update { it.copy(stickerEditor = editor.copy(isSaving = true)) }
         viewModelScope.launch {
             when (val saved = useCases.stickers.saveSticker(action.packId, action.name, "image/png", action.pngBytes)) {
-                is AppResult.Success -> localState.update {
-                    it.copy(stickerEditor = null, activeStickerPackId = action.packId)
+                is AppResult.Success -> {
+                    localState.update { it.copy(stickerEditor = null, activeStickerPackId = action.packId) }
+                    emit(ChatEffect.StickerSaved(action.packId))
                 }
                 is AppResult.Failure -> {
                     localState.update { current ->
@@ -689,7 +860,15 @@ internal class ChatViewModel(
             useCases.sendMessage(conversationId, draft, replyTo = local.replyTo.takeIf { index == 0 })
                 .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         }
-        localState.update { it.copy(attachments = persistentListOf(), composerMode = ComposerModeUi.Compose, replyTo = null) }
+        localState.update {
+            it.copy(
+                attachments = persistentListOf(),
+                composerMode = ComposerModeUi.Compose,
+                replyTo = null,
+                mediaEditor = null,
+                videoPreviews = persistentListOf(),
+            )
+        }
         composerEdits.tryEmit(false)
     }
 
@@ -758,10 +937,27 @@ internal class ChatViewModel(
         }
     }
 
+    /**
+     * One vote at a time per poll: a choice made while the earlier one is still on its way waits
+     * and only the latest waiting choice is sent, so quick re-taps cannot overtake each other on
+     * the server. The answer shows at once either way (the repository stores it before asking).
+     */
     private fun votePoll(messageId: String, optionIds: List<String>) {
+        if (messageId in localState.value.votingPollIds) {
+            waitingVotes[messageId] = optionIds
+            return
+        }
+        localState.update { it.copy(votingPollIds = (it.votingPollIds + messageId).toImmutableList()) }
         viewModelScope.launch {
-            useCases.voteOnPoll(conversationId, MessageId(messageId), optionIds)
-                .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+            var choice: List<String>? = optionIds
+            while (choice != null) {
+                useCases.voteOnPoll(conversationId, MessageId(messageId), choice).onFailure { error ->
+                    waitingVotes.remove(messageId)
+                    emit(ChatEffect.ShowMessageError(error))
+                }
+                choice = waitingVotes.remove(messageId)
+            }
+            localState.update { it.copy(votingPollIds = (it.votingPollIds - messageId).toImmutableList()) }
         }
     }
 
@@ -954,87 +1150,123 @@ internal class ChatViewModel(
 
     private fun storedMessage(id: MessageId): Message? = timeline.replayCache.lastOrNull()?.messages?.firstOrNull { it.id == id }
 
-    /** Stages picked files, leaving out duplicates, files over the size limit and any beyond the count limit. */
-    private fun attach(files: List<LocalFile>, source: AttachSource, unreadableCount: Int, libraryId: String? = null) {
+    /**
+     * Stages picked files, leaving out duplicates, files over the size limit and any beyond the
+     * count limit. Photos and videos from the pickers and the camera open the media editor on the
+     * first of them (ADR 0024).
+     */
+    private fun attach(files: List<LocalFile>, source: AttachSource, unreadableCount: Int) {
         var problem: MessageError? = if (unreadableCount > 0) MessageError.FileUnreadable else null
         localState.update { local ->
             val current = local.attachments
-            val (tooLarge, fitting) = files.partition { it.sizeBytes > MessageLimits.MAX_FILE_BYTES }
-            if (tooLarge.isNotEmpty()) problem = MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES)
+            val (tooLarge, fitting) = files.partition { it.sizeBytes > sizeLimitOf(it, source) }
+            if (tooLarge.isNotEmpty()) problem = MessageError.FileTooLarge(tooLarge.minOf { sizeLimitOf(it, source) })
             val fresh = fitting.filter { file -> current.none { it.key == file.uri } }.distinctBy { it.uri }
             val room = (MessageLimits.MAX_IMAGES - current.size).coerceAtLeast(0)
             if (fresh.size > room) problem = MessageError.TooManyFiles(MessageLimits.MAX_IMAGES)
             val added = fresh.take(room).map { file ->
-                StagedAttachmentUi(
-                    file = file,
-                    kind = attachmentKindOf(file, source),
-                    libraryId = libraryId,
-                )
+                StagedAttachmentUi(file = file, kind = attachmentKindOf(file, source))
             }
-            local.copy(attachments = (current + added).toImmutableList())
+            val pickedMedia = added.firstOrNull { it.isMedia }?.takeIf { source == AttachSource.Media }
+            val editor = when {
+                pickedMedia == null -> local.mediaEditor
+                local.mediaEditor != null -> local.mediaEditor.focusing(pickedMedia.key)
+                else -> MediaEditorUi(focusKey = pickedMedia.key)
+            }
+            local.copy(attachments = (current + added).toImmutableList(), mediaEditor = editor)
         }
+        localState.value.attachments.filter { it.kind == AttachmentKind.Video }.forEach { loadVideoPreview(it.key) }
         problem?.let { emit(ChatEffect.ShowMessageError(it)) }
     }
 
+    /** Removes a staged file; the media editor closes with the last photo or video it could show. */
     private fun removeAttachment(key: String) {
-        localState.update { local -> local.copy(attachments = local.attachments.filterNot { it.key == key }.toImmutableList()) }
+        localState.update { local ->
+            val remaining = local.attachments.filterNot { it.key == key }.toImmutableList()
+            local.copy(
+                attachments = remaining,
+                mediaEditor = local.mediaEditor?.takeIf { remaining.any { it.isMedia } },
+                videoPreviews = local.videoPreviews.filterNot { it.key == key }.toImmutableList(),
+            )
+        }
     }
 
     /**
-     * Loads the newest photos of the device for the attachment panel. Whatever is shown (photos,
-     * the access request) stays while it is refreshed, so reopening the panel does not flash
-     * placeholders.
+     * A picked video may be larger than a message's file where videos are compressed before they
+     * are sent (ADR 0028); everything else must fit the file limit as it is.
      */
-    private fun loadRecentMedia() {
-        if (!useCases.media.loadRecentDeviceMedia.isSupported) return
-        recentMediaJob?.cancel()
-        recentMediaJob = viewModelScope.launch {
+    private fun sizeLimitOf(file: LocalFile, source: AttachSource): Long =
+        if (useCases.media.previewVideo.isSupported && attachmentKindOf(file, source) == AttachmentKind.Video) {
+            MessageLimits.MAX_VIDEO_SOURCE_BYTES
+        } else {
+            MessageLimits.MAX_FILE_BYTES
+        }
+
+    /**
+     * Reads a staged video for the editor's video tools (frames for the trim strip and the tiles,
+     * length, picture size) once; a video that is no longer staged when the reading ends is
+     * dropped. Nothing is read where videos cannot be edited.
+     */
+    private fun loadVideoPreview(key: String) {
+        if (!useCases.media.previewVideo.isSupported) return
+        val attachment = localState.value.attachments.firstOrNull { it.key == key } ?: return
+        if (localState.value.videoPreviews.any { it.key == key }) return
+        localState.update { local ->
+            local.copy(videoPreviews = (local.videoPreviews + VideoPreviewUi(key, isLoading = true)).toImmutableList())
+        }
+        viewModelScope.launch {
+            val preview = useCases.media.previewVideo(
+                uri = attachment.source.uri,
+                frameCount = VideoPreviewUi.FRAME_COUNT,
+                frameMaxDimension = VideoPreviewUi.FRAME_MAX_DIMENSION,
+            )
+            val loaded = VideoPreviewUi(
+                key = key,
+                durationMillis = preview.durationMillis,
+                width = preview.width,
+                height = preview.height,
+                frames = preview.frames.map(::VideoFrameUi).toImmutableList(),
+            )
             localState.update { local ->
-                if (local.recentMedia == RecentMediaUi.Hidden) local.copy(recentMedia = RecentMediaUi.Loading) else local
+                if (local.attachments.none { it.key == key }) return@update local
+                val previews = local.videoPreviews.map { if (it.key == key) loaded else it }
+                local.copy(videoPreviews = previews.toImmutableList())
             }
-            val result = useCases.media.loadRecentDeviceMedia()
-            if (result is AppResult.Success) recentDeviceMedia = result.data.items.associateBy { it.id }
-            val recent = when (result) {
-                is AppResult.Success -> RecentMediaUi.Loaded(
-                    items = result.data.items.map { it.toRecentMediaItemUi() }.toImmutableList(),
-                    isLimited = result.data.isLimited,
-                )
-                is AppResult.Failure -> when (result.error) {
-                    MediaLibraryError.AccessDenied -> RecentMediaUi.NeedsAccess(
-                        // A refusal reported by the system stays until the settings change.
-                        isDenied = (localState.value.recentMedia as? RecentMediaUi.NeedsAccess)?.isDenied == true,
-                    )
-                    MediaLibraryError.Unsupported -> RecentMediaUi.Hidden
-                    MediaLibraryError.Unavailable, MediaLibraryError.Unknown -> {
-                        log.w { "The recent photos could not be loaded: ${result.error}" }
-                        RecentMediaUi.Loaded(items = persistentListOf(), isLimited = false)
-                    }
-                }
-            }
-            localState.update { it.copy(recentMedia = recent) }
         }
     }
 
-    /** Stages recent photo [id] (preparing its file first), or removes it when it is staged. */
-    private fun toggleRecentMedia(id: String) {
-        val local = localState.value
-        local.attachments.firstOrNull { it.libraryId == id }?.let { staged ->
-            removeAttachment(staged.key)
-            return
+    private fun moveAttachment(key: String, toIndex: Int) {
+        localState.update { local ->
+            val attachments = local.attachments.toMutableList()
+            val from = attachments.indexOfFirst { it.key == key }
+            if (from < 0) return@update local
+            val moved = attachments.removeAt(from)
+            attachments.add(toIndex.coerceIn(0, attachments.size), moved)
+            local.copy(attachments = attachments.toImmutableList())
         }
-        if (id in local.importingRecentMedia) return
-        val media = recentDeviceMedia[id] ?: return
-        localState.update { it.copy(importingRecentMedia = (it.importingRecentMedia + id).toImmutableList()) }
-        viewModelScope.launch {
-            val result = try {
-                useCases.media.importDeviceMedia(media)
-            } finally {
-                localState.update { it.copy(importingRecentMedia = (it.importingRecentMedia - id).toImmutableList()) }
-            }
-            when (result) {
-                is AppResult.Success -> attach(listOf(result.data), AttachSource.Media, unreadableCount = 0, libraryId = id)
-                is AppResult.Failure -> emit(ChatEffect.ShowMediaLibraryError(result.error))
-            }
+    }
+
+    private fun openMediaEditor(key: String?) {
+        localState.update { local ->
+            val target = local.attachments.firstOrNull { it.key == key && it.isMedia }
+                ?: local.attachments.firstOrNull { it.isMedia }
+                ?: return@update local
+            local.copy(mediaEditor = local.mediaEditor?.focusing(target.key) ?: MediaEditorUi(focusKey = target.key))
+        }
+    }
+
+    /** The rendered copy replaces the file that is sent; the picked photo stays as the original. */
+    private fun applyImageEdits(key: String, edits: ImageEditsUi, rendered: LocalFile) {
+        updateAttachment(key) { it.copy(file = rendered, original = it.source, edits = edits) }
+    }
+
+    private fun clearImageEdits(key: String) {
+        updateAttachment(key) { it.copy(file = it.source, original = null, edits = null) }
+    }
+
+    private inline fun updateAttachment(key: String, crossinline change: (StagedAttachmentUi) -> StagedAttachmentUi) {
+        localState.update { local ->
+            local.copy(attachments = local.attachments.map { if (it.key == key) change(it) else it }.toImmutableList())
         }
     }
 
@@ -1380,3 +1612,11 @@ internal class ChatViewModel(
 
 /** The list key of a stored message (see [buildChatItems]). */
 private fun Message.itemKey(): String = "${senderId.value}:${clientId.value}"
+
+/** A friendship failure as the chat tells failures: the connection, the session, or nothing specific. */
+private fun FriendError.toConversationError(): ConversationError = when (this) {
+    FriendError.Network -> ConversationError.Network
+    FriendError.SessionExpired -> ConversationError.SessionExpired
+    FriendError.Blocked -> ConversationError.Blocked
+    else -> ConversationError.Unknown
+}

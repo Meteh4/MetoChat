@@ -20,6 +20,9 @@ public interface GroupRemoteDataSource {
     /** Saves an uploaded private Storage path as the group's photo. Only administrators may do this. */
     public suspend fun setGroupPhoto(conversationId: String, photoPath: String)
 
+    /** Clears the group's photo. Only an administrator may do this. */
+    public suspend fun removeGroupPhoto(conversationId: String)
+
     public suspend fun addMembers(conversationId: String, memberIds: List<String>)
 
     public suspend fun removeMember(conversationId: String, memberId: String)

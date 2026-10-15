@@ -13,7 +13,6 @@ import io.github.jan.supabase.realtime.Realtime
 import io.github.jan.supabase.serializer.KotlinXSerializer
 import io.github.jan.supabase.storage.Storage
 import kotlin.time.Duration.Companion.minutes
-import kotlinx.serialization.json.Json
 
 private val log = Logger.withTag("SupabaseClient")
 
@@ -31,13 +30,8 @@ internal fun createMetoSupabaseClient(): SupabaseClient {
         supabaseKey = SupabaseCredentials.publishableKey,
     ) {
         defaultLogLevel = LogLevel.WARNING
-        // R-DC-6: tolerate new columns and omit nulls.
-        defaultSerializer = KotlinXSerializer(
-            Json {
-                ignoreUnknownKeys = true
-                explicitNulls = false
-            },
-        )
+        // R-DC-6: tolerate new columns and nulls (see SupabaseJson).
+        defaultSerializer = KotlinXSerializer(SupabaseJson)
         install(Auth) {
             // PKCE: the OAuth redirect carries a short-lived `code` instead of tokens.
             flowType = FlowType.PKCE

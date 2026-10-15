@@ -55,7 +55,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_action_attach
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_record
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_save_edit
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_send
-import com.metoly.metochat.feature.chat.impl.resources.chat_attach_keyboard
+import com.metoly.metochat.feature.chat.impl.resources.chat_attach_close
 import com.metoly.metochat.feature.chat.impl.resources.chat_composer_cancel
 import com.metoly.metochat.feature.chat.impl.resources.chat_composer_editing
 import com.metoly.metochat.feature.chat.impl.resources.chat_composer_replying_to
@@ -68,6 +68,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ReplyQuote
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoPreviewUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -83,12 +84,11 @@ private val MessageInputTransformation: InputTransformation = InputTransformatio
  * - The text stays in [state] (R-PERF-10): typing recomposes only this composable, and
  *   [ComposerActions.onHasTextChanged] reports edits (for the typing indicator) without putting
  *   the text into the ViewModel state.
- * - Attachment choices appear in the glass header while the recent-media panel is open below it.
+ * - The attach button opens the attachment choices in the glass header ([AttachChoices]) and
+ *   turns into a close button while they show; a choice closes them again.
  * - Picked files show above the text; the text becomes their caption.
  * - While replying or editing ([mode]), the quoted / edited message shows above the text with a
  *   button that cancels it. Editing sends with a check mark and never records.
- * - The attach button opens the [AttachPanel] under the composer (in place of the keyboard), and
- *   turns into a keyboard button that brings the keyboard back.
  * - With an empty field and nothing attached, the button records a voice message
  *   ([ComposerActions.onRecordRequested]); while recording, the field turns into a [RecordingBar]
  *   and the button sends the recording.
@@ -97,11 +97,12 @@ private val MessageInputTransformation: InputTransformation = InputTransformatio
 internal fun ChatComposer(
     state: TextFieldState,
     attachments: ImmutableList<StagedAttachmentUi>,
+    videoPreviews: ImmutableList<VideoPreviewUi>,
     canRecordVoice: Boolean,
     recording: () -> RecordingUi?,
     mode: ComposerModeUi,
     peerName: String,
-    isAttachPanelOpen: Boolean,
+    isAttachMenuOpen: Boolean,
     pickers: AttachmentPickers,
     focusRequester: FocusRequester,
     actions: ComposerActions,
@@ -137,7 +138,7 @@ internal fun ChatComposer(
         header = {
             Column {
                 AnimatedVisibility(
-                    visible = isAttachPanelOpen && !isRecording,
+                    visible = isAttachMenuOpen && !isRecording,
                     enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
                     exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
                 ) {
@@ -164,7 +165,9 @@ internal fun ChatComposer(
                 ) {
                     StagedAttachments(
                         attachments = attachments,
+                        videoPreviews = videoPreviews,
                         onRemove = actions.onRemoveAttachment,
+                        onOpen = actions.onOpenAttachment,
                         modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.md),
                     )
                 }
@@ -178,7 +181,7 @@ internal fun ChatComposer(
         trailingIcon = if (editing != null || isRecording) {
             null
         } else {
-            { AttachButton(isPanelOpen = isAttachPanelOpen, onClick = actions.onToggleAttachPanel) }
+            { AttachButton(isMenuOpen = isAttachMenuOpen, onClick = actions.onToggleAttachMenu) }
         },
         action = {
             val showMic = canRecordVoice && editing == null && !hasText && attachments.isEmpty() && !isRecording
@@ -264,10 +267,12 @@ internal class ComposerActions(
     val onSend: (text: String) -> Unit,
     val onHasTextChanged: (hasText: Boolean) -> Unit,
     val onRemoveAttachment: (key: String) -> Unit,
+    /** A staged photo or video was tapped: the media editor opens on it. */
+    val onOpenAttachment: (key: String) -> Unit,
     /** The user wants to record; the screen asks for the microphone permission first. */
     val onRecordRequested: () -> Unit,
     val onStopRecording: (send: Boolean) -> Unit,
-    /** Attachment choices close the recent-media panel before opening their picker or sheet. */
+    /** Attachment choices close the menu before opening their picker or sheet. */
     val onPickMedia: () -> Unit,
     val onTakePhoto: () -> Unit,
     val onPickDocuments: () -> Unit,
@@ -275,8 +280,8 @@ internal class ComposerActions(
     val onPickLocation: () -> Unit,
     val onPickSticker: () -> Unit,
     val onPickPoll: () -> Unit,
-    /** Opens the attachment panel, or (when open) brings the keyboard back instead. */
-    val onToggleAttachPanel: () -> Unit,
+    /** Opens the attachment menu, or closes it when it is open. */
+    val onToggleAttachMenu: () -> Unit,
     /** The field took focus (the keyboard is coming). */
     val onFieldFocused: () -> Unit,
     /** Stops replying or editing. */
@@ -284,18 +289,20 @@ internal class ComposerActions(
 )
 
 @Composable
-private fun AttachButton(isPanelOpen: Boolean, onClick: () -> Unit) {
+private fun AttachButton(isMenuOpen: Boolean, onClick: () -> Unit) {
     val motion = MaterialTheme.motionScheme
     IconButton(onClick = onClick) {
         AnimatedContent(
-            targetState = isPanelOpen,
+            targetState = isMenuOpen,
             transitionSpec = { iconSwap(motion) },
             contentAlignment = Alignment.Center,
             label = "attachButton",
         ) { open ->
             Icon(
-                painter = painterResource(if (open) MetoIcons.Keyboard else MetoIcons.AttachFile),
-                contentDescription = stringResource(if (open) Res.string.chat_attach_keyboard else Res.string.chat_action_attach),
+                painter = painterResource(if (open) MetoIcons.Close else MetoIcons.AttachFile),
+                contentDescription = stringResource(
+                    if (open) Res.string.chat_attach_close else Res.string.chat_action_attach,
+                ),
             )
         }
     }

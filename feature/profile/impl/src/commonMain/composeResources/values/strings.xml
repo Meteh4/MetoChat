@@ -5,7 +5,60 @@
     <string name="profile_action_cancel">Cancel</string>
     <string name="profile_sign_out_title">Log out?</string>
     <string name="profile_sign_out_body">You will need to sign in again to see your chats on this device.</string>
-    <string name="profile_error_sign_out">Couldn\'t log out. Please try again.</string>
+    <string name="profile_error_sign_out">Couldn't log out. Please try again.</string>
+    <string name="profile_action_save">Save</string>
+
+    <!-- The editable profile (ADR 0017): the photo, the sections and their glass sheets. -->
+    <string name="profile_avatar_edit">Change profile photo</string>
+    <string name="profile_group_account">Account</string>
+    <string name="profile_group_app">Settings</string>
+    <string name="profile_section_details">Profile information</string>
+    <string name="profile_section_details_description">Name and username</string>
+    <string name="profile_section_bio">Bio</string>
+    <string name="profile_section_bio_empty">Tell people a little about yourself</string>
+    <string name="profile_section_notifications_description">What this account sends, and what this device shows</string>
+
+    <string name="profile_photo_title">Profile photo</string>
+    <string name="profile_photo_subtitle">Everyone you chat with sees it.</string>
+    <string name="profile_photo_choose">Choose from library</string>
+    <string name="profile_photo_remove">Remove photo</string>
+    <string name="profile_photo_pick_failed">Couldn't read that image. Please pick another.</string>
+
+    <string name="profile_details_title">Profile information</string>
+    <string name="profile_details_subtitle">Your name is shown next to your messages; your username is how people find you.</string>
+    <string name="profile_field_first_name">First name</string>
+    <string name="profile_field_last_name">Last name</string>
+    <string name="profile_field_last_name_hint">Optional</string>
+    <string name="profile_field_username">Username</string>
+    <string name="profile_field_username_hint">3–20 lowercase letters, digits or underscores</string>
+    <string name="profile_username_checking">Checking…</string>
+    <string name="profile_username_available">Available</string>
+    <string name="profile_username_taken">Already taken</string>
+
+    <string name="profile_bio_title">Bio</string>
+    <string name="profile_bio_subtitle">A line about you, shown on your profile.</string>
+    <string name="profile_field_bio">Bio</string>
+    <string name="profile_bio_counter">%1$d/%2$d</string>
+
+    <string name="profile_notifications_sheet_subtitle">What this account sends, and what this device shows.</string>
+
+    <string name="profile_updated_details">Profile updated</string>
+    <string name="profile_updated_bio">Bio updated</string>
+    <string name="profile_updated_photo">Profile photo updated</string>
+    <string name="profile_updated_photo_removed">Profile photo removed</string>
+
+    <string name="profile_error_first_name_blank">Enter your first name.</string>
+    <string name="profile_error_name_too_short">Use at least 2 characters.</string>
+    <string name="profile_error_name_too_long">Use at most 32 characters.</string>
+    <string name="profile_error_username_blank">Choose a username.</string>
+    <string name="profile_error_username_invalid">Only lowercase letters, digits and underscores, 3 to 20 of them.</string>
+    <string name="profile_error_username_taken">Someone already has this username.</string>
+    <string name="profile_error_bio_too_long">Keep it under 140 characters.</string>
+    <string name="profile_error_photo_too_large">That image is too large. Pick one under 20 MB.</string>
+    <string name="profile_error_photo_invalid">That file isn't an image this app can use.</string>
+    <string name="profile_error_network">You are offline. Profile changes need a connection.</string>
+    <string name="profile_error_session_expired">Your session expired. Sign in again to edit your profile.</string>
+    <string name="profile_error_unknown">Couldn't save the change. Please try again.</string>
 
     <string name="profile_notifications_title">Notifications</string>
     <string name="profile_notifications_messages">Direct messages</string>
@@ -22,7 +75,7 @@
     <string name="profile_notifications_error_network">You are offline. Notification settings need a connection.</string>
     <string name="profile_notifications_error_session_expired">Your session expired. Sign in again to change the notification settings.</string>
     <string name="profile_notifications_error_device">This device was refused. Please try again.</string>
-    <string name="profile_notifications_error_unknown">Couldn\'t save the notification settings. Please try again.</string>
+    <string name="profile_notifications_error_unknown">Couldn't save the notification settings. Please try again.</string>
 
     <!-- Storage: the files this device downloaded from its conversations (ADR 0014). -->
     <string name="profile_storage_row">Storage and files</string>
@@ -37,7 +90,7 @@
     <string name="storage_delete_all">Delete every downloaded file</string>
     <string name="storage_deleting">Freeing the space…</string>
     <string name="storage_hint">Downloaded files stay on this device, so they play, open and show with no connection.</string>
-    <string name="storage_saved_to_device">Also saved to this device\'s gallery</string>
+    <string name="storage_saved_to_device">Also saved to this device's gallery</string>
     <string name="storage_empty_title">Nothing downloaded yet</string>
     <string name="storage_empty_body">A photo, video, recording or document you download in a chat is kept here.</string>
     <string name="storage_delete_all_title">Delete every downloaded file?</string>

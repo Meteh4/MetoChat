@@ -10,13 +10,15 @@ import com.metoly.metochat.core.data.location.UnsupportedDeviceLocationProvider
 import com.metoly.metochat.core.data.media.AudioInspector
 import com.metoly.metochat.core.data.media.JvmAudioInspector
 import com.metoly.metochat.core.data.media.NoVideoInspector
+import com.metoly.metochat.core.data.media.NoVideoTranscoder
 import com.metoly.metochat.core.data.media.VideoInspector
-import com.metoly.metochat.core.data.media.library.UnsupportedDeviceMediaLibrary
+import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.media.recording.JvmVoiceRecorder
 import com.metoly.metochat.core.data.notification.UnsupportedPushMessaging
 import com.metoly.metochat.core.data.sticker.JvmStickerBackgroundRemover
-import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
+import com.metoly.metochat.core.domain.media.video.NoVideoToolkit
+import com.metoly.metochat.core.domain.media.video.VideoToolkit
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import kotlinx.coroutines.CoroutineDispatcher
@@ -32,14 +34,14 @@ internal actual val platformDataModule: Module = module {
 
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
     single<NetworkMonitor> { JvmNetworkMonitor(scope = get(named(APPLICATION_SCOPE))) }
-    // No video toolkit in the JDK: videos are sent without a thumbnail.
+    // No video toolkit in the JDK: videos are sent as picked, without a thumbnail (ADR 0028).
     single<VideoInspector> { NoVideoInspector }
+    single<VideoToolkit> { NoVideoToolkit }
+    single<VideoTranscoder> { NoVideoTranscoder }
     single<AudioInspector> { JvmAudioInspector }
     single<VoiceRecorder> { JvmVoiceRecorder(files = get(), scope = get(named(APPLICATION_SCOPE))) }
     // Desktop computers rarely know where they are: the location picker starts from the map.
     single<DeviceLocationProvider> { UnsupportedDeviceLocationProvider }
-    // No shared photo library on desktop: the attachment panel shows no recent photos.
-    single<DeviceMediaLibrary> { UnsupportedDeviceMediaLibrary }
     single<StickerBackgroundRemover> { JvmStickerBackgroundRemover }
     // Desktop has no OS push channel: messages are announced inside the window (ADR 0013).
     single<PushMessaging> { UnsupportedPushMessaging }

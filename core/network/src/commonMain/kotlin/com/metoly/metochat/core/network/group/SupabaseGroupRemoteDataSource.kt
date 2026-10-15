@@ -73,6 +73,10 @@ internal class SupabaseGroupRemoteDataSource(
         )
     }
 
+    override suspend fun removeGroupPhoto(conversationId: String) {
+        supabase.postgrest.rpc("remove_group_photo", buildJsonObject { put("p_conversation_id", conversationId) })
+    }
+
     override suspend fun addMembers(conversationId: String, memberIds: List<String>) {
         supabase.postgrest.rpc(
             "add_group_members",

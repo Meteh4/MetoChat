@@ -15,4 +15,12 @@ internal data class ContactUi(
     val nickname: String,
     val fullName: String?,
     val avatarUrl: String?,
-)
+) {
+    /** The line a person tile is titled with: the name, or the handle when no name is set. */
+    val displayName: String
+        get() = fullName ?: nickname
+
+    /** The quieter second line under [displayName]: the handle, unless it is the title already. */
+    val handle: String?
+        get() = nickname.takeIf { fullName != null }
+}

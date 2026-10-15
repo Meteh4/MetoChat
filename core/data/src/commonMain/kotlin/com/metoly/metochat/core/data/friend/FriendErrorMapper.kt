@@ -12,6 +12,7 @@ internal fun Throwable.toFriendError(): FriendError = when (val failure = toRemo
         RemoteErrorCodes.ALREADY_FRIENDS -> FriendError.AlreadyFriends
         RemoteErrorCodes.REQUEST_ALREADY_SENT -> FriendError.RequestAlreadySent
         RemoteErrorCodes.REQUEST_NOT_FOUND -> FriendError.RequestNotFound
+        RemoteErrorCodes.USER_BLOCKED -> FriendError.Blocked
         else -> FriendError.Unknown
     }
     RemoteFailure.SessionExpired -> FriendError.SessionExpired

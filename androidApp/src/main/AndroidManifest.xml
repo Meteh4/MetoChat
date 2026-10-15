@@ -11,17 +11,10 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!--
-        Recent photos in the chat attachment panel (ADR 0006). Asked for only when the user taps
-        "Allow access" there; the system photo picker (no permission) stays available. Android 14+
-        users may share only selected photos (READ_MEDIA_VISUAL_USER_SELECTED).
-        Google Play: these permissions need a "Photo and video permissions" declaration.
+        No photo / video read permissions on purpose (ADR 0025): photos and videos are picked with
+        the system photo picker, which needs none, so the app stays outside the Google Play
+        "Photo and video permissions" policy.
     -->
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
-    <uses-permission
-        android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
     <!--
         "Save" in the media viewer: Android 10+ adds to the shared Pictures / Movies collections
         without a permission; older versions need this one (asked right before saving).
@@ -129,6 +122,29 @@
                 <action android:name="com.google.firebase.MESSAGING_EVENT" />
             </intent-filter>
         </service>
+
+        <!--
+            The buttons of the app's notifications (ADR 0023): "Reply", "Mark as read", "Accept",
+            "Decline". Not exported: only this app's pending intents reach it.
+        -->
+        <receiver
+            android:name=".push.NotificationActionReceiver"
+            android:exported="false" />
+
+        <!--
+            The pictures of message notifications (photos, stickers) are files in the app's cache;
+            the notification panel reads them through this provider, one grant per notification.
+            Its own subclass and authority, so it never collides with FileKit's provider.
+        -->
+        <provider
+            android:name=".push.NotificationFileProvider"
+            android:authorities="${applicationId}.notifications"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/notification_paths" />
+        </provider>
     </application>
 
 </manifest>

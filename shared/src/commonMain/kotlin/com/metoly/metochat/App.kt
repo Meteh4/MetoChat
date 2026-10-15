@@ -22,18 +22,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.setSingletonImageLoaderFactory
 import com.metoly.metochat.app.AppViewModel
 import com.metoly.metochat.app.RootState
+import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.LocalMetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoLoadingScreen
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoToasterDefaults
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
-import com.metoly.metochat.core.designsystem.decoration.LocalMetoOverlayBackdropState
+import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.model.notification.InAppNotification
@@ -53,8 +53,7 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 public fun App() {
     val mediaRepository = koinInject<MediaRepository>()
-    val deviceMediaLibrary = koinInject<DeviceMediaLibrary>()
-    setSingletonImageLoaderFactory { context -> createMetoImageLoader(context, mediaRepository, deviceMediaLibrary) }
+    setSingletonImageLoaderFactory { context -> createMetoImageLoader(context, mediaRepository) }
     MetoChatTheme {
         val appViewModel = koinViewModel<AppViewModel>()
         val rootState by appViewModel.rootState.collectAsStateWithLifecycle()
@@ -80,9 +79,10 @@ public fun App() {
  * Provides [LocalMetoToaster] and shows its toasts above every screen.
  *
  * The toast floats over the whole app, which is outside every graph's backdrop, so this layer owns
- * the one its glass blurs (R-COMP-42): the app's content is captured first and the toast is drawn
- * as a later sibling. Being the last thing composed here is also what makes it the topmost thing in
- * the window — nothing the app draws comes after it.
+ * the one its glass blurs (R-COMP-42/43): the app's content is captured first and the toast is
+ * drawn as a later sibling, with that capture as its [LocalMetoBackdropState]. Being the last thing
+ * composed here is also what makes it the topmost thing in the window — nothing the app draws comes
+ * after it.
  */
 @Composable
 private fun AppToastLayer(content: @Composable () -> Unit) {
@@ -93,9 +93,15 @@ private fun AppToastLayer(content: @Composable () -> Unit) {
 
     Box(modifier = Modifier.fillMaxSize()) {
         Box(modifier = Modifier.fillMaxSize().metoBackdropSource(backdrop)) {
-            CompositionLocalProvider(LocalMetoToaster provides toaster, content = content)
+            // The app's toasts are the toasts of every layer that has none of its own: a modal
+            // sheet opened over such a layer hosts them itself (R-COMP-43).
+            CompositionLocalProvider(
+                LocalMetoToaster provides toaster,
+                LocalMetoToastState provides toastState,
+                content = content,
+            )
         }
-        CompositionLocalProvider(LocalMetoOverlayBackdropState provides backdrop) {
+        CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
             MetoToastHost(
                 state = toastState,
                 modifier = Modifier

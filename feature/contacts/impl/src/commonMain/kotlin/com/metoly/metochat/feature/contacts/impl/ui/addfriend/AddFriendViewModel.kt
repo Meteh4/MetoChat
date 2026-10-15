@@ -7,6 +7,7 @@ import com.metoly.metochat.core.domain.friend.usecase.LoadMoreIncomingFriendRequ
 import com.metoly.metochat.core.domain.friend.usecase.ObserveIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
+import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.SearchUserByUsernameUseCase
 import com.metoly.metochat.core.domain.validation.UsernameValidator
 import com.metoly.metochat.core.model.friend.FriendError
@@ -32,7 +33,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Finds users by nickname, sends friend requests and answers incoming ones.
+ * Finds users by nickname, sends friend requests and answers incoming ones; it also knows the
+ * signed-in user's own username, which the sheet offers to copy for friends to find them by.
  *
  * Incoming requests are a realtime stream, stored on the device and read page by page. Answered
  * requests are hidden right away (optimistically) instead of waiting for the realtime refresh, and
@@ -44,6 +46,7 @@ internal class AddFriendViewModel(
     private val searchUserByUsername: SearchUserByUsernameUseCase,
     private val sendFriendRequest: SendFriendRequestUseCase,
     private val respondToFriendRequest: RespondToFriendRequestUseCase,
+    observeCurrentUserProfile: ObserveCurrentUserProfileUseCase,
 ) : ViewModel() {
 
     private val _effects = Channel<AddFriendEffect>(Channel.BUFFERED)
@@ -102,8 +105,8 @@ internal class AddFriendViewModel(
     }
 
     val state: StateFlow<AddFriendUiState> =
-        combine(search, incomingRequestsState) { search, incoming ->
-            AddFriendUiState(search = search, incomingRequests = incoming)
+        combine(search, incomingRequestsState, observeCurrentUserProfile()) { search, incoming, me ->
+            AddFriendUiState(search = search, incomingRequests = incoming, me = me?.toContactUi())
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), AddFriendUiState())
 
     fun onAction(action: AddFriendAction) {

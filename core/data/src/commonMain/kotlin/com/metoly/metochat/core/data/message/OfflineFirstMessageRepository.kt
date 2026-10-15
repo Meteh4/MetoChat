@@ -25,6 +25,7 @@ import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.entity.MessageEntity
 import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
+import com.metoly.metochat.core.domain.message.withVotes
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
@@ -84,8 +85,9 @@ import kotlinx.io.buffered
  *   and fetched once the stored ones run out.
  * - **Sending** is optimistic: the message is shown at once and delivered in [applicationScope]
  *   (it survives leaving the chat) in three steps:
- *   1. *prepare* the files ([MessagePreparer]: compress photos, copy videos and documents into the
- *      persistent outbox directory) — works offline;
+ *   1. *prepare* the files ([MessagePreparer]: compress photos, transcode videos — with progress,
+ *      [OutgoingMessageStatus.Preparing] — copy documents into the persistent outbox directory)
+ *      — works offline;
  *   2. *upload* them to Storage with progress ([OutgoingMessageStatus.Uploading]), at most
  *      [MAX_PARALLEL_UPLOADS] messages at a time, outside the send lock;
  *   3. *store* the message with `send_message`, one at a time per conversation (FIFO lock), so
@@ -312,16 +314,41 @@ internal class OfflineFirstMessageRepository(
             transactions.write { messages.setStarred(messageId.value, starred) }
         }
 
+    /**
+     * The answer shows at once: the stored poll is counted as if the vote were in, the server's
+     * counts replace that right after, and the earlier copy comes back if the server refuses.
+     */
     override suspend fun voteOnPoll(
         conversationId: ConversationId,
         messageId: MessageId,
         optionIds: List<String>,
-    ): EmptyResult<MessageError> =
-        runAction("Voting on a poll") {
-            remote.votePoll(messageId.value, optionIds)
-            // The counts changed on the server: pull the change now rather than at the next sync.
-            syncChanges(conversationId.value)
+    ): EmptyResult<MessageError> {
+        if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
+        val before = messages.get(messageId.value)
+        val previewed = before?.toDomain()?.withVotes(optionIds)?.toEntity()
+        if (previewed != null) messages.upsert(listOf(previewed))
+        suspendRunCatching { remote.votePoll(messageId.value, optionIds) }.onFailure { error ->
+            log.w(error) { "Voting on a poll failed" }
+            if (before != null && previewed != null) restoreUnlessChanged(previewed, before)
+            return AppResult.Failure(error.toMessageError())
         }
+        // The counts changed on the server: pull them now rather than at the next sync.
+        suspendRunCatching { syncChanges(conversationId.value) }
+            .onFailure { log.w(it) { "Refreshing a voted poll failed; the next sync catches up" } }
+        return AppResult.Success(Unit)
+    }
+
+    /** This message with the user's poll choices set to [optionIds]; `null` for anything but a poll. */
+    private fun Message.withVotes(optionIds: List<String>): Message? {
+        val poll = (content as? MessageContent.Poll)?.poll ?: return null
+        return copy(content = MessageContent.Poll(poll.withVotes(optionIds)))
+    }
+
+    /** Puts [original] back unless something newer than [preview] was stored meanwhile. */
+    private suspend fun restoreUnlessChanged(preview: MessageEntity, original: MessageEntity) {
+        transactions.write { if (messages.get(original.id) == preview) messages.upsert(listOf(original)) }
+    }
 
     override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> {
         if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
@@ -514,10 +541,20 @@ internal class OfflineFirstMessageRepository(
         }
     }
 
-    /** Prepares the files of [draft]; `null` when the message was discarded meanwhile. */
+    /**
+     * Prepares the files of [draft], showing the progress of long work (a video transcoded) as
+     * [OutgoingMessageStatus.Preparing]; `null` when the message was discarded meanwhile.
+     */
     private suspend fun prepare(store: ConversationStore, clientId: ClientMessageId, draft: MessageDraft): DeliveryPlan? {
         val folder = "${store.conversationId.value}/${store.userId}/${clientId.value}"
-        val plan = preparer.prepare(draft, remoteFolder = folder, workDirectory = files.outboxDirectory(clientId.value))
+        var reported = -1
+        val plan = preparer.prepare(draft, remoteFolder = folder, workDirectory = files.outboxDirectory(clientId.value)) { progress ->
+            val percent = (progress * PERCENT).toInt().coerceIn(0, PERCENT)
+            if (percent != reported) {
+                reported = percent
+                store.updateOutgoing(clientId) { it.copy(status = OutgoingMessageStatus.Preparing(percent / PERCENT.toFloat())) }
+            }
+        }
         if (!store.updateDelivery(clientId) { it.copy(plan = plan) }) return null
         store.updateOutgoing(clientId) { it.copy(content = plan.content) }
         persist(store, clientId)

@@ -5,16 +5,18 @@ import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityU
 import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
+import com.metoly.metochat.core.domain.friend.usecase.BlockUserUseCase
+import com.metoly.metochat.core.domain.friend.usecase.ObserveUserRelationshipUseCase
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
-import com.metoly.metochat.core.domain.media.usecase.ImportDeviceMediaUseCase
-import com.metoly.metochat.core.domain.media.usecase.LoadRecentDeviceMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.LoadImageBytesUseCase
 import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
+import com.metoly.metochat.core.domain.media.usecase.PreviewVideoUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.video.NoVideoToolkit
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
@@ -37,21 +39,21 @@ import com.metoly.metochat.core.domain.sticker.CreateStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.DeleteStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.ImportStickerFilesUseCase
 import com.metoly.metochat.core.domain.sticker.LoadStickerPhotoUseCase
+import com.metoly.metochat.core.domain.sticker.ObserveRecentStickersUseCase
 import com.metoly.metochat.core.domain.sticker.ObserveStickerPacksUseCase
+import com.metoly.metochat.core.domain.sticker.RecordStickerUseUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerBackgroundUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerUseCase
+import com.metoly.metochat.core.domain.sticker.RenameStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
-import com.metoly.metochat.core.model.media.DeviceMedia
-import com.metoly.metochat.core.model.media.DeviceMediaThumbnail
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
-import com.metoly.metochat.core.model.media.MediaLibraryAccess
-import com.metoly.metochat.core.model.media.MediaLibraryError
+import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.media.StoredMediaFile
@@ -70,6 +72,8 @@ import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.paging.SearchPage
+import com.metoly.metochat.core.model.sticker.StickerLibraryError
+import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
@@ -77,7 +81,7 @@ import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConnectivityRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
-import com.metoly.metochat.feature.chat.impl.ui.fake.FakeDeviceMediaLibrary
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeFriendRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeInAppNotificationCenter
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaFileRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaRepository
@@ -91,11 +95,12 @@ import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
-import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaItemUi
-import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
+import io.github.yuroyami.imagekodec.ImageKodec
+import io.github.yuroyami.imagekodec.KiteBitmap
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
 import kotlin.test.Test
@@ -108,7 +113,7 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
-import kotlinx.collections.immutable.persistentListOf
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
@@ -143,8 +148,8 @@ class ChatViewModelTest {
     private val mediaFiles = FakeMediaFileRepository()
     private val downloadMedia = DownloadMediaUseCase(mediaFiles)
     private val recorder = FakeVoiceRecorder()
+    private val friends = FakeFriendRepository()
     private val connectivity = FakeConnectivityRepository()
-    private val library = FakeDeviceMediaLibrary()
     private val stickers = FakeStickerLibraryRepository()
     private val notifications = FakeNotificationRepository()
     private val notificationCenter = FakeInAppNotificationCenter()
@@ -238,12 +243,14 @@ class ChatViewModelTest {
                     observeStoredMedia = ObserveStoredMediaUseCase(mediaFiles),
                     getPlayableUrl = GetPlayableUrlUseCase(media, mediaFiles),
                     getOpenableFile = GetOpenableFileUseCase(downloadMedia),
-                    loadRecentDeviceMedia = LoadRecentDeviceMediaUseCase(library),
-                    importDeviceMedia = ImportDeviceMediaUseCase(library),
+                    previewVideo = PreviewVideoUseCase(NoVideoToolkit),
                 ),
                 stickers = ChatStickerUseCases(
                     observePacks = ObserveStickerPacksUseCase(stickers),
+                    observeRecent = ObserveRecentStickersUseCase(stickers),
+                    recordUse = RecordStickerUseUseCase(stickers),
                     createPack = CreateStickerPackUseCase(stickers),
+                    renamePack = RenameStickerPackUseCase(stickers),
                     deletePack = DeleteStickerPackUseCase(stickers),
                     importStickers = ImportStickerFilesUseCase(stickers),
                     saveSticker = SaveStickerUseCase(stickers),
@@ -251,6 +258,10 @@ class ChatViewModelTest {
                     removeBackground = RemoveStickerBackgroundUseCase(stickers),
                     loadPhoto = LoadStickerPhotoUseCase(stickers),
                     loadImageBytes = LoadImageBytesUseCase(media),
+                ),
+                peer = ChatPeerUseCases(
+                    observeRelationship = ObserveUserRelationshipUseCase(friends),
+                    blockUser = BlockUserUseCase(friends),
                 ),
             ),
             clock = object : Clock {
@@ -392,7 +403,82 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.SendSticker(MessageDraft.UploadedSticker(item.toLocalFile())))
         runCurrent()
         assertEquals(listOf<MessageDraft>(MessageDraft.UploadedSticker(item.toLocalFile())), messages.sent)
+        assertEquals(listOf<ChatEffect>(ChatEffect.StickersImported(count = 1, skipped = 0)), effects)
+    }
+
+    @Test
+    fun sendingAStickerRemembersItAmongTheRecentOnesUntilItIsGone() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.CreateStickerPack("Faces"))
+        advanceUntilIdle()
+        val pack = viewModel.state.value.stickerPacks.single()
+        viewModel.onAction(ChatAction.ImportStickerFiles(pack.id, listOf(photo(1), photo(2))))
+        advanceUntilIdle()
+        val first = viewModel.state.value.stickerPacks.single().stickers.first()
+        val firstRef = StickerRef.Library(pack.id, first.id)
+
+        viewModel.onAction(ChatAction.SendSticker(MessageDraft.UploadedSticker(first.toLocalFile()), firstRef))
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.SendSticker(MessageDraft.BundledSticker("wave"), StickerRef.Bundled("wave")))
+        advanceUntilIdle()
+
+        // Newest first; the message itself went out as before.
+        assertEquals(listOf<StickerRef>(StickerRef.Bundled("wave"), firstRef), viewModel.state.value.recentStickers)
+        assertEquals(2, messages.sent.size)
+
+        // A sticker removed from its pack leaves the recent ones with it.
+        viewModel.onAction(ChatAction.RemoveSticker(pack.id, first.id))
+        advanceUntilIdle()
+        assertEquals(listOf<StickerRef>(StickerRef.Bundled("wave")), viewModel.state.value.recentStickers)
+        assertEquals(ChatEffect.StickerRemoved, effects.last())
+    }
+
+    @Test
+    fun renamingAPackChangesItsNameAndReportsABlankOne() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.CreateStickerPack("Faces"))
+        advanceUntilIdle()
+        val pack = viewModel.state.value.stickerPacks.single()
+
+        viewModel.onAction(ChatAction.RenameStickerPack(pack.id, "  Reactions "))
+        advanceUntilIdle()
+        assertEquals("Reactions", viewModel.state.value.stickerPacks.single().name)
         assertTrue(effects.isEmpty())
+
+        viewModel.onAction(ChatAction.RenameStickerPack(pack.id, "   "))
+        advanceUntilIdle()
+        assertEquals(ChatEffect.ShowStickerLibraryError(StickerLibraryError.InvalidPackName), effects.single())
+    }
+
+    @Test
+    fun aReceivedStickerIsKeptInAPackInItsOwnFormat() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.CreateStickerPack("Kept"))
+        advanceUntilIdle()
+        val pack = viewModel.state.value.stickerPacks.single()
+        val gif = ImageKodec.encodeGif(KiteBitmap(2, 2, IntArray(4) { 0xFF2BAA55.toInt() }))
+        media.imageBytesResult = AppResult.Success(gif)
+        val source = MediaSource.Remote("stickers/received.gif")
+
+        viewModel.onAction(ChatAction.SaveStickerToPack(pack.id, source, "received.gif"))
+        advanceUntilIdle()
+
+        assertEquals(
+            listOf(FakeStickerLibraryRepository.SavedSticker(pack.id, "received.gif", "image/gif", gif.size)),
+            stickers.savedStickers,
+        )
+        assertEquals(ChatEffect.StickerAddedToPack("Kept"), effects.last())
+        assertEquals(pack.id, viewModel.state.value.activeStickerPackId)
+
+        // Bytes that are not an image the library can hold are refused before anything is written.
+        media.imageBytesResult = AppResult.Success(byteArrayOf(1, 2, 3))
+        viewModel.onAction(ChatAction.SaveStickerToPack(pack.id, source, "noise.bin"))
+        advanceUntilIdle()
+        assertEquals(1, stickers.savedStickers.size)
+        assertEquals(ChatEffect.ShowStickerLibraryError(StickerLibraryError.UnsupportedFile), effects.last())
     }
 
     @Test
@@ -412,6 +498,36 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.CancelStickerEditor)
         assertEquals(null, viewModel.state.value.stickerEditor)
+    }
+
+    @Test
+    fun automaticCutoutHandsTheEditorItsResultAndReportsAFailure() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.CreateStickerPack("Photo edits"))
+        advanceUntilIdle()
+        val pack = viewModel.state.value.stickerPacks.single()
+        viewModel.onAction(ChatAction.CreateStickerFromPhoto(pack.id, photo(4)))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.stickerEditor?.canAutoCutout == true)
+
+        stickers.cutoutResult = AppResult.Success(byteArrayOf(9, 9))
+        viewModel.onAction(ChatAction.RemoveStickerBackground)
+        advanceUntilIdle()
+
+        val editor = viewModel.state.value.stickerEditor
+        assertEquals(false, editor?.isCuttingOut)
+        assertEquals(1, editor?.cutout?.revision)
+        assertContentEquals(byteArrayOf(9, 9), editor?.cutout?.pngBytes)
+        assertTrue(effects.isEmpty())
+
+        stickers.cutoutResult = AppResult.Failure(StickerLibraryError.ProcessingFailed)
+        viewModel.onAction(ChatAction.RemoveStickerBackground)
+        advanceUntilIdle()
+
+        // The failure is reported; the earlier result stays for the editor to keep using.
+        assertEquals(1, viewModel.state.value.stickerEditor?.cutout?.revision)
+        assertEquals(ChatEffect.ShowStickerLibraryError(StickerLibraryError.ProcessingFailed), effects.last())
     }
 
     @Test
@@ -484,6 +600,56 @@ class ChatViewModelTest {
 
         assertEquals(listOf(ClientMessageId("client-1")), messages.retried)
         assertEquals(listOf(ClientMessageId("client-2")), messages.discarded)
+    }
+
+    @Test
+    fun aChoiceMadeWhileTheEarlierVoteIsOnItsWayIsSentAfterItLatestOnly() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline(message(1)))
+        val gate = CompletableDeferred<Unit>()
+        messages.voteGate = gate
+        val poll = MessageId("poll")
+
+        viewModel.onAction(ChatAction.VoteOnPoll(poll.value, listOf("a")))
+        runCurrent()
+        viewModel.onAction(ChatAction.VoteOnPoll(poll.value, listOf("b")))
+        viewModel.onAction(ChatAction.VoteOnPoll(poll.value, listOf("a", "b")))
+        advanceUntilIdle()
+
+        assertEquals(listOf(poll.value), viewModel.state.value.votingPollIds)
+        assertTrue(messages.votes.isEmpty())
+
+        messages.voteGate = null
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf(poll to listOf("a"), poll to listOf("a", "b")), messages.votes)
+        assertTrue(viewModel.state.value.votingPollIds.isEmpty())
+    }
+
+    @Test
+    fun aRefusedVoteIsReportedAndDropsWhatWaitedBehindIt() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline(message(1)))
+        val gate = CompletableDeferred<Unit>()
+        messages.voteGate = gate
+        messages.actionResult = AppResult.Failure(MessageError.Network)
+
+        viewModel.onAction(ChatAction.VoteOnPoll("poll", listOf("a")))
+        runCurrent()
+        viewModel.onAction(ChatAction.VoteOnPoll("poll", listOf("b")))
+        messages.voteGate = null
+        gate.complete(Unit)
+        advanceUntilIdle()
+
+        assertEquals(listOf(MessageId("poll") to listOf("a")), messages.votes)
+        assertEquals(
+            listOf(ChatEffect.ShowMessageError(MessageError.Network)),
+            effects.filterIsInstance<ChatEffect.ShowMessageError>(),
+        )
+        assertTrue(viewModel.state.value.votingPollIds.isEmpty())
     }
 
     private fun photo(n: Int) = LocalFile(uri = "/picked/$n.jpg", name = "$n.jpg", sizeBytes = 1_000, mimeType = "image/jpeg")
@@ -562,6 +728,90 @@ class ChatViewModelTest {
         runCurrent()
 
         assertEquals(listOf<MessageDraft>(MessageDraft.Images(listOf(photo(2)))), messages.sent)
+    }
+
+    @Test
+    fun pickedPhotosOpenTheMediaEditorOnTheFirstOfThem() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(pdf), source = AttachSource.Documents))
+        runCurrent()
+        assertNull(viewModel.state.value.mediaEditor)
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2)), source = AttachSource.Media))
+        runCurrent()
+        assertEquals(photo(1).uri, viewModel.state.value.mediaEditor?.focusKey)
+
+        // Files added while it is open move it to the first new one.
+        viewModel.onAction(ChatAction.AttachFiles(listOf(video), source = AttachSource.Media))
+        runCurrent()
+        assertEquals(video.uri, viewModel.state.value.mediaEditor?.focusKey)
+
+        viewModel.onAction(ChatAction.CloseMediaEditor)
+        runCurrent()
+        assertNull(viewModel.state.value.mediaEditor)
+        assertEquals(3, viewModel.state.value.attachments.size)
+    }
+
+    @Test
+    fun mediaEditorClosesWithTheLastPhotoAndOnSend() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2)), source = AttachSource.Media))
+
+        viewModel.onAction(ChatAction.RemoveAttachment(photo(1).uri))
+        runCurrent()
+        assertNotNull(viewModel.state.value.mediaEditor)
+
+        viewModel.onAction(ChatAction.RemoveAttachment(photo(2).uri))
+        runCurrent()
+        assertNull(viewModel.state.value.mediaEditor)
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(3)), source = AttachSource.Media))
+        viewModel.onAction(ChatAction.SendMessage(""))
+        runCurrent()
+        assertNull(viewModel.state.value.mediaEditor)
+    }
+
+    @Test
+    fun stagedFilesCanBeReorderedAndOpenedInTheEditor() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2), photo(3)), source = AttachSource.Media))
+        viewModel.onAction(ChatAction.CloseMediaEditor)
+
+        viewModel.onAction(ChatAction.MoveAttachment(photo(3).uri, toIndex = 0))
+        viewModel.onAction(ChatAction.OpenMediaEditor(photo(2).uri))
+        runCurrent()
+
+        assertEquals(listOf(photo(3).uri, photo(1).uri, photo(2).uri), viewModel.state.value.attachments.map { it.key })
+        assertEquals(photo(2).uri, viewModel.state.value.mediaEditor?.focusKey)
+    }
+
+    @Test
+    fun editedPhotosAreSentAsRenderedInTheQualityChosen() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val rendered = LocalFile(uri = "/edited/1.jpg", name = "1.jpg", sizeBytes = 900, mimeType = "image/jpeg")
+        val edits = ImageEditsUi(quarterTurns = 1)
+        viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2)), source = AttachSource.Media))
+
+        viewModel.onAction(ChatAction.ApplyImageEdits(photo(1).uri, edits, rendered))
+        viewModel.onAction(ChatAction.SetAttachmentQuality(photo(2).uri, MediaQuality.High))
+        runCurrent()
+        val edited = viewModel.state.value.attachments.first()
+        assertEquals(photo(1).uri, edited.key)
+        assertEquals(rendered, edited.file)
+        assertEquals(photo(1), edited.source)
+        assertEquals(edits, edited.edits)
+
+        viewModel.onAction(ChatAction.ClearImageEdits(photo(2).uri))
+        viewModel.onAction(ChatAction.SendMessage(""))
+        runCurrent()
+
+        assertEquals(
+            listOf<MessageDraft>(
+                MessageDraft.Images(listOf(rendered, photo(2)), qualities = mapOf(photo(2).uri to MediaQuality.High)),
+            ),
+            messages.sent,
+        )
     }
 
     @Test
@@ -976,85 +1226,6 @@ class ChatViewModelTest {
     }
 
     @Test
-    fun recentPhotosAreStagedInTapOrderAndRemovedOnSecondTap() = runTest(dispatcher) {
-        library.items = listOf(DeviceMedia("a", isVideo = false), DeviceMedia("b", isVideo = true, durationMillis = 42_000))
-        val (viewModel, _) = createViewModel()
-
-        viewModel.onAction(ChatAction.LoadRecentMedia)
-        runCurrent()
-        assertEquals(
-            RecentMediaUi.Loaded(
-                items = persistentListOf(
-                    RecentMediaItemUi(id = "a", thumbnail = DeviceMediaThumbnail("a"), isVideo = false, duration = null),
-                    RecentMediaItemUi(id = "b", thumbnail = DeviceMediaThumbnail("b"), isVideo = true, duration = "0:42"),
-                ),
-                isLimited = false,
-            ),
-            viewModel.state.value.recentMedia,
-        )
-
-        viewModel.onAction(ChatAction.ToggleRecentMedia("b"))
-        runCurrent()
-        viewModel.onAction(ChatAction.ToggleRecentMedia("a"))
-        runCurrent()
-        assertEquals(listOf("b", "a"), viewModel.state.value.selectedRecentMedia)
-        assertEquals(listOf("b", "a"), viewModel.state.value.attachments.map { it.key })
-
-        viewModel.onAction(ChatAction.ToggleRecentMedia("b"))
-        runCurrent()
-        assertEquals(listOf("a"), viewModel.state.value.selectedRecentMedia)
-        assertEquals(listOf("a"), viewModel.state.value.attachments.map { it.key })
-        assertTrue(viewModel.state.value.importingRecentMedia.isEmpty())
-    }
-
-    @Test
-    fun recentPhotosAskForAccessAndRememberARefusal() = runTest(dispatcher) {
-        library.access = MediaLibraryAccess.Denied
-        val (viewModel, _) = createViewModel()
-
-        viewModel.onAction(ChatAction.LoadRecentMedia)
-        runCurrent()
-        assertEquals(RecentMediaUi.NeedsAccess(isDenied = false), viewModel.state.value.recentMedia)
-
-        viewModel.onAction(ChatAction.PhotoAccessDenied)
-        viewModel.onAction(ChatAction.LoadRecentMedia)
-        runCurrent()
-        assertEquals(RecentMediaUi.NeedsAccess(isDenied = true), viewModel.state.value.recentMedia)
-
-        library.access = MediaLibraryAccess.Limited
-        viewModel.onAction(ChatAction.LoadRecentMedia)
-        runCurrent()
-        assertEquals(RecentMediaUi.Loaded(items = persistentListOf(), isLimited = true), viewModel.state.value.recentMedia)
-    }
-
-    @Test
-    fun recentPhotosStayHiddenWithoutAPhotoLibrary() = runTest(dispatcher) {
-        library.isSupported = false
-        val (viewModel, _) = createViewModel()
-
-        viewModel.onAction(ChatAction.LoadRecentMedia)
-        runCurrent()
-
-        assertEquals(RecentMediaUi.Hidden, viewModel.state.value.recentMedia)
-    }
-
-    @Test
-    fun recentPhotoThatCannotBePreparedIsReported() = runTest(dispatcher) {
-        library.items = listOf(DeviceMedia("a", isVideo = false))
-        library.importResult = { AppResult.Failure(MediaLibraryError.Unavailable) }
-        val (viewModel, effects) = createViewModel()
-        viewModel.onAction(ChatAction.LoadRecentMedia)
-        runCurrent()
-
-        viewModel.onAction(ChatAction.ToggleRecentMedia("a"))
-        runCurrent()
-
-        assertTrue(viewModel.state.value.attachments.isEmpty())
-        assertTrue(viewModel.state.value.importingRecentMedia.isEmpty())
-        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMediaLibraryError(MediaLibraryError.Unavailable)), effects)
-    }
-
-    @Test
     fun mutingAConversationStoresTheEndOfTheMuteAndConfirms() = runTest(dispatcher) {
         val (viewModel, effects) = createViewModel()
         conversations.conversation.value = AppResult.Success(preview())
@@ -1068,6 +1239,20 @@ class ChatViewModelTest {
             listOf<Pair<ConversationId, Instant?>>(conversationId to Instant.parse("2026-10-08T20:00:00Z")),
             notifications.mutes,
         )
+        assertEquals(listOf<ChatEffect>(ChatEffect.ConversationMuteChanged(isMuted = true)), effects)
+    }
+
+    @Test
+    fun mutingAConversationUntilFurtherNoticeStoresTheFarFutureInstant() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.MuteConversation(MuteDuration.Always))
+        advanceUntilIdle()
+
+        // "Until I turn them back on" is a mute, never the `null` that would switch them on.
+        assertEquals(listOf<Pair<ConversationId, Instant?>>(conversationId to MuteDuration.Forever), notifications.mutes)
         assertEquals(listOf<ChatEffect>(ChatEffect.ConversationMuteChanged(isMuted = true)), effects)
     }
 

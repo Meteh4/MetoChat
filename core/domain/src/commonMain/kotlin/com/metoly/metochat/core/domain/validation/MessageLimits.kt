@@ -35,8 +35,32 @@ public object MessageLimits {
     /** Bars of a voice message waveform. */
     public const val WAVEFORM_BARS: Int = 48
 
-    /** Longest side of a photo after compression. */
+    /** Longest side of a photo after compression in standard quality. */
     public const val MAX_IMAGE_DIMENSION: Int = 2048
+
+    /** Longest side of a photo sent in high quality ("HD", ADR 0024). */
+    public const val MAX_HD_IMAGE_DIMENSION: Int = 4096
+
+    /**
+     * A picked video may be this large where videos are compressed before they are sent
+     * (ADR 0028): what is uploaded is the compressed copy, which must fit [MAX_FILE_BYTES].
+     */
+    public const val MAX_VIDEO_SOURCE_BYTES: Long = 2L * 1024 * 1024 * 1024
+
+    /** Short side of a video sent in standard quality, in pixels (a 16:9 video becomes 1280×720). */
+    public const val VIDEO_STANDARD_SHORT_SIDE: Int = 720
+
+    /** Short side of a video sent in high quality ("HD"). */
+    public const val VIDEO_HD_SHORT_SIDE: Int = 1080
+
+    /** Target bit rate of a video re-encoded in standard quality, in bits per second. */
+    public const val VIDEO_STANDARD_BITRATE: Int = 2_500_000
+
+    /** Target bit rate of a video re-encoded in high quality, in bits per second. */
+    public const val VIDEO_HD_BITRATE: Int = 6_000_000
+
+    /** The least a trimmed video may keep. */
+    public val MIN_VIDEO_DURATION: Duration = 1.seconds
 
     /**
      * Extensions of the audio files that can be sent (the audio picker offers these). Files whose

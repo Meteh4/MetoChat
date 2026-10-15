@@ -27,6 +27,7 @@ import com.metoly.metochat.core.database.entity.PendingReadEntity
 import com.metoly.metochat.core.database.entity.ProfileEntity
 import com.metoly.metochat.core.database.entity.StickerPackEntity
 import com.metoly.metochat.core.database.entity.StickerPackItemEntity
+import com.metoly.metochat.core.database.entity.StickerRecentUseEntity
 
 /**
  * The app's single local database: an offline cache of what the server returned for the
@@ -49,6 +50,7 @@ import com.metoly.metochat.core.database.entity.StickerPackItemEntity
         MetadataEntity::class,
         StickerPackEntity::class,
         StickerPackItemEntity::class,
+        StickerRecentUseEntity::class,
         MediaFileEntity::class,
     ],
     version = MetoDatabase.VERSION,
@@ -80,7 +82,7 @@ public abstract class MetoDatabase : RoomDatabase() {
     public abstract fun mediaFileDao(): MediaFileDao
 
     internal companion object {
-        const val VERSION: Int = 9
+        const val VERSION: Int = 11
         const val FILE_NAME: String = "metochat.db"
     }
 }

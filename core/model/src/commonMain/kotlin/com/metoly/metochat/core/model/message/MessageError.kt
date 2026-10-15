@@ -52,6 +52,10 @@ public sealed interface MessageError {
     @Serializable
     public data object MessageNotFound : MessageError
 
+    /** The message was refused: one of the two users has blocked the other (ADR 0029). */
+    @Serializable
+    public data object Blocked : MessageError
+
     @Serializable
     public data object SessionExpired : MessageError
 

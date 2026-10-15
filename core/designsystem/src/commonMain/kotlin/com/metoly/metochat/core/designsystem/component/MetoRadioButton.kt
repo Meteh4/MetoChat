@@ -20,6 +20,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
+import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import kotlinx.coroutines.launch
@@ -38,9 +40,13 @@ import kotlinx.coroutines.launch
  *
  * There is deliberately no Material ripple (no default Material 3 indication): the press
  * feedback is the circle itself. Under the finger the disc shrinks and a soft circular wash
- * fills the inside of the ring; an activation that changes the selection springs back with
- * a pop and is felt with `MetoHaptics.selectionChanged` (R-FB-2). Re-tapping the already
- * selected button does nothing perceivable, as a radio selection does not change.
+ * fills the inside of the ring, while the tab bar's lens grows out of its centre — a disc of
+ * clear glass, tinted with the selected colour, that rises past the ring and stays as long as the
+ * finger holds the button ([MetoPressLens], R-COMP-45); on release the lens shrinks back in (a
+ * quick tap still sees it grow all the way first), and an activation that changes the selection
+ * springs back with a pop and is felt with `MetoHaptics.selectionChanged` (R-FB-2). Re-tapping
+ * the already selected button does nothing perceivable beyond the press, as a radio selection
+ * does not change.
  *
  * One animated progress value drives the glow, the ring colour and the dot, and it is read
  * only in the draw / layer phases, so animating never recomposes (R-MOT-4, R-PERF-5). The
@@ -124,21 +130,34 @@ public fun MetoRadioButton(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(MetoSpacing.radioButtonSize)
-                .graphicsLayer {
-                    // Animated values are read in the layer phase only (R-PERF-5): the disc
-                    // grows into its glow and answers a press, without recomposing.
-                    val settled = progress.coerceIn(0f, 1f)
-                    val scale = pressScale * clickPop.value * (UNSELECTED_SCALE + (1f - UNSELECTED_SCALE) * settled)
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .drawBehind {
-                    drawMetoRadioButton(progress = progress, pressedProgress = pressedWash, colors = colors, enabled = enabled)
-                },
-        )
+        // The disc's frame, which never scales: the press lens is laid out from it. The disc is
+        // drawn inside with its press scale, and captured as the lens' own backdrop (R-COMP-42),
+        // so the lens refracts the disc as it is on screen.
+        val lensBackdrop = rememberMetoBackdropState()
+        Box(modifier = Modifier.size(MetoSpacing.radioButtonSize)) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .metoBackdropSource(lensBackdrop)
+                    .graphicsLayer {
+                        // Animated values are read in the layer phase only (R-PERF-5): the disc
+                        // grows into its glow and answers a press, without recomposing.
+                        val settled = progress.coerceIn(0f, 1f)
+                        val scale = pressScale * clickPop.value * (UNSELECTED_SCALE + (1f - UNSELECTED_SCALE) * settled)
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .drawBehind {
+                        drawMetoRadioButton(progress = progress, pressedProgress = pressedWash, colors = colors, enabled = enabled)
+                    },
+            )
+            MetoPressLens(
+                interactionSource = source,
+                backdrop = lensBackdrop,
+                color = colors.selectedColorFor(enabled),
+                active = onClick != null,
+            )
+        }
     }
 }
 

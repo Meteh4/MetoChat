@@ -20,7 +20,7 @@ class MetoChatApplication : Application() {
         // the default app on its own. Initializing it when the app first registers was too late there
         // (ADR 0013); without a complete configuration this only logs why push stays off.
         AndroidFirebaseApp.initialize(this)
-        // Before the first push arrives; Android 8+ needs the channel to show anything.
-        AppNotifications.createChannel(this)
+        // Before the first push arrives; Android 8+ needs the channels to show anything.
+        AppNotifications.createChannels(this)
     }
 }

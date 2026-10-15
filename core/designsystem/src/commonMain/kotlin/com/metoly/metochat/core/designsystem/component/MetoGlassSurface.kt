@@ -25,7 +25,9 @@ import com.metoly.metochat.core.designsystem.decoration.glassFill
  * @param fullyBlurred Blurs the whole backdrop, more strongly, instead of keeping part of it
  *   sharp on small surfaces; for text over busy content.
  * @param useOverlayBackdrop Prefer [LocalMetoOverlayBackdropState] over [LocalMetoBackdropState],
- *   for surfaces presented in their own window such as modal bottom sheets.
+ *   for surfaces presented in their own window such as modal bottom sheets — only those: a
+ *   surface drawn inside the graph is part of that capture and cannot blur it (it would draw no
+ *   glass at all).
  */
 @Composable
 public fun MetoGlassSurface(

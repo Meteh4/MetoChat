@@ -2,6 +2,7 @@ package com.metoly.metochat.core.domain.user.repository
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.model.friend.FriendError
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import kotlinx.coroutines.flow.Flow
 
@@ -17,4 +18,7 @@ public interface UserRepository {
 
     /** Exact, case-insensitive lookup by a normalized username; `null` when nobody has it. */
     public suspend fun findByUsername(username: String): AppResult<UserProfile?, FriendError>
+
+    /** The public profile of [userId]; `null` when there is no such user. */
+    public suspend fun getProfile(userId: UserId): AppResult<UserProfile?, FriendError>
 }

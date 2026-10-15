@@ -2,16 +2,22 @@ package com.metoly.metochat.feature.chat.impl.di
 
 import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.feature.chat.impl.navigation.ChatEntryProviderInstaller
 import com.metoly.metochat.feature.chat.impl.ui.ChatMediaUseCases
+import com.metoly.metochat.feature.chat.impl.ui.ChatOpenIntents
+import com.metoly.metochat.feature.chat.impl.ui.ChatPeerUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatStickerUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatViewModel
+import com.metoly.metochat.feature.chat.impl.ui.contact.ContactInfoUseCases
+import com.metoly.metochat.feature.chat.impl.ui.contact.ContactInfoViewModel
 import com.metoly.metochat.feature.chat.impl.ui.location.LocationPickerViewModel
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerUseCases
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerViewModel
+import com.metoly.metochat.feature.chat.impl.ui.media.gallery.ConversationMediaViewModel
 import com.metoly.metochat.feature.chat.impl.ui.starred.StarredMessagesViewModel
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.factoryOf
@@ -52,8 +58,10 @@ public val chatFeatureModule: Module = module {
             setActiveConversation = get(),
             media = get(),
             stickers = get(),
+            peer = get(),
         )
     }
+    factoryOf(::ChatPeerUseCases)
     factoryOf(::MediaViewerUseCases)
     // Ids arrive as Strings: Koin cannot look up parameters by value-class type.
     viewModel { (conversationId: String) ->
@@ -63,6 +71,7 @@ public val chatFeatureModule: Module = module {
             clock = get(),
             downloads = get(),
             downloadScope = get(named(APPLICATION_SCOPE)),
+            chatIntents = get(),
         )
     }
     viewModel { (conversationId: String, clientId: String, position: Int) ->
@@ -84,5 +93,24 @@ public val chatFeatureModule: Module = module {
         )
     }
     viewModel { StarredMessagesViewModel(loadStarredMessages = get()) }
+    // What another screen asks of a chat (the contact info's "search in chat"): one for the app.
+    single { ChatOpenIntents() }
+    factoryOf(::ContactInfoUseCases)
+    viewModel { (userId: String, conversationId: String?) ->
+        ContactInfoViewModel(
+            userId = UserId(userId),
+            initialConversationId = conversationId?.let(::ConversationId),
+            useCases = get(),
+            clock = get(),
+            chatIntents = get(),
+        )
+    }
+    viewModel { (conversationId: String) ->
+        ConversationMediaViewModel(
+            conversationId = ConversationId(conversationId),
+            observeConversationMedia = get(),
+            loadOlderMessages = get(),
+        )
+    }
     single<EntryProviderInstaller>(named("chat")) { ChatEntryProviderInstaller() }
 }

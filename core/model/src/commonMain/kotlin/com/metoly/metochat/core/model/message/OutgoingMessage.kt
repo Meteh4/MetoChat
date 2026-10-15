@@ -33,6 +33,14 @@ public sealed interface OutgoingMessageStatus {
     public data object Sending : OutgoingMessageStatus
 
     /**
+     * A file is being made ready for a while — a video trimmed or compressed (ADR 0028).
+     *
+     * @property progress 0..1 of that work.
+     */
+    @Serializable
+    public data class Preparing(val progress: Float) : OutgoingMessageStatus
+
+    /**
      * Files are being uploaded.
      *
      * @property progress 0..1 over all files of the message.

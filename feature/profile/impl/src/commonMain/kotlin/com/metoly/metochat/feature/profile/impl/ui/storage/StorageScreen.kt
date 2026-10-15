@@ -12,8 +12,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -21,7 +19,6 @@ import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -29,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
+import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicator
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -253,21 +252,17 @@ private fun StorageTopBar(state: StorageUiState, onAction: (StorageAction) -> Un
 
 @Composable
 private fun DeleteAllDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    MetoAlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(painter = painterResource(MetoIcons.Delete), contentDescription = null) },
-        title = { Text(stringResource(Res.string.storage_delete_all_title)) },
-        text = { Text(stringResource(Res.string.storage_delete_all_body)) },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-                Text(stringResource(Res.string.storage_delete_action))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(Res.string.storage_cancel)) }
-        },
+        title = stringResource(Res.string.storage_delete_all_title),
+        body = stringResource(Res.string.storage_delete_all_body),
+        icon = MetoIcons.Delete,
+        tint = MaterialTheme.colorScheme.error,
+        confirm = MetoDialogAction(
+            text = stringResource(Res.string.storage_delete_action),
+            onClick = onConfirm,
+            isDestructive = true,
+        ),
+        dismiss = MetoDialogAction(text = stringResource(Res.string.storage_cancel), onClick = onDismiss),
     )
 }

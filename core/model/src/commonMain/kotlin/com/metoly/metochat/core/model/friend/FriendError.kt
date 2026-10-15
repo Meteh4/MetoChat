@@ -22,6 +22,10 @@ public sealed interface FriendError {
     @Serializable
     public data object RequestNotFound : FriendError
 
+    /** Nothing passes between the two users: one of them has blocked the other (ADR 0029). */
+    @Serializable
+    public data object Blocked : FriendError
+
     @Serializable
     public data object SessionExpired : FriendError
 

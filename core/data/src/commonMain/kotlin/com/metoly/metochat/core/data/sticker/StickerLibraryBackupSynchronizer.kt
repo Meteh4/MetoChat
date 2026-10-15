@@ -7,6 +7,7 @@ import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.database.dao.StickerLibraryDao
 import com.metoly.metochat.core.database.entity.StickerPackEntity
 import com.metoly.metochat.core.database.entity.StickerPackItemEntity
+import com.metoly.metochat.core.model.sticker.StickerFormats
 import com.metoly.metochat.core.network.sticker.StickerLibraryBackupRemoteDataSource
 import com.metoly.metochat.core.network.sticker.StickerPackBackupDto
 import com.metoly.metochat.core.network.sticker.StickerPackItemBackupDto
@@ -298,11 +299,8 @@ internal class StickerLibraryBackupSynchronizer(
         return path
     }
 
-    private fun extensionFor(mimeType: String): String = when (mimeType) {
-        "image/png" -> "png"
-        "image/webp" -> "webp"
-        else -> error("Unsupported sticker MIME type: $mimeType")
-    }
+    private fun extensionFor(mimeType: String): String =
+        StickerFormats.extensionFor(mimeType) ?: error("Unsupported sticker MIME type: $mimeType")
 
     private fun StickerPackEntity.toBackup(userId: String) = StickerPackBackupDto(
         id = id,
@@ -359,9 +357,9 @@ internal class StickerLibraryBackupSynchronizer(
     private fun isCurrent(userId: String): Boolean = owner.userId.value == userId && network.isOnline.value
 
     private companion object {
-        const val MAX_STICKER_BYTES = 5 * 1024 * 1024
+        const val MAX_STICKER_BYTES = StickerFormats.MAX_BYTES
         const val INITIAL_RETRY_DELAY_MILLIS = 1_000L
         const val MAX_RETRY_DELAY_MILLIS = 60_000L
-        val SUPPORTED_STICKER_TYPES = setOf("image/webp", "image/png")
+        val SUPPORTED_STICKER_TYPES = StickerFormats.MIME_TYPES
     }
 }

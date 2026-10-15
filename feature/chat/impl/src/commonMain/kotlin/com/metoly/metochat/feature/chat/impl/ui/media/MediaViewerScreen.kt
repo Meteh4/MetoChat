@@ -49,6 +49,7 @@ import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.decoration.MetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
@@ -71,7 +72,6 @@ import com.metoly.metochat.feature.chat.impl.resources.media_viewer_share_failed
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.messageErrorText
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
-import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
@@ -164,6 +164,8 @@ internal fun MediaViewerScreen(
     toastState: MetoToastState,
     modifier: Modifier = Modifier,
 ) {
+    // The pages only: the glass chrome and the toast above blur the photo without capturing themselves.
+    val backdrop = rememberMetoBackdropState()
     Box(modifier = modifier.fillMaxSize().background(Color.Black)) {
         if (state.isLoading) {
             // The viewer is black by design in both themes, so the indicator is lit in white
@@ -173,12 +175,15 @@ internal fun MediaViewerScreen(
                 colors = MetoLoadingIndicatorDefaults.colors(indicatorColor = Color.White),
             )
         } else {
-            MediaPager(state = state, actions = actions)
+            MediaPager(state = state, actions = actions, backdrop = backdrop)
         }
-        MetoToastHost(
-            state = toastState,
-            modifier = Modifier.align(Alignment.Center).padding(MetoSpacing.md),
-        )
+        // The pager is the toast's backdrop (R-COMP-43) once there is one; before, an opaque pill.
+        CompositionLocalProvider(LocalMetoBackdropState provides backdrop.takeUnless { state.isLoading }) {
+            MetoToastHost(
+                state = toastState,
+                modifier = Modifier.align(Alignment.Center).padding(MetoSpacing.md),
+            )
+        }
     }
     state.deletion?.let { deletion ->
         MessageDeletionDialog(
@@ -191,7 +196,7 @@ internal fun MediaViewerScreen(
 }
 
 @Composable
-private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions) {
+private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, backdrop: MetoBackdropState) {
     val pages by rememberUpdatedState(state.pages)
     // Created once the opened item is known (state.isLoading), so it starts right there.
     val pagerState = rememberPagerState(initialPage = state.startPage) { pages.size }
@@ -202,15 +207,12 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions) {
     val replyState = rememberTextFieldState()
     var replyBarHeight by remember { mutableIntStateOf(0) }
     // The video the chrome gives controls to: the settled page, when it is a video.
-    var activeVideo by remember { mutableStateOf<VideoPlayerState?>(null) }
+    var activeVideo by remember { mutableStateOf<VideoPlayback?>(null) }
     val onVideoActiveChange = remember {
-        { player: VideoPlayerState, isActive: Boolean ->
-            activeVideo = if (isActive) player else activeVideo.takeUnless { it === player }
+        { playback: VideoPlayback, isActive: Boolean ->
+            activeVideo = if (isActive) playback else activeVideo.takeUnless { it === playback }
         }
     }
-    // The pages only: the glass chrome above blurs the photo without capturing itself.
-    val backdrop = rememberMetoBackdropState()
-
     SettledPageReporter(pagerState = pagerState, pages = { pages }, replyState = replyState, onAction = actions.onAction)
 
     val navigationBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -281,11 +283,11 @@ private fun BoxScope.MediaViewerChromeHost(
     actions: MediaViewerActions,
     onRotate: (key: String) -> Unit,
     onReplyBarHeightChanged: (Int) -> Unit,
-    activeVideo: VideoPlayerState?,
+    activeVideo: VideoPlayback?,
     videoInset: Dp,
 ) {
     val motion = MaterialTheme.motionScheme
-    VideoControlsHost(player = activeVideo, chromeVisible = chromeVisible, videoInset = videoInset)
+    VideoControlsHost(playback = activeVideo, chromeVisible = chromeVisible, videoInset = videoInset)
     AnimatedVisibility(
         visible = chromeVisible,
         enter = fadeIn(motion.defaultEffectsSpec()) + slideInVertically(motion.defaultSpatialSpec()) { -it / 2 },

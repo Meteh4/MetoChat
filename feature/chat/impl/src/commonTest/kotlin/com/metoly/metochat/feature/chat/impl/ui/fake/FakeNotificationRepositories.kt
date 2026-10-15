@@ -36,7 +36,7 @@ class FakeNotificationRepository : NotificationRepository {
 /** Records which conversation a screen reported as the one on screen. */
 class FakeInAppNotificationCenter : InAppNotificationCenter {
 
-    val activeConversation = MutableStateFlow<ConversationId?>(null)
+    override val activeConversation: MutableStateFlow<ConversationId?> = MutableStateFlow(null)
 
     override fun observeNotifications(): Flow<InAppNotification> = emptyFlow()
 

@@ -5,7 +5,14 @@ import kotlin.time.Instant
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
-/** Row returned by the direct- or group-conversation list RPC. */
+/**
+ * Row returned by the direct- or group-conversation list RPC.
+ *
+ * The `last_message_*` columns come from a `left join`: a conversation with no visible message
+ * (a chat just created, or re-opened after "delete chat" cleared it) has them all `null` —
+ * including the attachment count, hence nullable here rather than an `Int` default, which does not
+ * absorb an explicit JSON `null`.
+ */
 @Serializable
 public data class ConversationPreviewDto(
     @SerialName("conversation_id") val conversationId: String,
@@ -23,7 +30,7 @@ public data class ConversationPreviewDto(
     @SerialName("last_message_sender_id") val lastMessageSenderId: String? = null,
     @SerialName("last_message_kind") val lastMessageKind: String? = null,
     @SerialName("last_message_body") val lastMessageBody: String? = null,
-    @SerialName("last_message_attachment_count") val lastMessageAttachmentCount: Int = 0,
+    @SerialName("last_message_attachment_count") val lastMessageAttachmentCount: Int? = null,
     @SerialName("last_message_file_name") val lastMessageFileName: String? = null,
     @SerialName("last_message_duration_ms") val lastMessageDurationMs: Long? = null,
     @Serializable(with = InstantIso8601Serializer::class)

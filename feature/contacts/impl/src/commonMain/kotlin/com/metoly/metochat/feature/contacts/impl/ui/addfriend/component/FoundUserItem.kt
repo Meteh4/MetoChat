@@ -12,13 +12,12 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.ui.user.UserListItem
+import com.metoly.metochat.core.ui.user.UserTile
 import com.metoly.metochat.feature.contacts.impl.resources.Res
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_action_send_request
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_request_sent
@@ -27,10 +26,13 @@ import com.metoly.metochat.feature.contacts.impl.ui.addfriend.OutgoingRequestSta
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-private val ActionSize = MetoSpacing.xxxl
+private val ActionSize = MetoSpacing.touchTarget
 private val ProgressSize = MetoSpacing.xl
 
-/** The search result, with a send button that turns into a progress indicator and then a check mark. */
+/**
+ * The person the search found, as a tile: the whole tile sends the request, and the control at
+ * its end tells where the request stands — a send button, then a progress ring, then a check.
+ */
 @Composable
 internal fun FoundUserItem(
     foundUser: FoundUserUi,
@@ -39,16 +41,14 @@ internal fun FoundUserItem(
     modifier: Modifier = Modifier,
 ) {
     val motion = MaterialTheme.motionScheme
-    Surface(
+    val canSend = sendEnabled && foundUser.requestStatus == OutgoingRequestStatus.NotSent
+    UserTile(
+        title = foundUser.user.displayName,
+        avatarUrl = foundUser.user.avatarUrl,
         modifier = modifier,
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        UserListItem(
-            nickname = foundUser.user.nickname,
-            fullName = foundUser.user.fullName,
-            avatarUrl = foundUser.user.avatarUrl,
-        ) {
+        supportingText = foundUser.user.handle,
+        onClick = onSendRequestClick.takeIf { canSend },
+        trailing = {
             AnimatedContent(
                 targetState = foundUser.requestStatus,
                 transitionSpec = {
@@ -60,10 +60,7 @@ internal fun FoundUserItem(
             ) { status ->
                 Box(modifier = Modifier.size(ActionSize), contentAlignment = Alignment.Center) {
                     when (status) {
-                        OutgoingRequestStatus.NotSent -> IconButton(
-                            onClick = onSendRequestClick,
-                            enabled = sendEnabled,
-                        ) {
+                        OutgoingRequestStatus.NotSent -> IconButton(onClick = onSendRequestClick, enabled = canSend) {
                             Icon(
                                 painter = painterResource(MetoIcons.Send),
                                 contentDescription = stringResource(Res.string.add_friend_action_send_request),
@@ -82,6 +79,6 @@ internal fun FoundUserItem(
                     }
                 }
             }
-        }
-    }
+        },
+    )
 }

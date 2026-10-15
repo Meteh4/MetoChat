@@ -4,7 +4,8 @@
 // FCM Android SDK reports through `FirebaseMessagingService.onRegistered` (firebase-messaging
 // 25.1+); the deprecated registration token flow is not used. Messages are **data only**: the app
 // builds the notification itself, so it can open the right chat, hide it while the conversation is
-// on screen and keep the wording under one roof.
+// on screen and keep the wording under one roof. A silent message (`PushNotification.silent`)
+// carries data only and travels with normal priority.
 
 import type { FcmConfig } from "./config.ts";
 import { signJwt } from "./jwt.ts";
@@ -39,17 +40,24 @@ export async function sendToInstallation(
     body: JSON.stringify({
       message: {
         fid: installationId,
-        data: {
-          ...notification.data,
-          title: notification.title,
-          body: notification.body,
-        },
-        android: {
-          // Data messages wake a backgrounded app only with high priority.
-          priority: "high",
-          ttl: "600s",
-          collapse_key: notification.collapseKey,
-        },
+        data: notification.silent
+          ? { ...notification.data, badge: `${notification.badge}` }
+          : {
+            ...notification.data,
+            title: notification.title,
+            body: notification.body,
+            badge: `${notification.badge}`,
+          },
+        android: notification.silent
+          // Nothing to show: a normal-priority message is delivered when the device is awake and
+          // never spends the app's high-priority quota on a notification nobody sees.
+          ? { priority: "normal", ttl: "300s", collapse_key: notification.collapseKey }
+          : {
+            // Data messages wake a backgrounded app only with high priority.
+            priority: "high",
+            ttl: "600s",
+            collapse_key: notification.collapseKey,
+          },
       },
     }),
   });

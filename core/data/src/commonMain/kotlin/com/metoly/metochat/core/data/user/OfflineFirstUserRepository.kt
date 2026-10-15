@@ -10,6 +10,7 @@ import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.database.dao.ProfileDao
 import com.metoly.metochat.core.domain.user.repository.UserRepository
 import com.metoly.metochat.core.model.friend.FriendError
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.network.user.UserRemoteDataSource
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -69,6 +70,15 @@ internal class OfflineFirstUserRepository(
             onSuccess = { AppResult.Success(it?.toDomain()) },
             onFailure = { error ->
                 log.w(error) { "User search failed" }
+                AppResult.Failure(error.toFriendError())
+            },
+        )
+
+    override suspend fun getProfile(userId: UserId): AppResult<UserProfile?, FriendError> =
+        suspendRunCatching { remote.fetchProfile(userId.value) }.fold(
+            onSuccess = { AppResult.Success(it?.toDomain()) },
+            onFailure = { error ->
+                log.w(error) { "Loading a profile failed" }
                 AppResult.Failure(error.toFriendError())
             },
         )

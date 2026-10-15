@@ -1,0 +1,4 @@
+<resources>
+    <!-- Accent of the app's notifications: the MetoChat indigo seed (core:designsystem Color.kt). -->
+    <color name="notification_accent">#FF4C56AF</color>
+</resources>

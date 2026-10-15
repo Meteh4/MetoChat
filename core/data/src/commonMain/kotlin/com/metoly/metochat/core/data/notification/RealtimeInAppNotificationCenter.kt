@@ -20,7 +20,9 @@ import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -52,7 +54,7 @@ internal class RealtimeInAppNotificationCenter(
 
     private val log = Logger.withTag("InAppNotifications")
 
-    private val activeConversationId = MutableStateFlow<String?>(null)
+    private val activeConversationId = MutableStateFlow<ConversationId?>(null)
     private val currentPreferences = MutableStateFlow(NotificationPreferences.Default)
     private val announcements = MutableSharedFlow<InAppNotification>(
         extraBufferCapacity = ANNOUNCEMENT_BUFFER,
@@ -81,8 +83,10 @@ internal class RealtimeInAppNotificationCenter(
     override fun observeNotifications(): Flow<InAppNotification> = announcements.asSharedFlow()
 
     override fun setActiveConversation(conversationId: ConversationId?) {
-        activeConversationId.value = conversationId?.value
+        activeConversationId.value = conversationId
     }
+
+    override val activeConversation: StateFlow<ConversationId?> = activeConversationId.asStateFlow()
 
     private suspend fun listen(userId: String) {
         network.isOnline.collectLatest { online ->
@@ -103,7 +107,7 @@ internal class RealtimeInAppNotificationCenter(
         val announcements = decider.decide(
             snapshot = fresh,
             userId = userId,
-            activeConversationId = activeConversationId.value,
+            activeConversationId = activeConversationId.value?.value,
             preferences = currentPreferences.value,
             now = clock.now(),
         )

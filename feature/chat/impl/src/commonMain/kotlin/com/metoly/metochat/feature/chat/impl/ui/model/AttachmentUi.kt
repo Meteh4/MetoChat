@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.core.model.message.MessageDraft
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.serialization.Serializable
@@ -17,7 +18,7 @@ internal enum class AttachmentKind { Image, Video, Audio, Document }
 /** The picker files came from, which decides how they are sent ([attachmentKindOf]). */
 @Serializable
 internal enum class AttachSource {
-    /** The photo & video picker, the camera or the recent photos of the panel. */
+    /** The photo & video picker or the camera. */
     Media,
 
     /** The document picker: files are sent as documents, even photos. */
@@ -36,13 +37,35 @@ internal enum class AttachSource {
 /**
  * A picked file waiting above the composer until the user sends (or removes) it.
  *
- * @property libraryId the recent photo it was chosen from in the attachment panel (shown as
- *   selected there), `null` for files from the pickers.
+ * @property file what is sent: the picked file, or the copy rendered with [edits].
+ * @property original the photo as picked while [file] is a rendered copy, so edits can go on from
+ *   where they were (the media editor, ADR 0024); `null` while [file] is the picked one.
+ * @property edits what the rendered [file] shows, `null` when the photo is sent as picked.
+ * @property videoEdits how a video is cut and muted when it is sent (ADR 0028); `null` when it
+ *   goes out whole, with its sound.
+ * @property quality how much a photo or video is reduced when it is sent.
  */
 @Immutable
 @Serializable
-internal data class StagedAttachmentUi(val file: LocalFile, val kind: AttachmentKind, val libraryId: String? = null) {
-    val key: String get() = file.uri
+internal data class StagedAttachmentUi(
+    val file: LocalFile,
+    val kind: AttachmentKind,
+    val original: LocalFile? = null,
+    val edits: ImageEditsUi? = null,
+    val videoEdits: VideoEditsUi? = null,
+    val quality: MediaQuality = MediaQuality.Standard,
+) {
+    /** Something was done to the file in the media editor. */
+    val isEdited: Boolean get() = edits != null || videoEdits != null
+
+    /** Stable for as long as the file is staged, whatever is done to it: the picked file's uri. */
+    val key: String get() = source.uri
+
+    /** The photo as picked: what edits are made to and rendered from. */
+    val source: LocalFile get() = original ?: file
+
+    /** A photo or a video: what the media editor shows. */
+    val isMedia: Boolean get() = kind == AttachmentKind.Image || kind == AttachmentKind.Video
 }
 
 /**
@@ -98,12 +121,24 @@ internal fun buildDrafts(attachments: List<StagedAttachmentUi>, text: String): L
     if (attachments.isEmpty()) return if (caption == null) emptyList() else listOf(MessageDraft.Text(text))
 
     val drafts = ArrayList<MessageDraft>()
-    val images = attachments.filter { it.kind == AttachmentKind.Image }.map { it.file }
-    if (images.isNotEmpty()) drafts += MessageDraft.Images(files = images, caption = null)
+    val images = attachments.filter { it.kind == AttachmentKind.Image }
+    if (images.isNotEmpty()) {
+        drafts += MessageDraft.Images(
+            files = images.map { it.file },
+            caption = null,
+            qualities = images
+                .filter { it.quality != MediaQuality.Standard }
+                .associate { it.file.uri to it.quality },
+        )
+    }
     attachments.forEach { attachment ->
         when (attachment.kind) {
             AttachmentKind.Image -> Unit
-            AttachmentKind.Video -> drafts += MessageDraft.Video(file = attachment.file, caption = null)
+            AttachmentKind.Video -> drafts += MessageDraft.Video(
+                file = attachment.file,
+                caption = null,
+                edits = (attachment.videoEdits ?: VideoEditsUi()).toVideoEdits(attachment.quality),
+            )
             AttachmentKind.Audio -> drafts += MessageDraft.AudioFile(file = attachment.file, caption = null)
             AttachmentKind.Document -> drafts += MessageDraft.Document(file = attachment.file, caption = null)
         }

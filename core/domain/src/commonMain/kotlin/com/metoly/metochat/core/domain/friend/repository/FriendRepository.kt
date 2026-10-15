@@ -2,11 +2,14 @@ package com.metoly.metochat.core.domain.friend.repository
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.friend.FriendCursor
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.friend.FriendRequest
 import com.metoly.metochat.core.model.friend.FriendRequestId
 import com.metoly.metochat.core.model.friend.FriendRequestOutcome
+import com.metoly.metochat.core.model.friend.ReportReason
+import com.metoly.metochat.core.model.friend.UserRelationship
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
@@ -48,4 +51,26 @@ public interface FriendRepository {
 
     /** Answers a request; it leaves [observeIncomingRequests] at once on success. */
     public suspend fun respondToFriendRequest(requestId: FriendRequestId, accept: Boolean): EmptyResult<FriendError>
+
+    /**
+     * Where the signed-in user stands with [userId] (ADR 0029): read from the server and read
+     * again whenever a friendship or a block of the signed-in user changes.
+     */
+    public fun observeRelationship(userId: UserId): Flow<AppResult<UserRelationship, FriendError>>
+
+    /** Ends the friendship with [userId]; both may ask again later. */
+    public suspend fun removeFriend(userId: UserId): EmptyResult<FriendError>
+
+    /** Blocks [userId]: no message, request or direct chat passes between the two until [unblockUser]. */
+    public suspend fun blockUser(userId: UserId): EmptyResult<FriendError>
+
+    public suspend fun unblockUser(userId: UserId): EmptyResult<FriendError>
+
+    /** Reports [userId] for [reason]; [conversationId] is the chat the report is made from, if any. */
+    public suspend fun reportUser(
+        userId: UserId,
+        reason: ReportReason,
+        details: String?,
+        conversationId: ConversationId?,
+    ): EmptyResult<FriendError>
 }

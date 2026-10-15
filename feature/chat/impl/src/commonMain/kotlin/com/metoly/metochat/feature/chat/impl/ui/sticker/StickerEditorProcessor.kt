@@ -1,8 +1,13 @@
 package com.metoly.metochat.feature.chat.impl.ui.sticker
 
 import androidx.compose.ui.geometry.Offset
+import com.metoly.metochat.feature.chat.impl.ui.sticker.editor.StickerOrientation
 import io.github.yuroyami.imagekodec.ImageKodec
 import io.github.yuroyami.imagekodec.KiteBitmap
+import io.github.yuroyami.imagekodec.flippedHorizontal
+import io.github.yuroyami.imagekodec.rotated180
+import io.github.yuroyami.imagekodec.rotated270
+import io.github.yuroyami.imagekodec.rotated90
 import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.max
@@ -125,8 +130,26 @@ internal fun paintStickerMask(
     return result
 }
 
-/** Renders an edited transparent square PNG with smooth resampling and a clean white sticker border. */
-internal fun encodeEditedStickerPng(source: KiteBitmap, crop: StickerCrop, mask: ByteArray): ByteArray {
+/**
+ * Renders an edited transparent square PNG with smooth resampling, turned as [orientation] shows
+ * it, with a clean white sticker border when [outline].
+ */
+internal fun encodeEditedStickerPng(
+    source: KiteBitmap,
+    crop: StickerCrop,
+    mask: ByteArray,
+    orientation: StickerOrientation = StickerOrientation(),
+    outline: Boolean = true,
+): ByteArray = ImageKodec.encodePng(renderEditedSticker(source, crop, mask, orientation, outline))
+
+/** The sticker as [encodeEditedStickerPng] saves it, before encoding. */
+internal fun renderEditedSticker(
+    source: KiteBitmap,
+    crop: StickerCrop,
+    mask: ByteArray,
+    orientation: StickerOrientation,
+    outline: Boolean,
+): KiteBitmap {
     require(source.width > 0 && source.height > 0 && source.argb.size == source.width * source.height)
     require(mask.size == source.width * source.height)
 
@@ -153,8 +176,36 @@ internal fun encodeEditedStickerPng(source: KiteBitmap, crop: StickerCrop, mask:
         }
     }
 
-    addWhiteOutline(pixels)
-    return ImageKodec.encodePng(KiteBitmap(OUTPUT_SIZE, OUTPUT_SIZE, pixels))
+    if (outline) addWhiteOutline(pixels)
+    return KiteBitmap(OUTPUT_SIZE, OUTPUT_SIZE, pixels).oriented(orientation)
+}
+
+/** Turns and mirrors a square render as the editor showed it (the mirror comes after the turns). */
+private fun KiteBitmap.oriented(orientation: StickerOrientation): KiteBitmap {
+    val turned = when (orientation.quarterTurns) {
+        1 -> rotated90()
+        2 -> rotated180()
+        3 -> rotated270()
+        else -> this
+    }
+    return if (orientation.mirrored) turned.flippedHorizontal() else turned
+}
+
+/**
+ * The visibility mask an automatic cutout gives the editor: the cutout's alpha, resampled with the
+ * nearest pixel to the editor's source size when the two differ. Fully transparent cutout pixels
+ * hide the source; everything else keeps the cutout's confidence as coverage.
+ */
+internal fun cutoutMaskFor(cutout: KiteBitmap, width: Int, height: Int): ByteArray {
+    val mask = ByteArray(width * height)
+    for (y in 0 until height) {
+        val cutoutY = (y.toLong() * cutout.height / height).toInt().coerceIn(0, cutout.height - 1)
+        for (x in 0 until width) {
+            val cutoutX = (x.toLong() * cutout.width / width).toInt().coerceIn(0, cutout.width - 1)
+            mask[y * width + x] = (cutout.argb[cutoutY * cutout.width + cutoutX] ushr 24).toByte()
+        }
+    }
+    return mask
 }
 
 private fun sampleMaskedPixel(source: KiteBitmap, mask: ByteArray, x: Float, y: Float): Int {

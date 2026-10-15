@@ -19,10 +19,14 @@ import com.metoly.metochat.core.domain.conversation.usecase.LoadMoreConversation
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
+import com.metoly.metochat.core.domain.friend.usecase.BlockUserUseCase
 import com.metoly.metochat.core.domain.friend.usecase.LoadMoreFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.LoadMoreIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveIncomingFriendRequestsUseCase
+import com.metoly.metochat.core.domain.friend.usecase.ObserveUserRelationshipUseCase
+import com.metoly.metochat.core.domain.friend.usecase.RemoveFriendUseCase
+import com.metoly.metochat.core.domain.friend.usecase.ReportUserUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SearchFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
@@ -32,6 +36,7 @@ import com.metoly.metochat.core.domain.group.usecase.LeaveGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LoadMoreGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.RemoveGroupMemberUseCase
+import com.metoly.metochat.core.domain.group.usecase.RemoveGroupPhotoUseCase
 import com.metoly.metochat.core.domain.group.usecase.RenameGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.UpdateGroupMemberRoleUseCase
 import com.metoly.metochat.core.domain.group.usecase.UpdateGroupPhotoUseCase
@@ -44,10 +49,9 @@ import com.metoly.metochat.core.domain.media.usecase.DeleteStoredMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
-import com.metoly.metochat.core.domain.media.usecase.ImportDeviceMediaUseCase
-import com.metoly.metochat.core.domain.media.usecase.LoadRecentDeviceMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.LoadImageBytesUseCase
 import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
+import com.metoly.metochat.core.domain.media.usecase.PreviewVideoUseCase
 import com.metoly.metochat.core.domain.media.usecase.SaveMediaToDeviceUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
@@ -81,12 +85,21 @@ import com.metoly.metochat.core.domain.sticker.CreateStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.DeleteStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.ImportStickerFilesUseCase
 import com.metoly.metochat.core.domain.sticker.LoadStickerPhotoUseCase
+import com.metoly.metochat.core.domain.sticker.ObserveRecentStickersUseCase
 import com.metoly.metochat.core.domain.sticker.ObserveStickerPacksUseCase
+import com.metoly.metochat.core.domain.sticker.RecordStickerUseUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerBackgroundUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerUseCase
+import com.metoly.metochat.core.domain.sticker.RenameStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
+import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
+import com.metoly.metochat.core.domain.user.usecase.GetUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
+import com.metoly.metochat.core.domain.user.usecase.RemoveAvatarUseCase
 import com.metoly.metochat.core.domain.user.usecase.SearchUserByUsernameUseCase
+import com.metoly.metochat.core.domain.user.usecase.UpdateAvatarUseCase
+import com.metoly.metochat.core.domain.user.usecase.UpdateBioUseCase
+import com.metoly.metochat.core.domain.user.usecase.UpdateProfileDetailsUseCase
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.factoryOf
 import org.koin.dsl.module
@@ -106,12 +119,22 @@ public val domainModule: Module = module {
 
     factoryOf(::ObserveCurrentUserProfileUseCase)
     factoryOf(::SearchUserByUsernameUseCase)
+    factoryOf(::GetUserProfileUseCase)
+    factoryOf(::UpdateProfileDetailsUseCase)
+    factoryOf(::UpdateBioUseCase)
+    factoryOf(::UpdateAvatarUseCase)
+    factoryOf(::RemoveAvatarUseCase)
+    factoryOf(::CheckUsernameAvailabilityUseCase)
     factoryOf(::ObserveIncomingFriendRequestsUseCase)
     factoryOf(::LoadMoreIncomingFriendRequestsUseCase)
     factoryOf(::ObserveFriendsUseCase)
     factoryOf(::LoadMoreFriendsUseCase)
     factoryOf(::SearchFriendsUseCase)
     factoryOf(::SendFriendRequestUseCase)
+    factoryOf(::ObserveUserRelationshipUseCase)
+    factoryOf(::RemoveFriendUseCase)
+    factoryOf(::BlockUserUseCase)
+    factoryOf(::ReportUserUseCase)
     factoryOf(::RespondToFriendRequestUseCase)
     factoryOf(::ObserveGroupsUseCase)
     factoryOf(::LoadMoreGroupsUseCase)
@@ -121,6 +144,7 @@ public val domainModule: Module = module {
     factoryOf(::RemoveGroupMemberUseCase)
     factoryOf(::UpdateGroupMemberRoleUseCase)
     factoryOf(::UpdateGroupPhotoUseCase)
+    factoryOf(::RemoveGroupPhotoUseCase)
     factoryOf(::LeaveGroupUseCase)
     factoryOf(::ObserveConversationsUseCase)
     factoryOf(::LoadMoreConversationsUseCase)
@@ -152,8 +176,6 @@ public val domainModule: Module = module {
     factoryOf(::DownloadMediaUseCase)
     factoryOf(::GetPlayableUrlUseCase)
     factoryOf(::LoadImageBytesUseCase)
-    factoryOf(::LoadRecentDeviceMediaUseCase)
-    factoryOf(::ImportDeviceMediaUseCase)
     factoryOf(::GetOpenableFileUseCase)
     factoryOf(::ObserveStoredMediaUseCase)
     factoryOf(::DeleteStoredMediaUseCase)
@@ -162,6 +184,7 @@ public val domainModule: Module = module {
     factoryOf(::StartVoiceRecordingUseCase)
     factoryOf(::SendVoiceRecordingUseCase)
     factoryOf(::CancelVoiceRecordingUseCase)
+    factoryOf(::PreviewVideoUseCase)
     factoryOf(::GetCurrentLocationUseCase)
     factoryOf(::DescribeLocationUseCase)
     factoryOf(::SearchPlacesUseCase)
@@ -174,6 +197,9 @@ public val domainModule: Module = module {
     factoryOf(::SaveStickerUseCase)
     factoryOf(::RemoveStickerUseCase)
     factoryOf(::RemoveStickerBackgroundUseCase)
+    factoryOf(::RenameStickerPackUseCase)
+    factoryOf(::ObserveRecentStickersUseCase)
+    factoryOf(::RecordStickerUseUseCase)
 
     factoryOf(::ObserveNotificationPreferencesUseCase)
     factoryOf(::UpdateNotificationPreferencesUseCase)

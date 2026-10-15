@@ -12,6 +12,8 @@ import kotlinx.serialization.Serializable
  * @property title display name, group title, or the handle when there is none.
  * @property handle e.g. "@jane" for a direct chat.
  * @property memberCount number of group participants, including the signed-in user.
+ * @property groupPhotoPath Storage path of the group's photo (`chat-media`), `null` without one.
+ * @property userId the peer's id for a direct chat (its contact info opens from the top bar); `null` for a group.
  */
 @Immutable
 @Serializable
@@ -21,12 +23,15 @@ internal data class ChatPeerUi(
     val avatarUrl: String?,
     val isGroup: Boolean = false,
     val memberCount: Int = 0,
+    val groupPhotoPath: String? = null,
+    val userId: String? = null,
 )
 
 internal fun UserProfile.toChatPeerUi(): ChatPeerUi = ChatPeerUi(
     title = displayName?.takeIf { it.isNotBlank() } ?: "@$username",
     handle = "@$username",
     avatarUrl = avatarUrl,
+    userId = id.value,
 )
 
 internal fun ConversationPreview.toGroupMemberNames(): Map<String, String> =
@@ -44,5 +49,6 @@ internal fun ConversationPreview.toChatHeaderUi(): ChatPeerUi? = when (kind) {
         avatarUrl = null,
         isGroup = true,
         memberCount = participants.size,
+        groupPhotoPath = groupPhotoPath,
     )
 }

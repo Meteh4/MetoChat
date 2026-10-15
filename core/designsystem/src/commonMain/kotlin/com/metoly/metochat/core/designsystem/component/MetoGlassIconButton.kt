@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
@@ -17,11 +18,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import com.metoly.metochat.core.designsystem.decoration.GlassKind
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.glassFill
 import com.metoly.metochat.core.designsystem.decoration.glassPressScale
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 /**
  * A round glass icon button, like the iOS glass buttons floating over photos: fully blurred
@@ -30,6 +32,8 @@ import com.metoly.metochat.core.designsystem.decoration.glassPressScale
  *
  * @param tint A color laid over the glass, e.g. a dark tint that keeps the icon legible over
  *   bright photos.
+ * @param size The visual diameter. A smaller button (the editable avatar's edit badge) keeps the
+ *   accessible touch target: its interactive area is padded out to [MetoSpacing.touchTarget].
  * @param content The icon; it gets the theme's on-surface color.
  */
 @Composable
@@ -38,6 +42,7 @@ public fun MetoGlassIconButton(
     modifier: Modifier = Modifier,
     tint: Color? = null,
     enabled: Boolean = true,
+    size: Dp = MetoSpacing.touchTarget,
     content: @Composable () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -55,7 +60,8 @@ public fun MetoGlassIconButton(
     CompositionLocalProvider(LocalContentColor provides colors.onSurface) {
         Box(
             modifier = modifier
-                .size(IconButtonSize)
+                .minimumInteractiveComponentSize()
+                .size(size)
                 .graphicsLayer {
                     scaleX = pressScale.value
                     scaleY = pressScale.value
@@ -79,4 +85,3 @@ public fun MetoGlassIconButton(
 
 /** Small controls swell more, as on iOS. */
 private const val ICON_BUTTON_PRESSED_SCALE = 1.12f
-private val IconButtonSize = 48.dp

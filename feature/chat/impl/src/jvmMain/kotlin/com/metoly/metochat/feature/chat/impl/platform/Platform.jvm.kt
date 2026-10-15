@@ -17,6 +17,14 @@ internal actual fun externalMapUri(latitude: Double, longitude: Double, label: S
 
 internal actual val canShareFiles: Boolean = false
 
+/**
+ * Only the macOS player seeks with AVPlayer's default tolerance, to the nearest keyframe
+ * (`docs/upstream/composemediaplayer-macos-precise-seek.patch`); the Windows player drops the
+ * frames before the target and the Linux player seeks with `GST_SEEK_FLAG_ACCURATE`.
+ */
+internal actual val videoSeeksAreExact: Boolean =
+    !System.getProperty("os.name").orEmpty().contains("mac", ignoreCase = true)
+
 internal actual val sendsOnEnterKey: Boolean = true
 
 internal actual suspend fun shareFile(path: String) {

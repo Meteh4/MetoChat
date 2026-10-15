@@ -30,7 +30,8 @@ internal sealed interface ChatItemUi {
  *   edited or reacted to before).
  * @property time e.g. "14:05".
  * @property status delivery state of the user's own messages, `null` for the peer's.
- * @property uploadProgress 0..1 while the files of an own message upload; `null` otherwise.
+ * @property uploadProgress 0..1 while the files of an own message are prepared (a video
+ *   transcoded) or upload; `null` otherwise.
  * @property reply the quoted message, `null` when this is not a reply.
  * @property isEdited the sender changed the text or caption after sending.
  * @property reactions grouped by emoji, in the order they were first given.

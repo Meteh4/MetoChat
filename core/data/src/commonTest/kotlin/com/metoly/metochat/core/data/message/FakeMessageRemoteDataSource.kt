@@ -12,6 +12,9 @@ import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
+import com.metoly.metochat.core.network.message.dto.MessageKindDto
+import com.metoly.metochat.core.network.message.dto.PollDto
+import com.metoly.metochat.core.network.message.dto.PollOptionDto
 import com.metoly.metochat.core.network.message.dto.ReactionDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import kotlin.time.Instant
@@ -60,6 +63,22 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         clientId = "peer-client-${stored.size + 1}",
         body = body,
         createdAt = Instant.fromEpochSeconds(clock++),
+    ).also { stored += it }
+
+    /** A poll from the peer with [options] nobody voted on yet. */
+    fun storePollFromPeer(question: String, vararg options: String): MessageDto = MessageDto(
+        id = uuid(stored.size + 1),
+        conversationId = CONVERSATION,
+        senderId = PEER,
+        clientId = "peer-client-${stored.size + 1}",
+        kind = MessageKindDto.POLL,
+        body = question,
+        createdAt = Instant.fromEpochSeconds(clock++),
+        poll = PollDto(
+            options = options.mapIndexed { index, text ->
+                PollOptionDto(id = "option-$index", text = text, position = index)
+            },
+        ),
     ).also { stored += it }
 
     override suspend fun fetchMessages(conversationId: String, before: MessageCursorDto?, limit: Int): List<MessageDto> {
@@ -145,7 +164,13 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     override suspend fun createPoll(conversationId: String, clientId: String, request: CreatePollRequestDto): MessageDto =
         error("Polls are not faked: test them through the repository with their own fake")
 
-    override suspend fun votePoll(messageId: String, optionIds: List<String>) = Unit
+    /** Every vote asked of the server: the poll's message id with the chosen option ids. */
+    val votes = mutableListOf<Pair<String, List<String>>>()
+
+    override suspend fun votePoll(messageId: String, optionIds: List<String>) {
+        actionError?.let { throw it }
+        votes += messageId to optionIds
+    }
 
     override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> = emptyList()
 

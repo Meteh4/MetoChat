@@ -32,6 +32,14 @@ internal expect fun externalMapUri(latitude: Double, longitude: Double, label: S
 internal expect val canShareFiles: Boolean
 
 /**
+ * Whether the platform's video player lands a seek on the time asked for. ExoPlayer (Android)
+ * and the iOS player (a zero-tolerance seek) do; the desktop player seeks with AVPlayer's default
+ * tolerance and lands on the nearest keyframe, which can be seconds before the target — before
+ * the end, for a seek to the end.
+ */
+internal expect val videoSeeksAreExact: Boolean
+
+/**
  * Whether Enter sends a message and Shift+Enter starts a new line, as in desktop chat apps. On
  * phones Enter is the keyboard's new-line key and the send button sends.
  */

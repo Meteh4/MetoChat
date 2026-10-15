@@ -16,7 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.tooling.preview.Preview
-import com.metoly.metochat.core.designsystem.decoration.LocalMetoOverlayBackdropState
+import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
@@ -42,8 +42,8 @@ private fun MetoToastDarkPreview() {
  * The three kinds of toast above content they would float over.
  *
  * A preview is a still, and [MetoToastHost] draws a pill only while a message is queued, so the
- * pills are drawn directly. The backdrop is arranged the way a screen arranges it (R-COMP-42): the
- * content is captured first, and the glass above reads it through the overlay backdrop.
+ * pills are drawn directly. The backdrop is arranged the way a screen arranges it (R-COMP-42/43):
+ * the content is captured first, and the glass above reads it as the hosting layer's backdrop.
  */
 @Composable
 private fun MetoToastPreviewContent(modifier: Modifier = Modifier) {
@@ -53,7 +53,7 @@ private fun MetoToastPreviewContent(modifier: Modifier = Modifier) {
         Box(modifier = Modifier.fillMaxSize().metoBackdropSource(backdrop)) {
             PreviewConversation()
         }
-        CompositionLocalProvider(LocalMetoOverlayBackdropState provides backdrop) {
+        CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
             Column(
                 modifier = Modifier.align(Alignment.BottomCenter).padding(MetoSpacing.lg),
                 horizontalAlignment = Alignment.CenterHorizontally,

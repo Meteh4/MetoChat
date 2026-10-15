@@ -3,7 +3,9 @@ package com.metoly.metochat.feature.groups.impl.ui
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.friend.usecase.LoadMoreFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SearchFriendsUseCase
@@ -13,23 +15,29 @@ import com.metoly.metochat.core.domain.group.usecase.LeaveGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LoadMoreGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.RemoveGroupMemberUseCase
+import com.metoly.metochat.core.domain.group.usecase.RemoveGroupPhotoUseCase
 import com.metoly.metochat.core.domain.group.usecase.RenameGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.UpdateGroupMemberRoleUseCase
 import com.metoly.metochat.core.domain.group.usecase.UpdateGroupPhotoUseCase
+import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
-import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.model.group.GroupError
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.paging.FriendSearchController
 import com.metoly.metochat.core.ui.paging.FriendSearchState
 import com.metoly.metochat.core.ui.paging.LoadMoreController
+import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.core.ui.user.MetoUserSearch
+import kotlin.time.Clock
+import kotlin.time.Instant
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
@@ -38,14 +46,22 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
+import kotlinx.datetime.TimeZone
 
-/** Group list, creation and role-based member management. */
+/**
+ * Group list, creation and role-based member management. With a [pinnedGroupId] the view model
+ * serves the group info screen instead of the tab (ADR 0029): that group's settings are open
+ * from the start, and the group is read on its own — it need not be among the loaded pages of
+ * the list — so the screen shows it whatever the list holds.
+ */
 internal class GroupsViewModel(
     observeGroups: ObserveGroupsUseCase,
     loadMoreGroups: LoadMoreGroupsUseCase,
@@ -60,7 +76,12 @@ internal class GroupsViewModel(
     private val removeGroupMember: RemoveGroupMemberUseCase,
     private val updateGroupMemberRole: UpdateGroupMemberRoleUseCase,
     private val updateGroupPhoto: UpdateGroupPhotoUseCase,
+    private val removeGroupPhoto: RemoveGroupPhotoUseCase,
     private val leaveGroup: LeaveGroupUseCase,
+    private val setConversationMuted: SetConversationMutedUseCase,
+    private val clock: Clock,
+    observeConversation: ObserveConversationUseCase,
+    pinnedGroupId: String? = null,
 ) : ViewModel() {
 
     private val _effects = Channel<GroupsEffect>(Channel.BUFFERED)
@@ -90,7 +111,7 @@ internal class GroupsViewModel(
         onFailure = { error -> _effects.send(GroupsEffect.ShowFriendError(error)) },
     )
 
-    private val groups: Flow<PagedList<ConversationPreview>> = flow {
+    private val listedGroups: Flow<PagedList<ConversationPreview>> = flow {
         emit(PagedList())
         var lastLoaded: PagedList<ConversationPreview>? = null
         observeGroups().collect { result ->
@@ -104,6 +125,24 @@ internal class GroupsViewModel(
                     emit(lastLoaded ?: PagedList(isLoaded = true))
                 }
             }
+        }
+    }
+
+    /** The pinned group read on its own; `null` without one, or once it is gone (left, removed). */
+    private val pinnedGroup: Flow<ConversationPreview?> = if (pinnedGroupId == null) {
+        flowOf(null)
+    } else {
+        observeConversation(ConversationId(pinnedGroupId)).map { result ->
+            (result as? AppResult.Success)?.data?.takeIf { it.kind == ConversationKind.Group }
+        }
+    }
+
+    /** The list's pages, with the pinned group among them when the pages do not hold it. */
+    private val groups: Flow<PagedList<ConversationPreview>> = combine(listedGroups, pinnedGroup) { page, pinned ->
+        when {
+            pinned == null -> page
+            page.items.any { it.id == pinned.id } -> page
+            else -> page.copy(items = page.items + pinned, isLoaded = true)
         }
     }
 
@@ -158,7 +197,7 @@ internal class GroupsViewModel(
             null -> null
             is GroupsLocalDialog.Create -> GroupDialogUi.Create(
                 title = active.title,
-                selectedFriendIds = active.selectedFriendIds,
+                selectedFriendIds = active.selectedFriends.keys,
                 friends = friendOptions,
                 isFriendsLoading = if (search.isActive) !search.isLoaded else !friendPage.isLoaded,
                 canLoadMoreFriends = canLoadMoreFriends,
@@ -166,6 +205,8 @@ internal class GroupsViewModel(
                 isCreating = active.isCreating,
                 friendQuery = search.query,
                 hasFriends = friendPage.items.isNotEmpty(),
+                selectedFriends = active.selectedFriends.values.toImmutableList(),
+                photoUri = active.photo?.uri,
             )
             is GroupsLocalDialog.Manage -> {
                 val group = visibleGroups.firstOrNull { it.id.value == active.groupId }
@@ -173,17 +214,23 @@ internal class GroupsViewModel(
                     null
                 } else {
                     val memberIds = group.participants.mapTo(mutableSetOf()) { it.profile.id.value }
+                    val members = group.participants
+                        .sortedByDescending { it.role == ConversationRole.Admin }
+                        .map { it.toGroupMemberUi() }
                     GroupDialogUi.Manage(
                         groupId = active.groupId,
-                        title = active.title,
-                        currentTitle = group.title.orEmpty(),
-                        members = group.participants.map { it.toGroupMemberUi() }.toImmutableList(),
+                        title = group.title.orEmpty(),
+                        members = members.toImmutableList(),
+                        adminCount = group.participants.count { it.role == ConversationRole.Admin },
                         photoPath = group.groupPhotoPath,
                         canManage = group.currentUserRole == ConversationRole.Admin,
                         currentUserId = currentUserId,
+                        page = active.page,
+                        notifications = group.mutedUntil.toNotificationsUi(isSaving = active.isSavingMute),
                         friends = friendOptions.filterNot { it.id in memberIds }.toImmutableList(),
                         isFriendsLoading = if (search.isActive) !search.isLoaded else !friendPage.isLoaded,
-                        selectedFriendIds = active.selectedFriendIds,
+                        selectedFriendIds = active.selectedFriends.keys,
+                        selectedFriends = active.selectedFriends.values.toImmutableList(),
                         canLoadMoreFriends = canLoadMoreFriends,
                         friendLoadMoreStatus = friendLoadMoreStatus,
                         isAddingMembers = active.isAddingMembers,
@@ -192,14 +239,12 @@ internal class GroupsViewModel(
                         isSavingTitle = active.isSavingTitle,
                         isSavingMembers = active.isSavingMembers,
                         isSavingPhoto = active.isSavingPhoto,
+                        pendingRemoval = active.pendingRemovalId?.let { id -> members.firstOrNull { it.id == id } },
+                        isLeaveConfirmationVisible = active.isLeaveConfirmationVisible,
+                        isLeaving = active.isLeaving,
                     )
                 }
             }
-            is GroupsLocalDialog.ConfirmLeave -> GroupDialogUi.ConfirmLeave(
-                groupId = active.groupId,
-                title = active.title,
-                isLeaving = active.isLeaving,
-            )
         }
         GroupsUiState(
             isLoading = !groupPage.isLoaded,
@@ -211,8 +256,18 @@ internal class GroupsViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), GroupsUiState())
 
+    init {
+        // The info screen: the pinned group's settings are open from the start (not through
+        // openManage, which wants the group in the list).
+        if (pinnedGroupId != null) {
+            friendSearch.search("")
+            local.value = GroupsLocalState(dialog = GroupsLocalDialog.Manage(groupId = pinnedGroupId))
+        }
+    }
+
     fun onAction(action: GroupsAction) {
         when (action) {
+            is GroupsAction.OpenMember -> _effects.trySend(GroupsEffect.OpenContact(action.memberId))
             GroupsAction.CreateClicked -> {
                 friendSearch.search("")
                 local.update { it.copy(dialog = GroupsLocalDialog.Create()) }
@@ -224,18 +279,25 @@ internal class GroupsViewModel(
             is GroupsAction.ToggleCreateFriend -> toggleCreateFriend(action.friendId)
             GroupsAction.ConfirmCreate -> create()
             is GroupsAction.ManageClicked -> openManage(action.groupId)
-            is GroupsAction.ManageTitleChanged -> updateManage {
-                copy(title = action.title.take(MAX_GROUP_TITLE_LENGTH))
-            }
-            GroupsAction.SaveTitle -> saveTitle()
-            is GroupsAction.GroupPhotoSelected -> savePhoto(action.photo)
+            is GroupsAction.OpenSettingsPage -> openSettingsPage(action.page)
+            GroupsAction.CloseSettingsPage -> closeSettingsPage()
+            is GroupsAction.SaveTitle -> saveTitle(action.title)
+            is GroupsAction.GroupPhotoSelected -> photoSelected(action.photo)
+            GroupsAction.RemoveGroupPhoto -> removePhoto()
+            is GroupsAction.MuteGroup -> setMuted(action.duration.endsAt(clock.now()))
+            GroupsAction.UnmuteGroup -> setMuted(null)
             GroupsAction.ToggleAddMembers -> toggleAddMembers()
             is GroupsAction.ToggleAddFriend -> toggleAddFriend(action.friendId)
             GroupsAction.ConfirmAddMembers -> addMembers()
-            is GroupsAction.RemoveMember -> removeMember(action.memberId)
+            is GroupsAction.RemoveMember -> requestRemoveMember(action.memberId)
+            GroupsAction.ConfirmRemoveMember -> removeMember()
+            GroupsAction.DismissRemoveMember -> updateManage { copy(pendingRemovalId = null) }
             is GroupsAction.ChangeRole -> changeRole(action.memberId, action.role)
-            GroupsAction.RequestLeave -> requestLeave()
+            GroupsAction.RequestLeave -> updateManage { copy(isLeaveConfirmationVisible = true) }
             GroupsAction.ConfirmLeave -> leave()
+            GroupsAction.DismissLeave -> updateManage {
+                if (isLeaving) this else copy(isLeaveConfirmationVisible = false)
+            }
             GroupsAction.LoadMoreGroups -> groupsLoadMore.loadMore()
             GroupsAction.RetryLoadMoreGroups -> groupsLoadMore.retry()
             is GroupsAction.FriendQueryChanged -> friendSearch.search(action.query)
@@ -248,16 +310,26 @@ internal class GroupsViewModel(
         }
     }
 
+    /**
+     * Creates the group and, if a photo was picked, uploads it to the new group before the chat
+     * opens; a photo that fails to upload is reported and the group is opened all the same — it
+     * can be set again from the group's settings.
+     */
     private fun create() {
         val active = local.value.dialog as? GroupsLocalDialog.Create ?: return
         val title = active.title.trim()
-        if (active.isCreating || title.isBlank() || active.selectedFriendIds.isEmpty()) return
+        if (active.isCreating || title.isBlank() || active.selectedFriends.isEmpty()) return
         local.update { it.copy(dialog = active.copy(isCreating = true)) }
         viewModelScope.launch {
-            when (val result = createGroup(title, active.selectedFriendIds.map(::UserId))) {
+            when (val result = createGroup(title, active.selectedFriends.keys.map(::UserId))) {
                 is AppResult.Success -> {
+                    // The group is there whatever happens to its photo: the chat opens either way,
+                    // and a photo that did not make it is reported over the chat, not in a sheet
+                    // that is closing.
+                    val photoResult = active.photo?.let { photo -> updateGroupPhoto(result.data, photo) }
                     local.update { it.copy(dialog = null) }
                     _effects.send(GroupsEffect.OpenChat(result.data.value))
+                    if (photoResult is AppResult.Failure) _effects.send(GroupsEffect.ShowGroupPhotoNotUploaded)
                 }
                 is AppResult.Failure -> {
                     local.update { current ->
@@ -271,188 +343,222 @@ internal class GroupsViewModel(
     }
 
     private fun openManage(groupId: String) {
-        val group = state.value.groups.firstOrNull { it.id == groupId } ?: return
+        if (state.value.groups.none { it.id == groupId }) return
         friendSearch.search("")
-        local.value = GroupsLocalState(
-            dialog = GroupsLocalDialog.Manage(groupId = groupId, title = group.title),
-        )
+        local.value = GroupsLocalState(dialog = GroupsLocalDialog.Manage(groupId = groupId))
     }
 
-    private fun saveTitle() {
-        val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
+    private fun openSettingsPage(page: GroupSettingsPage) {
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
-        val title = active.title.trim()
-        val currentTitle = manageUi.currentTitle
-        if (!manageUi.canManage || active.isSavingTitle || title.isBlank() || title == currentTitle) return
-        local.update { it.copy(dialog = active.copy(title = title, isSavingTitle = true)) }
-        viewModelScope.launch {
-            when (val result = renameGroup(ConversationId(active.groupId), title)) {
-                is AppResult.Success -> local.update { current ->
-                    val dialog = current.dialog as? GroupsLocalDialog.Manage
-                    if (dialog == null) current else current.copy(
-                        dialog = dialog.copy(title = title, isSavingTitle = false),
-                    )
-                }
-                is AppResult.Failure -> {
-                    local.update { current ->
-                        val dialog = current.dialog as? GroupsLocalDialog.Manage
-                        if (dialog == null) current else current.copy(dialog = dialog.copy(isSavingTitle = false))
-                    }
-                    _effects.send(GroupsEffect.ShowGroupError(result.error))
-                }
-            }
+        // Only an administrator changes the photo or the name; everybody may look at the members.
+        if (!manageUi.canManage && page != GroupSettingsPage.Members) return
+        updateManage { copy(page = page) }
+    }
+
+    /** Leaves the open sheet; a member picker left half-way is dropped with its search. */
+    private fun closeSettingsPage() {
+        val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
+        if (active.isBusy) return
+        if (active.isAddingMembers) friendSearch.search("")
+        updateManage {
+            copy(page = GroupSettingsPage.Overview, isAddingMembers = false, selectedFriends = emptyMap())
+        }
+    }
+
+    private fun saveTitle(title: String) {
+        val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
+        val normalized = title.trim()
+        if (!manageUi.canManage || normalized.isBlank() || normalized == manageUi.title) return
+        mutateGroup(
+            canStart = { !isSavingTitle },
+            begin = { copy(isSavingTitle = true) },
+            end = { copy(isSavingTitle = false) },
+            // The name is saved: the sheet that edited it has done its job.
+            onSuccess = { copy(isSavingTitle = false, page = GroupSettingsPage.Overview) },
+        ) { renameGroup(ConversationId(it.groupId), normalized) }
+    }
+
+    /** A photo came back from the picker: for a group being created it waits; for an open one it is saved. */
+    private fun photoSelected(file: LocalFile) {
+        when (state.value.dialog) {
+            is GroupDialogUi.Create -> updateCreate { if (isCreating) this else copy(photo = file) }
+            is GroupDialogUi.Manage -> savePhoto(file)
+            null -> Unit
         }
     }
 
     private fun savePhoto(photo: LocalFile) {
-        val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
-        if (!manageUi.canManage || active.isSavingPhoto || active.isSavingTitle || active.isSavingMembers) return
-        local.update { it.copy(dialog = active.copy(isSavingPhoto = true)) }
+        if (!manageUi.canManage) return
+        mutateGroup(
+            canStart = { !isBusy },
+            begin = { copy(isSavingPhoto = true, page = GroupSettingsPage.Overview) },
+            end = { copy(isSavingPhoto = false) },
+        ) { updateGroupPhoto(ConversationId(it.groupId), photo) }
+    }
+
+    private fun removePhoto() {
+        val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
+        if (!manageUi.canManage || manageUi.photoPath == null) return
+        mutateGroup(
+            canStart = { !isBusy },
+            begin = { copy(isSavingPhoto = true, page = GroupSettingsPage.Overview) },
+            end = { copy(isSavingPhoto = false) },
+        ) { removeGroupPhoto(ConversationId(it.groupId)) }
+    }
+
+    /**
+     * Silences this group until [mutedUntil], or switches its notifications back on with `null`.
+     * The server stores the mute per participant and the stored group row changes at once, so the
+     * sheet shows the new state through the group stream, as the chat list does.
+     */
+    private fun setMuted(mutedUntil: Instant?) {
+        val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
+        if (active.isSavingMute) return
+        local.update { it.copy(dialog = active.copy(isSavingMute = true)) }
         viewModelScope.launch {
-            when (val result = updateGroupPhoto(ConversationId(active.groupId), photo)) {
-                is AppResult.Success -> local.update { current ->
-                    val dialog = current.dialog as? GroupsLocalDialog.Manage
-                    if (dialog == null) current else current.copy(dialog = dialog.copy(isSavingPhoto = false))
-                }
-                is AppResult.Failure -> {
-                    local.update { current ->
-                        val dialog = current.dialog as? GroupsLocalDialog.Manage
-                        if (dialog == null) current else current.copy(dialog = dialog.copy(isSavingPhoto = false))
-                    }
-                    _effects.send(GroupsEffect.ShowGroupError(result.error))
-                }
-            }
+            val result = setConversationMuted(ConversationId(active.groupId), mutedUntil)
+            updateManage { copy(isSavingMute = false) }
+            if (result is AppResult.Failure) _effects.send(GroupsEffect.ShowMuteError(result.error))
         }
     }
 
     private fun addMembers() {
-        val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
-        if (!manageUi.canManage || active.isSavingMembers || active.selectedFriendIds.isEmpty()) return
-        local.update { it.copy(dialog = active.copy(isSavingMembers = true)) }
-        viewModelScope.launch {
-            when (val result = addGroupMembers(
-                ConversationId(active.groupId),
-                active.selectedFriendIds.map(::UserId),
-            )) {
-                is AppResult.Success -> {
-                    // The members arrived: the picker closes, and its search goes with it.
-                    friendSearch.search("")
-                    local.update { current ->
-                        val dialog = current.dialog as? GroupsLocalDialog.Manage
-                        if (dialog == null) current else current.copy(
-                            dialog = dialog.copy(
-                                isAddingMembers = false,
-                                selectedFriendIds = emptySet(),
-                                isSavingMembers = false,
-                            ),
-                        )
-                    }
-                }
-                is AppResult.Failure -> {
-                    local.update { current ->
-                        val dialog = current.dialog as? GroupsLocalDialog.Manage
-                        if (dialog == null) current else current.copy(dialog = dialog.copy(isSavingMembers = false))
-                    }
-                    _effects.send(GroupsEffect.ShowGroupError(result.error))
-                }
-            }
-        }
+        if (!manageUi.canManage) return
+        mutateGroup(
+            canStart = { !isSavingMembers && selectedFriends.isNotEmpty() },
+            begin = { copy(isSavingMembers = true) },
+            end = { copy(isSavingMembers = false) },
+            onSuccess = {
+                // The members arrived: the picker closes, and its search goes with it.
+                friendSearch.search("")
+                copy(isAddingMembers = false, selectedFriends = emptyMap(), isSavingMembers = false)
+            },
+        ) { addGroupMembers(ConversationId(it.groupId), it.selectedFriends.keys.map(::UserId)) }
     }
 
-    private fun removeMember(memberId: String) {
-        val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
-        if (active.isSavingMembers || state.value.dialog !is GroupDialogUi.Manage) return
-        val manageUi = state.value.dialog as GroupDialogUi.Manage
+    private fun requestRemoveMember(memberId: String) {
+        val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
         if (!manageUi.canManage || manageUi.currentUserId == memberId) return
-        local.update { it.copy(dialog = active.copy(isSavingMembers = true)) }
-        viewModelScope.launch {
-            when (val result = removeGroupMember(ConversationId(active.groupId), UserId(memberId))) {
-                is AppResult.Success -> local.update { current ->
-                    val dialog = current.dialog as? GroupsLocalDialog.Manage
-                    if (dialog == null) current else current.copy(dialog = dialog.copy(isSavingMembers = false))
-                }
-                is AppResult.Failure -> {
-                    local.update { current ->
-                        val dialog = current.dialog as? GroupsLocalDialog.Manage
-                        if (dialog == null) current else current.copy(dialog = dialog.copy(isSavingMembers = false))
-                    }
-                    _effects.send(GroupsEffect.ShowGroupError(result.error))
-                }
-            }
-        }
+        if (manageUi.members.none { it.id == memberId }) return
+        updateManage { copy(pendingRemovalId = memberId) }
+    }
+
+    private fun removeMember() {
+        val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
+        val memberId = manageUi.pendingRemoval?.id ?: return
+        if (!manageUi.canManage || manageUi.currentUserId == memberId) return
+        mutateGroup(
+            canStart = { !isSavingMembers },
+            begin = { copy(isSavingMembers = true) },
+            end = { copy(isSavingMembers = false, pendingRemovalId = null) },
+        ) { removeGroupMember(ConversationId(it.groupId), UserId(memberId)) }
     }
 
     private fun changeRole(memberId: String, role: ConversationRole) {
-        val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
-        if (active.isSavingMembers || !manageUi.canManage || manageUi.currentUserId == memberId) return
-        local.update { it.copy(dialog = active.copy(isSavingMembers = true)) }
-        viewModelScope.launch {
-            when (val result = updateGroupMemberRole(ConversationId(active.groupId), UserId(memberId), role)) {
-                is AppResult.Success -> local.update { current ->
-                    val dialog = current.dialog as? GroupsLocalDialog.Manage
-                    if (dialog == null) current else current.copy(dialog = dialog.copy(isSavingMembers = false))
-                }
-                is AppResult.Failure -> {
-                    local.update { current ->
-                        val dialog = current.dialog as? GroupsLocalDialog.Manage
-                        if (dialog == null) current else current.copy(dialog = dialog.copy(isSavingMembers = false))
-                    }
-                    _effects.send(GroupsEffect.ShowGroupError(result.error))
-                }
-            }
-        }
-    }
-
-    private fun requestLeave() {
-        val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
-        local.value = GroupsLocalState(dialog = GroupsLocalDialog.ConfirmLeave(active.groupId, active.title))
+        if (!manageUi.canManage || manageUi.currentUserId == memberId) return
+        mutateGroup(
+            canStart = { !isSavingMembers },
+            begin = { copy(isSavingMembers = true) },
+            end = { copy(isSavingMembers = false) },
+        ) { updateGroupMemberRole(ConversationId(it.groupId), UserId(memberId), role) }
     }
 
     private fun leave() {
-        val active = local.value.dialog as? GroupsLocalDialog.ConfirmLeave ?: return
-        if (active.isLeaving) return
+        val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
+        if (active.isLeaving || !active.isLeaveConfirmationVisible) return
         local.update { it.copy(dialog = active.copy(isLeaving = true)) }
         viewModelScope.launch {
             when (val result = leaveGroup(ConversationId(active.groupId))) {
-                is AppResult.Success -> local.update { it.copy(dialog = null) }
+                // The group is gone from the device: so is everything that was open about it.
+                is AppResult.Success -> {
+                    local.update { it.copy(dialog = null) }
+                    _effects.send(GroupsEffect.LeftGroup(active.groupId))
+                }
                 is AppResult.Failure -> {
-                    local.update { current ->
-                        val dialog = current.dialog as? GroupsLocalDialog.ConfirmLeave
-                        if (dialog == null) current else current.copy(dialog = dialog.copy(isLeaving = false))
-                    }
+                    updateManage { copy(isLeaving = false, isLeaveConfirmationVisible = false) }
                     _effects.send(GroupsEffect.ShowGroupError(result.error))
                 }
             }
         }
     }
 
-    private fun toggleCreateFriend(friendId: String) {
-        updateCreate {
-            val selected = selectedFriendIds
-            copy(selectedFriendIds = if (friendId in selected) selected - friendId else selected + friendId)
+    /**
+     * One change to the open group: marks the dialog busy with [begin], runs [operation], then
+     * [onSuccess] or [end] (and the error toast). The dialog may have been closed by the time the
+     * answer arrives; then the answer changes nothing.
+     */
+    private fun mutateGroup(
+        canStart: GroupsLocalDialog.Manage.() -> Boolean,
+        begin: GroupsLocalDialog.Manage.() -> GroupsLocalDialog.Manage,
+        end: GroupsLocalDialog.Manage.() -> GroupsLocalDialog.Manage,
+        onSuccess: GroupsLocalDialog.Manage.() -> GroupsLocalDialog.Manage = end,
+        operation: suspend (GroupsLocalDialog.Manage) -> EmptyResult<GroupError>,
+    ) {
+        val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
+        if (!active.canStart()) return
+        local.update { it.copy(dialog = active.begin()) }
+        viewModelScope.launch {
+            when (val result = operation(active)) {
+                is AppResult.Success -> updateManage(onSuccess)
+                is AppResult.Failure -> {
+                    updateManage(end)
+                    _effects.send(GroupsEffect.ShowGroupError(result.error))
+                }
+            }
         }
     }
 
+    private fun Instant?.toNotificationsUi(isSaving: Boolean): GroupNotificationsUi {
+        val now = clock.now()
+        if (this == null || this <= now) return GroupNotificationsUi(isSaving = isSaving)
+        if (MuteDuration.isForever(this)) return GroupNotificationsUi(isMuted = true, isSaving = isSaving)
+        val timeZone = TimeZone.currentSystemDefault()
+        val today = MetoDateTimeFormatter.localDate(now, timeZone)
+        val day = MetoDateTimeFormatter.localDate(this, timeZone)
+        val time = MetoDateTimeFormatter.time(this, timeZone)
+        val end = if (day == today) {
+            MuteEndUi.Today(time)
+        } else {
+            MuteEndUi.OnDay(MetoDateTimeFormatter.messageDay(day, today), time)
+        }
+        return GroupNotificationsUi(isMuted = true, mutedUntil = end, isSaving = isSaving)
+    }
+
+    private fun toggleCreateFriend(friendId: String) {
+        val createUi = state.value.dialog as? GroupDialogUi.Create ?: return
+        val friend = createUi.friends.firstOrNull { it.id == friendId }
+        updateCreate { copy(selectedFriends = selectedFriends.toggled(friendId, friend)) }
+    }
+
+    /**
+     * Picks [friend] or drops the friend with [id] again. The picked friend is kept as shown, so the
+     * choice stays visible (and undoable) while a search lists other people.
+     */
+    private fun Map<String, GroupFriendUi>.toggled(id: String, friend: GroupFriendUi?): Map<String, GroupFriendUi> =
+        when {
+            id in this -> this - id
+            friend != null -> this + (id to friend)
+            else -> this
+        }
+
     private fun toggleAddMembers() {
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
-        if (!manageUi.canManage) return
+        if (!manageUi.canManage || manageUi.isSavingMembers) return
         // Hiding the list also drops the query that filtered it: the box is gone with the list.
         if (manageUi.isAddingMembers) friendSearch.search("")
         updateManage {
-            copy(isAddingMembers = !isAddingMembers, selectedFriendIds = emptySet())
+            copy(isAddingMembers = !isAddingMembers, selectedFriends = emptyMap())
         }
     }
 
     private fun toggleAddFriend(friendId: String) {
         val manageUi = state.value.dialog as? GroupDialogUi.Manage ?: return
         if (!manageUi.canManage || !manageUi.isAddingMembers) return
-        updateManage {
-            val selected = selectedFriendIds
-            copy(selectedFriendIds = if (friendId in selected) selected - friendId else selected + friendId)
-        }
+        val friend = manageUi.friends.firstOrNull { it.id == friendId }
+        updateManage { copy(selectedFriends = selectedFriends.toggled(friendId, friend)) }
     }
 
     private inline fun updateCreate(transform: GroupsLocalDialog.Create.() -> GroupsLocalDialog.Create) {
@@ -474,12 +580,7 @@ internal class GroupsViewModel(
         val dismissed = local.updateAndGet { current ->
             when (val active = current.dialog) {
                 is GroupsLocalDialog.Create -> if (active.isCreating) current else GroupsLocalState()
-                is GroupsLocalDialog.Manage -> {
-                    if (active.isSavingTitle || active.isSavingMembers || active.isSavingPhoto) current else GroupsLocalState()
-                }
-                is GroupsLocalDialog.ConfirmLeave -> if (active.isLeaving) current else {
-                    GroupsLocalState(dialog = GroupsLocalDialog.Manage(active.groupId, active.title))
-                }
+                is GroupsLocalDialog.Manage -> if (active.isBusy) current else GroupsLocalState()
                 null -> current
             }
         }
@@ -488,61 +589,12 @@ internal class GroupsViewModel(
         if (dismissed != before) friendSearch.search("")
     }
 
-    private fun ConversationPreview.toGroupRowUi(): GroupRowUi = GroupRowUi(
-        id = id.value,
-        title = title.orEmpty(),
-        memberCount = participants.size,
-        unreadCount = unreadCount,
-        photoPath = groupPhotoPath,
-    )
-
-    private fun UserProfile.toGroupFriendUi(): GroupFriendUi = GroupFriendUi(
-        id = id.value,
-        title = displayName?.takeIf(String::isNotBlank) ?: "@$username",
-        handle = "@$username",
-        avatarUrl = avatarUrl,
-    )
-
-    private fun ConversationParticipant.toGroupMemberUi(): GroupMemberUi = GroupMemberUi(
-        id = profile.id.value,
-        title = profile.displayName?.takeIf(String::isNotBlank) ?: "@${profile.username}",
-        handle = "@${profile.username}",
-        avatarUrl = profile.avatarUrl,
-        role = role,
-    )
-
     /** The three lists one dialog needs: the groups, the friends and the current friend search. */
     private data class FriendsPage(
         val groups: PagedList<ConversationPreview>,
         val friends: PagedList<UserProfile>,
         val search: FriendSearchState,
     )
-
-    private data class GroupsLocalState(val dialog: GroupsLocalDialog? = null)
-
-    private sealed interface GroupsLocalDialog {
-        data class Create(
-            val title: String = "",
-            val selectedFriendIds: Set<String> = emptySet(),
-            val isCreating: Boolean = false,
-        ) : GroupsLocalDialog
-
-        data class Manage(
-            val groupId: String,
-            val title: String,
-            val selectedFriendIds: Set<String> = emptySet(),
-            val isAddingMembers: Boolean = false,
-            val isSavingTitle: Boolean = false,
-            val isSavingMembers: Boolean = false,
-            val isSavingPhoto: Boolean = false,
-        ) : GroupsLocalDialog
-
-        data class ConfirmLeave(
-            val groupId: String,
-            val title: String,
-            val isLeaving: Boolean = false,
-        ) : GroupsLocalDialog
-    }
 
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L

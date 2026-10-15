@@ -13,12 +13,18 @@ import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
 
-/** Split into the two independent sections of the sheet, so each recomposes only for its own changes. */
+/**
+ * Split into the independent sections of the sheet, so each recomposes only for its own changes.
+ *
+ * @property me The signed-in user, whose username the sheet offers to copy; `null` until the
+ * profile is known (the tile is left out, not shown empty).
+ */
 @Immutable
 @Serializable
 internal data class AddFriendUiState(
     val search: UserSearchUiState = UserSearchUiState(),
     val incomingRequests: IncomingRequestsUiState = IncomingRequestsUiState(),
+    val me: ContactUi? = null,
 )
 
 @Immutable

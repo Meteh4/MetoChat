@@ -35,4 +35,24 @@ public enum class StickerLibraryError {
     BackgroundRemovalUnavailable,
     ProcessingFailed,
     StorageFailure,
+    /** An animation with more frames or pixels than a sticker may carry even after thinning. */
+    AnimationTooLong,
 }
+
+/** Which sticker a recent use points at: one of the user's own, or one shipped with the app. */
+@Serializable
+public sealed interface StickerRef {
+
+    @Serializable
+    public data class Library(val packId: String, val stickerId: String) : StickerRef
+
+    @Serializable
+    public data class Bundled(val id: String) : StickerRef
+}
+
+/** A sticker the user sent lately; the library lists them newest first. */
+@Serializable
+public data class RecentSticker(
+    public val ref: StickerRef,
+    public val usedAtMillis: Long,
+)

@@ -63,7 +63,7 @@ internal fun rememberAttachmentPickers(
     ) { files -> files?.let { deliver(it, AttachSource.Audio) } }
     val camera = rememberCameraLauncher { file -> file?.let { deliver(listOf(it), AttachSource.Media) } }
     val stickers = rememberFilePickerLauncher(
-        type = FileKitType.File(setOf("webp", "png")),
+        type = FileKitType.File(setOf("webp", "png", "gif")),
         mode = FileKitMode.Multiple(maxItems = 30),
     ) { files -> files?.let { deliver(it, AttachSource.Sticker) } }
     val stickerPhoto = rememberFilePickerLauncher(

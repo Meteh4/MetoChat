@@ -14,6 +14,8 @@ kotlin {
 
         commonMain.dependencies {
             implementation(projects.feature.chat.api)
+            // The group chat's header opens the group's info screen (ADR 0029); the api holds the route only.
+            implementation(projects.feature.groups.api)
             implementation(libs.imagekodec.core)
             // Photos and video thumbnails in bubbles and the viewer.
             implementation(libs.coil.compose)

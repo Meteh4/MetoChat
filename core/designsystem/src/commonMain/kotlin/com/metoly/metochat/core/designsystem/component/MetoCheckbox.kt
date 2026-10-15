@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
+import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import kotlinx.coroutines.launch
@@ -41,9 +43,13 @@ import kotlinx.coroutines.launch
  *
  * There is deliberately no Material ripple (no default Material 3 indication): the press
  * feedback is the circle itself. Under the finger the disc shrinks and a soft circular wash
- * fills the inside of the ring; on release it springs back with a pop, growing into the new
- * state. A toggle the checkbox performs itself is also felt with `MetoHaptics.toggled`
- * (R-FB-2); a display-only checkbox plays nothing, because its parent owns that tap.
+ * fills the inside of the ring, while the tab bar's lens grows out of its centre — a disc of
+ * clear glass, tinted with the checked colour, that rises past the ring and stays as long as the
+ * finger holds the checkbox ([MetoPressLens], R-COMP-45); on release the lens shrinks back in
+ * (a quick tap still sees it grow all the way first) and the disc springs back with a pop,
+ * growing into the new state. A toggle the checkbox performs itself is also felt with
+ * `MetoHaptics.toggled` (R-FB-2); a display-only checkbox plays nothing, because its parent
+ * owns that tap.
  *
  * One animated progress value drives the glow, the ring colour and the check mark, and it is
  * read only in the draw / layer phases, so animating never recomposes (R-MOT-4, R-PERF-5).
@@ -123,21 +129,34 @@ public fun MetoCheckbox(
             ),
         contentAlignment = Alignment.Center,
     ) {
-        Box(
-            modifier = Modifier
-                .size(MetoSpacing.checkboxSize)
-                .graphicsLayer {
-                    // Animated values are read in the layer phase only (R-PERF-5): the disc
-                    // grows into its glow and answers a press, without recomposing.
-                    val settled = progress.coerceIn(0f, 1f)
-                    val scale = pressScale * clickPop.value * (UNCHECKED_SCALE + (1f - UNCHECKED_SCALE) * settled)
-                    scaleX = scale
-                    scaleY = scale
-                }
-                .drawBehind {
-                    drawMetoCheckbox(progress = progress, pressedProgress = pressedWash, colors = colors, enabled = enabled)
-                },
-        )
+        // The disc's frame, which never scales: the press lens is laid out from it. The disc is
+        // drawn inside with its press scale, and captured as the lens' own backdrop (R-COMP-42),
+        // so the lens refracts the disc as it is on screen.
+        val lensBackdrop = rememberMetoBackdropState()
+        Box(modifier = Modifier.size(MetoSpacing.checkboxSize)) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .metoBackdropSource(lensBackdrop)
+                    .graphicsLayer {
+                        // Animated values are read in the layer phase only (R-PERF-5): the disc
+                        // grows into its glow and answers a press, without recomposing.
+                        val settled = progress.coerceIn(0f, 1f)
+                        val scale = pressScale * clickPop.value * (UNCHECKED_SCALE + (1f - UNCHECKED_SCALE) * settled)
+                        scaleX = scale
+                        scaleY = scale
+                    }
+                    .drawBehind {
+                        drawMetoCheckbox(progress = progress, pressedProgress = pressedWash, colors = colors, enabled = enabled)
+                    },
+            )
+            MetoPressLens(
+                interactionSource = source,
+                backdrop = lensBackdrop,
+                color = colors.checkedColorFor(enabled),
+                active = onCheckedChange != null,
+            )
+        }
     }
 }
 

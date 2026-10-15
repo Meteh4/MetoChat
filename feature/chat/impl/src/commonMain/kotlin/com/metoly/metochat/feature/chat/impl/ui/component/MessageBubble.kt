@@ -506,12 +506,15 @@ private fun BubbleBody(
             listState = listState,
             onLoadStickerAsset = callbacks.onLoadStickerAsset,
             onUnloadStickerAsset = callbacks.onUnloadStickerAsset,
+            enabled = interactive,
+            onOpen = { callbacks.onOpenSticker(message.key, body.sticker) },
         )
         is MessageBodyUi.Poll -> PollBody(
             message = message,
             poll = body.poll,
             contentColor = contentColor,
             interactive = interactive,
+            isVoting = message.messageId?.let(callbacks.isVotingOnPoll) ?: false,
             onVote = { optionIds -> message.messageId?.let { callbacks.onVotePoll(it, optionIds) } },
         )
         is MessageBodyUi.System -> Unit

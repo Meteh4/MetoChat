@@ -32,6 +32,18 @@ public data class LocationViewerRoute(val latitude: Double, val longitude: Doubl
 @Serializable
 public data object StarredMessagesRoute : NavKey
 
+/**
+ * The contact info of user [userId] (ADR 0029): who they are, where the signed-in user stands
+ * with them, and what the two share. [conversationId] is the direct chat it was opened from, when
+ * it was opened from one; otherwise the screen looks the chat up itself.
+ */
+@Serializable
+public data class ContactInfoRoute(val userId: String, val conversationId: String? = null) : NavKey
+
+/** All the photos and videos of a conversation, as a gallery; a tap opens the media viewer. */
+@Serializable
+public data class ConversationMediaRoute(val conversationId: String) : NavKey
+
 public val chatNavKeySerializers: SerializersModule = SerializersModule {
     polymorphic(NavKey::class) {
         subclass(ChatRoute::class, ChatRoute.serializer())
@@ -39,5 +51,7 @@ public val chatNavKeySerializers: SerializersModule = SerializersModule {
         subclass(LocationPickerRoute::class, LocationPickerRoute.serializer())
         subclass(LocationViewerRoute::class, LocationViewerRoute.serializer())
         subclass(StarredMessagesRoute::class, StarredMessagesRoute.serializer())
+        subclass(ContactInfoRoute::class, ContactInfoRoute.serializer())
+        subclass(ConversationMediaRoute::class, ConversationMediaRoute.serializer())
     }
 }

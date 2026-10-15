@@ -11,7 +11,6 @@ import platform.Photos.*
 import platform.UserNotifications.UNAuthorizationOptionAlert
 import platform.UserNotifications.UNAuthorizationOptionBadge
 import platform.UserNotifications.UNAuthorizationOptionSound
-import platform.UserNotifications.UNAuthorizationStatusAuthorized
 import platform.UserNotifications.UNUserNotificationCenter
 import platform.darwin.dispatch_async
 import platform.darwin.dispatch_get_main_queue
@@ -28,7 +27,6 @@ public actual fun rememberPermissionRequest(
                 AppPermission.Microphone -> requestMicrophone { granted -> currentOnResult(granted) }
                 // CoreLocation shows its own prompt when the location is requested.
                 AppPermission.Location -> currentOnResult(true)
-                AppPermission.PhotoLibrary -> requestPhotoLibrary(PHAccessLevelReadWrite) { granted -> currentOnResult(granted) }
                 // Saving needs only add-only access, which never reveals the user's photos.
                 AppPermission.SaveMedia -> requestPhotoLibrary(PHAccessLevelAddOnly) { granted -> currentOnResult(granted) }
                 AppPermission.Notifications -> requestNotifications { granted -> currentOnResult(granted) }

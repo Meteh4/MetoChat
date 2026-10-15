@@ -6,6 +6,8 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(projects.feature.profile.api)
+            // The profile photo picker (the group photo picker uses the same).
+            implementation(libs.filekit.dialogs.compose)
         }
     }
 }

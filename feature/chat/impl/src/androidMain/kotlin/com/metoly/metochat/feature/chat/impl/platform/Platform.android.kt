@@ -27,6 +27,9 @@ internal actual fun externalMapUri(latitude: Double, longitude: Double, label: S
 
 internal actual val canShareFiles: Boolean = true
 
+/** ExoPlayer decodes from the keyframe to the exact position asked for. */
+internal actual val videoSeeksAreExact: Boolean = true
+
 internal actual val sendsOnEnterKey: Boolean = false
 
 internal actual suspend fun shareFile(path: String) {

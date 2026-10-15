@@ -11,6 +11,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toImmutableList
 
 private val PreviewGroups = persistentListOf(
     GroupRowUi(
@@ -87,15 +88,17 @@ private val PreviewCreateDialog = GroupDialogUi.Create(
     friendLoadMoreStatus = LoadMoreStatus.Idle,
     isCreating = false,
     hasFriends = true,
+    selectedFriends = PreviewFriends.filter { it.id == "sana" }.toImmutableList(),
 )
 
 private val PreviewManageDialog = GroupDialogUi.Manage(
     groupId = "design-circle",
     title = "Design Circle",
-    currentTitle = "Design Circle",
     members = PreviewMembers,
+    adminCount = 2,
     canManage = true,
-    currentUserId = "current-user",
+    currentUserId = "alex",
+    notifications = GroupNotificationsUi(isMuted = true, mutedUntil = MuteEndUi.Today(time = "18:30"), isSaving = false),
     friends = PreviewFriends,
     isFriendsLoading = false,
     selectedFriendIds = emptySet(),

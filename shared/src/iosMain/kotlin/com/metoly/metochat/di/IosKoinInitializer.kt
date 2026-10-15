@@ -7,6 +7,7 @@ import com.metoly.metochat.location.IosDeviceLocationProvider
 import com.metoly.metochat.location.IosLocationBridge
 import com.metoly.metochat.nativesignin.IosNativeIdTokenSource
 import com.metoly.metochat.nativesignin.IosNativeSignInBridge
+import com.metoly.metochat.push.IosNotificationPanel
 import com.metoly.metochat.push.IosPushBridge
 import com.metoly.metochat.push.IosPushMessaging
 import org.koin.dsl.module
@@ -30,4 +31,6 @@ public fun initKoin(
             },
         )
     }
+    // The Notification Center follows the app from here on: an opened chat drops its alerts (ADR 0023).
+    IosNotificationPanel.start()
 }

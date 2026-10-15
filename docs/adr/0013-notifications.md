@@ -106,6 +106,13 @@ posts it (`AppNotifications`, one channel `messages`, one notification per conve
 `metochat://chat/<id>`) unless the app is on screen, in which case the in-app banner is already
 telling the user.
 
+**Amendment (2026-10-15): the notification became a conversation.** [ADR 0023](0023-conversation-notifications.md)
+keeps everything above — data only, the app draws, the foreground stays silent — and makes the
+drawing a `MessagingStyle` thread with Reply and Mark-as-read actions, the picture of a message, three
+channels (`messages`, `groups`, `friend_requests`), conversation shortcuts, and a panel that follows
+the app (a chat opened or read anywhere drops its notification through a silent `conversation_read`
+push). The payload grew the parts it needs; `title` and `body` stay for older builds.
+
 ### 4. iOS uses APNs directly, and the foreground stays silent
 
 No Firebase SDK on iOS: the device token comes from `UIApplication.registerForRemoteNotifications()`

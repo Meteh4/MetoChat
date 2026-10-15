@@ -26,7 +26,7 @@
     <string name="conversations_delete_body">All messages are removed from your devices. The other person keeps their copy, and the chat comes back if either of you writes again.</string>
     <string name="conversations_delete_confirm">Delete</string>
     <string name="conversations_delete_cancel">Cancel</string>
-    <string name="conversations_error_network">Couldn\'t load your chats. Check your connection.</string>
+    <string name="conversations_error_network">Couldn't load your chats. Check your connection.</string>
     <string name="conversations_error_session_expired">Your session has expired. Please sign in again.</string>
     <string name="conversations_error_unknown">Something went wrong while loading your chats.</string>
     <string name="conversations_preview_sticker">Sticker</string>

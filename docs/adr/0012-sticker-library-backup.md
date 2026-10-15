@@ -54,3 +54,16 @@ read another account's metadata or files.
   and always win over active data; restoring a deleted item means creating a new item with a new ID.
 - Supabase quota and Storage upload limits still apply. The app enforces the 5 MiB per-sticker limit
   on-device and in the bucket.
+
+## Addendum (2026-10-15, [ADR 0022](0022-stickers.md))
+
+- Decision 4 is widened: backup assets are **PNG, WebP or GIF**, still at most 5 MiB each. The
+  accepted list lives in `StickerFormats` (`core:model`) and is mirrored by
+  `supabase/migrations/20261022120000_gif_stickers.sql` (row constraints, bucket, `send_message`).
+  Animations beyond the sticker budget are thinned and re-encoded as GIF *before* they enter the
+  library, so what is backed up is what is shown.
+- The library gains `renamePack` (the new name follows the pack into its backup through the
+  existing update path) and a **device-local** recent-stickers list (`sticker_recent_uses`,
+  Room 11). The recent list is not backed up and is cleared with the rest of the device copy.
+- Room schema version is 11; `MIGRATION_10_11` adds the recent-uses table only.
+

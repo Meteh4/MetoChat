@@ -30,8 +30,14 @@ public object MetoSpacing {
     public val loadingIndicatorSize: Dp = 96.dp
 
     /** Visual size of the glass toggle's pill track; its interactive target stays [touchTarget]. */
-    public val glassToggleTrackWidth: Dp = 76.dp
+    public val glassToggleTrackWidth: Dp = 64.dp
     public val glassToggleTrackHeight: Dp = 36.dp
+
+    /**
+     * Visual height of the slider's pill track — Material's slider track height, so a slider takes
+     * the room screens were laid out for; its interactive target stays [touchTarget].
+     */
+    public val sliderTrackHeight: Dp = lg
 
     /** Shared width for media, audio-file and poll message content; parent constraints may reduce it. */
     public val messageMediaWidth: Dp = 280.dp
@@ -45,6 +51,12 @@ public object MetoSpacing {
 
     /** Size of a sticker sent as a message. */
     public val messageStickerSize: Dp = 140.dp
+
+    /** Diameter of the profile photo the user edits on their own profile (1.5 × the 96dp header avatar). */
+    public val editableAvatarSize: Dp = 144.dp
+
+    /** Visual diameter of the glass edit button on the editable avatar; its target stays [touchTarget]. */
+    public val avatarEditButtonSize: Dp = 40.dp
 
     /** Max content width for forms on tablets / desktop. */
     public val formMaxWidth: Dp = 480.dp

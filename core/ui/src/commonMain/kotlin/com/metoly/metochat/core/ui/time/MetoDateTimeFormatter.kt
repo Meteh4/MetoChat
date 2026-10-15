@@ -30,6 +30,12 @@ public object MetoDateTimeFormatter {
 
     private val weekdayShort = LocalDate.Format { dayOfWeek(DayOfWeekNames.ENGLISH_ABBREVIATED) }
 
+    private val monthYearFull = LocalDate.Format {
+        monthName(MonthNames.ENGLISH_FULL)
+        char(' ')
+        year()
+    }
+
     private val dayMonthShort = LocalDate.Format {
         day(padding = Padding.NONE)
         char(' ')
@@ -71,6 +77,9 @@ public object MetoDateTimeFormatter {
     public fun localDate(instant: Instant, timeZone: TimeZone): LocalDate = instant.toLocalDateTime(timeZone).date
 
     /** "14:05" (24-hour clock). */
+    /** The month a date falls in, as a gallery's section heading: "October 2026". */
+    public fun monthYear(date: LocalDate): String = date.format(monthYearFull)
+
     public fun time(instant: Instant, timeZone: TimeZone): String = instant.toLocalDateTime(timeZone).time.format(clockTime)
 
     /**

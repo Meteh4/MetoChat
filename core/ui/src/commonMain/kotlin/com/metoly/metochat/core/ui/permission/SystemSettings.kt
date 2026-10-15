@@ -8,11 +8,3 @@ import androidx.compose.runtime.Composable
  */
 @Composable
 public expect fun rememberAppSettingsOpener(): (() -> Unit)?
-
-/**
- * Returns a function that lets a user who shared only some photos change that selection (Android
- * 14+ asks again, iOS shows its limited-library picker); [onFinished] runs when the system UI
- * closes. `null` where photos cannot be shared partially.
- */
-@Composable
-public expect fun rememberPhotoSelectionEditor(onFinished: () -> Unit): (() -> Unit)?

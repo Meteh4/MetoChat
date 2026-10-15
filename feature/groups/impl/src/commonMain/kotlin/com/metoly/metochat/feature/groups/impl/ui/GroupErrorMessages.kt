@@ -1,5 +1,6 @@
 package com.metoly.metochat.feature.groups.impl.ui
 
+import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.group.GroupError
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_friends
@@ -8,6 +9,8 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_error_invalid_ph
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_photo_too_large
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_last_admin
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_member_required
+import com.metoly.metochat.feature.groups.impl.resources.groups_error_mute_network
+import com.metoly.metochat.feature.groups.impl.resources.groups_error_mute_unknown
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_network
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_not_found
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_not_friends
@@ -34,3 +37,10 @@ internal fun GroupError.message(): StringResource = when (this) {
 }
 
 internal fun FriendError.groupsMessage(): StringResource = Res.string.groups_error_friends
+
+/** Why a group's notifications could not be changed. */
+internal fun ConversationError.muteMessage(): StringResource = when (this) {
+    ConversationError.SessionExpired -> Res.string.groups_error_session
+    ConversationError.Network -> Res.string.groups_error_mute_network
+    ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown -> Res.string.groups_error_mute_unknown
+}

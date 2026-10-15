@@ -33,7 +33,8 @@ private fun AddFriendPreview(darkTheme: Boolean) {
         ) {
             AddFriendScreen(
                 state = addFriendPreviewState,
-                nicknameState = rememberTextFieldState(),
+                // The found person shows only while the field still holds their username.
+                nicknameState = rememberTextFieldState(initialText = "@janedoe"),
                 toastState = rememberMetoToastState(),
                 onAction = {},
             )
@@ -42,7 +43,12 @@ private fun AddFriendPreview(darkTheme: Boolean) {
 }
 
 private val addFriendPreviewState = AddFriendUiState(
-    search = UserSearchUiState(),
+    me = ContactUi(id = "me", nickname = "@metoly", fullName = "Meto", avatarUrl = null),
+    search = UserSearchUiState(
+        foundUser = FoundUserUi(
+            user = ContactUi(id = "jane", nickname = "@janedoe", fullName = "Jane Doe", avatarUrl = null),
+        ),
+    ),
     incomingRequests = IncomingRequestsUiState(
         isLoading = false,
         requests = persistentListOf(

@@ -1,5 +1,11 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -7,53 +13,52 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
-import com.metoly.metochat.core.designsystem.component.MetoCheckbox
-import com.metoly.metochat.core.designsystem.component.MetoRadioButton
+import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_multiple_hint
-import com.metoly.metochat.feature.chat.impl.resources.chat_poll_percentage
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_single_hint
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_votes
+import com.metoly.metochat.feature.chat.impl.resources.chat_poll_withdraw
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.PollOptionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.PollUi
-import kotlin.math.roundToInt
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
 private val PollWidth = MetoSpacing.messageMediaWidth
 private val PollCardShape = RoundedCornerShape(MetoSpacing.xl)
-private val PollOptionShape = RoundedCornerShape(MetoSpacing.lg)
 private val PollCardPadding = MetoSpacing.md + MetoSpacing.xxs
 private val PollBorderWidth = MetoSpacing.xxs / 2f
+private val PollBadgeIconSize = MetoSpacing.lg
 private const val POLL_CARD_OUTLINE_ALPHA = 0.3f
-private const val POLL_OPTION_OUTLINE_ALPHA = 0.42f
-private const val POLL_SELECTED_FILL_ALPHA = 0.09f
-private const val POLL_TRACK_ALPHA = 0.2f
+private const val POLL_BADGE_FILL_ALPHA = 0.09f
 
 /**
  * A compact poll card with clear selection, vote counts and results. A tap toggles an answer, or
- * replaces it for a single-choice poll; polls that have not been sent cannot be voted on yet.
- * [interactive] is false while the surrounding message list is selecting messages.
+ * replaces it for a single-choice poll, and shows at once: the view model stores the choice
+ * before the server confirms it (R-MOT-1 animates the counts and bars from the old state). While
+ * the confirmation is on its way ([isVoting]) the chosen marks turn into a ring after a moment.
+ * Polls that have not been sent cannot be voted on yet; [interactive] is false while the
+ * surrounding message list is selecting messages.
  */
 @Composable
 internal fun PollBody(
@@ -61,10 +66,15 @@ internal fun PollBody(
     poll: PollUi,
     contentColor: Color,
     interactive: Boolean = true,
+    isVoting: Boolean = false,
     onVote: (List<String>) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    val totalVotes = poll.options.sumOf(PollOptionUi::votes)
+    val motion = MaterialTheme.motionScheme
+    val haptics = rememberMetoHaptics()
+    val totalVotes = poll.options.sumOf { it.votes }
+    val leadingVotes = poll.options.maxOfOrNull { it.votes } ?: 0
+    val hasVoted = poll.options.any { it.selected }
     val enabled = message.messageId != null && interactive
 
     Column(
@@ -76,32 +86,12 @@ internal fun PollBody(
                 .fillMaxWidth()
                 .clip(PollCardShape)
                 .background(colors.surfaceContainerLow)
-                .border(
-                    width = PollBorderWidth,
-                    color = colors.outlineVariant.copy(alpha = POLL_CARD_OUTLINE_ALPHA),
-                    shape = PollCardShape,
-                )
+                .border(PollBorderWidth, colors.outlineVariant.copy(alpha = POLL_CARD_OUTLINE_ALPHA), PollCardShape)
+                .animateContentSize(motion.defaultSpatialSpec())
                 .padding(PollCardPadding),
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = stringResource(Res.string.chat_poll_title),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.primary,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(colors.primary.copy(alpha = POLL_SELECTED_FILL_ALPHA))
-                        .padding(horizontal = MetoSpacing.xs, vertical = MetoSpacing.xxs),
-                )
-                Spacer(modifier = Modifier.weight(1f))
-                Text(
-                    text = pluralStringResource(Res.plurals.chat_poll_votes, totalVotes, totalVotes),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                )
-            }
+            PollHeader(totalVotes = totalVotes)
             Text(
                 text = poll.question,
                 style = MaterialTheme.typography.titleMedium,
@@ -121,11 +111,25 @@ internal fun PollBody(
                         option = option,
                         multiple = poll.multiple,
                         totalVotes = totalVotes,
+                        isLeading = totalVotes > 0 && option.votes == leadingVotes,
                         enabled = enabled,
-                        onClick = { onVote(poll.choiceAfterTap(option)) },
+                        isBusy = isVoting && option.selected,
+                        onClick = {
+                            val choice = poll.choiceAfterTap(option)
+                            haptics.toggled(option.id in choice)
+                            onVote(choice)
+                        },
                     )
                 }
             }
+            WithdrawVote(
+                visible = hasVoted && enabled,
+                onClick = {
+                    haptics.toggled(false)
+                    onVote(emptyList())
+                },
+                modifier = Modifier.align(Alignment.End),
+            )
         }
         MessageMeta(
             time = message.time,
@@ -138,95 +142,56 @@ internal fun PollBody(
     }
 }
 
+/** The "Poll" badge with the total of votes sliding as it changes (R-MOT-2). */
 @Composable
-private fun PollOptionRow(
-    option: PollOptionUi,
-    multiple: Boolean,
-    totalVotes: Int,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
+private fun PollHeader(totalVotes: Int) {
     val colors = MaterialTheme.colorScheme
-    val hasResults = totalVotes > 0
-    val share = if (hasResults) (option.votes.toFloat() / totalVotes).coerceIn(0f, 1f) else 0f
-    val percentage = (share * 100).roundToInt()
-    val borderColor = if (option.selected) {
-        colors.primary.copy(alpha = 0.62f)
-    } else {
-        colors.outlineVariant.copy(alpha = POLL_OPTION_OUTLINE_ALPHA)
-    }
-    val backgroundColor = if (option.selected) {
-        colors.primary.copy(alpha = POLL_SELECTED_FILL_ALPHA)
-    } else {
-        colors.surface
-    }
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = MetoSpacing.buttonHeight)
-            .clip(PollOptionShape)
-            .background(backgroundColor)
-            .border(PollBorderWidth, borderColor, PollOptionShape)
-            .toggleable(
-                value = option.selected,
-                enabled = enabled,
-                role = if (multiple) Role.Checkbox else Role.RadioButton,
-                onValueChange = { onClick() },
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            modifier = Modifier
+                .clip(CircleShape)
+                .background(colors.primary.copy(alpha = POLL_BADGE_FILL_ALPHA))
+                .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+        ) {
+            Icon(
+                painter = painterResource(MetoIcons.Poll),
+                contentDescription = null,
+                tint = colors.primary,
+                modifier = Modifier.size(PollBadgeIconSize),
             )
-            .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
-        verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            PollChoiceIndicator(selected = option.selected, multiple = multiple, enabled = enabled)
             Text(
-                text = option.text,
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (option.selected) FontWeight.SemiBold else FontWeight.Normal,
-                color = colors.onSurface,
-                modifier = Modifier.weight(1f).padding(start = MetoSpacing.xs),
+                text = stringResource(Res.string.chat_poll_title),
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = colors.primary,
             )
-            if (hasResults) {
-                Column(horizontalAlignment = Alignment.End) {
-                    Text(
-                        text = stringResource(Res.string.chat_poll_percentage, percentage),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.primary,
-                    )
-                    Text(
-                        text = pluralStringResource(Res.plurals.chat_poll_votes, option.votes, option.votes),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-            }
         }
-        if (hasResults) {
-            LinearProgressIndicator(
-                progress = { share },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = (if (multiple) MetoSpacing.checkboxSize else MetoSpacing.radioButtonSize) + MetoSpacing.xs)
-                    .height(MetoSpacing.xxs),
-                color = if (option.selected) colors.primary else colors.primary.copy(alpha = 0.72f),
-                trackColor = colors.outlineVariant.copy(alpha = POLL_TRACK_ALPHA),
+        Spacer(modifier = Modifier.weight(1f))
+        PollCount(value = totalVotes) { shown ->
+            Text(
+                text = pluralStringResource(Res.plurals.chat_poll_votes, shown, shown),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
             )
         }
     }
 }
 
-/**
- * The choice marker of one option: the shared [MetoCheckbox] for multiple-choice polls and
- * the shared [MetoRadioButton] for single-choice ones, both display-only — this row owns
- * the toggle/selection semantics.
- */
+/** Takes the user's vote back; offered only while they have one (it grows in and out). */
 @Composable
-private fun PollChoiceIndicator(selected: Boolean, multiple: Boolean, enabled: Boolean) {
-    if (multiple) {
-        MetoCheckbox(checked = selected, onCheckedChange = null, enabled = enabled)
-    } else {
-        MetoRadioButton(selected = selected, onClick = null, enabled = enabled)
+private fun WithdrawVote(visible: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+        exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
+    ) {
+        TextButton(onClick = onClick) {
+            Text(text = stringResource(Res.string.chat_poll_withdraw), style = MaterialTheme.typography.labelLarge)
+        }
     }
 }
 

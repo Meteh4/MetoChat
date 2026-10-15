@@ -3,15 +3,18 @@
     <!-- Add friend -->
     <string name="add_friend_title">Add friend</string>
     <string name="add_friend_subtitle">Find people by username and manage incoming friend requests.</string>
+    <string name="add_friend_me_section_title">Your username</string>
+    <string name="add_friend_me_hint">Tap to copy and share</string>
+    <string name="add_friend_username_copied">Username copied</string>
     <string name="add_friend_search_section_title">Find someone</string>
     <string name="add_friend_field_nickname">Username</string>
     <string name="add_friend_search_hint">Enter the exact username. The @ prefix is optional.</string>
     <string name="add_friend_action_clear">Clear</string>
-    <string name="add_friend_action_search">Search for a user</string>
+    <string name="add_friend_action_search">Search</string>
     <string name="add_friend_action_send_request">Send friend request</string>
     <string name="add_friend_request_sent">Request sent</string>
     <string name="add_friend_incoming_title">Incoming requests</string>
-    <string name="add_friend_incoming_empty">You\'re all caught up</string>
+    <string name="add_friend_incoming_empty">You're all caught up</string>
     <string name="add_friend_incoming_empty_hint">New friend requests will appear here.</string>
     <string name="add_friend_action_load_more">Load more requests</string>
     <string name="add_friend_action_accept">Accept</string>
@@ -29,13 +32,12 @@
     <string name="create_chat_search_clear">Clear search</string>
     <string name="create_chat_section_friends">Your friends</string>
     <string name="create_chat_section_results">Matches</string>
-    <string name="create_chat_action_create">Start chat</string>
+    <string name="create_chat_action_create_with">Chat with %1$s</string>
     <string name="create_chat_action_select_friend">Select a friend</string>
     <string name="create_chat_action_add_friend">Add a friend</string>
+    <string name="create_chat_add_friend_hint">Find people by username</string>
     <string name="create_chat_action_search_more">Search more friends</string>
     <string name="create_chat_action_clear_search">Clear search</string>
-    <string name="create_chat_clear_selection">Clear selected friend</string>
-    <string name="create_chat_selected">Selected</string>
     <string name="create_chat_no_friends_title">No friends yet</string>
     <string name="create_chat_empty">Add a friend to start your first conversation.</string>
     <string name="create_chat_no_results_message">No friends match “%1$s”.</string>
@@ -44,10 +46,11 @@
 
     <!-- Errors -->
     <string name="contacts_error_user_not_found">User not found</string>
-    <string name="contacts_error_cannot_add_yourself">You can\'t add yourself</string>
-    <string name="contacts_error_already_friends">You\'re already friends</string>
-    <string name="contacts_error_request_already_sent">You\'ve already sent a request to this user</string>
+    <string name="contacts_error_cannot_add_yourself">You can't add yourself</string>
+    <string name="contacts_error_already_friends">You're already friends</string>
+    <string name="contacts_error_request_already_sent">You've already sent a request to this user</string>
     <string name="contacts_error_request_not_found">This request is no longer available</string>
+    <string name="contacts_error_blocked">You can't reach this user right now</string>
     <string name="contacts_error_session_expired">Your session has expired. Please sign in again.</string>
     <string name="contacts_error_network">No internet connection. Please try again.</string>
     <string name="contacts_error_unknown">Something went wrong. Please try again.</string>

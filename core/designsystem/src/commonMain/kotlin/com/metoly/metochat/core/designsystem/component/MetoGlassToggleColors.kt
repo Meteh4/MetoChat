@@ -7,91 +7,77 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.lerp
 
 /**
- * The colours of a [MetoGlassToggle] in both of its states: the `on…` pair lights the indicator
- * while the toggle is checked — a hot core colour and the coloured glow around it — and the `off…`
- * pair does the same unchecked; [labelColor] carries the muted ON/OFF captions. The `disabled…`
- * colours are their muted counterparts.
+ * The colours of a [MetoGlassToggle]. Checked, the indicator is a lamp: [coreColor] is its hot
+ * source and [glowColor] the light its beam fades into and casts around it. Unchecked, the lamp is
+ * out and the indicator is a solid disc in [thumbColor], the theme's neutral; between the two —
+ * while the indicator travels, or is held part-way by a finger — the disc brightens and takes the
+ * lamp's colour as it dissolves into it. The `disabled…` colours are their muted counterparts.
  *
- * The two hues are signal colours, deliberately theme-independent like traffic lights
- * (`MetoPresenceColors`): a warm amber reads "lit, drawing power", a cool green "idle, safe", in
- * both themes. Create instances through [MetoGlassToggleDefaults.colors] so the signal pair and the
- * theme-derived label colour stay in one place.
+ * The lamp is lit in the theme's `primary`, like every other "on" in the app, and its beam fades
+ * into `primaryContainer` — the deeper tone of the same hue on a dark theme, the paler one on a
+ * light theme, so the light falls off into its own colour on both. The unlit disc is the theme's
+ * neutral, so "off" is quiet. Create instances through [MetoGlassToggleDefaults.colors] so the
+ * theme-derived set stays in one place.
  */
 @Immutable
 public class MetoGlassToggleColors internal constructor(
-    public val onCoreColor: Color,
-    public val onGlowColor: Color,
-    public val offCoreColor: Color,
-    public val offGlowColor: Color,
-    public val labelColor: Color,
-    public val disabledOnCoreColor: Color,
-    public val disabledOnGlowColor: Color,
-    public val disabledOffCoreColor: Color,
-    public val disabledOffGlowColor: Color,
-    public val disabledLabelColor: Color,
+    public val coreColor: Color,
+    public val glowColor: Color,
+    public val thumbColor: Color,
+    public val disabledCoreColor: Color,
+    public val disabledGlowColor: Color,
+    public val disabledThumbColor: Color,
 ) {
-    /** The indicator's core colour at [travel]: 0 is the checked (ON) end, 1 the unchecked one. */
-    internal fun coreColorFor(enabled: Boolean, travel: Float): Color = lerp(
-        start = if (enabled) onCoreColor else disabledOnCoreColor,
-        stop = if (enabled) offCoreColor else disabledOffCoreColor,
-        fraction = travel.coerceIn(0f, 1f),
-    )
+    /**
+     * The indicator's body colour when it is [lit] of the way from the unlit disc (0) to the lamp at
+     * full power (1): the disc brightens, then takes the lamp's colour — the way a filament lights
+     * up — rather than crossing straight from grey to the lamp's hue, which dulls half way on a
+     * dark disc. Both steps interpolate in Oklab (Compose's colour `lerp`).
+     */
+    internal fun bodyColorFor(enabled: Boolean, lit: Float): Color {
+        val fraction = lit.coerceIn(0f, 1f)
+        val brightened = lerp(thumbColorFor(enabled), Color.White.copy(alpha = thumbColorFor(enabled).alpha), fraction)
+        return lerp(brightened, coreColorFor(enabled), fraction)
+    }
 
-    /** The indicator's glow colour at [travel], crossing over with the core so one light moves. */
-    internal fun glowColorFor(enabled: Boolean, travel: Float): Color = lerp(
-        start = if (enabled) onGlowColor else disabledOnGlowColor,
-        stop = if (enabled) offGlowColor else disabledOffGlowColor,
-        fraction = travel.coerceIn(0f, 1f),
-    )
+    /** The lamp's body colour at full power. */
+    internal fun coreColorFor(enabled: Boolean): Color =
+        if (enabled) coreColor else disabledCoreColor
 
-    internal fun labelColorFor(enabled: Boolean): Color =
-        if (enabled) labelColor else disabledLabelColor
+    /** The lamp's glow colour; its strength, not its hue, follows how lit the indicator is. */
+    internal fun glowColorFor(enabled: Boolean): Color =
+        if (enabled) glowColor else disabledGlowColor
+
+    /** The unlit disc's colour. */
+    internal fun thumbColorFor(enabled: Boolean): Color =
+        if (enabled) thumbColor else disabledThumbColor
 }
 
 /** Defaults and the themed colour factory for [MetoGlassToggle]. */
 public object MetoGlassToggleDefaults {
 
     /**
-     * The [MetoGlassToggleColors]: the amber/green signal pair at full strength, the muted captions
-     * in the theme's `onSurfaceVariant`, and every colour at the shared disabled alpha when the
-     * toggle does not respond. Override a hue only for a surface where the signal would not carry.
+     * The [MetoGlassToggleColors]: the lamp in the theme's `primary`, its beam fading into
+     * `primaryContainer`, the unlit disc in the theme's `outline` (the colour Material gives an
+     * unchecked switch's thumb), and every colour at the shared disabled alpha when the toggle does
+     * not respond. Override a hue only for a surface where the primary would not carry.
      */
     @Composable
     public fun colors(
-        onCoreColor: Color = OnCore,
-        onGlowColor: Color = OnGlow,
-        offCoreColor: Color = OffCore,
-        offGlowColor: Color = OffGlow,
-        labelColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
-        disabledOnCoreColor: Color = onCoreColor.copy(alpha = DISABLED_ALPHA),
-        disabledOnGlowColor: Color = onGlowColor.copy(alpha = DISABLED_ALPHA),
-        disabledOffCoreColor: Color = offCoreColor.copy(alpha = DISABLED_ALPHA),
-        disabledOffGlowColor: Color = offGlowColor.copy(alpha = DISABLED_ALPHA),
-        disabledLabelColor: Color = labelColor.copy(alpha = DISABLED_ALPHA),
+        coreColor: Color = MaterialTheme.colorScheme.primary,
+        glowColor: Color = MaterialTheme.colorScheme.primaryContainer,
+        thumbColor: Color = MaterialTheme.colorScheme.outline,
+        disabledCoreColor: Color = coreColor.copy(alpha = DISABLED_ALPHA),
+        disabledGlowColor: Color = glowColor.copy(alpha = DISABLED_ALPHA),
+        disabledThumbColor: Color = thumbColor.copy(alpha = DISABLED_ALPHA),
     ): MetoGlassToggleColors = MetoGlassToggleColors(
-        onCoreColor = onCoreColor,
-        onGlowColor = onGlowColor,
-        offCoreColor = offCoreColor,
-        offGlowColor = offGlowColor,
-        labelColor = labelColor,
-        disabledOnCoreColor = disabledOnCoreColor,
-        disabledOnGlowColor = disabledOnGlowColor,
-        disabledOffCoreColor = disabledOffCoreColor,
-        disabledOffGlowColor = disabledOffGlowColor,
-        disabledLabelColor = disabledLabelColor,
+        coreColor = coreColor,
+        glowColor = glowColor,
+        thumbColor = thumbColor,
+        disabledCoreColor = disabledCoreColor,
+        disabledGlowColor = disabledGlowColor,
+        disabledThumbColor = disabledThumbColor,
     )
 
     private const val DISABLED_ALPHA = 0.38f
-
-    /** Checked: a hot amber core, as a lamp lit at full power. */
-    private val OnCore = Color(0xFFFFE142)
-
-    /** The warm orange the checked core's light falls off into. */
-    private val OnGlow = Color(0xFFFF9A17)
-
-    /** Unchecked: a cool, bright green core — idle, safe. */
-    private val OffCore = Color(0xFF38F0A6)
-
-    /** The green the unchecked core's light falls off into. */
-    private val OffGlow = Color(0xFF0BD08A)
 }
