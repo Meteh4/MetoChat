@@ -13,7 +13,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -26,6 +25,7 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassFab
 import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoGlassToggle
 import com.metoly.metochat.core.designsystem.component.MetoLabeledIconButton
+import com.metoly.metochat.core.designsystem.component.MetoSlider
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -177,7 +177,7 @@ internal fun BrushSizeControl(state: StickerEditorState, enabled: Boolean, modif
             style = MaterialTheme.typography.labelMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Slider(
+        MetoSlider(
             value = state.brushSizeDp,
             onValueChange = { state.brushSizeDp = it },
             valueRange = MIN_BRUSH_DP..MAX_BRUSH_DP,

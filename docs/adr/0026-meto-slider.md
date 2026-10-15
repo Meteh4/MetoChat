@@ -1,0 +1,79 @@
+# ADR 0026: The slider — a lit glass track with a thumb that turns into the lens
+
+- **Status:** Accepted
+- **Date:** 2026-10-15
+
+## Context
+
+Three screens choose a value along a range: the media editor's brush width, the sticker editor's
+brush size and the video viewer's seek bar. All three used Material 3's `Slider` as it ships — a
+flat bar of `primary`, a tall thin handle with gaps, a Material ripple — the last Material control
+left in an interface whose every other control had been rebuilt in the app's own language: the
+glass toggle with its light behind the glass ([ADR 0015](0015-light-under-glass.md)), the selection
+controls with the tab bar's lens as press feedback ([ADR 0016](0016-press-lens.md)), the tiles and
+discs of the settings. The request was for a slider that belongs with them: Material's size kept,
+the progress colour changed a little, a round thumb that looks like the toggle's unlit disc and
+sits inside the bar, glides to a tapped place with a proper animation, and grows into glass while
+a finger holds it.
+
+## Decisions
+
+1. **The track is the toggle's pill at a slider's length.** `MetoSlider`'s track is the glass of
+   `MetoGlassToggle` — `glassFill` over an untinted theme surface, `litContent`, no rim, ringed by
+   `MetoBorder` — at Material's track height (`MetoSpacing.sliderTrackHeight`, 16dp) and touch
+   target (48dp), filling the width it is given, so no screen is laid out again.
+2. **Progress is a light, not a bar.** The covered part of the track is drawn by the slider and
+   captured as its own backdrop, with the glass over it as a sibling (R-COMP-42, R-COMP-44): a beam
+   from the track's start to the thumb, in a gradient from a tail colour to the core at the thumb,
+   with a small hot spot under the thumb that the glass softens into a halo. The core is the theme's
+   `primary`, the tail the core faded 55 % into `primaryContainer` — a slightly different progress
+   colour, as asked, that is still unmistakably the app's "on" — and the whole light comes on over
+   the first 4 % of travel, so an empty slider shows none. `MetoSliderDefaults.colors` keeps the set
+   in one place; a slider that belongs to a coloured subject may pass its own core and glow.
+3. **The thumb is the toggle's unlit disc, round, inside the pill.** At rest it is a solid disc in
+   the theme's `outline` (0.625 of the track height), drawn over the glass as its content, crisp.
+   There is no Material handle and no gap in the track.
+4. **Under a finger the thumb becomes the lens.** On touch the press lens of the selection controls
+   grows out of the disc to 1.5 track heights while the disc dissolves into it (its alpha is one
+   minus the swell), stays while the finger does and shrinks back into the disc when it lifts; a
+   quick tap sees the whole motion. It is the same choreography and the same glass as ADR 0016's —
+   `MetoPressLens` was split into `rememberPressLensSwell` (the swell) and `pressLensGlass` (the
+   glass) so the slider shares them instead of re-implementing them (R-COMP-45) — only laid out at
+   the thumb's place rather than at a control's centre, at its size, not scaled. The lens refracts
+   the track alone: the track (light, glass, border and disc) is captured as a second backdrop the
+   slider owns, so the lens shows the pill's edge and the beam's hot end bent at its rim wherever
+   the slider is placed, and never samples the page. Where liquid glass cannot be drawn the lens is
+   the faint tinted disc of ADR 0016 and the thumb does not dissolve.
+5. **The thumb never jumps.** `MetoSliderMotion` holds one place fraction. A value set by the
+   caller — a tap, a key, a player's position ticks, a reset — springs the thumb there on the
+   motion scheme's default spatial spring, from wherever it is and with the velocity it has, so
+   rapid changes retarget one animation. A finger that takes the track makes the thumb glide from
+   where it is to the finger on the same spring and then carries it 1:1: the value is reported from
+   the finger at once, the thumb catches up on a second `Animatable` that springs the remaining
+   distance to zero, and on release the spring takes over exactly where the finger left the thumb,
+   finishing on the caller's value should that differ (a caller that rounds, clamps or kept its
+   value). The fraction is read in draw and layout only; moving the thumb recomposes nothing.
+6. **A touch is claimed horizontally.** The gesture emits the press at once (the lens grows) but
+   takes the value only after a horizontal touch slop or on a lift without one (a tap), so a vertical
+   scroll or a pager's swipe that starts on the track can still take the pointer; once claimed, every
+   move is consumed, so nothing under a seek bar follows a seek. Arriving at either end of the
+   range is felt once through `MetoHaptics.thresholdReached()` (R-FB-2); `onValueChangeFinished`
+   follows the last value of a touch.
+7. **What Material had and nothing else.** The API mirrors `Slider` — `value`, `onValueChange`,
+   `enabled`, `valueRange`, `onValueChangeFinished`, `colors`, `interactionSource` — so the three
+   migrations were renames. Range semantics with a `setProgress` action and `disabled` are
+   declared; a focused slider answers the arrows (a hundredth of the range, mirrored right to
+   left), Page Up/Down (a tenth) and Home/End. `steps` and the value label are left out until a
+   screen asks for them (R-COMP-14); when one does, ticks go into the light, not over the glass.
+
+## Consequences
+
+- Material's `Slider` is no longer imported anywhere; R-COMP-51 forbids it. The three call sites
+  changed one identifier each.
+- A resting slider costs one glass pass (the track's, like a toggle) and one captured layer for the
+  track; the lens and its pass exist only while the swell is above zero. A seek bar whose value
+  ticks continuously rebuilds two brushes per tick (`drawWithCache`), nothing more.
+- The pure mappings — value to fraction and back, the thumb's place and the finger's place in both
+  layout directions, the light's fade-in, the keyboard targets — are covered by `MetoSliderTest`.
+- Dropping the Material handle means a thumb at rest is a 10dp disc; the 48dp touch target and the
+  lens that grows on touch carry the affordance, as they do for the toggle.

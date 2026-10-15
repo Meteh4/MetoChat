@@ -1,0 +1,116 @@
+package com.metoly.metochat.core.designsystem.component
+
+import androidx.compose.ui.input.key.Key
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+/**
+ * The slider's motion is one fraction — 0 at the range's start, 1 at its end — so the mappings
+ * between it and the caller's value, the thumb's place on the track and the finger's place over it
+ * are pure and clamped, and can be reasoned about without rendering or a pointer (R-COMP-39).
+ */
+class MetoSliderTest {
+
+    @Test
+    fun `a value maps onto the fraction of its range and back`() {
+        val range = 2f..40f
+        assertEquals(0f, fractionOf(2f, range))
+        assertEquals(1f, fractionOf(40f, range))
+        assertEquals(0.5f, fractionOf(21f, range))
+        assertEquals(21f, valueOf(0.5f, range))
+        assertEquals(2f, valueOf(0f, range))
+        assertEquals(40f, valueOf(1f, range))
+    }
+
+    @Test
+    fun `a value outside its range shows at the nearer end`() {
+        val range = 0f..1000f
+        assertEquals(0f, fractionOf(-5f, range))
+        assertEquals(1f, fractionOf(1500f, range))
+        assertEquals(0f, valueOf(-1f, range))
+        assertEquals(1000f, valueOf(2f, range))
+    }
+
+    @Test
+    fun `an empty range rests at its start`() {
+        assertEquals(0f, fractionOf(3f, 3f..3f))
+        assertEquals(3f, valueOf(0.7f, 3f..3f))
+    }
+
+    @Test
+    fun `the thumb rests in the end caps and never leaves the pill`() {
+        assertEquals(8f, thumbCenterX(0f, width = 300f, height = 16f, mirrored = false))
+        assertEquals(292f, thumbCenterX(1f, width = 300f, height = 16f, mirrored = false))
+        assertEquals(150f, thumbCenterX(0.5f, width = 300f, height = 16f, mirrored = false))
+        assertEquals(292f, thumbCenterX(-1f, width = 300f, height = 16f, mirrored = true))
+    }
+
+    @Test
+    fun `right to left the range starts at the right`() {
+        assertEquals(292f, thumbCenterX(0f, width = 300f, height = 16f, mirrored = true))
+        assertEquals(8f, thumbCenterX(1f, width = 300f, height = 16f, mirrored = true))
+    }
+
+    @Test
+    fun `the finger's place is the inverse of the thumb's`() {
+        listOf(0f, 0.2f, 0.5f, 0.9f, 1f).forEach { fraction ->
+            listOf(false, true).forEach { mirrored ->
+                val x = thumbCenterX(fraction, width = 300f, height = 16f, mirrored = mirrored)
+                assertEquals(fraction, fractionAt(x, width = 300f, height = 16f, mirrored = mirrored), 0.0001f)
+            }
+        }
+    }
+
+    @Test
+    fun `a finger past the caps is clamped and a track without travel rests at the start`() {
+        assertEquals(0f, fractionAt(-40f, width = 300f, height = 16f, mirrored = false))
+        assertEquals(1f, fractionAt(340f, width = 300f, height = 16f, mirrored = false))
+        assertEquals(0f, fractionAt(5f, width = 10f, height = 16f, mirrored = false))
+    }
+
+    @Test
+    fun `the light is out at the start and comes on over the first stretch of travel`() {
+        assertEquals(0f, beamAlpha(0f))
+        assertTrue(beamAlpha(0.01f) in 0f..1f)
+        assertTrue(beamAlpha(0.02f) > beamAlpha(0.01f), "the light must come on gradually")
+        assertEquals(1f, beamAlpha(0.5f))
+        assertEquals(1f, beamAlpha(1f))
+    }
+
+    @Test
+    fun `only the ends of the range are ends`() {
+        assertTrue(isAtEnd(0f))
+        assertTrue(isAtEnd(1f))
+        assertFalse(isAtEnd(0.5f))
+        assertFalse(isAtEnd(0.999f))
+    }
+
+    @Test
+    fun `the arrows step along the track and swap right to left`() {
+        assertEquals(0.51f, keyboardTarget(Key.DirectionRight, 0.5f, mirrored = false)!!, 0.0001f)
+        assertEquals(0.49f, keyboardTarget(Key.DirectionLeft, 0.5f, mirrored = false)!!, 0.0001f)
+        assertEquals(0.49f, keyboardTarget(Key.DirectionRight, 0.5f, mirrored = true)!!, 0.0001f)
+        assertEquals(0.51f, keyboardTarget(Key.DirectionLeft, 0.5f, mirrored = true)!!, 0.0001f)
+        assertEquals(0.51f, keyboardTarget(Key.DirectionUp, 0.5f, mirrored = true)!!, 0.0001f)
+        assertEquals(0.49f, keyboardTarget(Key.DirectionDown, 0.5f, mirrored = true)!!, 0.0001f)
+    }
+
+    @Test
+    fun `the page keys step a tenth and home and end go to the ends`() {
+        assertEquals(0.6f, keyboardTarget(Key.PageUp, 0.5f, mirrored = false)!!, 0.0001f)
+        assertEquals(0.4f, keyboardTarget(Key.PageDown, 0.5f, mirrored = false)!!, 0.0001f)
+        assertEquals(0f, keyboardTarget(Key.MoveHome, 0.5f, mirrored = false))
+        assertEquals(1f, keyboardTarget(Key.MoveEnd, 0.5f, mirrored = false))
+    }
+
+    @Test
+    fun `a key never leaves the range and other keys pass on`() {
+        assertEquals(1f, keyboardTarget(Key.DirectionRight, 1f, mirrored = false))
+        assertEquals(0f, keyboardTarget(Key.PageDown, 0.05f, mirrored = false))
+        assertNull(keyboardTarget(Key.Enter, 0.5f, mirrored = false))
+        assertNull(keyboardTarget(Key.Spacebar, 0.5f, mirrored = false))
+    }
+}
