@@ -159,13 +159,7 @@ internal class OfflineFirstStickerLibraryRepository(
         combine(dao.observeRecentUses(RECENT_STICKER_LIMIT), dao.observeItems()) { uses, items ->
             val liveStickerIds = items.mapTo(HashSet()) { it.id }
             uses.mapNotNull { use ->
-                val ref = when {
-                    use.bundledId != null -> StickerRef.Bundled(use.bundledId)
-                    use.packId != null && use.stickerId != null && use.stickerId in liveStickerIds ->
-                        StickerRef.Library(use.packId, use.stickerId)
-                    else -> null
-                }
-                ref?.let { RecentSticker(it, use.usedAtMillis) }
+                use.toStickerRef(liveStickerIds)?.let { RecentSticker(it, use.usedAtMillis) }
             }
         }
 
@@ -208,6 +202,18 @@ internal class OfflineFirstStickerLibraryRepository(
         sizeBytes = sizeBytes,
         position = position,
     )
+
+    /** Rebuilds the reference a recent-use row points at; library rows whose sticker is gone yield null. */
+    private fun StickerRecentUseEntity.toStickerRef(liveStickerIds: Set<String>): StickerRef? {
+        val bundledId = bundledId
+        val packId = packId
+        val stickerId = stickerId
+        return when {
+            bundledId != null -> StickerRef.Bundled(bundledId)
+            packId != null && stickerId != null && stickerId in liveStickerIds -> StickerRef.Library(packId, stickerId)
+            else -> null
+        }
+    }
 
     private companion object {
         const val MAX_PACK_NAME_LENGTH = 40
