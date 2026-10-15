@@ -31,7 +31,9 @@ of the glass. The chrome is the media viewer's: a round glass back button and a 
 (`MapTopBar`, `MapTitlePill`), round glass buttons at the bottom-end (`MapControls`, the chat's
 scroll-to-bottom button; the locate button tinted `primaryContainer` as the map's main action),
 and a glass card at the bottom (`MapCard`: the sheet's `extraLarge` shape, `chromeTint`, fully
-blurred, `formMaxWidth`). The card measures itself and lifts the attribution above it
+blurred, `formMaxWidth`). *Since [ADR 0022](0022-stickers.md) the top bar, the pill and the card
+are `FloatingTopBar`, `FloatingTitlePill` and `FloatingCard` in `ui/component/FloatingChrome.kt`,
+shared with the sticker editor; the map screens keep `MapControls`.* The card measures itself and lifts the attribution above it
 (`OsmMap(attributionInsets)`), and the screen's toasts are hosted above the card (R-COMP-43).
 
 In the picker the search is the chat search bar's glass pill (`PlaceSearchField`); focusing it or

@@ -16,7 +16,8 @@ Navigation 3, Koin and Supabase.
 - **Home**: Chats, Groups and Profile tabs (Navigation 3), friends (add friend, requests) and new chats
 - **Chats**: live chat list (last message preview, unread badge, typing, online status, seen ticks)
 - **Messaging** ([ADR 0002](./docs/adr/0002-messaging-architecture.md), [ADR 0003](./docs/adr/0003-media-messages.md))
-  - Text, photos and albums (up to 10), videos, voice messages (with waveform), documents and locations
+  - Text, photos and albums (up to 10), videos, voice messages (with waveform), documents, locations, polls and stickers
+  - Sticker packs made on the device — cut out of photos in a full-screen editor, or imported as PNG, WebP and GIF — privately backed up to the account ([ADR 0022](./docs/adr/0022-stickers.md))
   - Optimistic sending with upload progress, retry and discard; files in a private Supabase Storage bucket
   - Full-screen photo and video viewer; documents open in the system's default app
   - Location picker and viewer on OpenStreetMap (free: no API key, no billing)
