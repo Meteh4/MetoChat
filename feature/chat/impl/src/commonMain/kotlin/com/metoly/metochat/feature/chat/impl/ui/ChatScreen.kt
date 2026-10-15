@@ -699,6 +699,7 @@ internal fun ChatScreen(
                                 ChatComposer(
                                     state = composerState,
                                     attachments = state.attachments,
+                                    videoPreviews = state.videoPreviews,
                                     canRecordVoice = state.canRecordVoice,
                                     recording = recording,
                                     mode = state.composerMode,
@@ -732,6 +733,8 @@ internal fun ChatScreen(
             MediaEditorScreen(
                 editor = editor,
                 attachments = state.attachments,
+                videoPreviews = state.videoPreviews,
+                canEditVideos = state.canEditVideos,
                 captionState = composerState,
                 toastState = mediaToastState,
                 onAction = onAction,

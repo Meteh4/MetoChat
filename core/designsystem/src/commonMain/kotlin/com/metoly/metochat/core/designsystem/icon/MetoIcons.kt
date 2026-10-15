@@ -21,6 +21,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_chevron_right
 import com.metoly.metochat.core.designsystem.resources.ic_close
 import com.metoly.metochat.core.designsystem.resources.ic_collections
 import com.metoly.metochat.core.designsystem.resources.ic_content_copy
+import com.metoly.metochat.core.designsystem.resources.ic_content_cut
 import com.metoly.metochat.core.designsystem.resources.ic_crop
 import com.metoly.metochat.core.designsystem.resources.ic_delete
 import com.metoly.metochat.core.designsystem.resources.ic_description
@@ -75,6 +76,8 @@ import com.metoly.metochat.core.designsystem.resources.ic_undo
 import com.metoly.metochat.core.designsystem.resources.ic_videocam
 import com.metoly.metochat.core.designsystem.resources.ic_visibility
 import com.metoly.metochat.core.designsystem.resources.ic_visibility_off
+import com.metoly.metochat.core.designsystem.resources.ic_volume_off
+import com.metoly.metochat.core.designsystem.resources.ic_volume_up
 import com.metoly.metochat.core.designsystem.resources.ic_zoom_in
 import com.metoly.metochat.core.designsystem.resources.ic_zoom_out
 import org.jetbrains.compose.resources.DrawableResource
@@ -160,4 +163,9 @@ public object MetoIcons {
     public val Draw: DrawableResource get() = Res.drawable.ic_draw
     public val Hd: DrawableResource get() = Res.drawable.ic_hd
     public val Title: DrawableResource get() = Res.drawable.ic_title
+
+    // The media editor's video tools (ADR 0028).
+    public val ContentCut: DrawableResource get() = Res.drawable.ic_content_cut
+    public val VolumeOff: DrawableResource get() = Res.drawable.ic_volume_off
+    public val VolumeUp: DrawableResource get() = Res.drawable.ic_volume_up
 }

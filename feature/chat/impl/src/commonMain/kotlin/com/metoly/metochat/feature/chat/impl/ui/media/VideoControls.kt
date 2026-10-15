@@ -92,15 +92,16 @@ private fun SeekBar(playback: VideoPlayback) {
         fullyBlurred = true,
     ) {
         Column(modifier = Modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm)) {
+            // Within the playback window, which is the whole video unless a trim is previewed.
             MetoSlider(
-                value = playback.fraction,
-                onValueChange = playback::scrubTo,
+                value = playback.shownFraction,
+                onValueChange = playback::scrubShown,
                 onValueChangeFinished = playback::finish,
             )
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 val style = MaterialTheme.typography.labelMedium
-                Text(text = MediaFormatter.duration(playback.positionMillis), style = style)
-                Text(text = MediaFormatter.duration(playback.durationMillis), style = style)
+                Text(text = MediaFormatter.duration(playback.shownPositionMillis), style = style)
+                Text(text = MediaFormatter.duration(playback.shownDurationMillis), style = style)
             }
         }
     }

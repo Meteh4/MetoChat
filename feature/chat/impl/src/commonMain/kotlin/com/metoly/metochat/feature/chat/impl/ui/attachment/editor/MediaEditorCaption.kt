@@ -20,6 +20,7 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_input_caption_placeholder
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_send
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoFrameUi
 import kotlinx.collections.immutable.ImmutableList
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -32,6 +33,7 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun MediaEditorBottomBar(
     items: ImmutableList<StagedAttachmentUi>,
+    posterOf: (StagedAttachmentUi) -> VideoFrameUi?,
     currentIndex: Int,
     captionState: TextFieldState,
     onSelect: (index: Int) -> Unit,
@@ -44,6 +46,7 @@ internal fun MediaEditorBottomBar(
     Column(modifier = modifier.fillMaxWidth()) {
         MediaEditorStrip(
             items = items,
+            posterOf = posterOf,
             currentIndex = currentIndex,
             onSelect = onSelect,
             onRemove = onRemove,

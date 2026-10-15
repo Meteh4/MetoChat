@@ -41,7 +41,9 @@ internal enum class AttachSource {
  * @property original the photo as picked while [file] is a rendered copy, so edits can go on from
  *   where they were (the media editor, ADR 0024); `null` while [file] is the picked one.
  * @property edits what the rendered [file] shows, `null` when the photo is sent as picked.
- * @property quality how much the photo is reduced when it is sent (photos only).
+ * @property videoEdits how a video is cut and muted when it is sent (ADR 0028); `null` when it
+ *   goes out whole, with its sound.
+ * @property quality how much a photo or video is reduced when it is sent.
  */
 @Immutable
 @Serializable
@@ -50,8 +52,12 @@ internal data class StagedAttachmentUi(
     val kind: AttachmentKind,
     val original: LocalFile? = null,
     val edits: ImageEditsUi? = null,
+    val videoEdits: VideoEditsUi? = null,
     val quality: MediaQuality = MediaQuality.Standard,
 ) {
+    /** Something was done to the file in the media editor. */
+    val isEdited: Boolean get() = edits != null || videoEdits != null
+
     /** Stable for as long as the file is staged, whatever is done to it: the picked file's uri. */
     val key: String get() = source.uri
 
@@ -128,7 +134,11 @@ internal fun buildDrafts(attachments: List<StagedAttachmentUi>, text: String): L
     attachments.forEach { attachment ->
         when (attachment.kind) {
             AttachmentKind.Image -> Unit
-            AttachmentKind.Video -> drafts += MessageDraft.Video(file = attachment.file, caption = null)
+            AttachmentKind.Video -> drafts += MessageDraft.Video(
+                file = attachment.file,
+                caption = null,
+                edits = (attachment.videoEdits ?: VideoEditsUi()).toVideoEdits(attachment.quality),
+            )
             AttachmentKind.Audio -> drafts += MessageDraft.AudioFile(file = attachment.file, caption = null)
             AttachmentKind.Document -> drafts += MessageDraft.Document(file = attachment.file, caption = null)
         }

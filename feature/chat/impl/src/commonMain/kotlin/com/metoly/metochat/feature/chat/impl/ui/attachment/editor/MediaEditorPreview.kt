@@ -42,14 +42,20 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_back
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_counter
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_edited
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_mute
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_quality_to_hd
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_quality_to_standard
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_tool_trim
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_unmute
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_video_quality_to_hd
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_video_quality_to_standard
 import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTitlePill
 import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTopBar
 import com.metoly.metochat.feature.chat.impl.ui.media.VideoControlsHost
 import com.metoly.metochat.feature.chat.impl.ui.media.VideoPlayback
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoFrameUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
@@ -59,7 +65,9 @@ import org.jetbrains.compose.resources.stringResource
 internal class MediaPreviewActions(
     val onBack: () -> Unit,
     val onToggleQuality: (StagedAttachmentUi) -> Unit,
+    val onToggleMute: (StagedAttachmentUi) -> Unit,
     val onEdit: (key: String, tool: ImageEditTool) -> Unit,
+    val onTrim: (key: String) -> Unit,
     val onRemove: (key: String) -> Unit,
     val onMove: (key: String, toIndex: Int) -> Unit,
     val onAddMore: () -> Unit,
@@ -68,12 +76,15 @@ internal class MediaPreviewActions(
 
 /**
  * The preview: the pager of photos and videos as the backdrop, glass over it — back, the
- * counter and the photo's quality and tools at the top; the strip and the caption at the
- * bottom. Pages keep clear of both, so a whole photo is always in view.
+ * counter and the file's quality and tools at the top (a photo's crop, drawing and text; a
+ * video's sound and trim where videos can be edited, [canEditVideos]); the strip and the
+ * caption at the bottom. Pages keep clear of both, so a whole photo is always in view.
  */
 @Composable
 internal fun MediaEditorPreview(
     items: ImmutableList<StagedAttachmentUi>,
+    posterOf: (StagedAttachmentUi) -> VideoFrameUi?,
+    canEditVideos: Boolean,
     pagerState: PagerState,
     captionState: TextFieldState,
     toastState: MetoToastState,
@@ -106,11 +117,13 @@ internal fun MediaEditorPreview(
                 current = current,
                 position = pagerState.currentPage + 1,
                 count = items.size,
+                canEditVideos = canEditVideos,
                 actions = actions,
                 modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topHeightPx = it.height },
             )
             MediaEditorBottomBar(
                 items = items,
+                posterOf = posterOf,
                 currentIndex = pagerState.currentPage,
                 captionState = captionState,
                 onSelect = { index -> scope.launch { pagerState.animateScrollToPage(index) } },
@@ -158,43 +171,97 @@ private fun MediaPager(
     }
 }
 
-/** Back, the counter (with "Edited" for a photo that has edits), and for a photo its quality and tools. */
+/**
+ * Back, the counter (with "Edited" for a file that has edits), and the file's quality and tools:
+ * a photo's crop, drawing and text; a video's sound and trim.
+ */
 @Composable
 private fun MediaEditorTopBar(
     current: StagedAttachmentUi?,
     position: Int,
     count: Int,
+    canEditVideos: Boolean,
     actions: MediaPreviewActions,
     modifier: Modifier = Modifier,
 ) {
-    val haptics = rememberMetoHaptics()
     val counter = stringResource(Res.string.chat_media_editor_counter, position, count)
     val edited = stringResource(Res.string.chat_media_editor_edited)
     FloatingTopBar(actions.onBack, modifier, backLabel = stringResource(Res.string.chat_media_editor_back)) {
-        val title = if (current?.edits != null) "$counter · $edited" else counter
+        val title = if (current?.isEdited == true) "$counter · $edited" else counter
         FloatingTitlePill(title = title, modifier = Modifier.weight(1f))
-        if (current != null && current.kind == AttachmentKind.Image) {
-            QualityButton(quality = current.quality) {
-                haptics.toggled(isOn = current.quality != MediaQuality.High)
-                actions.onToggleQuality(current)
-            }
-            ImageEditTool.entries.forEach { tool ->
-                Spacer(modifier = Modifier.width(MetoSpacing.xs))
-                val tint = MetoGlassDefaults.chromeTint
-                MetoGlassIconButton(onClick = { actions.onEdit(current.key, tool) }, tint = tint) {
-                    Icon(painter = painterResource(tool.icon), contentDescription = stringResource(tool.label))
-                }
-            }
+        when {
+            current == null -> Unit
+            current.kind == AttachmentKind.Image -> PhotoTools(current, actions)
+            current.kind == AttachmentKind.Video && canEditVideos -> VideoTools(current, actions)
         }
     }
 }
 
-/** HD lit in the primary colour when the photo goes out in high quality. */
 @Composable
-private fun QualityButton(quality: MediaQuality, onClick: () -> Unit) {
+private fun PhotoTools(current: StagedAttachmentUi, actions: MediaPreviewActions) {
+    val haptics = rememberMetoHaptics()
+    QualityButton(quality = current.quality, isVideo = false) {
+        haptics.toggled(isOn = current.quality != MediaQuality.High)
+        actions.onToggleQuality(current)
+    }
+    ImageEditTool.entries.forEach { tool ->
+        Spacer(modifier = Modifier.width(MetoSpacing.xs))
+        MetoGlassIconButton(onClick = { actions.onEdit(current.key, tool) }, tint = MetoGlassDefaults.chromeTint) {
+            Icon(painter = painterResource(tool.icon), contentDescription = stringResource(tool.label))
+        }
+    }
+}
+
+/** HD, the sound (lit when it is left out) and the trim tool (ADR 0028). */
+@Composable
+private fun VideoTools(current: StagedAttachmentUi, actions: MediaPreviewActions) {
+    val haptics = rememberMetoHaptics()
+    val muted = current.videoEdits?.muted == true
+    QualityButton(quality = current.quality, isVideo = true) {
+        haptics.toggled(isOn = current.quality != MediaQuality.High)
+        actions.onToggleQuality(current)
+    }
+    Spacer(modifier = Modifier.width(MetoSpacing.xs))
+    MetoGlassIconButton(
+        onClick = {
+            haptics.toggled(isOn = !muted)
+            actions.onToggleMute(current)
+        },
+        tint = MetoGlassDefaults.chromeTint,
+    ) {
+        Icon(
+            painter = painterResource(if (muted) MetoIcons.VolumeOff else MetoIcons.VolumeUp),
+            contentDescription = stringResource(
+                if (muted) Res.string.chat_media_editor_unmute else Res.string.chat_media_editor_mute,
+            ),
+            tint = if (muted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+        )
+    }
+    Spacer(modifier = Modifier.width(MetoSpacing.xs))
+    MetoGlassIconButton(onClick = { actions.onTrim(current.key) }, tint = MetoGlassDefaults.chromeTint) {
+        Icon(
+            painter = painterResource(MetoIcons.ContentCut),
+            contentDescription = stringResource(Res.string.chat_media_editor_tool_trim),
+            tint = if (current.videoEdits?.isTrimmed == true) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurface
+            },
+        )
+    }
+}
+
+/** HD lit in the primary colour when the file goes out in high quality. */
+@Composable
+private fun QualityButton(quality: MediaQuality, isVideo: Boolean, onClick: () -> Unit) {
     val isHigh = quality == MediaQuality.High
     val label = stringResource(
-        if (isHigh) Res.string.chat_media_editor_quality_to_standard else Res.string.chat_media_editor_quality_to_hd,
+        when {
+            isVideo && isHigh -> Res.string.chat_media_editor_video_quality_to_standard
+            isVideo -> Res.string.chat_media_editor_video_quality_to_hd
+            isHigh -> Res.string.chat_media_editor_quality_to_standard
+            else -> Res.string.chat_media_editor_quality_to_hd
+        },
     )
     MetoGlassIconButton(onClick = onClick, tint = MetoGlassDefaults.chromeTint) {
         Icon(

@@ -28,6 +28,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoEditsUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoPreviewUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
@@ -119,6 +121,10 @@ internal data class ChatSearchUi(
  * @property items newest first.
  * @property attachments picked files that go out with the next send.
  * @property canRecordVoice this device can record voice messages (the mic button is shown).
+ * @property canEditVideos this device can trim, mute and compress videos before they are sent
+ *   (the media editor shows its video tools, ADR 0028).
+ * @property videoPreviews what was read of the staged videos: frames for the trim strip and the
+ *   tiles, length and picture size; one entry per staged video, by its key.
  * @property openingDocumentKey message whose document is being downloaded to be opened.
  * @property isOffline the device has no connection: stored messages are shown, new ones wait in
  *   the outbox and go out when it returns.
@@ -147,6 +153,8 @@ internal data class ChatUiState(
     val loadOlderStatus: LoadMoreStatus = LoadMoreStatus.Idle,
     val attachments: ImmutableList<StagedAttachmentUi> = persistentListOf(),
     val canRecordVoice: Boolean = false,
+    val canEditVideos: Boolean = false,
+    val videoPreviews: ImmutableList<VideoPreviewUi> = persistentListOf(),
     val openingDocumentKey: String? = null,
     val isOffline: Boolean = false,
     val composerMode: ComposerModeUi = ComposerModeUi.Compose,
@@ -283,6 +291,14 @@ internal sealed interface ChatAction {
 
     @Serializable
     data class SetAttachmentQuality(val key: String, val quality: MediaQuality) : ChatAction
+
+    /** Staged video [key] is sent cut and muted as [edits] say; `null` sends it whole, with its sound. */
+    @Serializable
+    data class SetVideoEdits(val key: String, val edits: VideoEditsUi?) : ChatAction
+
+    /** Reads staged video [key] again for the editor's video tools when its preview is missing. */
+    @Serializable
+    data class LoadVideoPreview(val key: String) : ChatAction
 
     /** Start recording a voice message; the microphone permission is already granted. */
     @Serializable

@@ -13,6 +13,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +56,8 @@ private const val LOADING_INDICATOR_DELAY_MS = 400L
  * the glass blurs the video instead of blurring itself. [quarterTurns] rotates it, like photos.
  * The poster frame covers the player only until the video has first played; a seek — above all a
  * live scrub's seeks, every hundred milliseconds — loads briefly and must never flash the poster
- * or the spinner over the frame being chosen.
+ * or the spinner over the frame being chosen. The media editor previews a trim through [window]
+ * and a mute through [muted] (ADR 0028).
  */
 @Composable
 internal fun VideoPage(
@@ -65,9 +67,13 @@ internal fun VideoPage(
     onTap: () -> Unit,
     onNeedPlayableUri: () -> Unit,
     onActiveChange: (playback: VideoPlayback, isActive: Boolean) -> Unit,
+    window: PlaybackWindow? = null,
+    muted: Boolean = false,
 ) {
     val player = rememberVideoPlayerState()
     val playback = rememberVideoPlayback(player)
+    SideEffect { playback.window = window }
+    LaunchedEffect(player, muted) { player.volume = if (muted) 0f else 1f }
     var hasPlayed by remember { mutableStateOf(false) }
     var viewport by remember { mutableStateOf(Size.Zero) }
     val rotation by animateFloatAsState(

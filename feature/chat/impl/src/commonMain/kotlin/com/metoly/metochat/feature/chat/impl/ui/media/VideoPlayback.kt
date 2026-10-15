@@ -1,18 +1,12 @@
 package com.metoly.metochat.feature.chat.impl.ui.media
 
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.metoly.metochat.feature.chat.impl.platform.videoSeeksAreExact
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import kotlinx.coroutines.CoroutineScope
@@ -48,6 +42,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  * where the video really is, and a video paused for a scrub plays on from there even when the
  * finger left it at the end. The desktop player also stays at the end when told to play, where
  * the phones start over, so [play] starts an ended video over itself, the same everywhere.
+ *
+ * A [window] confines playback to a part of the video — the media editor previewing a trim (ADR
+ * 0028): playing past its end starts it over from its start, playing from outside it starts at
+ * its start, and the `shown` values map the bar onto it, so the controls need not know.
  */
 @Stable
 internal class VideoPlayback(
@@ -59,11 +57,18 @@ internal class VideoPlayback(
     var fraction: Float by mutableFloatStateOf(0f)
         private set
 
+    /** The part of the video that plays; `null` for all of it. */
+    var window: PlaybackWindow? by mutableStateOf(null)
+
     /** Whether playback was paused for the scrub and resumes when the finger lifts. */
     var resumesOnRelease: Boolean by mutableStateOf(false)
         private set
 
     private var owner: Owner by mutableStateOf<Owner>(Owner.Player)
+
+    /** A seek is in flight: the clock must be watched for it to land even while paused. */
+    private val awaitsClock: Boolean
+        get() = owner is Owner.Pending || owner is Owner.Looping
 
     /** Snapshot state, as the desktop player reports the end from a background thread. */
     private var ended: Boolean by mutableStateOf(false)
@@ -80,6 +85,39 @@ internal class VideoPlayback(
     /** The video's length in milliseconds; 0 until the player knows it. */
     val durationMillis: Long
         get() = (player.duration * MILLIS_PER_SECOND).toLong()
+
+    /** Where the [window] starts and ends as fractions of the whole video; the whole video without one. */
+    private val windowStart: Float
+        get() = window?.let { fractionOf(it.startMillis) } ?: 0f
+
+    private val windowEnd: Float
+        get() = window?.endMillis?.let { fractionOf(it) } ?: 1f
+
+    /** The bar's position within the [window]: 0 at its start, 1 at its end. */
+    val shownFraction: Float
+        get() {
+            val span = windowEnd - windowStart
+            return if (span > 0f) ((fraction - windowStart) / span).coerceIn(0f, 1f) else 0f
+        }
+
+    /** The position within the [window], in milliseconds. */
+    val shownPositionMillis: Long
+        get() = (positionMillis - (window?.startMillis ?: 0L)).coerceAtLeast(0L)
+
+    /** The [window]'s length in milliseconds, the video's without one. */
+    val shownDurationMillis: Long
+        get() = window?.let { ((it.endMillis ?: durationMillis) - it.startMillis).coerceAtLeast(0L) } ?: durationMillis
+
+    /** The finger is at [value] within the [window] (see [scrubTo]). */
+    fun scrubShown(value: Float) {
+        scrubTo(windowStart + value * (windowEnd - windowStart))
+    }
+
+    /** A tap on the bar: the video goes to [value] without the live follow. */
+    fun jumpTo(value: Float) {
+        scrubTo(value)
+        finish()
+    }
 
     /** The finger is at [value]: the bar shows it at once and the video follows it live. */
     fun scrubTo(value: Float) {
@@ -139,11 +177,12 @@ internal class VideoPlayback(
      * the bar goes to it at once rather than when the clock first reports it.
      */
     fun play() {
-        if (ended) {
+        val start = windowStart
+        if (ended || fraction < start || fraction >= windowEnd) {
             ended = false
-            fraction = 0f
+            fraction = start
             owner = Owner.Pending(clockBefore = player.currentTime)
-            player.seekTo(0f)
+            player.seekTo(start * SEEK_RANGE)
         }
         player.play()
     }
@@ -169,11 +208,11 @@ internal class VideoPlayback(
         }
         try {
             while (true) {
-                if (player.isPlaying || owner is Owner.Pending) {
+                if (player.isPlaying || awaitsClock) {
                     withFrameMillis { }
                     sample()
                 } else {
-                    snapshotFlow { player.isPlaying || owner is Owner.Pending }.first { it }
+                    snapshotFlow { player.isPlaying || awaitsClock }.first { it }
                 }
             }
         } finally {
@@ -193,6 +232,11 @@ internal class VideoPlayback(
                 if (clock.isNaN() || clock == now.clockBefore) return
                 owner = Owner.Player
             }
+            is Owner.Looping -> {
+                // The clock reads outside the window until the seek lands inside it.
+                if (clock.isNaN() || clock < now.from || clock >= now.until) return
+                owner = Owner.Player
+            }
             Owner.Player -> Unit
         }
         fraction = when {
@@ -200,6 +244,20 @@ internal class VideoPlayback(
             length > 0 && !clock.isNaN() -> (clock / length).toFloat().coerceIn(0f, 1f)
             else -> 0f
         }
+        // Playing outside the window — past its end, as a trim preview loops, or before its
+        // start, as a freshly opened video plays from the beginning — goes to its start.
+        val start = windowStart
+        val end = windowEnd
+        if (window != null && player.isPlaying && ((fraction >= end && end < 1f) || fraction < start)) {
+            fraction = start
+            owner = Owner.Looping(from = start * length, until = end * length)
+            player.seekTo(start * SEEK_RANGE)
+        }
+    }
+
+    private fun fractionOf(millis: Long): Float {
+        val length = durationMillis
+        return if (length > 0) (millis.toFloat() / length).coerceIn(0f, 1f) else 0f
     }
 
     private sealed interface Owner {
@@ -207,6 +265,9 @@ internal class VideoPlayback(
 
         /** Seeked, not yet seen there: [clockBefore] is the clock as it read before the seek. */
         data class Pending(val clockBefore: Double) : Owner
+
+        /** Seeked to the window's start; the clock reads outside [from]..[until] (seconds) until it lands. */
+        data class Looping(val from: Double, val until: Double) : Owner
 
         data object Player : Owner
     }
@@ -229,16 +290,4 @@ internal class VideoPlayback(
 
         const val MILLIS_PER_SECOND = 1000.0
     }
-}
-
-/** The [VideoPlayback] of [player], following its clock for as long as the player lives. */
-@Composable
-internal fun rememberVideoPlayback(player: VideoPlayerState): VideoPlayback {
-    val scope = rememberCoroutineScope()
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val playback = remember(player, scope, lifecycle) {
-        VideoPlayback(player, scope, isForeground = { lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED) })
-    }
-    LaunchedEffect(playback) { playback.follow() }
-    return playback
 }

@@ -11,8 +11,10 @@ import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
 import com.metoly.metochat.core.domain.media.usecase.LoadImageBytesUseCase
 import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
+import com.metoly.metochat.core.domain.media.usecase.PreviewVideoUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.video.NoVideoToolkit
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
@@ -237,6 +239,7 @@ class ChatViewModelTest {
                     observeStoredMedia = ObserveStoredMediaUseCase(mediaFiles),
                     getPlayableUrl = GetPlayableUrlUseCase(media, mediaFiles),
                     getOpenableFile = GetOpenableFileUseCase(downloadMedia),
+                    previewVideo = PreviewVideoUseCase(NoVideoToolkit),
                 ),
                 stickers = ChatStickerUseCases(
                     observePacks = ObserveStickerPacksUseCase(stickers),

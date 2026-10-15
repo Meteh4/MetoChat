@@ -42,6 +42,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_item_po
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_remove_item
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_reorder_hint
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoFrameUi
 import kotlinx.collections.immutable.ImmutableList
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -55,6 +56,7 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 internal fun MediaEditorStrip(
     items: ImmutableList<StagedAttachmentUi>,
+    posterOf: (StagedAttachmentUi) -> VideoFrameUi?,
     currentIndex: Int,
     onSelect: (index: Int) -> Unit,
     onRemove: (key: String) -> Unit,
@@ -77,6 +79,7 @@ internal fun MediaEditorStrip(
             val isDragged = drag.draggingKey == attachment.key
             StripTile(
                 attachment = attachment,
+                poster = posterOf(attachment),
                 position = index + 1,
                 count = items.size,
                 selected = index == currentIndex,
@@ -113,6 +116,7 @@ internal fun MediaEditorStrip(
 @Composable
 private fun StripTile(
     attachment: StagedAttachmentUi,
+    poster: VideoFrameUi?,
     position: Int,
     count: Int,
     selected: Boolean,
@@ -133,7 +137,7 @@ private fun StripTile(
             .clickable(role = Role.Button, onClick = onClick)
             .semantics { contentDescription = description },
     ) {
-        MediaThumbnail(attachment = attachment, modifier = Modifier.fillMaxSize())
+        MediaThumbnail(attachment = attachment, poster = poster, modifier = Modifier.fillMaxSize())
         AnimatedVisibility(
             visible = selected,
             enter = fadeIn() + scaleIn(initialScale = BIN_ENTER_SCALE),

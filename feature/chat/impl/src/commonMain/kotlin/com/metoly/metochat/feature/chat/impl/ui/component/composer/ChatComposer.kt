@@ -68,6 +68,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ReplyQuote
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoPreviewUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -96,6 +97,7 @@ private val MessageInputTransformation: InputTransformation = InputTransformatio
 internal fun ChatComposer(
     state: TextFieldState,
     attachments: ImmutableList<StagedAttachmentUi>,
+    videoPreviews: ImmutableList<VideoPreviewUi>,
     canRecordVoice: Boolean,
     recording: () -> RecordingUi?,
     mode: ComposerModeUi,
@@ -163,6 +165,7 @@ internal fun ChatComposer(
                 ) {
                     StagedAttachments(
                         attachments = attachments,
+                        videoPreviews = videoPreviews,
                         onRemove = actions.onRemoveAttachment,
                         onOpen = actions.onOpenAttachment,
                         modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.md),

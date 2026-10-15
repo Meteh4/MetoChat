@@ -131,14 +131,18 @@ internal fun ImageEditCard(
     }
 }
 
-/** Asks before edits are thrown away (R-FB-7); keeping them is the safe default. */
+/** Asks before edits are thrown away (R-FB-7); keeping them is the safe default. [body] names what is lost. */
 @Composable
-internal fun DiscardImageEditsDialog(onKeepEditing: () -> Unit, onDiscard: () -> Unit) {
+internal fun DiscardImageEditsDialog(
+    onKeepEditing: () -> Unit,
+    onDiscard: () -> Unit,
+    body: String = stringResource(Res.string.chat_media_editor_discard_body),
+) {
     AlertDialog(
         onDismissRequest = onKeepEditing,
         icon = { Icon(painter = painterResource(MetoIcons.Delete), contentDescription = null) },
         title = { Text(stringResource(Res.string.chat_media_editor_discard_title)) },
-        text = { Text(stringResource(Res.string.chat_media_editor_discard_body)) },
+        text = { Text(body) },
         confirmButton = {
             TextButton(
                 onClick = onDiscard,

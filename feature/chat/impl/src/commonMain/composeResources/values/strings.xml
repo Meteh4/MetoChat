@@ -403,4 +403,21 @@
     <string name="chat_media_editor_discard_keep">Keep editing</string>
     <string name="chat_media_editor_render_failed">The edited photo could not be saved. Try again.</string>
     <string name="chat_media_editor_load_failed">This photo could not be opened.</string>
+    <!-- Video tools (ADR 0028) -->
+    <string name="chat_media_editor_video_quality_to_hd">Send this video in HD</string>
+    <string name="chat_media_editor_video_quality_to_standard">Send this video in standard quality</string>
+    <string name="chat_media_editor_video_quality_hd_on">This video is sent in HD.</string>
+    <string name="chat_media_editor_video_quality_hd_off">This video is sent in standard quality.</string>
+    <string name="chat_media_editor_video_about_size">About %1$s.</string>
+    <string name="chat_media_editor_mute">Send without sound</string>
+    <string name="chat_media_editor_unmute">Send with sound</string>
+    <string name="chat_media_editor_video_sound_off">This video is sent without sound.</string>
+    <string name="chat_media_editor_video_sound_on">This video is sent with its sound.</string>
+    <string name="chat_media_editor_tool_trim">Trim</string>
+    <string name="chat_media_editor_trim_title">Trim video</string>
+    <string name="chat_media_editor_trim_strip">Trim strip</string>
+    <string name="chat_media_editor_trim_hint">Drag the handles to choose the part that is sent. Tap inside to look at a moment.</string>
+    <string name="chat_media_editor_trim_too_large">Too large to send: keep less of the video, or send it in standard quality.</string>
+    <string name="chat_media_editor_trim_discard_body">The part you chose of this video will be lost.</string>
+    <string name="chat_attachment_video_duration">%1$s long</string>
 </resources>

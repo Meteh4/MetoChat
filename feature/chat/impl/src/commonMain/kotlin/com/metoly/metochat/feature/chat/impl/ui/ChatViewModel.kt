@@ -40,6 +40,7 @@ import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.media.fileKey
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
+import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
@@ -49,6 +50,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoFrameUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toUi
@@ -127,6 +130,7 @@ private sealed interface ConversationState {
  * @property pendingJumpMessageId the message the timeline must scroll to after a search result was
  *   picked; `null` while there is nothing to jump to.
  * @property votingPollIds polls whose vote is on its way to the server.
+ * @property videoPreviews what was read of the staged videos for the editor's video tools, by key.
  */
 @Serializable
 private data class LocalState(
@@ -146,6 +150,7 @@ private data class LocalState(
     val search: SearchState = SearchState(),
     val pendingJumpMessageId: String? = null,
     val votingPollIds: ImmutableList<String> = persistentListOf(),
+    val videoPreviews: ImmutableList<VideoPreviewUi> = persistentListOf(),
 )
 
 /**
@@ -404,6 +409,8 @@ internal class ChatViewModel(
             loadOlderStatus = screen.loadOlderStatus,
             attachments = local.attachments,
             canRecordVoice = useCases.media.startVoiceRecording.isSupported,
+            canEditVideos = useCases.media.previewVideo.isSupported,
+            videoPreviews = local.videoPreviews,
             openingDocumentKey = local.openingDocumentKey,
             isOffline = screen.isOffline,
             composerMode = local.composerMode,
@@ -427,7 +434,10 @@ internal class ChatViewModel(
     }.stateIn(
         viewModelScope,
         SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-        ChatUiState(canRecordVoice = useCases.media.startVoiceRecording.isSupported),
+        ChatUiState(
+            canRecordVoice = useCases.media.startVoiceRecording.isSupported,
+            canEditVideos = useCases.media.previewVideo.isSupported,
+        ),
     )
 
     init {
@@ -471,6 +481,8 @@ internal class ChatViewModel(
             is ChatAction.ApplyImageEdits -> applyImageEdits(action.key, action.edits, action.rendered)
             is ChatAction.ClearImageEdits -> clearImageEdits(action.key)
             is ChatAction.SetAttachmentQuality -> updateAttachment(action.key) { it.copy(quality = action.quality) }
+            is ChatAction.SetVideoEdits -> updateAttachment(action.key) { it.copy(videoEdits = action.edits) }
+            is ChatAction.LoadVideoPreview -> loadVideoPreview(action.key)
             ChatAction.StartRecording -> startRecording()
             is ChatAction.StopRecording -> stopRecording(send = action.send)
             ChatAction.MicrophonePermissionDenied -> emit(ChatEffect.ShowRecordingError(RecordingError.PermissionDenied))
@@ -801,6 +813,7 @@ internal class ChatViewModel(
                 composerMode = ComposerModeUi.Compose,
                 replyTo = null,
                 mediaEditor = null,
+                videoPreviews = persistentListOf(),
             )
         }
         composerEdits.tryEmit(false)
@@ -1093,8 +1106,8 @@ internal class ChatViewModel(
         var problem: MessageError? = if (unreadableCount > 0) MessageError.FileUnreadable else null
         localState.update { local ->
             val current = local.attachments
-            val (tooLarge, fitting) = files.partition { it.sizeBytes > MessageLimits.MAX_FILE_BYTES }
-            if (tooLarge.isNotEmpty()) problem = MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES)
+            val (tooLarge, fitting) = files.partition { it.sizeBytes > sizeLimitOf(it, source) }
+            if (tooLarge.isNotEmpty()) problem = MessageError.FileTooLarge(tooLarge.minOf { sizeLimitOf(it, source) })
             val fresh = fitting.filter { file -> current.none { it.key == file.uri } }.distinctBy { it.uri }
             val room = (MessageLimits.MAX_IMAGES - current.size).coerceAtLeast(0)
             if (fresh.size > room) problem = MessageError.TooManyFiles(MessageLimits.MAX_IMAGES)
@@ -1109,6 +1122,7 @@ internal class ChatViewModel(
             }
             local.copy(attachments = (current + added).toImmutableList(), mediaEditor = editor)
         }
+        localState.value.attachments.filter { it.kind == AttachmentKind.Video }.forEach { loadVideoPreview(it.key) }
         problem?.let { emit(ChatEffect.ShowMessageError(it)) }
     }
 
@@ -1119,7 +1133,52 @@ internal class ChatViewModel(
             local.copy(
                 attachments = remaining,
                 mediaEditor = local.mediaEditor?.takeIf { remaining.any { it.isMedia } },
+                videoPreviews = local.videoPreviews.filterNot { it.key == key }.toImmutableList(),
             )
+        }
+    }
+
+    /**
+     * A picked video may be larger than a message's file where videos are compressed before they
+     * are sent (ADR 0028); everything else must fit the file limit as it is.
+     */
+    private fun sizeLimitOf(file: LocalFile, source: AttachSource): Long =
+        if (useCases.media.previewVideo.isSupported && attachmentKindOf(file, source) == AttachmentKind.Video) {
+            MessageLimits.MAX_VIDEO_SOURCE_BYTES
+        } else {
+            MessageLimits.MAX_FILE_BYTES
+        }
+
+    /**
+     * Reads a staged video for the editor's video tools (frames for the trim strip and the tiles,
+     * length, picture size) once; a video that is no longer staged when the reading ends is
+     * dropped. Nothing is read where videos cannot be edited.
+     */
+    private fun loadVideoPreview(key: String) {
+        if (!useCases.media.previewVideo.isSupported) return
+        val attachment = localState.value.attachments.firstOrNull { it.key == key } ?: return
+        if (localState.value.videoPreviews.any { it.key == key }) return
+        localState.update { local ->
+            local.copy(videoPreviews = (local.videoPreviews + VideoPreviewUi(key, isLoading = true)).toImmutableList())
+        }
+        viewModelScope.launch {
+            val preview = useCases.media.previewVideo(
+                uri = attachment.source.uri,
+                frameCount = VideoPreviewUi.FRAME_COUNT,
+                frameMaxDimension = VideoPreviewUi.FRAME_MAX_DIMENSION,
+            )
+            val loaded = VideoPreviewUi(
+                key = key,
+                durationMillis = preview.durationMillis,
+                width = preview.width,
+                height = preview.height,
+                frames = preview.frames.map(::VideoFrameUi).toImmutableList(),
+            )
+            localState.update { local ->
+                if (local.attachments.none { it.key == key }) return@update local
+                val previews = local.videoPreviews.map { if (it.key == key) loaded else it }
+                local.copy(videoPreviews = previews.toImmutableList())
+            }
         }
     }
 
