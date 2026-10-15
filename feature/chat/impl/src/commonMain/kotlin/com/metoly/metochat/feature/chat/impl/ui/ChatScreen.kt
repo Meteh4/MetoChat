@@ -83,6 +83,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bot
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_blocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_no_app_for_file

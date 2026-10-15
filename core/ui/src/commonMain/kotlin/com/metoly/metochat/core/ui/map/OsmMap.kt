@@ -15,6 +15,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -35,7 +36,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.flow.snapshotFlow
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * An interactive OpenStreetMap: drag to move, pinch or double-tap to zoom. Overlays (a centre pin,
@@ -59,7 +60,7 @@ public fun OsmMap(
             .drop(1)
             .collectLatest {
                 state.isMoving = true
-                delay(MOVE_SETTLE_MILLIS)
+                delay(MOVE_SETTLE_MILLIS.milliseconds)
                 state.isMoving = false
             }
     }

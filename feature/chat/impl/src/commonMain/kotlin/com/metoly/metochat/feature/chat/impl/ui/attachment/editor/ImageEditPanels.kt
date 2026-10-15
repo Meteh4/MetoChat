@@ -47,7 +47,11 @@ import org.jetbrains.compose.resources.stringResource
 
 /** The three tools as a selectable family of labelled discs, as in the attach menu. */
 @Composable
-internal fun ImageEditToolRow(state: ImageEditState, enabled: Boolean, modifier: Modifier = Modifier) {
+internal fun ImageEditToolRow(
+    state: ImageEditState,
+    enabled: Boolean,
+    modifier: Modifier = Modifier
+) {
     val haptics = rememberMetoHaptics()
     Row(
         modifier = modifier.fillMaxWidth(),
@@ -88,7 +92,11 @@ internal fun CropPanel(state: ImageEditState, enabled: Boolean) {
             horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TurnButton(MetoIcons.RotateRight, stringResource(Res.string.chat_media_editor_rotate), enabled) {
+            TurnButton(
+                MetoIcons.RotateRight,
+                stringResource(Res.string.chat_media_editor_rotate),
+                enabled
+            ) {
                 haptics.selectionChanged()
                 state.rotate()
             }
@@ -106,7 +114,12 @@ internal fun CropPanel(state: ImageEditState, enabled: Boolean) {
 }
 
 @Composable
-private fun TurnButton(icon: DrawableResource, label: String, enabled: Boolean, onClick: () -> Unit) {
+private fun TurnButton(
+    icon: DrawableResource,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
     MetoLabeledIconButton(
         icon = icon,
         label = label,
@@ -137,10 +150,15 @@ internal fun DrawPanel(state: ImageEditState, enabled: Boolean) {
                     enabled = enabled,
                     onValueChange = { state.brushWidthDp = it },
                 )
-                ColorPaletteRow(selected = state.brushColor, enabled = enabled) {
-                    haptics.selectionChanged()
-                    state.brushColor = it
-                }
+                ColorPaletteRow(
+                    selected = state.brushColor,
+                    enabled = enabled,
+                    modifier = Modifier,
+                    onSelect = {
+                        haptics.selectionChanged()
+                        state.brushColor = it
+                    }
+                )
             }
         }
     }
@@ -164,10 +182,15 @@ internal fun TextPanel(state: ImageEditState, enabled: Boolean, onAddText: () ->
                 selected?.let { text -> state.updateText(text.id) { it.copy(style = style) } }
             },
         )
-        ColorPaletteRow(selected = selected?.color ?: state.textColor, enabled = enabled) { color ->
-            state.textColor = color
-            selected?.let { text -> state.updateText(text.id) { it.copy(color = color) } }
-        }
+        ColorPaletteRow(
+            selected = selected?.color ?: state.textColor,
+            enabled = enabled,
+            modifier = Modifier,
+            onSelect = { color ->
+                state.textColor = color
+                selected?.let { text -> state.updateText(text.id) { it.copy(color = color) } }
+            }
+        )
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
@@ -182,7 +205,10 @@ internal fun TextPanel(state: ImageEditState, enabled: Boolean, onAddText: () ->
                 modifier = Modifier.width(ToolWidth),
             )
             AnimatedVisibility(visible = selected != null) {
-                TextButton(onClick = { selected?.let { state.removeText(it.id) } }, enabled = enabled) {
+                TextButton(
+                    onClick = { selected?.let { state.removeText(it.id) } },
+                    enabled = enabled
+                ) {
                     Text(
                         text = stringResource(Res.string.chat_media_editor_remove_text),
                         color = MaterialTheme.colorScheme.error,

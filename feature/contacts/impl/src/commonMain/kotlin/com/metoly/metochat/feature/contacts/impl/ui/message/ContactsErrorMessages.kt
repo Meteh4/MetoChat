@@ -4,6 +4,7 @@ import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.feature.contacts.impl.resources.Res
 import com.metoly.metochat.feature.contacts.impl.resources.contacts_error_already_friends
+import com.metoly.metochat.feature.contacts.impl.resources.contacts_error_blocked
 import com.metoly.metochat.feature.contacts.impl.resources.contacts_error_cannot_add_yourself
 import com.metoly.metochat.feature.contacts.impl.resources.contacts_error_network
 import com.metoly.metochat.feature.contacts.impl.resources.contacts_error_request_already_sent

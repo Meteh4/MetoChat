@@ -19,7 +19,9 @@ internal fun UserRelationshipDto.toDomain(): UserRelationship = UserRelationship
         FriendshipStatusDto.Accepted -> FriendshipState.Friends
         FriendshipStatusDto.Pending -> when {
             requestedByMe == true -> FriendshipState.RequestSent
-            requestId != null -> FriendshipState.RequestReceived(FriendRequestId(requestId))
+            requestId != null -> requestId?.let {
+                FriendshipState.RequestReceived(FriendRequestId(it))
+            } ?: FriendshipState.None
             else -> FriendshipState.None
         }
         FriendshipStatusDto.Declined, null -> FriendshipState.None
