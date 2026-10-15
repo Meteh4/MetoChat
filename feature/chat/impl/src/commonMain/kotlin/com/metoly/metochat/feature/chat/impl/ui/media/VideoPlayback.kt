@@ -13,6 +13,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameMillis
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import com.metoly.metochat.feature.chat.impl.platform.videoSeeksAreExact
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -41,6 +42,12 @@ import kotlinx.coroutines.withTimeoutOrNull
  * is the **player's**, read from its clock every frame while it plays, or the end once it has
  * ended. A paused player whose clock never moves leaves the position pending, which is exactly
  * where the thumb is; no timeout ever hands the bar to a clock that did not move.
+ *
+ * The desktop player seeks with AVPlayer's default tolerance and lands on the nearest keyframe,
+ * so there a seek can land seconds before its target ([videoSeeksAreExact]): the bar then shows
+ * where the video really is, and a video paused for a scrub plays on from there even when the
+ * finger left it at the end. The desktop player also stays at the end when told to play, where
+ * the phones start over, so [play] starts an ended video over itself, the same everywhere.
  */
 @Stable
 internal class VideoPlayback(
@@ -57,7 +64,9 @@ internal class VideoPlayback(
         private set
 
     private var owner: Owner by mutableStateOf<Owner>(Owner.Player)
-    private var ended = false
+
+    /** Snapshot state, as the desktop player reports the end from a background thread. */
+    private var ended: Boolean by mutableStateOf(false)
     private var live: Job? = null
 
     /** Whether the video plays — a video paused for a scrub still does: it plays on when the finger lifts. */
@@ -107,11 +116,12 @@ internal class VideoPlayback(
         player.seekTo(target * SEEK_RANGE)
         if (!resumesOnRelease) return
         resumesOnRelease = false
-        // At the end the video has ended and playing would start it over (both players do, iOS
-        // already from a frame before the end); a touch the system cancelled because the app left
+        // At the end the video has ended and playing would start it over (both phones' players
+        // do, iOS already from a frame before the end) — unless seeks land before their target,
+        // where there is room to play on from; a touch the system cancelled because the app left
         // the foreground must not play on in the background.
         val remaining = (1f - target) * player.duration
-        if (remaining > END_GUARD_SECONDS && isForeground()) player.play()
+        if ((remaining > END_GUARD_SECONDS || !videoSeeksAreExact) && isForeground()) player.play()
     }
 
     /** The play / pause button during a scrub: a video paused for the scrub stays paused after it. */
@@ -119,8 +129,29 @@ internal class VideoPlayback(
         when {
             resumesOnRelease -> resumesOnRelease = false
             player.isPlaying -> player.pause()
-            else -> player.play()
+            else -> play()
         }
+    }
+
+    /**
+     * Plays; an ended video from its start. The phones' players start over by themselves when told
+     * to play at the end, the desktop player stays there — so the start is asked for outright, and
+     * the bar goes to it at once rather than when the clock first reports it.
+     */
+    fun play() {
+        if (ended) {
+            ended = false
+            fraction = 0f
+            owner = Owner.Pending(clockBefore = player.currentTime)
+            player.seekTo(0f)
+        }
+        player.play()
+    }
+
+    /** Pauses; a video paused for a scrub in progress stays paused when the finger lifts. */
+    fun pause() {
+        resumesOnRelease = false
+        player.pause()
     }
 
     /**

@@ -92,7 +92,7 @@ internal fun VideoPage(
     DisposableEffect(playback) {
         onDispose { currentOnActiveChange(playback, false) }
     }
-    PlayWhileCurrent(player, streamUri = video.playableUri, isCurrent = isCurrent)
+    PlayWhileCurrent(playback, streamUri = video.playableUri, isCurrent = isCurrent)
 
     Box(
         modifier = Modifier
@@ -121,26 +121,27 @@ internal fun VideoPage(
 
 /**
  * Opens the video the first time the page is current and plays it; plays on when the page is
- * current again and pauses when it is swiped away or the app goes to the background.
+ * current again (an ended video from its start, through [VideoPlayback.play]) and pauses when it
+ * is swiped away or the app goes to the background.
  */
 @Composable
-private fun PlayWhileCurrent(player: VideoPlayerState, streamUri: String?, isCurrent: () -> Boolean) {
-    var opened by remember(player) { mutableStateOf(false) }
-    LaunchedEffect(player, streamUri) {
+private fun PlayWhileCurrent(playback: VideoPlayback, streamUri: String?, isCurrent: () -> Boolean) {
+    var opened by remember(playback) { mutableStateOf(false) }
+    LaunchedEffect(playback, streamUri) {
         val uri = streamUri ?: return@LaunchedEffect
         snapshotFlow { isCurrent() }.collect { current ->
             when {
                 current && !opened -> {
-                    player.openUri(playableUri(uri), InitialPlayerState.PLAY)
+                    playback.player.openUri(playableUri(uri), InitialPlayerState.PLAY)
                     opened = true
                 }
-                current -> player.play()
-                else -> player.pause()
+                current -> playback.play()
+                else -> playback.pause()
             }
         }
     }
     // Never plays on in the background.
-    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { player.pause() }
+    LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { playback.pause() }
 }
 
 @Composable

@@ -34,6 +34,17 @@ do keep honestly: the clock advances while the video plays and, on iOS, when a s
 never changes otherwise; `seekTo` is exact (ExoPlayer's default seek parameters, `AVPlayer` with
 zero tolerance); and both report the end (`onPlaybackEnded`).
 
+The desktop app has a third player. ComposeMediaPlayer's macOS backend (`MacVideoPlayerState`
+over a Swift `AVPlayer`) seeks with `player.seek(to:)` and no tolerance arguments — AVFoundation's
+fast seek, which lands on the nearest keyframe, seconds from the target on ordinary footage — and
+that is where "an eleven-second video lands at the ninth second" and "the bar goes back after a
+seek to the end" are seen most: the video really is at the keyframe before the end. The same
+backend writes its clock to the target at once (optimistically) and to the landed time when the
+native seek returns, polls it five times a second and from each captured frame while playing,
+and, told to play at the end, stays there (the phones' players start over). None of it can be
+changed from the app; precise seeking there needs the library's seek to pass zero tolerances
+(a one-line change in `NativeVideoPlayer.swift`, not made upstream as of 0.11.4).
+
 ## Decisions
 
 1. **The seek bar's position is the app's.** `VideoPlayback`, owned by the video page for the
@@ -60,12 +71,15 @@ zero tolerance); and both report the end (`onPlaybackEnded`).
 4. **Playback pauses for the scrub and resumes on release.** Before the first live seek the player
    is paused if it was playing, and the release plays it again — unless the finger left it within
    the last tenth of a second, where it has ended or is a frame from it and playing would start it
-   over (both players restart from zero when told to play at the end; iOS decides that from a
-   current time quantised to the item's timescale). The first live
-   seek waits (at most 300ms) until the player reports itself paused: both players learn of a pause
-   a dispatch after `pause()` — on iOS a KVO — and a seek made before that resumes playback when it
-   completes. The play / pause button reads a video paused for a scrub as playing, and a tap on it
-   during the scrub keeps the video paused afterwards instead of fighting the resume.
+   over (both phones' players restart from zero when told to play at the end; iOS decides that
+   from a current time quantised to the item's timescale). Where seeks land before their target
+   (`videoSeeksAreExact` is false: the desktop) the release plays on even from the end, since the
+   video lands with room to play on from and would otherwise sit paused at a keyframe the user
+   never chose. The first live seek waits (at most 300ms) until the player reports itself paused:
+   the players learn of a pause a dispatch after `pause()` — on iOS a KVO, on the desktop a
+   mutex-ordered coroutine — and a seek made before that resumes playback when it completes. The
+   play / pause button reads a video paused for a scrub as playing, and a tap on it during the
+   scrub keeps the video paused afterwards instead of fighting the resume.
 5. **The caption is the bar's.** The position under the bar is the bar's fraction of the length,
    so it always agrees with the thumb — scrubbing, pending, playing, paused or ended — and a drag to
    the end reads the length. Both captions use the app's `MediaFormatter` (`0:07`, as the audio
@@ -73,6 +87,11 @@ zero tolerance); and both report the end (`onPlaybackEnded`).
 6. **Loading never flashes over a seek.** The video page shows its poster only until the video
    has first played, never again over a later load, and shows the spinner only once loading has
    lasted 400ms — a seek's buffering, a hundred times a scrub on iOS, is not a stall.
+
+7. **An ended video plays from its start, the same everywhere.** `VideoPlayback.play` — the
+   button's and the page's (a page current again) — seeks an ended video to zero before playing
+   it and puts the bar at the start at once. The phones' players would start over by themselves;
+   the desktop player, told to play at the end, stays there and would leave the button dead.
 
 ## Consequences
 
@@ -84,5 +103,9 @@ zero tolerance); and both report the end (`onPlaybackEnded`).
   paused stays paused; a video that was playing plays on from where the finger left it.
 - The bar's smoothness is the slider's: Android's clock ticks every 16ms and iOS's 15 times a
   second, and the thumb's spring turns either into one glide (ADR 0026, decision 5).
+- On the desktop the bar shows where the video really is after a seek: the keyframe its player
+  landed on, which can be seconds before the thumb was released. The alternative — holding the
+  bar at the finger's value over a frame from elsewhere — would lie, and the clock would correct
+  it the moment playback resumed. The fix belongs in the player's seek.
 - `VideoPlayback` is a small, player-agnostic state object; should the player one day preview
   frames of its own or scrub while playing, only it changes.

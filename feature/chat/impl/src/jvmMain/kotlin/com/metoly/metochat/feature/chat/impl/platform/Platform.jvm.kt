@@ -17,6 +17,9 @@ internal actual fun externalMapUri(latitude: Double, longitude: Double, label: S
 
 internal actual val canShareFiles: Boolean = false
 
+/** The macOS player seeks with AVPlayer's default tolerance: to the nearest keyframe. */
+internal actual val videoSeeksAreExact: Boolean = false
+
 internal actual val sendsOnEnterKey: Boolean = true
 
 internal actual suspend fun shareFile(path: String) {
