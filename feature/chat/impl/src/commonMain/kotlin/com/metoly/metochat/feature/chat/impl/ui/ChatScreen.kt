@@ -173,6 +173,8 @@ internal class ChatNavigation(
     val onOpenStarred: () -> Unit,
     /** The contact info of the peer of a direct chat (ADR 0029). */
     val onOpenContact: (userId: String) -> Unit,
+    /** The info of a group chat: its photo, name, members, notifications (ADR 0029). */
+    val onOpenGroup: () -> Unit,
 )
 
 @Composable
@@ -678,7 +680,14 @@ internal fun ChatScreen(
                                 isPeerTyping = state.isPeerTyping,
                                 isMuted = state.isMuted,
                                 onBack = navigation.onBack,
-                                onOpenPeer = state.peer?.userId?.let { userId -> { navigation.onOpenContact(userId) } },
+                                onOpenPeer = state.peer?.let { peer ->
+                                    val userId = peer.userId
+                                    when {
+                                        peer.isGroup -> navigation.onOpenGroup
+                                        userId != null -> { { navigation.onOpenContact(userId) } }
+                                        else -> null
+                                    }
+                                },
                                 onOpenSearch = { onAction(ChatAction.OpenSearch) },
                                 onOpenStarred = navigation.onOpenStarred,
                                 onOpenMuteDialog = { onAction(ChatAction.OpenMuteDialog) },

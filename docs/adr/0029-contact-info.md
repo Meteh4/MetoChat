@@ -87,6 +87,17 @@ it is fresh (15 s), so a request no chat took never acts on a later visit.
 month; nearing the end loads older messages page by page until new media appear (a long run
 without media stops until the user scrolls again), and a tap opens the media viewer on that item.
 
+### 8. Group info from the group chat's header
+
+A group chat's header pill opens `GroupInfoRoute(conversationId)` (`feature:groups:api`): the
+Groups tab's settings sheet as a screen of its own, under the app's top bar, with the same
+overview, pages and confirmations (`GroupSettingsOverview`, `GroupSettingsPages`). It is served
+by the tab's `GroupsViewModel` *pinned* to the group: the group is read on its own
+(`ObserveConversationUseCase`), merged into the list's pages so the settings need not wait for
+the list to reach it, and its settings are open from the start. Leaving the group leaves the
+screen and the chat under it (`GroupsEffect.LeftGroup`). A tap on another member, in the tab's
+sheet as on the screen, opens their contact info (`GroupsEffect.OpenContact`).
+
 ## Alternatives considered
 
 - **A screen in `feature:contacts`** — rejected: it would duplicate the chat's dialogs, media and
@@ -97,8 +108,9 @@ without media stops until the user scrolls again), and a tap opens the media vie
 - **Deleting block rows** — rejected: Realtime DELETE events cannot be filtered by RLS.
 - **Last seen** — not added: presence is online or not; a last-seen time is a privacy setting
   and a server feature of its own.
-- **Group info from the chat's header** — deferred: the group settings live in the Groups tab's
-  sheet with its own view model; a route for them is a phase of its own.
+- **A second view model for the group info screen** — rejected: the settings sheet's state and
+  actions are the tab's view model's; pinning a group to it reuses everything and keeps one
+  source of truth for what a group's settings do.
 
 ## Consequences
 
@@ -111,4 +123,6 @@ without media stops until the user scrolls again), and a tap opens the media vie
   `getProfile` and their use cases.
 - `feature:chat` gains `ContactInfoRoute`, `ConversationMediaRoute`, the `ui/contact/` screen,
   the gallery, `ChatOpenIntents`, the blocked bar, `ChatPeerUseCases`, `ChatPeerUi.userId` and
-  the tappable header pill.
+  the tappable header pill (the contact info for a direct chat, the group info for a group);
+  `feature:groups` gains `GroupInfoRoute`, `GroupInfoScreen`, the pinned `GroupsViewModel`, the
+  shared `rememberGroupPhotoPicker`, and member rows that open a contact's info.

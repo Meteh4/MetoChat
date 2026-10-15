@@ -170,6 +170,9 @@ private fun MembersPage(dialog: GroupDialogUi.Manage, onAction: (GroupsAction) -
                     enabled = !dialog.isSavingMembers,
                     onRoleChange = { role -> onAction(GroupsAction.ChangeRole(member.id, role)) },
                     onRemove = { onAction(GroupsAction.RemoveMember(member.id)) },
+                    // Another member's contact info (ADR 0029); one's own profile is the Profile tab.
+                    onOpen = { onAction(GroupsAction.OpenMember(member.id)) }
+                        .takeIf { member.id != dialog.currentUserId },
                 )
             }
         }

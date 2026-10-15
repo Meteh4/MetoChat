@@ -175,6 +175,10 @@ internal sealed interface GroupsAction {
     @Serializable
     data class ManageClicked(val groupId: String) : GroupsAction
 
+    /** A member of the open group was tapped: their contact info opens (ADR 0029). */
+    @Serializable
+    data class OpenMember(val memberId: String) : GroupsAction
+
     /** Opens one of the group settings sheets over the overview. */
     @Serializable
     data class OpenSettingsPage(val page: GroupSettingsPage) : GroupsAction
@@ -251,6 +255,14 @@ internal sealed interface GroupsEffect {
 
     @Serializable
     data class OpenChat(val conversationId: String) : GroupsEffect
+
+    /** The contact info of a member (ADR 0029). */
+    @Serializable
+    data class OpenContact(val userId: String) : GroupsEffect
+
+    /** The signed-in user left the group: whatever showed it is left too. */
+    @Serializable
+    data class LeftGroup(val conversationId: String) : GroupsEffect
 
     @Serializable
     data class ShowGroupError(val error: GroupError) : GroupsEffect

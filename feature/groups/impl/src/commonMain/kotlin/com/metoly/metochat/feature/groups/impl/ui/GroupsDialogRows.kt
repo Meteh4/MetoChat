@@ -103,6 +103,7 @@ internal fun GroupMemberRow(
     enabled: Boolean,
     onRoleChange: (ConversationRole) -> Unit,
     onRemove: () -> Unit,
+    onOpen: (() -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val isAdmin = member.role == ConversationRole.Admin
@@ -110,6 +111,7 @@ internal fun GroupMemberRow(
         title = member.title,
         avatarUrl = member.avatarUrl,
         supportingText = member.handle,
+        onClick = onOpen,
         enabled = enabled,
         trailing = {
             Row(

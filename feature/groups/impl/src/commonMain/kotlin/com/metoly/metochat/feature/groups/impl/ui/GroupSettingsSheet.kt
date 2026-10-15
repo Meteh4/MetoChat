@@ -98,6 +98,25 @@ internal fun GroupSettingsSheet(
         }
     }
 
+    GroupSettingsPages(
+        dialog = dialog,
+        toastState = toastState,
+        onAction = onAction,
+        onPickGroupPhoto = onPickGroupPhoto,
+    )
+}
+
+/**
+ * What opens over the overview — the photo, name and members sheets, and the confirmations —
+ * composed only while open; shared by the settings sheet and the group info screen (ADR 0029).
+ */
+@Composable
+internal fun GroupSettingsPages(
+    dialog: GroupDialogUi.Manage,
+    toastState: MetoToastState,
+    onAction: (GroupsAction) -> Unit,
+    onPickGroupPhoto: () -> Unit,
+) {
     when (dialog.page) {
         GroupSettingsPage.Overview -> Unit
         GroupSettingsPage.Photo -> GroupPhotoSheet(
@@ -116,9 +135,12 @@ internal fun GroupSettingsSheet(
     }
 }
 
-/** The overview page: the group's photo and name, then its tiles, then the way out. */
+/**
+ * The overview page: the group's photo and name, then its tiles, then the way out. The settings
+ * sheet's body, and the group info screen's (ADR 0029).
+ */
 @Composable
-private fun GroupSettingsOverview(
+internal fun GroupSettingsOverview(
     dialog: GroupDialogUi.Manage,
     onAction: (GroupsAction) -> Unit,
     onPickGroupPhoto: () -> Unit,

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.friend.usecase.LoadMoreFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SearchFriendsUseCase
@@ -45,6 +46,8 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -53,7 +56,12 @@ import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
 import kotlinx.datetime.TimeZone
 
-/** Group list, creation and role-based member management. */
+/**
+ * Group list, creation and role-based member management. With a [pinnedGroupId] the view model
+ * serves the group info screen instead of the tab (ADR 0029): that group's settings are open
+ * from the start, and the group is read on its own — it need not be among the loaded pages of
+ * the list — so the screen shows it whatever the list holds.
+ */
 internal class GroupsViewModel(
     observeGroups: ObserveGroupsUseCase,
     loadMoreGroups: LoadMoreGroupsUseCase,
@@ -72,6 +80,8 @@ internal class GroupsViewModel(
     private val leaveGroup: LeaveGroupUseCase,
     private val setConversationMuted: SetConversationMutedUseCase,
     private val clock: Clock,
+    observeConversation: ObserveConversationUseCase,
+    pinnedGroupId: String? = null,
 ) : ViewModel() {
 
     private val _effects = Channel<GroupsEffect>(Channel.BUFFERED)
@@ -101,7 +111,7 @@ internal class GroupsViewModel(
         onFailure = { error -> _effects.send(GroupsEffect.ShowFriendError(error)) },
     )
 
-    private val groups: Flow<PagedList<ConversationPreview>> = flow {
+    private val listedGroups: Flow<PagedList<ConversationPreview>> = flow {
         emit(PagedList())
         var lastLoaded: PagedList<ConversationPreview>? = null
         observeGroups().collect { result ->
@@ -115,6 +125,24 @@ internal class GroupsViewModel(
                     emit(lastLoaded ?: PagedList(isLoaded = true))
                 }
             }
+        }
+    }
+
+    /** The pinned group read on its own; `null` without one, or once it is gone (left, removed). */
+    private val pinnedGroup: Flow<ConversationPreview?> = if (pinnedGroupId == null) {
+        flowOf(null)
+    } else {
+        observeConversation(ConversationId(pinnedGroupId)).map { result ->
+            (result as? AppResult.Success)?.data?.takeIf { it.kind == ConversationKind.Group }
+        }
+    }
+
+    /** The list's pages, with the pinned group among them when the pages do not hold it. */
+    private val groups: Flow<PagedList<ConversationPreview>> = combine(listedGroups, pinnedGroup) { page, pinned ->
+        when {
+            pinned == null -> page
+            page.items.any { it.id == pinned.id } -> page
+            else -> page.copy(items = page.items + pinned, isLoaded = true)
         }
     }
 
@@ -228,8 +256,18 @@ internal class GroupsViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), GroupsUiState())
 
+    init {
+        // The info screen: the pinned group's settings are open from the start (not through
+        // openManage, which wants the group in the list).
+        if (pinnedGroupId != null) {
+            friendSearch.search("")
+            local.value = GroupsLocalState(dialog = GroupsLocalDialog.Manage(groupId = pinnedGroupId))
+        }
+    }
+
     fun onAction(action: GroupsAction) {
         when (action) {
+            is GroupsAction.OpenMember -> _effects.trySend(GroupsEffect.OpenContact(action.memberId))
             GroupsAction.CreateClicked -> {
                 friendSearch.search("")
                 local.update { it.copy(dialog = GroupsLocalDialog.Create()) }
@@ -435,7 +473,10 @@ internal class GroupsViewModel(
         viewModelScope.launch {
             when (val result = leaveGroup(ConversationId(active.groupId))) {
                 // The group is gone from the device: so is everything that was open about it.
-                is AppResult.Success -> local.update { it.copy(dialog = null) }
+                is AppResult.Success -> {
+                    local.update { it.copy(dialog = null) }
+                    _effects.send(GroupsEffect.LeftGroup(active.groupId))
+                }
                 is AppResult.Failure -> {
                     updateManage { copy(isLeaving = false, isLeaveConfirmationVisible = false) }
                     _effects.send(GroupsEffect.ShowGroupError(result.error))

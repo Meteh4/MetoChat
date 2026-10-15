@@ -26,7 +26,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.designsystem.component.LocalMetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
@@ -38,38 +37,13 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.layout.LocalMetoBottomBarInset
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.domain.group.MAX_GROUP_PHOTO_SOURCE_BYTES
-import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_group
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_create_photo
-import com.metoly.metochat.feature.groups.impl.resources.groups_error_invalid_photo
-import com.metoly.metochat.feature.groups.impl.resources.groups_error_photo_too_large
 import com.metoly.metochat.feature.groups.impl.resources.groups_title
-import io.github.vinceglb.filekit.FileKit
-import io.github.vinceglb.filekit.PlatformFile
-import io.github.vinceglb.filekit.cacheDir
-import io.github.vinceglb.filekit.createDirectories
-import io.github.vinceglb.filekit.delete
-import io.github.vinceglb.filekit.div
-import io.github.vinceglb.filekit.dialogs.FileKitMode
-import io.github.vinceglb.filekit.dialogs.FileKitType
-import io.github.vinceglb.filekit.dialogs.compose.rememberFilePickerLauncher
-import io.github.vinceglb.filekit.mimeType
-import io.github.vinceglb.filekit.name
-import io.github.vinceglb.filekit.path
-import io.github.vinceglb.filekit.size
-import io.github.vinceglb.filekit.write
-import kotlin.coroutines.cancellation.CancellationException
-import kotlin.uuid.ExperimentalUuidApi
-import kotlin.uuid.Uuid
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.IO
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
@@ -79,6 +53,7 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 internal fun GroupsDestination(
     onOpenChat: (conversationId: String) -> Unit,
+    onOpenContact: (userId: String) -> Unit,
     viewModel: GroupsViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -94,21 +69,17 @@ internal fun GroupsDestination(
             if (inSheet) sheetToastState.show(text, MetoToastKind.Error) else toaster.show(text, MetoToastKind.Error)
         }
     }
-    val groupPhotoPicker = rememberFilePickerLauncher(
-        type = FileKitType.Image,
-        mode = FileKitMode.Single,
-    ) { selected ->
-        selected?.let { platformFile ->
-            scope.launch {
-                platformFile.toGroupPhotoFileOrNull(onError = { reportError(it) })
-                    ?.let { photo -> viewModel.onAction(GroupsAction.GroupPhotoSelected(photo)) }
-            }
-        }
-    }
+    val pickGroupPhoto = rememberGroupPhotoPicker(
+        onPicked = { photo -> viewModel.onAction(GroupsAction.GroupPhotoSelected(photo)) },
+        onError = { reportError(it) },
+    )
 
     ObserveAsEvents(viewModel.effects) { effect ->
         when (effect) {
             is GroupsEffect.OpenChat -> onOpenChat(effect.conversationId)
+            is GroupsEffect.OpenContact -> onOpenContact(effect.userId)
+            // The tab's list drops the group by itself.
+            is GroupsEffect.LeftGroup -> Unit
             is GroupsEffect.ShowGroupError -> reportError(effect.error.message())
             is GroupsEffect.ShowFriendError -> reportError(effect.error.groupsMessage())
             is GroupsEffect.ShowMuteError -> reportError(effect.error.muteMessage())
@@ -122,7 +93,7 @@ internal fun GroupsDestination(
         toastState = sheetToastState,
         onOpenChat = onOpenChat,
         onAction = viewModel::onAction,
-        onPickGroupPhoto = { groupPhotoPicker.launch() },
+        onPickGroupPhoto = pickGroupPhoto,
     )
 }
 
@@ -203,58 +174,3 @@ internal fun GroupsScreen(
         null -> Unit
     }
 }
-
-/** The picked photo, copied for upload; or `null` after [onError] has been told why it cannot be used. */
-private suspend fun PlatformFile.toGroupPhotoFileOrNull(onError: (StringResource) -> Unit): LocalFile? {
-    val sourceSize = runCatching { size() }.getOrDefault(-1L)
-    if (sourceSize > MAX_GROUP_PHOTO_SOURCE_BYTES) {
-        onError(Res.string.groups_error_photo_too_large)
-        return null
-    }
-    return try {
-        toGroupPhotoFile()
-    } catch (exception: CancellationException) {
-        throw exception
-    } catch (exception: Exception) {
-        if (exception is GroupPhotoTooLargeException) {
-            onError(Res.string.groups_error_photo_too_large)
-        } else {
-            Logger.withTag("GroupsScreen").w(exception) { "Copying a selected group photo failed" }
-            onError(Res.string.groups_error_invalid_photo)
-        }
-        null
-    }
-}
-
-@OptIn(ExperimentalUuidApi::class)
-private suspend fun PlatformFile.toGroupPhotoFile(): LocalFile = withContext(Dispatchers.IO) {
-    val displayName = name
-    val detectedMimeType = mimeType()?.toString()
-    val folder = FileKit.cacheDir / GROUP_PHOTO_PICKER_CACHE / Uuid.random().toString()
-    try {
-        folder.createDirectories()
-        val safeName = displayName.replace('/', '_').ifBlank { GROUP_PHOTO_FALLBACK_NAME }
-        val copy = folder / safeName
-        copy.write(this@toGroupPhotoFile)
-        val sizeBytes = copy.size()
-        if (sizeBytes <= 0) throw IllegalStateException("The selected group photo could not be read")
-        if (sizeBytes > MAX_GROUP_PHOTO_SOURCE_BYTES) throw GroupPhotoTooLargeException()
-        LocalFile(
-            uri = copy.path,
-            name = displayName.ifBlank { GROUP_PHOTO_FALLBACK_NAME },
-            sizeBytes = sizeBytes,
-            mimeType = detectedMimeType,
-        )
-    } catch (exception: CancellationException) {
-        withContext(NonCancellable) { folder.delete(mustExist = false, recursively = true) }
-        throw exception
-    } catch (exception: Exception) {
-        withContext(NonCancellable) { folder.delete(mustExist = false, recursively = true) }
-        throw exception
-    }
-}
-
-private class GroupPhotoTooLargeException : IllegalArgumentException()
-
-private const val GROUP_PHOTO_PICKER_CACHE: String = "picked-group-photos"
-private const val GROUP_PHOTO_FALLBACK_NAME: String = "group-photo"

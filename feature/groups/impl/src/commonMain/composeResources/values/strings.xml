@@ -1,6 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="groups_title">Groups</string>
+    <string name="groups_info_title">Group info</string>
+    <string name="groups_info_unavailable">This group is no longer available.</string>
+    <string name="groups_navigate_back">Back</string>
+    <string name="groups_member_open">Open contact info</string>
     <string name="groups_create_group">Create group</string>
     <string name="groups_empty_title">No groups yet</string>
     <string name="groups_empty_body">Create a group with friends to start a conversation together.</string>
