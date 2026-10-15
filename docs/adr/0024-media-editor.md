@@ -1,6 +1,8 @@
 # ADR 0024: The media editor — previewing, ordering, editing and captioning photos before they are sent
 
-- **Status:** Accepted
+- **Status:** Accepted (the recent-strip entry point described below — the numbered multi-select
+  and the round continue button — went with the recent photos grid in
+  [ADR 0025](0025-remove-recent-media-grid.md); the pickers and the staged tiles remain)
 - **Date:** 2026-10-15
 
 ## Context

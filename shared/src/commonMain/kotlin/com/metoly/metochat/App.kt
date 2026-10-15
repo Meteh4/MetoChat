@@ -34,7 +34,6 @@ import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.model.notification.InAppNotification
@@ -54,8 +53,7 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 public fun App() {
     val mediaRepository = koinInject<MediaRepository>()
-    val deviceMediaLibrary = koinInject<DeviceMediaLibrary>()
-    setSingletonImageLoaderFactory { context -> createMetoImageLoader(context, mediaRepository, deviceMediaLibrary) }
+    setSingletonImageLoaderFactory { context -> createMetoImageLoader(context, mediaRepository) }
     MetoChatTheme {
         val appViewModel = koinViewModel<AppViewModel>()
         val rootState by appViewModel.rootState.collectAsStateWithLifecycle()

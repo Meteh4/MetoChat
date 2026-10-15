@@ -15,9 +15,7 @@ import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
-import com.metoly.metochat.core.model.media.DeviceMedia
 import com.metoly.metochat.core.model.media.LocalFile
-import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
@@ -49,7 +47,6 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
-import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
@@ -60,7 +57,6 @@ import com.metoly.metochat.feature.chat.impl.ui.model.buildChatItems
 import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
-import com.metoly.metochat.feature.chat.impl.ui.model.toRecentMediaItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toReplyUi
 import com.metoly.metochat.feature.chat.impl.ui.sticker.BoundedLruCache
 import com.metoly.metochat.feature.chat.impl.ui.sticker.stickerMimeTypeOf
@@ -127,8 +123,6 @@ private sealed interface ConversationState {
  * State that only this screen changes (composer, document opening, message and chat actions).
  *
  * @property replyTo what the next message quotes; set together with [ComposerModeUi.Replying].
- * @property recentMedia the recent photos of the attachment panel.
- * @property importingRecentMedia recent photos being prepared before they are staged.
  * @property search what the user is searching for in this chat, and what that found.
  * @property pendingJumpMessageId the message the timeline must scroll to after a search result was
  *   picked; `null` while there is nothing to jump to.
@@ -145,8 +139,6 @@ private data class LocalState(
     val isDeleteChatDialogVisible: Boolean = false,
     val isDeletingChat: Boolean = false,
     val isMuteDialogVisible: Boolean = false,
-    val recentMedia: RecentMediaUi = RecentMediaUi.Hidden,
-    val importingRecentMedia: ImmutableList<String> = persistentListOf(),
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
     val activeStickerPackId: String? = null,
     val stickerEditor: StickerEditorUi? = null,
@@ -265,9 +257,6 @@ internal class ChatViewModel(
 
     /** The voice recording in progress, `null` when not recording. */
     val recording: StateFlow<RecordingUi?> = _recording.asStateFlow()
-    /** The recent photos last loaded, by id (what [ChatAction.ToggleRecentMedia] imports). */
-    private var recentDeviceMedia: Map<String, DeviceMedia> = emptyMap()
-    private var recentMediaJob: Job? = null
     private val composerEdits = MutableSharedFlow<Boolean>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     /** How many photos may be fetched at once; the rest of an album waits its turn. */
@@ -424,9 +413,6 @@ internal class ChatViewModel(
             isDeletingChat = local.isDeletingChat,
             isMuted = loaded?.preview?.mutedUntil?.let { mutedUntil -> mutedUntil > clock.now() } ?: false,
             isMuteDialogVisible = local.isMuteDialogVisible,
-            recentMedia = local.recentMedia,
-            selectedRecentMedia = local.attachments.mapNotNull { it.libraryId }.toImmutableList(),
-            importingRecentMedia = local.importingRecentMedia,
             stickerPacks = screen.stickers.packs,
             recentStickers = screen.stickers.recents,
             stickerAssets = local.stickerAssets,
@@ -517,9 +503,6 @@ internal class ChatViewModel(
             ChatAction.DismissChatDeletion -> localState.update { local ->
                 if (local.isDeletingChat) local else local.copy(isDeleteChatDialogVisible = false)
             }
-            ChatAction.LoadRecentMedia -> loadRecentMedia()
-            ChatAction.PhotoAccessDenied -> localState.update { it.copy(recentMedia = RecentMediaUi.NeedsAccess(isDenied = true)) }
-            is ChatAction.ToggleRecentMedia -> toggleRecentMedia(action.id)
             ChatAction.OpenSearch -> openSearch()
             ChatAction.CloseSearch -> closeSearch()
             is ChatAction.SearchQueryChanged -> searchMessages(action.query)
@@ -529,8 +512,6 @@ internal class ChatViewModel(
             ChatAction.SearchJumpHandled -> localState.update { it.copy(pendingJumpMessageId = null) }
             is ChatAction.VisibilityChanged -> {
                 isVisible.value = action.isVisible
-                // Back from the system settings or another app: the access or the photos may have changed.
-                if (action.isVisible && localState.value.recentMedia != RecentMediaUi.Hidden) loadRecentMedia()
                 if (!action.isVisible) {
                     unloadAllStickerAssets()
                     composerEdits.tryEmit(false)
@@ -1106,10 +1087,9 @@ internal class ChatViewModel(
     /**
      * Stages picked files, leaving out duplicates, files over the size limit and any beyond the
      * count limit. Photos and videos from the pickers and the camera open the media editor on the
-     * first of them (ADR 0024); recent photos ticked in the panel are staged quietly, the panel's
-     * own button opens the editor.
+     * first of them (ADR 0024).
      */
-    private fun attach(files: List<LocalFile>, source: AttachSource, unreadableCount: Int, libraryId: String? = null) {
+    private fun attach(files: List<LocalFile>, source: AttachSource, unreadableCount: Int) {
         var problem: MessageError? = if (unreadableCount > 0) MessageError.FileUnreadable else null
         localState.update { local ->
             val current = local.attachments
@@ -1119,14 +1099,9 @@ internal class ChatViewModel(
             val room = (MessageLimits.MAX_IMAGES - current.size).coerceAtLeast(0)
             if (fresh.size > room) problem = MessageError.TooManyFiles(MessageLimits.MAX_IMAGES)
             val added = fresh.take(room).map { file ->
-                StagedAttachmentUi(
-                    file = file,
-                    kind = attachmentKindOf(file, source),
-                    libraryId = libraryId,
-                )
+                StagedAttachmentUi(file = file, kind = attachmentKindOf(file, source))
             }
-            val fromPicker = source == AttachSource.Media && libraryId == null
-            val pickedMedia = added.firstOrNull { it.isMedia }?.takeIf { fromPicker }
+            val pickedMedia = added.firstOrNull { it.isMedia }?.takeIf { source == AttachSource.Media }
             val editor = when {
                 pickedMedia == null -> local.mediaEditor
                 local.mediaEditor != null -> local.mediaEditor.focusing(pickedMedia.key)
@@ -1180,64 +1155,6 @@ internal class ChatViewModel(
     private inline fun updateAttachment(key: String, crossinline change: (StagedAttachmentUi) -> StagedAttachmentUi) {
         localState.update { local ->
             local.copy(attachments = local.attachments.map { if (it.key == key) change(it) else it }.toImmutableList())
-        }
-    }
-
-    /**
-     * Loads the newest photos of the device for the attachment panel. Whatever is shown (photos,
-     * the access request) stays while it is refreshed, so reopening the panel does not flash
-     * placeholders.
-     */
-    private fun loadRecentMedia() {
-        if (!useCases.media.loadRecentDeviceMedia.isSupported) return
-        recentMediaJob?.cancel()
-        recentMediaJob = viewModelScope.launch {
-            localState.update { local ->
-                if (local.recentMedia == RecentMediaUi.Hidden) local.copy(recentMedia = RecentMediaUi.Loading) else local
-            }
-            val result = useCases.media.loadRecentDeviceMedia()
-            if (result is AppResult.Success) recentDeviceMedia = result.data.items.associateBy { it.id }
-            val recent = when (result) {
-                is AppResult.Success -> RecentMediaUi.Loaded(
-                    items = result.data.items.map { it.toRecentMediaItemUi() }.toImmutableList(),
-                    isLimited = result.data.isLimited,
-                )
-                is AppResult.Failure -> when (result.error) {
-                    MediaLibraryError.AccessDenied -> RecentMediaUi.NeedsAccess(
-                        // A refusal reported by the system stays until the settings change.
-                        isDenied = (localState.value.recentMedia as? RecentMediaUi.NeedsAccess)?.isDenied == true,
-                    )
-                    MediaLibraryError.Unsupported -> RecentMediaUi.Hidden
-                    MediaLibraryError.Unavailable, MediaLibraryError.Unknown -> {
-                        log.w { "The recent photos could not be loaded: ${result.error}" }
-                        RecentMediaUi.Loaded(items = persistentListOf(), isLimited = false)
-                    }
-                }
-            }
-            localState.update { it.copy(recentMedia = recent) }
-        }
-    }
-
-    /** Stages recent photo [id] (preparing its file first), or removes it when it is staged. */
-    private fun toggleRecentMedia(id: String) {
-        val local = localState.value
-        local.attachments.firstOrNull { it.libraryId == id }?.let { staged ->
-            removeAttachment(staged.key)
-            return
-        }
-        if (id in local.importingRecentMedia) return
-        val media = recentDeviceMedia[id] ?: return
-        localState.update { it.copy(importingRecentMedia = (it.importingRecentMedia + id).toImmutableList()) }
-        viewModelScope.launch {
-            val result = try {
-                useCases.media.importDeviceMedia(media)
-            } finally {
-                localState.update { it.copy(importingRecentMedia = (it.importingRecentMedia - id).toImmutableList()) }
-            }
-            when (result) {
-                is AppResult.Success -> attach(listOf(result.data), AttachSource.Media, unreadableCount = 0, libraryId = id)
-                is AppResult.Failure -> emit(ChatEffect.ShowMediaLibraryError(result.error))
-            }
         }
     }
 

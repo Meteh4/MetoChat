@@ -15,7 +15,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.model.media.DeviceMediaThumbnail
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaContentUi
 import com.metoly.metochat.feature.chat.impl.ui.media.VideoPage
@@ -55,22 +54,16 @@ internal fun MediaEditorPage(
 }
 
 /**
- * A staged photo or video as a small cover-cropped tile. A video picked from the recent strip
- * has the library's thumbnail; one from the file picker shows the video glyph on a dark tile,
- * as frames are not decoded for thumbnails.
+ * A staged photo or video as a small cover-cropped tile. A video shows the video glyph on a dark
+ * tile, as frames are not decoded for thumbnails.
  */
 @Composable
 internal fun MediaThumbnail(attachment: StagedAttachmentUi, modifier: Modifier = Modifier) {
     val isVideo = attachment.kind == AttachmentKind.Video
-    val model: Any? = when {
-        !isVideo -> MediaSource.Local(attachment.file.uri)
-        attachment.libraryId != null -> DeviceMediaThumbnail(attachment.libraryId)
-        else -> null
-    }
     Box(modifier = modifier.background(MaterialTheme.colorScheme.surfaceContainerHighest)) {
-        if (model != null) {
+        if (!isVideo) {
             AsyncImage(
-                model = model,
+                model = MediaSource.Local(attachment.file.uri),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),

@@ -11,11 +11,9 @@ import com.metoly.metochat.core.data.media.AudioInspector
 import com.metoly.metochat.core.data.media.JvmAudioInspector
 import com.metoly.metochat.core.data.media.NoVideoInspector
 import com.metoly.metochat.core.data.media.VideoInspector
-import com.metoly.metochat.core.data.media.library.UnsupportedDeviceMediaLibrary
 import com.metoly.metochat.core.data.media.recording.JvmVoiceRecorder
 import com.metoly.metochat.core.data.notification.UnsupportedPushMessaging
 import com.metoly.metochat.core.data.sticker.JvmStickerBackgroundRemover
-import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
@@ -38,8 +36,6 @@ internal actual val platformDataModule: Module = module {
     single<VoiceRecorder> { JvmVoiceRecorder(files = get(), scope = get(named(APPLICATION_SCOPE))) }
     // Desktop computers rarely know where they are: the location picker starts from the map.
     single<DeviceLocationProvider> { UnsupportedDeviceLocationProvider }
-    // No shared photo library on desktop: the attachment panel shows no recent photos.
-    single<DeviceMediaLibrary> { UnsupportedDeviceMediaLibrary }
     single<StickerBackgroundRemover> { JvmStickerBackgroundRemover }
     // Desktop has no OS push channel: messages are announced inside the window (ADR 0013).
     single<PushMessaging> { UnsupportedPushMessaging }

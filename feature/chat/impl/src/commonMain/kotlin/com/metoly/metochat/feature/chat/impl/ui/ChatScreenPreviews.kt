@@ -31,7 +31,6 @@ private fun ChatPreview(state: ChatUiState, darkTheme: Boolean) {
             onImportStickers = {},
             onCreateStickerFromPhoto = {},
             requestMicrophone = {},
-            photoAccess = PreviewPhotoAccess,
             onAction = {},
             navigation = PreviewNavigation,
         )

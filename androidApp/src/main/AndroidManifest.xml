@@ -11,17 +11,10 @@
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <!--
-        Recent photos in the chat attachment panel (ADR 0006). Asked for only when the user taps
-        "Allow access" there; the system photo picker (no permission) stays available. Android 14+
-        users may share only selected photos (READ_MEDIA_VISUAL_USER_SELECTED).
-        Google Play: these permissions need a "Photo and video permissions" declaration.
+        No photo / video read permissions on purpose (ADR 0025): photos and videos are picked with
+        the system photo picker, which needs none, so the app stays outside the Google Play
+        "Photo and video permissions" policy.
     -->
-    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
-    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
-    <uses-permission
-        android:name="android.permission.READ_EXTERNAL_STORAGE"
-        android:maxSdkVersion="32" />
     <!--
         "Save" in the media viewer: Android 10+ adds to the shared Pictures / Movies collections
         without a permission; older versions need this one (asked right before saving).

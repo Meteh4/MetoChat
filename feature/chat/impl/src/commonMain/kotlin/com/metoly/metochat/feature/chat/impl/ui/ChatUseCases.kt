@@ -8,8 +8,6 @@ import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
-import com.metoly.metochat.core.domain.media.usecase.ImportDeviceMediaUseCase
-import com.metoly.metochat.core.domain.media.usecase.LoadRecentDeviceMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
@@ -59,8 +57,8 @@ internal class ChatUseCases(
 )
 
 /**
- * Voice messages, the files of messages — downloading what this device does not hold and watching
- * what it does — and the device photo library.
+ * Voice messages and the files of messages — downloading what this device does not hold and
+ * watching what it does.
  */
 internal class ChatMediaUseCases(
     val startVoiceRecording: StartVoiceRecordingUseCase,
@@ -70,6 +68,4 @@ internal class ChatMediaUseCases(
     val observeStoredMedia: ObserveStoredMediaUseCase,
     val getPlayableUrl: GetPlayableUrlUseCase,
     val getOpenableFile: GetOpenableFileUseCase,
-    val loadRecentDeviceMedia: LoadRecentDeviceMediaUseCase,
-    val importDeviceMedia: ImportDeviceMediaUseCase,
 )

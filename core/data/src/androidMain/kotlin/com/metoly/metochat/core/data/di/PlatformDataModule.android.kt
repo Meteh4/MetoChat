@@ -12,11 +12,9 @@ import com.metoly.metochat.core.data.media.AndroidAudioInspector
 import com.metoly.metochat.core.data.media.AndroidVideoInspector
 import com.metoly.metochat.core.data.media.AudioInspector
 import com.metoly.metochat.core.data.media.VideoInspector
-import com.metoly.metochat.core.data.media.library.AndroidDeviceMediaLibrary
 import com.metoly.metochat.core.data.media.recording.AndroidVoiceRecorder
 import com.metoly.metochat.core.data.notification.AndroidPushMessaging
 import com.metoly.metochat.core.data.sticker.AndroidStickerBackgroundRemover
-import com.metoly.metochat.core.domain.media.library.DeviceMediaLibrary
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
@@ -49,7 +47,6 @@ internal actual val platformDataModule: Module = module {
         AndroidVoiceRecorder(context = androidContext(), files = get(), scope = get(named(APPLICATION_SCOPE)))
     }
     single<DeviceLocationProvider> { AndroidDeviceLocationProvider(androidContext()) }
-    single<DeviceMediaLibrary> { AndroidDeviceMediaLibrary(context = androidContext(), ioDispatcher = get(named(IO_DISPATCHER))) }
     single<StickerBackgroundRemover> { AndroidStickerBackgroundRemover() }
     single<PushMessaging> { AndroidPushMessaging(context = androidContext(), firebase = get()) }
 }

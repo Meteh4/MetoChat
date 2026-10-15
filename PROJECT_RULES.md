@@ -814,10 +814,10 @@ section; where the two disagree, this document wins.
 | ID | Rule |
 |---|---|
 | **R-PERM-1** | Runtime permissions are requested **only at the moment of use**, after an explicit user action (`rememberPermissionRequest(AppPermission.…)` in `core:ui`). Screens never prompt on open. |
-| **R-PERM-2** | Before asking, the UI explains the benefit in place (e.g. the recent photos card with **Allow access**). After a refusal the UI offers **Open settings** (`rememberAppSettingsOpener`) instead of asking again, and the app re-checks access when it returns to the foreground. |
-| **R-PERM-3** | Partial grants (Android 14+ selected photos, iOS limited library) are first-class: show what was shared and offer to change it (`rememberPhotoSelectionEditor`). |
-| **R-PERM-4** | Every feature behind a permission keeps a **permission-free fallback** (system photo picker, document picker). Android photo / video permissions require the Play Console declaration ([ADR 0006](docs/adr/0006-recent-media-grid.md)); removing them must leave the app fully usable. |
-| **R-PERM-5** | Device libraries are reached through domain ports (`DeviceMediaLibrary`) implemented per platform in `core:data`; platforms without the capability provide an `Unsupported…` implementation and the UI hides the feature. Previews are loaded through Coil models (`DeviceMediaThumbnail`), never decoded at full size. |
+| **R-PERM-2** | Before asking, the UI explains the benefit in place (e.g. the notification settings explain what a notification brings before **Allow**). After a refusal the UI offers **Open settings** (`rememberAppSettingsOpener`) instead of asking again, and the app re-checks access when it returns to the foreground. |
+| **R-PERM-3** | Partial grants (approximate location, a limited photo library should one ever be read) are first-class: the feature works with what was granted and says so, and never asks again in a loop. |
+| **R-PERM-4** | Every feature behind a permission keeps a **permission-free fallback** (system photo picker, document picker). The app declares **no** photo / video read permission: media is picked with the system pickers, which need none, so it stays outside the Google Play *Photo and Video Permissions* policy ([ADR 0025](docs/adr/0025-remove-recent-media-grid.md)); a feature that would need one is an ADR first. |
+| **R-PERM-5** | Device capabilities are reached through domain ports (`DeviceMediaSaver`, `VoiceRecorder`) implemented per platform in `core:data`; platforms without the capability provide an `Unsupported…` implementation and the UI hides the feature. |
 
 
 ### 11.6 Media viewer

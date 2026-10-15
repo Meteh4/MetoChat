@@ -10,7 +10,6 @@ import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.sticker.StickerRef
-import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.notification.MuteDuration
@@ -28,7 +27,6 @@ import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
-import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -131,11 +129,6 @@ internal data class ChatSearchUi(
  * @property isMuted notifications of this chat are silenced for the user right now.
  * @property isMuteDialogVisible the user is choosing how long the chat stays silenced.
  * @property isDeletingChat the chat is being deleted (the confirmation is disabled meanwhile).
- * @property recentMedia the recent photos of the attachment panel.
- * @property selectedRecentMedia recent photos staged as attachments, in staging order (their
- *   number in the panel).
- * @property importingRecentMedia recent photos being prepared for staging (e.g. downloaded from
- *   iCloud).
  * @property search the chat search, and the bar it shows while it is active.
  * @property pendingJumpMessageId the message the timeline must scroll to after a search result was
  *   picked; `null` when there is nothing to jump to.
@@ -163,9 +156,6 @@ internal data class ChatUiState(
     val isDeletingChat: Boolean = false,
     val isMuted: Boolean = false,
     val isMuteDialogVisible: Boolean = false,
-    val recentMedia: RecentMediaUi = RecentMediaUi.Hidden,
-    val selectedRecentMedia: ImmutableList<String> = persistentListOf(),
-    val importingRecentMedia: ImmutableList<String> = persistentListOf(),
     val stickerPacks: ImmutableList<StickerPackUi> = persistentListOf(),
     /** Stickers sent lately, newest first; only ones that still exist in a pack or the app. */
     val recentStickers: ImmutableList<StickerRef> = persistentListOf(),
@@ -414,18 +404,6 @@ internal sealed interface ChatAction {
     @Serializable
     data object DismissChatDeletion : ChatAction
 
-    /** The attachment panel opened (or the photo access changed): (re)loads the recent photos. */
-    @Serializable
-    data object LoadRecentMedia : ChatAction
-
-    /** The user refused access to their photos. */
-    @Serializable
-    data object PhotoAccessDenied : ChatAction
-
-    /** Tapping recent photo [id]: stages it as an attachment, or removes it when it is staged. */
-    @Serializable
-    data class ToggleRecentMedia(val id: String) : ChatAction
-
     /** The screen is resumed (`true`) or paused; messages are marked as read only while visible. */
     @Serializable
     data class VisibilityChanged(val isVisible: Boolean) : ChatAction
@@ -483,9 +461,6 @@ internal sealed interface ChatEffect {
 
     @Serializable
     data object ShowNoAppForDocument : ChatEffect
-
-    @Serializable
-    data class ShowMediaLibraryError(val error: MediaLibraryError) : ChatEffect
 
     @Serializable
     data class ShowStickerLibraryError(val error: StickerLibraryError) : ChatEffect

@@ -45,8 +45,6 @@ import com.metoly.metochat.core.domain.media.usecase.DeleteStoredMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
-import com.metoly.metochat.core.domain.media.usecase.ImportDeviceMediaUseCase
-import com.metoly.metochat.core.domain.media.usecase.LoadRecentDeviceMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.LoadImageBytesUseCase
 import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.SaveMediaToDeviceUseCase
@@ -167,8 +165,6 @@ public val domainModule: Module = module {
     factoryOf(::DownloadMediaUseCase)
     factoryOf(::GetPlayableUrlUseCase)
     factoryOf(::LoadImageBytesUseCase)
-    factoryOf(::LoadRecentDeviceMediaUseCase)
-    factoryOf(::ImportDeviceMediaUseCase)
     factoryOf(::GetOpenableFileUseCase)
     factoryOf(::ObserveStoredMediaUseCase)
     factoryOf(::DeleteStoredMediaUseCase)

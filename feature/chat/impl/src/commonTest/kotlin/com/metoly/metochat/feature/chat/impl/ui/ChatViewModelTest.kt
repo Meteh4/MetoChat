@@ -9,8 +9,6 @@ import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
-import com.metoly.metochat.core.domain.media.usecase.ImportDeviceMediaUseCase
-import com.metoly.metochat.core.domain.media.usecase.LoadRecentDeviceMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.LoadImageBytesUseCase
 import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
@@ -48,14 +46,10 @@ import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
-import com.metoly.metochat.core.model.media.DeviceMedia
-import com.metoly.metochat.core.model.media.DeviceMediaThumbnail
 import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
-import com.metoly.metochat.core.model.media.MediaLibraryAccess
-import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.media.StoredMediaFile
@@ -83,7 +77,6 @@ import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConnectivityRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
-import com.metoly.metochat.feature.chat.impl.ui.fake.FakeDeviceMediaLibrary
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeInAppNotificationCenter
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaFileRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaRepository
@@ -101,8 +94,6 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
-import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaItemUi
-import com.metoly.metochat.feature.chat.impl.ui.model.RecentMediaUi
 import io.github.yuroyami.imagekodec.ImageKodec
 import io.github.yuroyami.imagekodec.KiteBitmap
 import kotlin.test.AfterTest
@@ -117,7 +108,6 @@ import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
-import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -154,7 +144,6 @@ class ChatViewModelTest {
     private val downloadMedia = DownloadMediaUseCase(mediaFiles)
     private val recorder = FakeVoiceRecorder()
     private val connectivity = FakeConnectivityRepository()
-    private val library = FakeDeviceMediaLibrary()
     private val stickers = FakeStickerLibraryRepository()
     private val notifications = FakeNotificationRepository()
     private val notificationCenter = FakeInAppNotificationCenter()
@@ -248,8 +237,6 @@ class ChatViewModelTest {
                     observeStoredMedia = ObserveStoredMediaUseCase(mediaFiles),
                     getPlayableUrl = GetPlayableUrlUseCase(media, mediaFiles),
                     getOpenableFile = GetOpenableFileUseCase(downloadMedia),
-                    loadRecentDeviceMedia = LoadRecentDeviceMediaUseCase(library),
-                    importDeviceMedia = ImportDeviceMediaUseCase(library),
                 ),
                 stickers = ChatStickerUseCases(
                     observePacks = ObserveStickerPacksUseCase(stickers),
@@ -1225,85 +1212,6 @@ class ChatViewModelTest {
         assertEquals(listOf(conversationId), conversations.deleted)
         assertEquals(listOf<ChatEffect>(ChatEffect.ChatDeleted), effects)
         assertFalse(viewModel.state.value.isDeleteChatDialogVisible)
-    }
-
-    @Test
-    fun recentPhotosAreStagedInTapOrderAndRemovedOnSecondTap() = runTest(dispatcher) {
-        library.items = listOf(DeviceMedia("a", isVideo = false), DeviceMedia("b", isVideo = true, durationMillis = 42_000))
-        val (viewModel, _) = createViewModel()
-
-        viewModel.onAction(ChatAction.LoadRecentMedia)
-        runCurrent()
-        assertEquals(
-            RecentMediaUi.Loaded(
-                items = persistentListOf(
-                    RecentMediaItemUi(id = "a", thumbnail = DeviceMediaThumbnail("a"), isVideo = false, duration = null),
-                    RecentMediaItemUi(id = "b", thumbnail = DeviceMediaThumbnail("b"), isVideo = true, duration = "0:42"),
-                ),
-                isLimited = false,
-            ),
-            viewModel.state.value.recentMedia,
-        )
-
-        viewModel.onAction(ChatAction.ToggleRecentMedia("b"))
-        runCurrent()
-        viewModel.onAction(ChatAction.ToggleRecentMedia("a"))
-        runCurrent()
-        assertEquals(listOf("b", "a"), viewModel.state.value.selectedRecentMedia)
-        assertEquals(listOf("b", "a"), viewModel.state.value.attachments.map { it.key })
-
-        viewModel.onAction(ChatAction.ToggleRecentMedia("b"))
-        runCurrent()
-        assertEquals(listOf("a"), viewModel.state.value.selectedRecentMedia)
-        assertEquals(listOf("a"), viewModel.state.value.attachments.map { it.key })
-        assertTrue(viewModel.state.value.importingRecentMedia.isEmpty())
-    }
-
-    @Test
-    fun recentPhotosAskForAccessAndRememberARefusal() = runTest(dispatcher) {
-        library.access = MediaLibraryAccess.Denied
-        val (viewModel, _) = createViewModel()
-
-        viewModel.onAction(ChatAction.LoadRecentMedia)
-        runCurrent()
-        assertEquals(RecentMediaUi.NeedsAccess(isDenied = false), viewModel.state.value.recentMedia)
-
-        viewModel.onAction(ChatAction.PhotoAccessDenied)
-        viewModel.onAction(ChatAction.LoadRecentMedia)
-        runCurrent()
-        assertEquals(RecentMediaUi.NeedsAccess(isDenied = true), viewModel.state.value.recentMedia)
-
-        library.access = MediaLibraryAccess.Limited
-        viewModel.onAction(ChatAction.LoadRecentMedia)
-        runCurrent()
-        assertEquals(RecentMediaUi.Loaded(items = persistentListOf(), isLimited = true), viewModel.state.value.recentMedia)
-    }
-
-    @Test
-    fun recentPhotosStayHiddenWithoutAPhotoLibrary() = runTest(dispatcher) {
-        library.isSupported = false
-        val (viewModel, _) = createViewModel()
-
-        viewModel.onAction(ChatAction.LoadRecentMedia)
-        runCurrent()
-
-        assertEquals(RecentMediaUi.Hidden, viewModel.state.value.recentMedia)
-    }
-
-    @Test
-    fun recentPhotoThatCannotBePreparedIsReported() = runTest(dispatcher) {
-        library.items = listOf(DeviceMedia("a", isVideo = false))
-        library.importResult = { AppResult.Failure(MediaLibraryError.Unavailable) }
-        val (viewModel, effects) = createViewModel()
-        viewModel.onAction(ChatAction.LoadRecentMedia)
-        runCurrent()
-
-        viewModel.onAction(ChatAction.ToggleRecentMedia("a"))
-        runCurrent()
-
-        assertTrue(viewModel.state.value.attachments.isEmpty())
-        assertTrue(viewModel.state.value.importingRecentMedia.isEmpty())
-        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMediaLibraryError(MediaLibraryError.Unavailable)), effects)
     }
 
     @Test

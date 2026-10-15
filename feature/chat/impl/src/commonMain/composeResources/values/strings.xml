@@ -38,10 +38,6 @@
     <string name="chat_attach_location">Location</string>
     <string name="chat_attachment_remove">Remove attachment</string>
     <string name="chat_attachment_open">Preview and edit</string>
-    <plurals name="chat_attach_continue">
-        <item quantity="one">Continue with %1$d photo or video</item>
-        <item quantity="other">Continue with %1$d photos and videos</item>
-    </plurals>
     <string name="chat_input_caption_placeholder">Add a caption</string>
     <string name="chat_action_record">Record a voice message</string>
     <string name="chat_recording_cancel">Cancel recording</string>
@@ -128,7 +124,6 @@
     <string name="chat_delete_chat_body">All messages are removed from your devices. %1$s keeps their copy, and the chat comes back if either of you writes again.</string>
     <string name="chat_delete_chat_confirm">Delete</string>
     <string name="chat_attach_close">Close attachments</string>
-    <string name="chat_attach_keyboard">Show keyboard</string>
     <string name="chat_error_action_not_allowed">This can't be done any more.</string>
     <string name="chat_error_message_not_found">This message no longer exists.</string>
     <string name="media_viewer_back">Back</string>
@@ -179,24 +174,6 @@
     <string name="location_error_unavailable">Your location couldn't be determined.</string>
     <string name="location_error_network">Couldn't reach the map service. Check your connection.</string>
     <string name="location_error_unknown">Something went wrong. Please try again.</string>
-    <!-- Recent photos in the attachment panel -->
-    <string name="chat_recent_access_title">Your recent photos</string>
-    <string name="chat_recent_access_body">Allow access to send photos and videos from here with one tap. “Photos &amp; videos” works without it.</string>
-    <string name="chat_recent_access_denied_body">Photo access is turned off. You can turn it on in the settings.</string>
-    <string name="chat_recent_access_allow">Allow access</string>
-    <string name="chat_recent_access_settings">Open settings</string>
-    <string name="chat_recent_limited">You shared only some photos.</string>
-    <string name="chat_recent_limited_manage">Manage</string>
-    <string name="chat_recent_empty">No photos or videos yet.</string>
-    <string name="chat_recent_more">All photos</string>
-    <string name="chat_recent_photo">Photo</string>
-    <string name="chat_recent_video">Video, %1$s</string>
-    <string name="chat_recent_video_no_duration">Video</string>
-    <string name="chat_recent_selected">Selected, number %1$d</string>
-    <string name="chat_recent_select_label">Select</string>
-    <string name="chat_recent_unselect_label">Remove</string>
-    <string name="chat_error_library_unavailable">This photo couldn’t be loaded. Check your connection and try again.</string>
-    <string name="chat_error_library_access">Allow access to your photos to send them from here.</string>
     <string name="chat_actions_star">Star</string>
     <string name="chat_actions_unstar">Unstar</string>
     <string name="chat_message_starred">Starred</string>

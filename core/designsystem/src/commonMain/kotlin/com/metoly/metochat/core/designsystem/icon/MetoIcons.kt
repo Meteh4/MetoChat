@@ -7,7 +7,6 @@ import com.metoly.metochat.core.designsystem.resources.ic_add_comment
 import com.metoly.metochat.core.designsystem.resources.ic_add_photo_alternate
 import com.metoly.metochat.core.designsystem.resources.ic_alternate_email
 import com.metoly.metochat.core.designsystem.resources.ic_arrow_back
-import com.metoly.metochat.core.designsystem.resources.ic_arrow_forward
 import com.metoly.metochat.core.designsystem.resources.ic_attach_file
 import com.metoly.metochat.core.designsystem.resources.ic_audiotrack
 import com.metoly.metochat.core.designsystem.resources.ic_auto_fix
@@ -39,7 +38,6 @@ import com.metoly.metochat.core.designsystem.resources.ic_groups
 import com.metoly.metochat.core.designsystem.resources.ic_hd
 import com.metoly.metochat.core.designsystem.resources.ic_history
 import com.metoly.metochat.core.designsystem.resources.ic_image
-import com.metoly.metochat.core.designsystem.resources.ic_keyboard
 import com.metoly.metochat.core.designsystem.resources.ic_keyboard_arrow_down
 import com.metoly.metochat.core.designsystem.resources.ic_location_on
 import com.metoly.metochat.core.designsystem.resources.ic_lock
@@ -112,7 +110,6 @@ public object MetoIcons {
     public val Error: DrawableResource get() = Res.drawable.ic_error
     public val Groups: DrawableResource get() = Res.drawable.ic_groups
     public val Image: DrawableResource get() = Res.drawable.ic_image
-    public val Keyboard: DrawableResource get() = Res.drawable.ic_keyboard
     public val KeyboardArrowDown: DrawableResource get() = Res.drawable.ic_keyboard_arrow_down
     public val LocationOn: DrawableResource get() = Res.drawable.ic_location_on
     public val Lock: DrawableResource get() = Res.drawable.ic_lock
@@ -160,7 +157,6 @@ public object MetoIcons {
     public val ZoomIn: DrawableResource get() = Res.drawable.ic_zoom_in
     public val ZoomOut: DrawableResource get() = Res.drawable.ic_zoom_out
     public val AddPhoto: DrawableResource get() = Res.drawable.ic_add_photo_alternate
-    public val ArrowForward: DrawableResource get() = Res.drawable.ic_arrow_forward
     public val Draw: DrawableResource get() = Res.drawable.ic_draw
     public val Hd: DrawableResource get() = Res.drawable.ic_hd
     public val Title: DrawableResource get() = Res.drawable.ic_title

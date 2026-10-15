@@ -18,7 +18,7 @@ internal enum class AttachmentKind { Image, Video, Audio, Document }
 /** The picker files came from, which decides how they are sent ([attachmentKindOf]). */
 @Serializable
 internal enum class AttachSource {
-    /** The photo & video picker, the camera or the recent photos of the panel. */
+    /** The photo & video picker or the camera. */
     Media,
 
     /** The document picker: files are sent as documents, even photos. */
@@ -38,8 +38,6 @@ internal enum class AttachSource {
  * A picked file waiting above the composer until the user sends (or removes) it.
  *
  * @property file what is sent: the picked file, or the copy rendered with [edits].
- * @property libraryId the recent photo it was chosen from in the attachment panel (shown as
- *   selected there), `null` for files from the pickers.
  * @property original the photo as picked while [file] is a rendered copy, so edits can go on from
  *   where they were (the media editor, ADR 0024); `null` while [file] is the picked one.
  * @property edits what the rendered [file] shows, `null` when the photo is sent as picked.
@@ -50,7 +48,6 @@ internal enum class AttachSource {
 internal data class StagedAttachmentUi(
     val file: LocalFile,
     val kind: AttachmentKind,
-    val libraryId: String? = null,
     val original: LocalFile? = null,
     val edits: ImageEditsUi? = null,
     val quality: ImageQuality = ImageQuality.Standard,

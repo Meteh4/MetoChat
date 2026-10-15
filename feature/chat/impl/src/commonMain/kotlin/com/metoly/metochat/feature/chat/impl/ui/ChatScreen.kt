@@ -67,7 +67,6 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.MediaError
-import com.metoly.metochat.core.model.media.MediaLibraryError
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
@@ -83,8 +82,6 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_library_access
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_library_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_no_app_for_file
@@ -115,10 +112,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_l
 import com.metoly.metochat.feature.chat.impl.resources.chat_search_result_missing
 import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
-import com.metoly.metochat.feature.chat.impl.ui.attachment.PhotoLibraryAccess
 import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.MediaEditorScreen
 import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberAttachmentPickers
-import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberPhotoLibraryAccess
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.audio.rememberAudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchBar
@@ -134,8 +129,6 @@ import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActions
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MuteConversationDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.SelectedMessagesDeletionDialog
-import com.metoly.metochat.feature.chat.impl.ui.component.composer.AttachPanel
-import com.metoly.metochat.feature.chat.impl.ui.component.composer.AttachPanelState
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerActions
 import com.metoly.metochat.feature.chat.impl.ui.component.rememberMessageListFollowState
@@ -212,10 +205,6 @@ internal fun ChatDestination(
     val requestMicrophone = rememberPermissionRequest(AppPermission.Microphone) { granted ->
         onAction(if (granted) ChatAction.StartRecording else ChatAction.MicrophonePermissionDenied)
     }
-    val photoAccess = rememberPhotoLibraryAccess(
-        onGranted = { onAction(ChatAction.LoadRecentMedia) },
-        onDenied = { onAction(ChatAction.PhotoAccessDenied) },
-    )
     val composerState = rememberTextFieldState()
     val composerFocus = remember { FocusRequester() }
 
@@ -298,7 +287,6 @@ internal fun ChatDestination(
                 pickers.pickStickerPhoto()
             },
             requestMicrophone = requestMicrophone,
-            photoAccess = photoAccess,
             onAction = onAction,
             navigation = navigation,
             composerState = composerState,
@@ -313,7 +301,7 @@ internal fun ChatDestination(
  * composer with attachments and voice recording.
  *
  * Messages are long-pressed for reactions, reply, copy, edit and delete, and swiped to reply. The
- * attachment panel opens under the composer in place of the keyboard; back closes it first.
+ * attachment menu opens in the composer's header; back closes it first.
  */
 @Composable
 internal fun ChatScreen(
@@ -328,7 +316,6 @@ internal fun ChatScreen(
     onImportStickers: (packId: String) -> Unit,
     onCreateStickerFromPhoto: (packId: String) -> Unit,
     requestMicrophone: () -> Unit,
-    photoAccess: PhotoLibraryAccess,
     onAction: (ChatAction) -> Unit,
     navigation: ChatNavigation,
     modifier: Modifier = Modifier,
@@ -345,7 +332,7 @@ internal fun ChatScreen(
     val isRecording by remember(recording) { derivedStateOf { recording() != null } }
     // Recording starts after the permission prompt, so it is felt when it really begins.
     HapticOnNewValue(isRecording.takeIf { it }) { started() }
-    var attachPanel by rememberSaveable { mutableStateOf(AttachPanelState.Closed) }
+    var isAttachMenuOpen by rememberSaveable { mutableStateOf(false) }
     var isStickerSheetOpen by stickerSheetState
     var isPollSheetOpen by rememberSaveable { mutableStateOf(false) }
     var openedSticker by remember { mutableStateOf<OpenedSticker?>(null) }
@@ -383,7 +370,7 @@ internal fun ChatScreen(
     LaunchedEffect(state.search.isActive) {
         searchFieldState.clearText()
         if (state.search.isActive) {
-            attachPanel = AttachPanelState.Closed
+            isAttachMenuOpen = false
             searchFocus.requestFocus()
         } else {
             keyboard?.hide()
@@ -425,12 +412,6 @@ internal fun ChatScreen(
     // Stable callbacks: created once per onAction (R-PERF-9), so list rows can skip.
     val onLoadOlder = remember(onAction) { { onAction(ChatAction.LoadOlderMessages) } }
     val onRetryLoadOlder = remember(onAction) { { onAction(ChatAction.RetryLoadOlderMessages) } }
-    val onToggleRecentMedia = remember(onAction) { { id: String -> onAction(ChatAction.ToggleRecentMedia(id)) } }
-    val isAttachPanelOpen = attachPanel == AttachPanelState.Open
-    // Fresh recent photos each time the panel opens (access is never asked for here).
-    LaunchedEffect(isAttachPanelOpen) {
-        if (isAttachPanelOpen) onAction(ChatAction.LoadRecentMedia)
-    }
     val callbacks = remember(onAction, navigation, scope, listState, toastState, composerFocus, onToggleMessageSelection) {
         MessageCallbacks(
             onRetry = { clientId -> onAction(ChatAction.RetryMessage(clientId)) },
@@ -520,16 +501,7 @@ internal fun ChatScreen(
         if (!canDeleteSelected) isSelectedDeletionDialogVisible = false
     }
 
-    val composerActions = remember(
-        onAction,
-        requestMicrophone,
-        playback,
-        keyboard,
-        focusManager,
-        haptics,
-        pickers,
-        navigation,
-    ) {
+    val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation) {
         ComposerActions(
             onSend = { text -> onAction(ChatAction.SendMessage(text)) },
             onHasTextChanged = { hasText -> onAction(ChatAction.InputChanged(hasText)) },
@@ -538,7 +510,7 @@ internal fun ChatScreen(
             onRecordRequested = {
                 // Recording and playback never overlap.
                 playback.pause()
-                attachPanel = AttachPanelState.Closed
+                isAttachMenuOpen = false
                 requestMicrophone()
             },
             onStopRecording = { send ->
@@ -546,57 +518,46 @@ internal fun ChatScreen(
                 onAction(ChatAction.StopRecording(send))
             },
             onPickMedia = {
-                attachPanel = AttachPanelState.Closed
+                isAttachMenuOpen = false
                 pickers.pickMedia()
             },
             onTakePhoto = {
-                attachPanel = AttachPanelState.Closed
+                isAttachMenuOpen = false
                 pickers.takePhoto?.invoke()
             },
             onPickDocuments = {
-                attachPanel = AttachPanelState.Closed
+                isAttachMenuOpen = false
                 pickers.pickDocuments()
             },
             onPickAudio = {
-                attachPanel = AttachPanelState.Closed
+                isAttachMenuOpen = false
                 pickers.pickAudio()
             },
             onPickLocation = {
-                attachPanel = AttachPanelState.Closed
+                isAttachMenuOpen = false
                 navigation.onPickLocation()
             },
             onPickSticker = {
-                attachPanel = AttachPanelState.Closed
+                isAttachMenuOpen = false
                 isStickerSheetOpen = true
             },
             onPickPoll = {
-                attachPanel = AttachPanelState.Closed
+                isAttachMenuOpen = false
                 isPollSheetOpen = true
             },
-            onToggleAttachPanel = {
-                if (attachPanel == AttachPanelState.Open) {
-                    attachPanel = AttachPanelState.YieldingToKeyboard
-                    composerFocus.requestFocusSafely()
-                    keyboard?.show()
-                } else {
-                    keyboard?.hide()
-                    focusManager.clearFocus()
-                    attachPanel = AttachPanelState.Open
-                }
-            },
-            onFieldFocused = {
-                if (attachPanel == AttachPanelState.Open) attachPanel = AttachPanelState.YieldingToKeyboard
-            },
+            onToggleAttachMenu = { isAttachMenuOpen = !isAttachMenuOpen },
+            // Typing is what the user turned to: the choices get out of the way.
+            onFieldFocused = { isAttachMenuOpen = false },
             onCancelMode = { onAction(ChatAction.CancelComposerMode) },
         )
     }
     val onDeleteChat = remember(onAction) { { onAction(ChatAction.RequestChatDeletion) } }
 
-    // Back closes the attachment panel before it leaves the chat.
+    // Back closes the attachment menu before it leaves the chat.
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = attachPanel == AttachPanelState.Open,
-        onBackCompleted = { attachPanel = AttachPanelState.Closed },
+        isBackEnabled = isAttachMenuOpen,
+        onBackCompleted = { isAttachMenuOpen = false },
     )
     // Back during a recording discards it (as the cancel button does) instead of leaving the chat
     // with the microphone still on.
@@ -607,7 +568,7 @@ internal fun ChatScreen(
     )
     NavigationBackHandler(
         state = rememberNavigationEventState(NavigationEventInfo.None),
-        isBackEnabled = isSelectionMode && !isRecording && attachPanel != AttachPanelState.Open &&
+        isBackEnabled = isSelectionMode && !isRecording && !isAttachMenuOpen &&
             !isSelectedDeletionDialogVisible && !isStickerSheetOpen && !isPollSheetOpen,
         onBackCompleted = { selectedMessageKeysState.value = emptySet() },
     )
@@ -742,7 +703,7 @@ internal fun ChatScreen(
                                     recording = recording,
                                     mode = state.composerMode,
                                     peerName = peerName,
-                                    isAttachPanelOpen = isAttachPanelOpen,
+                                    isAttachMenuOpen = isAttachMenuOpen,
                                     pickers = pickers,
                                     focusRequester = composerFocus,
                                     actions = composerActions,
@@ -753,22 +714,6 @@ internal fun ChatScreen(
                             }
                         }
                     }
-                }
-                if (!state.isUnavailable && !state.search.isActive) {
-                    AttachPanel(
-                        state = attachPanel,
-                        pickers = pickers,
-                        recentMedia = state.recentMedia,
-                        selectedRecentMedia = state.selectedRecentMedia,
-                        importingRecentMedia = state.importingRecentMedia,
-                        photoAccess = photoAccess,
-                        onToggleRecentMedia = onToggleRecentMedia,
-                        onContinue = { onAction(ChatAction.OpenMediaEditor()) },
-                        onChosen = { attachPanel = AttachPanelState.Closed },
-                        onYielded = {
-                            if (attachPanel == AttachPanelState.YieldingToKeyboard) attachPanel = AttachPanelState.Closed
-                        },
-                    )
                 }
             }
         }
@@ -796,12 +741,12 @@ internal fun ChatScreen(
             )
         }
     }
-    // The media editor takes over the screen: the keyboard and the panel under the composer go.
+    // The media editor takes over the screen: the keyboard and the attachment menu go.
     val isMediaEditorOpen = state.mediaEditor != null
     LaunchedEffect(isMediaEditorOpen) {
         if (isMediaEditorOpen) {
             focusManager.clearFocus()
-            attachPanel = AttachPanelState.Closed
+            isAttachMenuOpen = false
         }
     }
 
@@ -962,11 +907,6 @@ private suspend fun ChatEffect.message(): String = when (this) {
     is ChatEffect.ShowMediaError -> error.message()
     is ChatEffect.AudioUnavailable -> error.message()
     ChatEffect.ShowNoAppForDocument -> getString(Res.string.chat_error_no_app_for_file)
-    is ChatEffect.ShowMediaLibraryError -> when (error) {
-        MediaLibraryError.AccessDenied -> getString(Res.string.chat_error_library_access)
-        MediaLibraryError.Unavailable -> getString(Res.string.chat_error_library_unavailable)
-        MediaLibraryError.Unsupported, MediaLibraryError.Unknown -> getString(Res.string.chat_error_unknown)
-    }
     is ChatEffect.ShowStickerLibraryError -> when (error) {
         StickerLibraryError.InvalidPackName -> getString(Res.string.chat_sticker_error_invalid_pack_name)
         StickerLibraryError.PackNotFound -> getString(Res.string.chat_sticker_error_pack_not_found)

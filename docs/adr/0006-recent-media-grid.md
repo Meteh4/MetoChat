@@ -1,6 +1,7 @@
 # ADR 0006: Recent photos in the attachment panel
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR 0025](0025-remove-recent-media-grid.md) — the grid, the
+  `DeviceMediaLibrary` port and the photo-library permissions were removed on 2026-10-15.
 - **Date:** 2026-10-12
 
 ## Context
