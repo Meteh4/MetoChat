@@ -5,8 +5,8 @@ package com.metoly.metochat.feature.chat.impl.ui.model
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.domain.validation.MessageLimits
-import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.core.model.message.MessageDraft
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.serialization.Serializable
@@ -50,7 +50,7 @@ internal data class StagedAttachmentUi(
     val kind: AttachmentKind,
     val original: LocalFile? = null,
     val edits: ImageEditsUi? = null,
-    val quality: ImageQuality = ImageQuality.Standard,
+    val quality: MediaQuality = MediaQuality.Standard,
 ) {
     /** Stable for as long as the file is staged, whatever is done to it: the picked file's uri. */
     val key: String get() = source.uri
@@ -121,7 +121,7 @@ internal fun buildDrafts(attachments: List<StagedAttachmentUi>, text: String): L
             files = images.map { it.file },
             caption = null,
             qualities = images
-                .filter { it.quality != ImageQuality.Standard }
+                .filter { it.quality != MediaQuality.Standard }
                 .associate { it.file.uri to it.quality },
         )
     }

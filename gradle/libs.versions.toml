@@ -16,6 +16,8 @@ composeMediaPlayer = "0.11.4"
 composeMultiplatform = "1.12.1"
 filekit = "0.16.0"
 firebase-messaging = "26.0.0"
+# Transcoding videos before they are sent (ADR 0028); the version ComposeMediaPlayer's Android player pulls in.
+media3 = "1.10.1"
 googleid = "1.2.1"
 mlkit-segmentation-selfie = "16.0.0-beta6"
 haze = "2.0.1"
@@ -103,6 +105,11 @@ androidx-credentials = { module = "androidx.credentials:credentials", version.re
 androidx-credentials-playServicesAuth = { module = "androidx.credentials:credentials-play-services-auth", version.ref = "androidx-credentials" }
 googleid = { module = "com.google.android.libraries.identity.googleid:googleid", version.ref = "googleid" }
 mlkit-segmentation-selfie = { module = "com.google.mlkit:segmentation-selfie", version.ref = "mlkit-segmentation-selfie" }
+
+# Media3 Transformer: trimming, muting and compressing videos on Android (ADR 0028)
+androidx-media3-common = { module = "androidx.media3:media3-common", version.ref = "media3" }
+androidx-media3-effect = { module = "androidx.media3:media3-effect", version.ref = "media3" }
+androidx-media3-transformer = { module = "androidx.media3:media3-transformer", version.ref = "media3" }
 
 # Supabase
 supabase-auth = { module = "io.github.jan-tennert.supabase:auth-kt", version.ref = "supabase" }

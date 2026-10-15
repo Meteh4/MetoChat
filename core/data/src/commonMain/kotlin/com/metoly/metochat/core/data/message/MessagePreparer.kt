@@ -8,11 +8,14 @@ import com.metoly.metochat.core.data.media.ImageDimensions
 import com.metoly.metochat.core.data.media.ImageSize
 import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.media.MimeTypes
+import com.metoly.metochat.core.data.media.NoVideoTranscoder
 import com.metoly.metochat.core.data.media.VideoDetails
 import com.metoly.metochat.core.data.media.VideoInspector
+import com.metoly.metochat.core.data.media.VideoTranscoder
+import com.metoly.metochat.core.domain.media.video.VideoCompressionPolicy
 import com.metoly.metochat.core.domain.validation.MessageLimits
-import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordedAudio
 import com.metoly.metochat.core.model.message.AudioAttachment
@@ -40,8 +43,10 @@ import kotlinx.coroutines.withContext
  *
  * - **Photos** are re-encoded ([ImageCompressor]): oriented, at most
  *   [MessageLimits.MAX_IMAGE_DIMENSION] px (or [MessageLimits.MAX_HD_IMAGE_DIMENSION] px, less
- *   compressed, in [ImageQuality.High]), without metadata. GIFs are sent as they are (animation).
- * - **Videos** are sent as recorded, with a JPEG thumbnail, size and duration ([VideoInspector]).
+ *   compressed, in [MediaQuality.High]), without metadata. GIFs are sent as they are (animation).
+ * - **Videos** go out trimmed, muted and reduced as the sender chose ([VideoTranscoder], ADR 0028)
+ *   where the platform can, as recorded elsewhere; with a JPEG thumbnail, size and duration of
+ *   what is sent ([VideoInspector]).
  * - **Documents** and **voice notes** are sent as they are.
  * - **Audio files** are sent as they are, with their name and length ([AudioInspector]).
  *
@@ -59,6 +64,7 @@ internal class MessagePreparer(
     private val videoInspector: VideoInspector,
     private val audioInspector: AudioInspector,
     private val ioDispatcher: CoroutineDispatcher,
+    private val videoTranscoder: VideoTranscoder = NoVideoTranscoder,
 ) {
 
     private val log = Logger.withTag("MessagePreparer")
@@ -121,16 +127,22 @@ internal class MessagePreparer(
 
     /**
      * Prepares the files of [draft] in [workDirectory] for upload into the Storage folder
-     * [remoteFolder] (`<conversation>/<sender>/<client id>`).
+     * [remoteFolder] (`<conversation>/<sender>/<client id>`). [onProgress] is told 0..1 of work
+     * that takes a while (a video transcoded), from any thread.
      *
      * @throws MessagePreparationException when a file cannot be read or is not what it claims to be.
      */
-    suspend fun prepare(draft: MessageDraft, remoteFolder: String, workDirectory: String): DeliveryPlan {
+    suspend fun prepare(
+        draft: MessageDraft,
+        remoteFolder: String,
+        workDirectory: String,
+        onProgress: (Float) -> Unit = {},
+    ): DeliveryPlan {
         planWithoutFiles(draft)?.let { return it }
         return withContext(ioDispatcher) {
             when (draft) {
                 is MessageDraft.Images -> prepareImages(draft, remoteFolder, workDirectory)
-                is MessageDraft.Video -> prepareVideo(draft, remoteFolder, workDirectory)
+                is MessageDraft.Video -> prepareVideo(draft, remoteFolder, workDirectory, onProgress)
                 is MessageDraft.Document -> prepareDocument(draft, remoteFolder, workDirectory)
                 is MessageDraft.AudioFile -> prepareAudioFile(draft, remoteFolder, workDirectory)
                 is MessageDraft.VoiceNote -> prepareVoiceNote(draft, remoteFolder, workDirectory)
@@ -164,7 +176,7 @@ internal class MessagePreparer(
     private suspend fun prepareImage(
         index: Int,
         file: LocalFile,
-        quality: ImageQuality,
+        quality: MediaQuality,
         remoteFolder: String,
         workDirectory: String,
     ): PreparedImage {
@@ -177,8 +189,8 @@ internal class MessagePreparer(
             Triple(original, MimeTypes.GIF, "gif")
         } else {
             val (maxDimension, jpegQuality) = when (quality) {
-                ImageQuality.Standard -> MessageLimits.MAX_IMAGE_DIMENSION to JPEG_QUALITY
-                ImageQuality.High -> MessageLimits.MAX_HD_IMAGE_DIMENSION to HD_JPEG_QUALITY
+                MediaQuality.Standard -> MessageLimits.MAX_IMAGE_DIMENSION to JPEG_QUALITY
+                MediaQuality.High -> MessageLimits.MAX_HD_IMAGE_DIMENSION to HD_JPEG_QUALITY
             }
             val compressed = suspendRunCatching {
                 imageCompressor.compress(original, keepTransparency, maxDimension, jpegQuality)
@@ -239,16 +251,15 @@ internal class MessagePreparer(
         )
     }
 
-    private suspend fun prepareVideo(draft: MessageDraft.Video, remoteFolder: String, workDirectory: String): DeliveryPlan {
-        val file = draft.file
-        val sizeBytes = sizeOrThrow(file)
-        val contentType = MimeTypes.of(file.mimeType, file.name)?.takeIf { it.startsWith("video/") } ?: DEFAULT_VIDEO_TYPE
-        val videoName = "0.${MimeTypes.safeExtension(file.name, fallback = "mp4")}"
-        val details = suspendRunCatching { videoInspector.inspect(file.uri) }
-            .onFailure { log.w(it) { "Reading video details failed" } }
-            .getOrDefault(VideoDetails())
-
-        val videoPath = keepCopy(file.uri, workDirectory, videoName)
+    private suspend fun prepareVideo(
+        draft: MessageDraft.Video,
+        remoteFolder: String,
+        workDirectory: String,
+        onProgress: (Float) -> Unit,
+    ): DeliveryPlan {
+        val sent = sendableVideo(draft, workDirectory, onProgress)
+        val (videoPath, contentType, sizeBytes, details) = sent
+        val videoName = videoPath.substringAfterLast('/')
         val uploads = mutableListOf(PendingUpload(videoPath, "$remoteFolder/$videoName", contentType, sizeBytes))
         var thumbnailPath: String? = null
         var thumbnailLocal: String? = null
@@ -282,6 +293,78 @@ internal class MessagePreparer(
         )
         return DeliveryPlan(MessageContent.Video(video, draft.caption), uploads, request, scratchFiles = listOf(workDirectory))
     }
+
+    /** The video file as it is sent: its path in the work directory, type, size and details. */
+    private data class SendableVideo(
+        val path: String,
+        val contentType: String,
+        val sizeBytes: Long,
+        val details: VideoDetails,
+    )
+
+    /**
+     * Transcodes the picked video into the work directory when the platform can and the draft
+     * asks for it — a trim, no sound, or a picture over its quality level
+     * ([VideoCompressionPolicy]) — and copies it as it is otherwise. The details (size, length,
+     * thumbnail) are those of the file that is sent, so a trimmed video's thumbnail is its first
+     * kept frame.
+     */
+    private suspend fun sendableVideo(
+        draft: MessageDraft.Video,
+        workDirectory: String,
+        onProgress: (Float) -> Unit,
+    ): SendableVideo {
+        val file = draft.file
+        val sourceBytes = sizeOrThrow(file, maxBytes = MessageLimits.MAX_VIDEO_SOURCE_BYTES)
+        val source = inspectVideo(file.uri)
+        val edits = draft.edits
+        val reencode = VideoCompressionPolicy.needsReencoding(
+            shortSide = source.shortSide,
+            bitsPerSecond = VideoCompressionPolicy.bitsPerSecond(sourceBytes, source.durationMillis),
+            quality = edits.quality,
+        )
+        if (!videoTranscoder.isSupported || (!reencode && edits.isIdentity)) {
+            return pickedVideo(file, sourceBytes, source, workDirectory)
+        }
+        val path = files.child(workDirectory, TRANSCODED_VIDEO_NAME)
+        files.createDirectory(workDirectory)
+        val transcoded = suspendRunCatching { videoTranscoder.transcode(file.uri, edits, reencode, path, onProgress) }
+        transcoded.onFailure { error ->
+            log.w(error) { "Transcoding a video failed" }
+            suspendRunCatching { files.delete(path) }
+            // A device that cannot encode this video still sends it as it is when nothing was cut.
+            if (edits.isIdentity && sourceBytes <= MessageLimits.MAX_FILE_BYTES) {
+                return pickedVideo(file, sourceBytes, source, workDirectory)
+            }
+            throw MessagePreparationException(MessageError.FileUnreadable, error)
+        }
+        val sizeBytes = runCatching { files.size(path) }.getOrDefault(0L)
+        if (sizeBytes <= 0) throw MessagePreparationException(MessageError.FileUnreadable)
+        if (sizeBytes > MessageLimits.MAX_FILE_BYTES) {
+            suspendRunCatching { files.delete(path) }
+            throw MessagePreparationException(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))
+        }
+        return SendableVideo(path, DEFAULT_VIDEO_TYPE, sizeBytes, inspectVideo(path))
+    }
+
+    /** The picked video copied as it is, within the file limit. */
+    private suspend fun pickedVideo(
+        file: LocalFile,
+        sourceBytes: Long,
+        details: VideoDetails,
+        workDirectory: String,
+    ): SendableVideo {
+        if (sourceBytes > MessageLimits.MAX_FILE_BYTES) {
+            throw MessagePreparationException(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))
+        }
+        val contentType = MimeTypes.of(file.mimeType, file.name)?.takeIf { it.startsWith("video/") }
+        val name = "0.${MimeTypes.safeExtension(file.name, fallback = "mp4")}"
+        return SendableVideo(keepCopy(file.uri, workDirectory, name), contentType ?: DEFAULT_VIDEO_TYPE, sourceBytes, details)
+    }
+
+    private suspend fun inspectVideo(uri: String): VideoDetails = suspendRunCatching { videoInspector.inspect(uri) }
+        .onFailure { log.w(it) { "Reading video details failed" } }
+        .getOrDefault(VideoDetails())
 
     private suspend fun prepareDocument(draft: MessageDraft.Document, remoteFolder: String, workDirectory: String): DeliveryPlan {
         val file = draft.file
@@ -389,15 +472,15 @@ internal class MessagePreparer(
         return bytes
     }
 
-    /** The current size (the file may have changed since it was picked). */
-    private fun sizeOrThrow(file: LocalFile): Long {
+    /** The current size (the file may have changed since it was picked), at most [maxBytes]. */
+    private fun sizeOrThrow(file: LocalFile, maxBytes: Long = MessageLimits.MAX_FILE_BYTES): Long {
         val size = runCatching { files.size(file.uri) }.getOrElse { error ->
             log.w(error) { "A picked file could not be read" }
             throw MessagePreparationException(MessageError.FileUnreadable, error)
         }
         return when {
             size <= 0 -> throw MessagePreparationException(MessageError.FileUnreadable)
-            size > MessageLimits.MAX_FILE_BYTES -> throw MessagePreparationException(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))
+            size > maxBytes -> throw MessagePreparationException(MessageError.FileTooLarge(maxBytes))
             else -> size
         }
     }
@@ -421,6 +504,9 @@ internal class MessagePreparer(
         const val HD_JPEG_QUALITY = 92
         const val THUMBNAIL_NAME = "0_thumb.jpg"
         const val DEFAULT_VIDEO_TYPE = "video/mp4"
+
+        /** A transcoded video is always MP4 (`VideoTranscoder`). */
+        const val TRANSCODED_VIDEO_NAME = "0.mp4"
         const val DEFAULT_AUDIO_TYPE = "audio/mp4"
         const val DEFAULT_AUDIO_FILE_TYPE = "audio/mpeg"
 

@@ -3,6 +3,7 @@ package com.metoly.metochat.core.domain.validation
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.RecordedAudio
+import com.metoly.metochat.core.model.media.VideoEdits
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import kotlin.test.Test
@@ -13,6 +14,8 @@ class MessageDraftValidatorTest {
 
     private fun file(name: String = "file.bin", sizeBytes: Long = 1_000, mimeType: String? = null) =
         LocalFile(uri = "/cache/$name", name = name, sizeBytes = sizeBytes, mimeType = mimeType)
+
+    private fun video(sizeBytes: Long = 1_000) = file(name = "a.mp4", sizeBytes = sizeBytes, mimeType = "video/mp4")
 
     private fun photo(index: Int = 0) = file(name = "$index.jpg", mimeType = "image/jpeg")
 
@@ -46,6 +49,24 @@ class MessageDraftValidatorTest {
     @Test
     fun emptyFileIsRejected() {
         assertEquals(MessageError.FileUnreadable, validated(MessageDraft.Document(file(sizeBytes = 0))))
+    }
+
+    @Test
+    fun pickedVideoMayExceedTheFileLimitButNotTheSourceLimit() {
+        val large = MessageDraft.Video(video(sizeBytes = MessageLimits.MAX_FILE_BYTES + 1))
+        val huge = MessageDraft.Video(video(sizeBytes = MessageLimits.MAX_VIDEO_SOURCE_BYTES + 1))
+
+        assertNull(validated(large))
+        assertEquals(MessageError.FileTooLarge(MessageLimits.MAX_VIDEO_SOURCE_BYTES), validated(huge))
+    }
+
+    @Test
+    fun trimThatKeepsLessThanASecondIsRejected() {
+        val tooShort = MessageDraft.Video(video(), edits = VideoEdits(trimStartMillis = 5_000, trimEndMillis = 5_500))
+        val fine = MessageDraft.Video(video(), edits = VideoEdits(trimStartMillis = 5_000, trimEndMillis = 6_000))
+
+        assertEquals(MessageError.FileUnreadable, validated(tooShort))
+        assertNull(validated(fine))
     }
 
     @Test

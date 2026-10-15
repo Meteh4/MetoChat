@@ -62,10 +62,15 @@ internal fun buildChatItems(
             sentAt = message.createdAt,
             isMine = true,
             status = when (message.status) {
-                OutgoingMessageStatus.Sending, is OutgoingMessageStatus.Uploading -> MessageStatusUi.Sending
+                OutgoingMessageStatus.Sending, is OutgoingMessageStatus.Preparing, is OutgoingMessageStatus.Uploading ->
+                    MessageStatusUi.Sending
                 is OutgoingMessageStatus.Failed -> MessageStatusUi.Failed
             },
-            uploadProgress = (message.status as? OutgoingMessageStatus.Uploading)?.progress,
+            uploadProgress = when (val status = message.status) {
+                is OutgoingMessageStatus.Preparing -> status.progress
+                is OutgoingMessageStatus.Uploading -> status.progress
+                else -> null
+            },
             reply = message.replyTo?.toReplyUi(timeline.viewerId, senderNames),
             isEdited = false,
             isStarred = false,

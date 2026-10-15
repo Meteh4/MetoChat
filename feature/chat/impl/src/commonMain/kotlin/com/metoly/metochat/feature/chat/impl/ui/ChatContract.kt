@@ -5,9 +5,9 @@ package com.metoly.metochat.feature.chat.impl.ui
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.conversation.ConversationError
-import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.media.MediaSource
@@ -282,7 +282,7 @@ internal sealed interface ChatAction {
     data class ClearImageEdits(val key: String) : ChatAction
 
     @Serializable
-    data class SetAttachmentQuality(val key: String, val quality: ImageQuality) : ChatAction
+    data class SetAttachmentQuality(val key: String, val quality: MediaQuality) : ChatAction
 
     /** Start recording a voice message; the microphone permission is already granted. */
     @Serializable

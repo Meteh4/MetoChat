@@ -1,9 +1,10 @@
 package com.metoly.metochat.core.model.message
 
 import com.metoly.metochat.core.model.location.GeoPoint
-import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.core.model.media.RecordedAudio
+import com.metoly.metochat.core.model.media.VideoEdits
 import kotlinx.serialization.Serializable
 
 /**
@@ -20,20 +21,28 @@ public sealed interface MessageDraft {
      * One photo becomes an [MessageContent.Image], 2..10 photos an [MessageContent.MultiImage].
      *
      * @property qualities how much each photo is reduced, by [LocalFile.uri]; a photo that is not
-     *   listed is sent in [ImageQuality.Standard].
+     *   listed is sent in [MediaQuality.Standard].
      */
     @Serializable
     public data class Images(
         val files: List<LocalFile>,
         val caption: String? = null,
-        val qualities: Map<String, ImageQuality> = emptyMap(),
+        val qualities: Map<String, MediaQuality> = emptyMap(),
     ) : MessageDraft {
 
-        public fun qualityOf(file: LocalFile): ImageQuality = qualities[file.uri] ?: ImageQuality.Standard
+        public fun qualityOf(file: LocalFile): MediaQuality = qualities[file.uri] ?: MediaQuality.Standard
     }
 
+    /**
+     * One video, sent with [edits] applied (trimmed, muted, reduced — ADR 0028) on the platforms
+     * that can, as picked elsewhere.
+     */
     @Serializable
-    public data class Video(val file: LocalFile, val caption: String? = null) : MessageDraft
+    public data class Video(
+        val file: LocalFile,
+        val caption: String? = null,
+        val edits: VideoEdits = VideoEdits.None,
+    ) : MessageDraft
 
     @Serializable
     public data class Document(val file: LocalFile, val caption: String? = null) : MessageDraft

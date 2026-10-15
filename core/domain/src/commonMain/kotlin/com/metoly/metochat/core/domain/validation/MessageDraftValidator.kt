@@ -33,7 +33,11 @@ public object MessageDraftValidator {
             draft.files.size > MessageLimits.MAX_IMAGES -> MessageError.TooManyFiles(MessageLimits.MAX_IMAGES)
             else -> validateCaption(draft.caption) ?: draft.files.firstNotNullOfOrNull { validateFile(it, IMAGE) }
         }
-        is MessageDraft.Video -> validateCaption(draft.caption) ?: validateFile(draft.file, VIDEO)
+        // The picked video may be larger than a message's file: what is uploaded is the compressed
+        // copy, checked against the file limit when the message is prepared (ADR 0028).
+        is MessageDraft.Video -> validateCaption(draft.caption)
+            ?: validateFile(draft.file, VIDEO, maxBytes = MessageLimits.MAX_VIDEO_SOURCE_BYTES)
+            ?: validateVideoEdits(draft)
         is MessageDraft.Document -> validateCaption(draft.caption) ?: validateFile(draft.file, expectedType = null)
         is MessageDraft.AudioFile -> validateCaption(draft.caption) ?: validateAudioFile(draft.file)
         is MessageDraft.VoiceNote -> when {
@@ -69,12 +73,32 @@ public object MessageDraftValidator {
         else -> null
     }
 
-    /** @param expectedType MIME primary type ("image"), or `null` for any file. */
-    private fun validateFile(file: LocalFile, expectedType: String?): MessageError? {
+    /** A trim must keep a playable part: a start before the end, at least [MessageLimits.MIN_VIDEO_DURATION]. */
+    private fun validateVideoEdits(draft: MessageDraft.Video): MessageError? {
+        val edits = draft.edits
+        val end = edits.trimEndMillis
+        return when {
+            edits.trimStartMillis < 0L -> MessageError.FileUnreadable
+            end != null && end - edits.trimStartMillis < MessageLimits.MIN_VIDEO_DURATION.inWholeMilliseconds ->
+                MessageError.FileUnreadable
+            else -> null
+        }
+    }
+
+    /**
+     * @param expectedType MIME primary type ("image"), or `null` for any file.
+     * @param maxBytes the most the file may hold; the uploaded file's limit unless the file is
+     *   reduced before it is uploaded.
+     */
+    private fun validateFile(
+        file: LocalFile,
+        expectedType: String?,
+        maxBytes: Long = MessageLimits.MAX_FILE_BYTES,
+    ): MessageError? {
         val mimeType = file.mimeType?.lowercase()
         return when {
             file.sizeBytes <= 0 -> MessageError.FileUnreadable
-            file.sizeBytes > MessageLimits.MAX_FILE_BYTES -> MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES)
+            file.sizeBytes > maxBytes -> MessageError.FileTooLarge(maxBytes)
             // Unknown types are accepted: the pickers already filter, and the server checks again.
             expectedType != null && mimeType != null && !mimeType.startsWith("$expectedType/") -> MessageError.UnsupportedFile
             else -> null

@@ -85,8 +85,9 @@ import kotlinx.io.buffered
  *   and fetched once the stored ones run out.
  * - **Sending** is optimistic: the message is shown at once and delivered in [applicationScope]
  *   (it survives leaving the chat) in three steps:
- *   1. *prepare* the files ([MessagePreparer]: compress photos, copy videos and documents into the
- *      persistent outbox directory) — works offline;
+ *   1. *prepare* the files ([MessagePreparer]: compress photos, transcode videos — with progress,
+ *      [OutgoingMessageStatus.Preparing] — copy documents into the persistent outbox directory)
+ *      — works offline;
  *   2. *upload* them to Storage with progress ([OutgoingMessageStatus.Uploading]), at most
  *      [MAX_PARALLEL_UPLOADS] messages at a time, outside the send lock;
  *   3. *store* the message with `send_message`, one at a time per conversation (FIFO lock), so
@@ -540,10 +541,20 @@ internal class OfflineFirstMessageRepository(
         }
     }
 
-    /** Prepares the files of [draft]; `null` when the message was discarded meanwhile. */
+    /**
+     * Prepares the files of [draft], showing the progress of long work (a video transcoded) as
+     * [OutgoingMessageStatus.Preparing]; `null` when the message was discarded meanwhile.
+     */
     private suspend fun prepare(store: ConversationStore, clientId: ClientMessageId, draft: MessageDraft): DeliveryPlan? {
         val folder = "${store.conversationId.value}/${store.userId}/${clientId.value}"
-        val plan = preparer.prepare(draft, remoteFolder = folder, workDirectory = files.outboxDirectory(clientId.value))
+        var reported = -1
+        val plan = preparer.prepare(draft, remoteFolder = folder, workDirectory = files.outboxDirectory(clientId.value)) { progress ->
+            val percent = (progress * PERCENT).toInt().coerceIn(0, PERCENT)
+            if (percent != reported) {
+                reported = percent
+                store.updateOutgoing(clientId) { it.copy(status = OutgoingMessageStatus.Preparing(percent / PERCENT.toFloat())) }
+            }
+        }
         if (!store.updateDelivery(clientId) { it.copy(plan = plan) }) return null
         store.updateOutgoing(clientId) { it.copy(content = plan.content) }
         persist(store, clientId)

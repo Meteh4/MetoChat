@@ -25,7 +25,7 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
-import com.metoly.metochat.core.model.media.ImageQuality
+import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_quality_hd_off
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_quality_hd_on
@@ -141,9 +141,9 @@ private fun rememberPreviewActions(
         MediaPreviewActions(
             onBack = onClose,
             onToggleQuality = { attachment ->
-                val next = if (attachment.quality == ImageQuality.High) ImageQuality.Standard else ImageQuality.High
+                val next = if (attachment.quality == MediaQuality.High) MediaQuality.Standard else MediaQuality.High
                 onAction(ChatAction.SetAttachmentQuality(attachment.key, next))
-                scope.launch { toastState.show(if (next == ImageQuality.High) hdOn else hdOff) }
+                scope.launch { toastState.show(if (next == MediaQuality.High) hdOn else hdOff) }
             },
             onEdit = onEdit,
             onRemove = { key -> onAction(ChatAction.RemoveAttachment(key)) },

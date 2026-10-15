@@ -11,14 +11,19 @@ import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
 import com.metoly.metochat.core.data.fake.ImmediateTransactions
 import com.metoly.metochat.core.data.media.ImageCompressor
+import com.metoly.metochat.core.data.media.NoVideoTranscoder
+import com.metoly.metochat.core.data.media.VideoDetails
+import com.metoly.metochat.core.data.media.VideoInspector
+import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.CONVERSATION
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.ME
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
-import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.media.VideoEdits
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
@@ -77,6 +82,8 @@ class OfflineFirstMessageRepositoryTest {
     private fun TestScope.repository(
         scope: CoroutineScope = backgroundScope,
         imageCompressor: ImageCompressor = PassThroughImageCompressor,
+        videoTranscoder: VideoTranscoder = NoVideoTranscoder,
+        videoInspector: VideoInspector = FakeVideoInspector(),
     ): OfflineFirstMessageRepository {
         var nextClientId = 0
         return OfflineFirstMessageRepository(
@@ -85,9 +92,10 @@ class OfflineFirstMessageRepositoryTest {
             preparer = MessagePreparer(
                 files = files,
                 imageCompressor = imageCompressor,
-                videoInspector = FakeVideoInspector(),
+                videoInspector = videoInspector,
                 audioInspector = { AUDIO_DURATION_MILLIS },
                 ioDispatcher = StandardTestDispatcher(testScheduler),
+                videoTranscoder = videoTranscoder,
             ),
             files = files,
             messages = messageDao,
@@ -449,7 +457,7 @@ class OfflineFirstMessageRepositoryTest {
 
         repository.sendMessage(
             conversationId,
-            MessageDraft.Images(photos, qualities = mapOf(photos[1].uri to ImageQuality.High)),
+            MessageDraft.Images(photos, qualities = mapOf(photos[1].uri to MediaQuality.High)),
         )
         runCurrent()
 
@@ -459,6 +467,48 @@ class OfflineFirstMessageRepositoryTest {
         )
         // The HD copy is also encoded with less loss.
         assertTrue(compressions[1].second > compressions[0].second)
+    }
+
+    @Test
+    fun videoIsTranscodedAsEditedAndTheCopyIsSent() = runTest {
+        val transcoder = FakeVideoTranscoder(files)
+        // 4K at 50 Mbit/s: re-encoded for the standard level.
+        val details = VideoDetails(width = 3840, height = 2160, durationMillis = 10_000)
+        val repository = repository(videoTranscoder = transcoder, videoInspector = FakeVideoInspector(details))
+        observe(repository)
+        files.files["picked/clip.mov"] = ByteArray(1_000)
+        val video = LocalFile("picked/clip.mov", "clip.mov", MessageLimits.MAX_FILE_BYTES + 1, "video/quicktime")
+        val edits = VideoEdits(trimStartMillis = 1_000, trimEndMillis = 4_000, muted = true)
+        media.uploadGate = CompletableDeferred()
+
+        repository.sendMessage(conversationId, MessageDraft.Video(video, edits = edits))
+        runCurrent()
+
+        assertEquals(listOf(Triple("picked/clip.mov", edits, true)), transcoder.calls)
+        // The bubble already shows the copy that is sent.
+        val content = latest.outgoing.single().content as MessageContent.Video
+        assertEquals(500L, content.video.sizeBytes)
+        assertEquals("video/mp4", content.video.mimeType)
+        media.uploadGate?.complete(Unit)
+        runCurrent()
+        val path = "$CONVERSATION/$ME/client-1/0.mp4"
+        assertEquals(listOf(path), media.uploadedPaths)
+        assertEquals(path, remote.sentRequests.single().attachments.single().path)
+    }
+
+    @Test
+    fun videoWithinItsLevelAndUneditedIsSentAsPicked() = runTest {
+        val transcoder = FakeVideoTranscoder(files)
+        val details = VideoDetails(width = 1280, height = 720, durationMillis = 10_000)
+        val repository = repository(videoTranscoder = transcoder, videoInspector = FakeVideoInspector(details))
+        observe(repository)
+        files.files["picked/clip.mp4"] = ByteArray(1_000)
+
+        repository.sendMessage(conversationId, MessageDraft.Video(LocalFile("picked/clip.mp4", "clip.mp4", 1_000, "video/mp4")))
+        runCurrent()
+
+        assertTrue(transcoder.calls.isEmpty())
+        assertEquals(listOf("$CONVERSATION/$ME/client-1/0.mp4"), media.uploadedPaths)
     }
 
     @Test

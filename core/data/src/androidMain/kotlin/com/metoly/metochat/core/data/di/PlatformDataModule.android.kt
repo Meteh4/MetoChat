@@ -10,12 +10,16 @@ import com.metoly.metochat.core.data.location.AndroidDeviceLocationProvider
 import com.metoly.metochat.core.data.location.DeviceLocationProvider
 import com.metoly.metochat.core.data.media.AndroidAudioInspector
 import com.metoly.metochat.core.data.media.AndroidVideoInspector
+import com.metoly.metochat.core.data.media.AndroidVideoToolkit
+import com.metoly.metochat.core.data.media.AndroidVideoTranscoder
 import com.metoly.metochat.core.data.media.AudioInspector
 import com.metoly.metochat.core.data.media.VideoInspector
+import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.media.recording.AndroidVoiceRecorder
 import com.metoly.metochat.core.data.notification.AndroidPushMessaging
 import com.metoly.metochat.core.data.sticker.AndroidStickerBackgroundRemover
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
+import com.metoly.metochat.core.domain.media.video.VideoToolkit
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import com.metoly.metochat.core.network.OAuthClientIds
@@ -42,6 +46,8 @@ internal actual val platformDataModule: Module = module {
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
     single<NetworkMonitor> { AndroidNetworkMonitor(context = androidContext(), scope = get(named(APPLICATION_SCOPE))) }
     single<VideoInspector> { AndroidVideoInspector(androidContext()) }
+    single<VideoToolkit> { AndroidVideoToolkit(context = androidContext(), ioDispatcher = get(named(IO_DISPATCHER))) }
+    single<VideoTranscoder> { AndroidVideoTranscoder(androidContext()) }
     single<AudioInspector> { AndroidAudioInspector(androidContext()) }
     single<VoiceRecorder> {
         AndroidVoiceRecorder(context = androidContext(), files = get(), scope = get(named(APPLICATION_SCOPE)))

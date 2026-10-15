@@ -17,6 +17,9 @@ internal data class VideoDetails(
     val durationMillis: Long? = null,
     val thumbnailJpeg: ByteArray? = null,
 ) {
+    /** The shorter side of the picture; `null` when the size is unknown. */
+    val shortSide: Int? get() = if (width != null && height != null) minOf(width, height) else null
+
     override fun equals(other: Any?): Boolean =
         other is VideoDetails && width == other.width && height == other.height &&
             durationMillis == other.durationMillis && thumbnailJpeg contentEquals other.thumbnailJpeg

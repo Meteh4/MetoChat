@@ -1,7 +1,7 @@
 package com.metoly.metochat.feature.chat.impl.ui.model
 
-import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.core.model.message.MessageDraft
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -48,7 +48,7 @@ class AttachmentUiTest {
             kind = AttachmentKind.Image,
             original = file("1.jpg"),
             edits = ImageEditsUi(mirrored = true),
-            quality = ImageQuality.High,
+            quality = MediaQuality.High,
         )
         assertEquals("/picked/1.jpg", edited.key)
 
@@ -58,7 +58,7 @@ class AttachmentUiTest {
             listOf<MessageDraft>(
                 MessageDraft.Images(
                     files = listOf(file("1-edited.jpg"), file("2.jpg")),
-                    qualities = mapOf("/picked/1-edited.jpg" to ImageQuality.High),
+                    qualities = mapOf("/picked/1-edited.jpg" to MediaQuality.High),
                 ),
             ),
             drafts,

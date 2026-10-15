@@ -209,6 +209,7 @@ public val dataModule: Module = module {
             videoInspector = get(),
             audioInspector = get(),
             ioDispatcher = get(named(IO_DISPATCHER)),
+            videoTranscoder = get(),
         )
     }
     single<MediaRepository> {

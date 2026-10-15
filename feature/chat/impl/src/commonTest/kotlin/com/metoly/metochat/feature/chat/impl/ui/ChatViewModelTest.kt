@@ -46,10 +46,10 @@ import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
-import com.metoly.metochat.core.model.media.ImageQuality
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
+import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.media.StoredMediaFile
@@ -783,7 +783,7 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.AttachFiles(listOf(photo(1), photo(2)), source = AttachSource.Media))
 
         viewModel.onAction(ChatAction.ApplyImageEdits(photo(1).uri, edits, rendered))
-        viewModel.onAction(ChatAction.SetAttachmentQuality(photo(2).uri, ImageQuality.High))
+        viewModel.onAction(ChatAction.SetAttachmentQuality(photo(2).uri, MediaQuality.High))
         runCurrent()
         val edited = viewModel.state.value.attachments.first()
         assertEquals(photo(1).uri, edited.key)
@@ -797,7 +797,7 @@ class ChatViewModelTest {
 
         assertEquals(
             listOf<MessageDraft>(
-                MessageDraft.Images(listOf(rendered, photo(2)), qualities = mapOf(photo(2).uri to ImageQuality.High)),
+                MessageDraft.Images(listOf(rendered, photo(2)), qualities = mapOf(photo(2).uri to MediaQuality.High)),
             ),
             messages.sent,
         )

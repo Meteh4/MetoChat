@@ -37,7 +37,7 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.model.media.ImageQuality
+import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_back
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_counter
@@ -175,7 +175,7 @@ private fun MediaEditorTopBar(
         FloatingTitlePill(title = title, modifier = Modifier.weight(1f))
         if (current != null && current.kind == AttachmentKind.Image) {
             QualityButton(quality = current.quality) {
-                haptics.toggled(isOn = current.quality != ImageQuality.High)
+                haptics.toggled(isOn = current.quality != MediaQuality.High)
                 actions.onToggleQuality(current)
             }
             ImageEditTool.entries.forEach { tool ->
@@ -191,8 +191,8 @@ private fun MediaEditorTopBar(
 
 /** HD lit in the primary colour when the photo goes out in high quality. */
 @Composable
-private fun QualityButton(quality: ImageQuality, onClick: () -> Unit) {
-    val isHigh = quality == ImageQuality.High
+private fun QualityButton(quality: MediaQuality, onClick: () -> Unit) {
+    val isHigh = quality == MediaQuality.High
     val label = stringResource(
         if (isHigh) Res.string.chat_media_editor_quality_to_standard else Res.string.chat_media_editor_quality_to_hd,
     )

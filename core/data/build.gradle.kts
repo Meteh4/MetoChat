@@ -35,6 +35,10 @@ kotlin {
             implementation(libs.googleid)
             // Push notifications: Firebase Cloud Messaging, targeted by the Firebase Installation ID.
             implementation(libs.firebase.messaging)
+            // Videos trimmed, muted and compressed before they are sent (ADR 0028).
+            implementation(libs.androidx.media3.common)
+            implementation(libs.androidx.media3.effect)
+            implementation(libs.androidx.media3.transformer)
         }
     }
 }

@@ -47,6 +47,7 @@ import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
 import com.metoly.metochat.core.domain.media.usecase.LoadImageBytesUseCase
 import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
+import com.metoly.metochat.core.domain.media.usecase.PreviewVideoUseCase
 import com.metoly.metochat.core.domain.media.usecase.SaveMediaToDeviceUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
@@ -173,6 +174,7 @@ public val domainModule: Module = module {
     factoryOf(::StartVoiceRecordingUseCase)
     factoryOf(::SendVoiceRecordingUseCase)
     factoryOf(::CancelVoiceRecordingUseCase)
+    factoryOf(::PreviewVideoUseCase)
     factoryOf(::GetCurrentLocationUseCase)
     factoryOf(::DescribeLocationUseCase)
     factoryOf(::SearchPlacesUseCase)

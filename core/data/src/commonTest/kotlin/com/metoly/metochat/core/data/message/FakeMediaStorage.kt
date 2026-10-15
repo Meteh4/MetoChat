@@ -4,6 +4,8 @@ import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.media.VideoDetails
 import com.metoly.metochat.core.data.media.VideoInspector
+import com.metoly.metochat.core.data.media.VideoTranscoder
+import com.metoly.metochat.core.model.media.VideoEdits
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import com.metoly.metochat.core.network.media.StorageRejectedException
 import kotlin.time.Duration
@@ -125,4 +127,26 @@ internal val PassThroughImageCompressor = ImageCompressor { bytes, _, _, _ -> by
 
 internal class FakeVideoInspector(private val details: VideoDetails = VideoDetails()) : VideoInspector {
     override suspend fun inspect(uri: String): VideoDetails = details
+}
+
+/**
+ * "Transcodes" by writing [outputBytes] bytes to the output path, remembering what it was asked,
+ * and reporting half-way progress first.
+ */
+internal class FakeVideoTranscoder(private val files: FakeLocalFileStore, private val outputBytes: Int = 500) : VideoTranscoder {
+    val calls = mutableListOf<Triple<String, VideoEdits, Boolean>>()
+
+    override val isSupported: Boolean = true
+
+    override suspend fun transcode(
+        uri: String,
+        edits: VideoEdits,
+        reencode: Boolean,
+        outputPath: String,
+        onProgress: (Float) -> Unit,
+    ) {
+        calls += Triple(uri, edits, reencode)
+        onProgress(0.5f)
+        files.files[outputPath] = ByteArray(outputBytes) { 7 }
+    }
 }
