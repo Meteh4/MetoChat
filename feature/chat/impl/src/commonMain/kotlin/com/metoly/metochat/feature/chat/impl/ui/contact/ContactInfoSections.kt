@@ -1,0 +1,218 @@
+package com.metoly.metochat.feature.chat.impl.ui.contact
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.dp
+import coil3.compose.AsyncImage
+import com.metoly.metochat.core.designsystem.component.MetoDisclosureRow
+import com.metoly.metochat.core.designsystem.component.MetoGlassToggle
+import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
+import com.metoly.metochat.core.designsystem.component.MetoSettingTile
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.ui.avatar.MetoAvatar
+import com.metoly.metochat.core.ui.time.asString
+import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_groups_caption
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_groups_none
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_media_count_many
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_media_count_more
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_media_count_one
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_media_none
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_media_thumbnail
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_media_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_notifications_muted
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_notifications_muted_until
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_notifications_muted_until_day
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_notifications_on
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_notifications_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_shared_caption
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_starred_description
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_starred_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_one
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_untitled
+import kotlinx.collections.immutable.ImmutableList
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.stringResource
+
+/**
+ * What the two share: the chat's photos and videos (with the newest few under the tile, and the
+ * gallery behind it) and the starred messages. Shown once a chat is known.
+ */
+@Composable
+internal fun ContactSharedSection(
+    media: ContactMediaUi,
+    onOpenMedia: () -> Unit,
+    onOpenMediaItem: (ContactMediaThumbUi) -> Unit,
+    onOpenStarred: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+        MetoSectionCaption(stringResource(Res.string.chat_contact_shared_caption))
+        MetoDisclosureRow(
+            title = stringResource(Res.string.chat_contact_media_title),
+            onClick = onOpenMedia,
+            icon = MetoIcons.Collections,
+            tint = MetoSettingColors.Storage,
+            supportingText = when {
+                !media.isLoaded -> null
+                media.count == 0 -> stringResource(Res.string.chat_contact_media_none)
+                media.hasMore -> stringResource(Res.string.chat_contact_media_count_more, media.count)
+                media.count == 1 -> stringResource(Res.string.chat_contact_media_count_one)
+                else -> stringResource(Res.string.chat_contact_media_count_many, media.count)
+            },
+        )
+        if (media.recent.isNotEmpty()) {
+            RecentMediaStrip(items = media.recent, onOpen = onOpenMediaItem)
+        }
+        MetoDisclosureRow(
+            title = stringResource(Res.string.chat_contact_starred_title),
+            onClick = onOpenStarred,
+            icon = MetoIcons.Star,
+            tint = MetoSettingColors.Notifications,
+            supportingText = stringResource(Res.string.chat_contact_starred_description),
+        )
+    }
+}
+
+/** The newest photos and videos as small rounded tiles; a tap opens the viewer on that one. */
+@Composable
+private fun RecentMediaStrip(items: ImmutableList<ContactMediaThumbUi>, onOpen: (ContactMediaThumbUi) -> Unit) {
+    val description = stringResource(Res.string.chat_contact_media_thumbnail)
+    LazyRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+        contentPadding = PaddingValues(horizontal = MetoSpacing.xs),
+    ) {
+        items(items, key = { it.key }) { item ->
+            Box(
+                modifier = Modifier
+                    .size(ThumbnailSize)
+                    .clip(MaterialTheme.shapes.medium)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHighest)
+                    .clickable(onClickLabel = description) { onOpen(item) },
+            ) {
+                item.source?.let { source ->
+                    AsyncImage(
+                        model = source,
+                        contentDescription = description,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+                if (item.isVideo) {
+                    Icon(
+                        painter = painterResource(MetoIcons.PlayArrow),
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.align(Alignment.Center).size(VideoGlyphSize),
+                    )
+                }
+            }
+        }
+    }
+}
+
+/**
+ * The notifications of the chat for the signed-in user: the switch is "notifications on";
+ * switching them off asks for how long, switching them back on needs no question.
+ */
+@Composable
+internal fun ContactNotificationsTile(
+    muteEnd: MuteEndUi?,
+    enabled: Boolean,
+    onSetMuted: (Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val isMuted = muteEnd != null
+    val supporting = when (muteEnd) {
+        null -> stringResource(Res.string.chat_contact_notifications_on)
+        MuteEndUi.Forever -> stringResource(Res.string.chat_contact_notifications_muted)
+        is MuteEndUi.Today -> stringResource(Res.string.chat_contact_notifications_muted_until, muteEnd.time)
+        is MuteEndUi.OnDay -> stringResource(
+            Res.string.chat_contact_notifications_muted_until_day,
+            muteEnd.day.asString(),
+            muteEnd.time,
+        )
+    }
+    MetoSettingTile(
+        title = stringResource(Res.string.chat_contact_notifications_title),
+        modifier = modifier,
+        onClick = { if (enabled) onSetMuted(!isMuted) },
+        icon = if (isMuted) MetoIcons.NotificationsOff else MetoIcons.Notifications,
+        tint = MetoSettingColors.Notifications,
+        supportingText = supporting,
+        enabled = enabled,
+        trailing = {
+            MetoGlassToggle(checked = !isMuted, onCheckedChange = { on -> onSetMuted(!on) }, enabled = enabled)
+        },
+    )
+}
+
+/** The groups both are members of, each a tile that opens the group; a quiet line when there are none. */
+@Composable
+internal fun ContactGroupsSection(
+    groups: ImmutableList<CommonGroupUi>,
+    onOpenGroup: (conversationId: String) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(modifier = modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+        MetoSectionCaption(
+            title = stringResource(Res.string.chat_contact_groups_caption),
+            badge = groups.size.takeIf { it > 0 }?.toString(),
+        )
+        if (groups.isEmpty()) {
+            Text(
+                text = stringResource(Res.string.chat_contact_groups_none),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        groups.forEach { group ->
+            MetoSettingTile(
+                title = group.title.ifBlank { stringResource(Res.string.chat_group_untitled) },
+                onClick = { onOpenGroup(group.conversationId) },
+                supportingText = if (group.memberCount == 1) {
+                    stringResource(Res.string.chat_group_member_count_one)
+                } else {
+                    stringResource(Res.string.chat_group_member_count_many, group.memberCount)
+                },
+                leading = {
+                    MetoAvatar(
+                        imageUrl = null,
+                        contentDescription = null,
+                        size = GroupAvatarSize,
+                        imageSource = group.photoPath?.let(MediaSource::Remote),
+                        placeholderPainter = painterResource(MetoIcons.Groups),
+                    )
+                },
+            )
+        }
+    }
+}
+
+private val ThumbnailSize = 72.dp
+private val VideoGlyphSize = 24.dp
+private val GroupAvatarSize = 40.dp

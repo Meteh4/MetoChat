@@ -6,21 +6,30 @@ import androidx.navigation3.runtime.NavKey
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.core.navigation.Navigator
 import com.metoly.metochat.feature.chat.api.ChatRoute
+import com.metoly.metochat.feature.chat.api.ContactInfoRoute
+import com.metoly.metochat.feature.chat.api.ConversationMediaRoute
 import com.metoly.metochat.feature.chat.api.LocationPickerRoute
 import com.metoly.metochat.feature.chat.api.LocationViewerRoute
 import com.metoly.metochat.feature.chat.api.MediaViewerRoute
 import com.metoly.metochat.feature.chat.api.StarredMessagesRoute
 import com.metoly.metochat.feature.chat.impl.ui.ChatDestination
 import com.metoly.metochat.feature.chat.impl.ui.ChatNavigation
+import com.metoly.metochat.feature.chat.impl.ui.contact.ContactInfoDestination
+import com.metoly.metochat.feature.chat.impl.ui.contact.ContactInfoNavigation
 import com.metoly.metochat.feature.chat.impl.ui.location.LocationPickerDestination
 import com.metoly.metochat.feature.chat.impl.ui.location.LocationViewerScreen
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerDestination
+import com.metoly.metochat.feature.chat.impl.ui.media.gallery.ConversationMediaDestination
 import com.metoly.metochat.feature.chat.impl.ui.starred.StarredMessagesDestination
 
 internal class ChatEntryProviderInstaller : EntryProviderInstaller {
 
     override fun EntryProviderScope<NavKey>.install(navigator: Navigator) {
         val goBack: () -> Unit = { navigator.goBack() }
+        // Back to a chat already in the stack, or on to it: never a second copy of the same chat.
+        val showConversation: (String) -> Unit = { conversationId ->
+            if (!navigator.popUpTo(ChatRoute(conversationId))) navigator.navigate(ChatRoute(conversationId))
+        }
 
         entry<ChatRoute> { route ->
             // Remembered so the chat screen is not recomposed by a new (unequal) instance.
@@ -33,15 +42,30 @@ internal class ChatEntryProviderInstaller : EntryProviderInstaller {
                     onOpenLocation = navigator::navigate,
                     onPickLocation = { navigator.navigate(LocationPickerRoute(route.conversationId)) },
                     onOpenStarred = { navigator.navigate(StarredMessagesRoute) },
+                    onOpenContact = { userId -> navigator.navigate(ContactInfoRoute(userId, route.conversationId)) },
                 )
             }
             ChatDestination(conversationId = route.conversationId, navigation = navigation)
         }
-        entry<StarredMessagesRoute> {
-            StarredMessagesDestination(
-                onBack = goBack,
-                onOpenConversation = { conversationId -> navigator.navigate(ChatRoute(conversationId)) },
+        entry<ContactInfoRoute> { route ->
+            val navigation = remember(route) { contactInfoNavigation(navigator, showConversation) }
+            ContactInfoDestination(
+                userId = route.userId,
+                conversationId = route.conversationId,
+                navigation = navigation,
             )
+        }
+        entry<ConversationMediaRoute> { route ->
+            ConversationMediaDestination(
+                conversationId = route.conversationId,
+                onBack = goBack,
+                onOpenItem = { clientId, position ->
+                    navigator.navigate(MediaViewerRoute(route.conversationId, clientId, position))
+                },
+            )
+        }
+        entry<StarredMessagesRoute> {
+            StarredMessagesDestination(onBack = goBack, onOpenConversation = showConversation)
         }
         entry<MediaViewerRoute> { route ->
             MediaViewerDestination(route = route, onClose = goBack)
@@ -53,4 +77,21 @@ internal class ChatEntryProviderInstaller : EntryProviderInstaller {
             LocationViewerScreen(route = route, onClose = goBack)
         }
     }
+
+    private fun contactInfoNavigation(navigator: Navigator, showConversation: (String) -> Unit) = ContactInfoNavigation(
+        onBack = { navigator.goBack() },
+        onOpenConversation = showConversation,
+        onSearchConversation = showConversation,
+        onConversationDeleted = { conversationId ->
+            // The chat under this screen is gone with its messages: both are left (without the
+            // chat in the stack, only this screen is).
+            navigator.popUpTo(ChatRoute(conversationId))
+            navigator.goBack()
+        },
+        onOpenMedia = { conversationId -> navigator.navigate(ConversationMediaRoute(conversationId)) },
+        onOpenMediaItem = { conversationId, clientId, position ->
+            navigator.navigate(MediaViewerRoute(conversationId, clientId, position))
+        },
+        onOpenStarred = { navigator.navigate(StarredMessagesRoute) },
+    )
 }

@@ -80,6 +80,7 @@ import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.feature.chat.api.LocationViewerRoute
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_found
@@ -129,6 +130,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActions
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MuteConversationDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.SelectedMessagesDeletionDialog
+import com.metoly.metochat.feature.chat.impl.ui.component.composer.BlockedPeerBar
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerActions
 import com.metoly.metochat.feature.chat.impl.ui.component.rememberMessageListFollowState
@@ -169,6 +171,8 @@ internal class ChatNavigation(
     val onOpenLocation: (LocationViewerRoute) -> Unit,
     val onPickLocation: () -> Unit,
     val onOpenStarred: () -> Unit,
+    /** The contact info of the peer of a direct chat (ADR 0029). */
+    val onOpenContact: (userId: String) -> Unit,
 )
 
 @Composable
@@ -230,6 +234,9 @@ internal fun ChatDestination(
                 toastState.show(getString(confirmations))
             }
             ChatEffect.ChatDeleted -> navigation.onBack()
+            ChatEffect.PeerUnblocked -> scope.launch {
+                toastState.show(getString(Res.string.chat_contact_toast_unblocked), MetoToastKind.Success)
+            }
             is ChatEffect.ShowStickerLibraryError -> scope.launch {
                 val host = if (state.stickerEditor != null || stickerSheetState.value) stickerToastState else toastState
                 host.show(effect.message(), MetoToastKind.Error)
@@ -671,6 +678,7 @@ internal fun ChatScreen(
                                 isPeerTyping = state.isPeerTyping,
                                 isMuted = state.isMuted,
                                 onBack = navigation.onBack,
+                                onOpenPeer = state.peer?.userId?.let { userId -> { navigation.onOpenContact(userId) } },
                                 onOpenSearch = { onAction(ChatAction.OpenSearch) },
                                 onOpenStarred = navigation.onOpenStarred,
                                 onOpenMuteDialog = { onAction(ChatAction.OpenMuteDialog) },
@@ -695,7 +703,15 @@ internal fun ChatScreen(
                                         .padding(MetoSpacing.md),
                                 )
                             }
-                            if (!state.isUnavailable && !state.search.isActive) {
+                            if (state.isPeerBlocked && !state.isUnavailable && !state.search.isActive) {
+                                BlockedPeerBar(
+                                    peerName = peerName,
+                                    onUnblock = { onAction(ChatAction.UnblockPeer) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .onSizeChanged { size -> composerHeight = size.height },
+                                )
+                            } else if (!state.isUnavailable && !state.search.isActive) {
                                 ChatComposer(
                                     state = composerState,
                                     attachments = state.attachments,
@@ -926,7 +942,7 @@ private suspend fun ChatEffect.message(): String = when (this) {
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer, ChatEffect.ChatDeleted,
     is ChatEffect.ConversationMuteChanged, is ChatEffect.StickerSaved, is ChatEffect.StickerAddedToPack,
-    is ChatEffect.StickersImported, ChatEffect.StickerRemoved,
+    is ChatEffect.StickersImported, ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked,
     -> ""
 }
 

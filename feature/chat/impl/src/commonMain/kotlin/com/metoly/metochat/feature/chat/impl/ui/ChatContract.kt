@@ -120,6 +120,8 @@ internal data class ChatSearchUi(
  * @property isLoading no messages to show yet (first load).
  * @property items newest first.
  * @property attachments picked files that go out with the next send.
+ * @property isPeerBlocked the signed-in user has blocked the peer of this direct chat: the
+ *   composer gives way to the blocked bar until they unblock (ADR 0029).
  * @property canRecordVoice this device can record voice messages (the mic button is shown).
  * @property canEditVideos this device can trim, mute and compress videos before they are sent
  *   (the media editor shows its video tools, ADR 0028).
@@ -152,6 +154,7 @@ internal data class ChatUiState(
     val canLoadOlder: Boolean = false,
     val loadOlderStatus: LoadMoreStatus = LoadMoreStatus.Idle,
     val attachments: ImmutableList<StagedAttachmentUi> = persistentListOf(),
+    val isPeerBlocked: Boolean = false,
     val canRecordVoice: Boolean = false,
     val canEditVideos: Boolean = false,
     val videoPreviews: ImmutableList<VideoPreviewUi> = persistentListOf(),
@@ -428,6 +431,10 @@ internal sealed interface ChatAction {
     @Serializable
     data object OpenSearch : ChatAction
 
+    /** Lifts the block on the peer of this direct chat (ADR 0029). */
+    @Serializable
+    data object UnblockPeer : ChatAction
+
     /** The X of the search bar: the search closes and the messages come back. */
     @Serializable
     data object CloseSearch : ChatAction
@@ -468,6 +475,9 @@ internal sealed interface ChatEffect {
     /** Notifications of this chat were silenced ([isMuted]), or switched back on. */
     @Serializable
     data class ConversationMuteChanged(val isMuted: Boolean) : ChatEffect
+
+    /** The block on the peer was lifted: messaging is open again. */
+    data object PeerUnblocked : ChatEffect
 
     @Serializable
     data class ShowRecordingError(val error: RecordingError) : ChatEffect

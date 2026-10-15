@@ -12,9 +12,11 @@ import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.TypingTimings
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
 import com.metoly.metochat.core.domain.validation.MessageLimits
+import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
@@ -91,6 +93,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
@@ -187,6 +190,7 @@ private data class ScreenState(
     val isOffline: Boolean,
     val stickers: StickerLibraryState,
     val isScreenVisible: Boolean,
+    val isPeerBlocked: Boolean,
 )
 
 /** The on-device sticker library as the picker shows it: the packs and what was sent lately. */
@@ -236,6 +240,8 @@ internal class ChatViewModel(
     private val downloadScope: CoroutineScope,
     private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
     mappingDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** What another screen asked of this chat (the contact info's "search in chat"). */
+    private val chatIntents: ChatOpenIntents = ChatOpenIntents(),
 ) : ViewModel() {
 
     private val log = Logger.withTag("ChatViewModel")
@@ -297,19 +303,23 @@ internal class ChatViewModel(
     }
 
     /** Screen-local state with paging, connectivity, and the on-device sticker library. */
+    /** Whether the signed-in user has blocked the peer of this direct chat (ADR 0029). */
+    private val isPeerBlocked = MutableStateFlow(false)
+
     private val screen: Flow<ScreenState> = combine(
         localState,
         olderMessages.status,
         useCases.observeConnectivity().onStart { emit(true) },
         stickerLibrary,
-        isVisible,
-    ) { local, loadOlderStatus, isOnline, stickers, isScreenVisible ->
+        combine(isVisible, isPeerBlocked) { visible, blocked -> visible to blocked },
+    ) { local, loadOlderStatus, isOnline, stickers, (isScreenVisible, isPeerBlocked) ->
         ScreenState(
             local = local,
             loadOlderStatus = loadOlderStatus,
             isOffline = !isOnline,
             stickers = stickers,
             isScreenVisible = isScreenVisible,
+            isPeerBlocked = isPeerBlocked,
         )
     }
 
@@ -424,6 +434,7 @@ internal class ChatViewModel(
             recentStickers = screen.stickers.recents,
             stickerAssets = local.stickerAssets,
             isScreenVisible = screen.isScreenVisible,
+            isPeerBlocked = screen.isPeerBlocked,
             activeStickerPackId = local.activeStickerPackId,
             stickerEditor = local.stickerEditor,
             mediaEditor = local.mediaEditor,
@@ -445,6 +456,47 @@ internal class ChatViewModel(
         publishTypingSignals()
         trackActiveConversation()
         publishDownloadedFiles()
+        followPeerRelationship()
+        answerOpenIntents()
+    }
+
+    /** Whether the peer of a direct chat is blocked by the signed-in user, kept current (ADR 0029). */
+    private fun followPeerRelationship() {
+        viewModelScope.launch {
+            conversation
+                .map { (it as? ConversationState.Loaded)?.preview?.peer?.id }
+                .distinctUntilChanged()
+                .flatMapLatest { peerId ->
+                    if (peerId == null) flowOf(null) else useCases.peer.observeRelationship(peerId)
+                }
+                .collect { result -> isPeerBlocked.value = (result as? AppResult.Success)?.data?.isBlockedByMe == true }
+        }
+    }
+
+    /** What another screen asked of this chat, taken once and only while fresh. */
+    private fun answerOpenIntents() {
+        viewModelScope.launch {
+            chatIntents.observe(conversationId).collect { intent ->
+                if (chatIntents.consume(intent, clock.now())) {
+                    when (intent) {
+                        is ChatOpenIntent.Search -> openSearch()
+                    }
+                }
+            }
+        }
+    }
+
+    private fun unblockPeer() {
+        val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id ?: return
+        viewModelScope.launch {
+            when (val result = useCases.peer.blockUser(peerId, blocked = false)) {
+                is AppResult.Success -> {
+                    isPeerBlocked.value = false
+                    emit(ChatEffect.PeerUnblocked)
+                }
+                is AppResult.Failure -> emit(ChatEffect.ShowConversationError(result.error.toConversationError()))
+            }
+        }
     }
 
     override fun onCleared() {
@@ -516,6 +568,7 @@ internal class ChatViewModel(
                 if (local.isDeletingChat) local else local.copy(isDeleteChatDialogVisible = false)
             }
             ChatAction.OpenSearch -> openSearch()
+            ChatAction.UnblockPeer -> unblockPeer()
             ChatAction.CloseSearch -> closeSearch()
             is ChatAction.SearchQueryChanged -> searchMessages(action.query)
             ChatAction.LoadMoreSearchResults -> loadMoreSearchResults()
@@ -1559,3 +1612,11 @@ internal class ChatViewModel(
 
 /** The list key of a stored message (see [buildChatItems]). */
 private fun Message.itemKey(): String = "${senderId.value}:${clientId.value}"
+
+/** A friendship failure as the chat tells failures: the connection, the session, or nothing specific. */
+private fun FriendError.toConversationError(): ConversationError = when (this) {
+    FriendError.Network -> ConversationError.Network
+    FriendError.SessionExpired -> ConversationError.SessionExpired
+    FriendError.Blocked -> ConversationError.Blocked
+    else -> ConversationError.Unknown
+}

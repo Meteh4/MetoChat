@@ -193,5 +193,6 @@ internal val PreviewNavigation = ChatNavigation(
     onOpenLocation = {},
     onPickLocation = {},
     onOpenStarred = {},
+    onOpenContact = {},
 )
 internal val PreviewPickers = AttachmentPickers(pickMedia = {}, takePhoto = {}, pickDocuments = {}, pickAudio = {}, pickStickers = {}, pickStickerPhoto = {})

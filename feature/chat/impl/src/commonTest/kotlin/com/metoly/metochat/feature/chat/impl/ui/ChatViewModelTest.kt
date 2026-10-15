@@ -5,6 +5,8 @@ import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityU
 import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
+import com.metoly.metochat.core.domain.friend.usecase.BlockUserUseCase
+import com.metoly.metochat.core.domain.friend.usecase.ObserveUserRelationshipUseCase
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
@@ -79,6 +81,7 @@ import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConnectivityRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeFriendRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeInAppNotificationCenter
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaFileRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaRepository
@@ -145,6 +148,7 @@ class ChatViewModelTest {
     private val mediaFiles = FakeMediaFileRepository()
     private val downloadMedia = DownloadMediaUseCase(mediaFiles)
     private val recorder = FakeVoiceRecorder()
+    private val friends = FakeFriendRepository()
     private val connectivity = FakeConnectivityRepository()
     private val stickers = FakeStickerLibraryRepository()
     private val notifications = FakeNotificationRepository()
@@ -254,6 +258,10 @@ class ChatViewModelTest {
                     removeBackground = RemoveStickerBackgroundUseCase(stickers),
                     loadPhoto = LoadStickerPhotoUseCase(stickers),
                     loadImageBytes = LoadImageBytesUseCase(media),
+                ),
+                peer = ChatPeerUseCases(
+                    observeRelationship = ObserveUserRelationshipUseCase(friends),
+                    blockUser = BlockUserUseCase(friends),
                 ),
             ),
             clock = object : Clock {
