@@ -1,5 +1,6 @@
 package com.metoly.metochat.core.network.message
 
+import com.metoly.metochat.core.network.SupabaseJson
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
@@ -15,7 +16,6 @@ import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.builtins.ListSerializer
 import kotlinx.serialization.builtins.serializer
-import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
@@ -29,10 +29,8 @@ internal class SupabaseMessageRemoteDataSource(
     private val channels: SharedRealtimeChannels,
 ) : MessageRemoteDataSource {
 
-    private val json = Json {
-        ignoreUnknownKeys = true
-        explicitNulls = false
-    }
+    // The payloads this source decodes itself follow the client's JSON settings (R-DC-6).
+    private val json = SupabaseJson
 
     override suspend fun fetchMessages(conversationId: String, before: MessageCursorDto?, limit: Int): List<MessageDto> =
         supabase.postgrest

@@ -63,7 +63,7 @@ private fun ConversationPreviewDto.lastMessagePreview(): LastMessagePreview? {
         kind = if (lastMessageDeleted) MessageKind.Deleted else messageKindOf(lastMessageKind),
         text = if (lastMessageDeleted || lastMessageKind == MessageKindDto.SYSTEM) "" else lastMessageBody.orEmpty(),
         sentAt = sentAt,
-        attachmentCount = lastMessageAttachmentCount.coerceAtLeast(0),
+        attachmentCount = (lastMessageAttachmentCount ?: 0).coerceAtLeast(0),
         fileName = lastMessageFileName,
         durationMillis = lastMessageDurationMs,
     )

@@ -370,7 +370,7 @@ class ChatViewModel(
 | **R-DC-3** | Collections: read-only `List`/`Map`/`Set` in the domain/DTO layers; `ImmutableList`/`ImmutableMap`/`ImmutableSet` in the **UI layer** (`…Ui`, `…UiState`). |
 | **R-DC-4** | UI-layer data classes are annotated with `@Immutable`. |
 | **R-DC-5** | DTO fields map to Supabase column names via `@SerialName("snake_case")`; Kotlin properties use `camelCase`. |
-| **R-DC-6** | Nullable and optional fields get sensible default values; JSON is configured with `ignoreUnknownKeys = true` and `explicitNulls = false`. |
+| **R-DC-6** | Nullable and optional fields get sensible default values; JSON is configured with `ignoreUnknownKeys = true`, `explicitNulls = false` and `coerceInputValues = true`. A column that can be `null` on the wire — anything an outer join (`left join lateral`) produces, counts included — is declared **nullable** in the DTO even when the domain model has a default: a non-null `Int = 0` only covers an *absent* key, and one `null` in one row would fail the decode of the whole response; `coerceInputValues` is the safety net, not the design. Every list RPC `coalesce`s such columns on the server as well. |
 | **R-DC-7** | Data classes contain **no behavior (business logic)**; only trivial derived properties (`val isEmpty get() = …`) are allowed. Transformations live in mapper extension functions. |
 | **R-DC-8** | Data classes MUST NOT hold references to services, repositories, `Context`, `Painter`, lambdas, `Flow`, etc. |
 | **R-DC-9** | IDs use `String`/`Uuid`; SHOULD use `@JvmInline @Serializable value class ConversationId(val value: String)` for type safety. |
