@@ -7,7 +7,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.scale
 
 /**
  * One frame of a [MetoSlider]'s light and thumb, resolved from the thumb's place on a track
@@ -16,12 +15,12 @@ import androidx.compose.ui.graphics.drawscope.scale
  * are rebuilt only while the thumb moves (R-COMP-31).
  *
  * The light is the toggle's idea at a slider's length (R-COMP-44): a lamp at the thumb, shining
- * back along the track it has covered. Its **beam** is a pill from the track's start to the thumb,
- * ending in a half-round concentric with the thumb's end cap — so under the glass the light's rim
- * runs round the thumb at the thumb's own margin — in a gradient from the tail colour at the start
- * to the core at the thumb; its **source** is a small hot spot at the thumb's centre, an oval of
- * the thumb's proportions, which the glass softens into a halo around the thumb. Both come on over
- * the first stretch of travel ([beamAlpha]).
+ * back along the track it has covered. Its **beam** is a pill from the track's start to the
+ * **middle** of the thumb — its round nose reaches the thumb's centre and no further, so the lit
+ * track stops exactly where the value is, as a slider's does, and nothing is lit past it — in a
+ * gradient from the tail colour at the start to the core at the thumb; its **source** is a small
+ * radial hot spot at the thumb's centre, drawn within the beam's own shape, which the glass softens
+ * into a glow at the end of the beam. Both come on over the first stretch of travel ([beamAlpha]).
  */
 @Immutable
 internal class SliderLight(
@@ -45,14 +44,9 @@ internal class SliderLight(
     )
     val thumbColor: Color = colors.thumbColorFor(enabled)
 
-    /**
-     * The beam's pill: from the track's start edge to half a track height past the centre of the
-     * thumb's end cap, so its round end is concentric with the cap and ends at the track's end
-     * when the thumb does.
-     */
-    private val capOffset: Float = (thumbSize.width - thumbSize.height) / 2f
-    val beamLeft: Float = if (mirrored) center.x - capOffset - trackHeight / 2f else 0f
-    val beamRight: Float = if (mirrored) trackWidth else center.x + capOffset + trackHeight / 2f
+    /** The beam's pill: from the track's start edge to the thumb's centre, where its nose ends. */
+    val beamLeft: Float = if (mirrored) center.x else 0f
+    val beamRight: Float = if (mirrored) trackWidth else center.x
     val beamBrush: Brush = Brush.horizontalGradient(
         0f to colors.tailColorFor(enabled),
         1f to colors.coreColorFor(enabled),
@@ -60,27 +54,25 @@ internal class SliderLight(
         endX = center.x,
     )
 
-    /** The source: a radial hot spot at the thumb, fading out within [SOURCE_RADIUS_FRACTION] heights. */
+    /** The source: a radial hot spot at the thumb's centre, fading out within [SOURCE_RADIUS_FRACTION] heights. */
     val sourceRadius: Float = trackHeight * SOURCE_RADIUS_FRACTION
     val sourceBrush: Brush = colors.hotColorFor(enabled).let { hot ->
         Brush.radialGradient(0f to hot, 1f to hot.copy(alpha = 0f), center = center, radius = sourceRadius)
     }
 }
 
-/** The light behind the glass: the beam along the covered track and its source under the thumb. */
+/**
+ * The light behind the glass: the beam along the covered track and its source at the beam's end.
+ * The source is painted into the beam's own pill, so it brightens the beam's nose under the thumb
+ * and lights nothing past the thumb's middle.
+ */
 internal fun DrawScope.drawSliderBeam(light: SliderLight) {
     if (light.alpha <= 0f) return
-    drawRoundRect(
-        brush = light.beamBrush,
-        topLeft = Offset(light.beamLeft, 0f),
-        size = Size(light.beamRight - light.beamLeft, light.trackHeight),
-        cornerRadius = CornerRadius(light.trackHeight / 2f),
-        alpha = light.alpha,
-    )
-    // The hot spot is pulled along the track into the thumb's proportions, as the toggle's beam is.
-    scale(scaleX = THUMB_ASPECT, scaleY = 1f, pivot = light.center) {
-        drawCircle(brush = light.sourceBrush, radius = light.sourceRadius, center = light.center, alpha = light.alpha)
-    }
+    val topLeft = Offset(light.beamLeft, 0f)
+    val size = Size(light.beamRight - light.beamLeft, light.trackHeight)
+    val corner = CornerRadius(light.trackHeight / 2f)
+    drawRoundRect(brush = light.beamBrush, topLeft = topLeft, size = size, cornerRadius = corner, alpha = light.alpha)
+    drawRoundRect(brush = light.sourceBrush, topLeft = topLeft, size = size, cornerRadius = corner, alpha = light.alpha)
 }
 
 /**

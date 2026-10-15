@@ -233,8 +233,8 @@ internal const val THUMB_HEIGHT_FRACTION = 0.625f
  */
 internal const val THUMB_ASPECT = DISC_ASPECT
 
-/** The lens' height as a share of the track's: past the pill, the press lens' own swell. */
-internal const val LENS_HEIGHT_FRACTION = 1.5f
+/** The lens' height as a share of the track's: well past the pill, so the glass is seen under a finger. */
+internal const val LENS_HEIGHT_FRACTION = 1.75f
 
 /**
  * The resting thumb's centre at either end of the range, in from the track's end, as a share of

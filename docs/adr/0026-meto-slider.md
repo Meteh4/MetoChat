@@ -24,8 +24,12 @@ glass while a finger holds it.
    target (48dp), filling the width it is given, so no screen is laid out again.
 2. **Progress is a light, not a bar.** The covered part of the track is drawn by the slider and
    captured as its own backdrop, with the glass over it as a sibling (R-COMP-42, R-COMP-44): a beam
-   from the track's start to the thumb, in a gradient from a tail colour to the core at the thumb,
-   with a small hot spot under the thumb that the glass softens into a halo. The core is the theme's
+   from the track's start to the **middle** of the thumb — its round nose ends at the thumb's
+   centre, so the lit track stops exactly where the value is and nothing is lit past it (amended
+   2026-10-15: the first version ran the beam round the thumb, which with a pill thumb read as
+   progress reaching the thumb's far end) — in a gradient from a tail colour to the core at the
+   thumb, with a small hot spot at the thumb's centre painted within the beam's own shape, which
+   the glass softens into a glow at the beam's end. The core is the theme's
    `primary`, the tail the core faded 55 % into `primaryContainer` — a slightly different progress
    colour, as asked, that is still unmistakably the app's "on" — and the whole light comes on over
    the first 4 % of travel, so an empty slider shows none. `MetoSliderDefaults.colors` keeps the set
@@ -37,10 +41,10 @@ glass while a finger holds it.
    handle and no gap in the track. (Amended 2026-10-15: the first version drew a round disc; the
    user asked for the pill.)
 4. **Under a finger the thumb becomes the lens.** On touch the press lens of the selection controls
-   grows out of the pill, keeping its proportions, to 1.5 track heights while the pill dissolves
-   into it (its alpha is one minus the swell), stays while the finger does and shrinks back into
-   the pill when it lifts; a
-   quick tap sees the whole motion. It is the same choreography and the same glass as ADR 0016's —
+   grows out of the pill, keeping its proportions, to 1.75 track heights (28dp by 40dp on the
+   standard track; 1.5 at first, enlarged on request) while the pill dissolves into it (its alpha
+   is one minus the swell), stays while the finger does and shrinks back into the pill when it
+   lifts; a quick tap sees the whole motion. It is the same choreography and the same glass as ADR 0016's —
    `MetoPressLens` was split into `rememberPressLensSwell` (the swell) and `pressLensGlass` (the
    glass) so the slider shares them instead of re-implementing them (R-COMP-45) — only laid out at
    the thumb's place rather than at a control's centre, at its size, not scaled. The lens refracts
