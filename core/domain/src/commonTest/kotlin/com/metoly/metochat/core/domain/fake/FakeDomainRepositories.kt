@@ -12,6 +12,7 @@ import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.user.ProfileDetails
 import com.metoly.metochat.core.model.user.ProfileError
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.model.user.UsernameAvailability
 import kotlinx.coroutines.flow.Flow
@@ -40,6 +41,8 @@ class FakeUserRepository(
         searchedUsernames += username
         return findResult
     }
+
+    override suspend fun getProfile(userId: UserId): AppResult<UserProfile?, FriendError> = findResult
 }
 
 class FakeProfileRepository(

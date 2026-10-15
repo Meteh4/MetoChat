@@ -364,5 +364,5 @@ private fun ConversationList(
 private fun ConversationError.message(): StringResource = when (this) {
     ConversationError.Network -> Res.string.conversations_error_network
     ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
-    ConversationError.NotFriends, ConversationError.Unknown -> Res.string.conversations_error_unknown
+    ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown -> Res.string.conversations_error_unknown
 }

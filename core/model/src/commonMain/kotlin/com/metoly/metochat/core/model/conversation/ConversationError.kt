@@ -10,6 +10,10 @@ public sealed interface ConversationError {
     @Serializable
     public data object NotFriends : ConversationError
 
+    /** No chat can be started: one of the two users has blocked the other (ADR 0029). */
+    @Serializable
+    public data object Blocked : ConversationError
+
     @Serializable
     public data object SessionExpired : ConversationError
 

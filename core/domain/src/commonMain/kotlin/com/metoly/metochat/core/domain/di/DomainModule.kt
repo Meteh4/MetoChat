@@ -19,10 +19,14 @@ import com.metoly.metochat.core.domain.conversation.usecase.LoadMoreConversation
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
+import com.metoly.metochat.core.domain.friend.usecase.BlockUserUseCase
 import com.metoly.metochat.core.domain.friend.usecase.LoadMoreFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.LoadMoreIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveIncomingFriendRequestsUseCase
+import com.metoly.metochat.core.domain.friend.usecase.ObserveUserRelationshipUseCase
+import com.metoly.metochat.core.domain.friend.usecase.RemoveFriendUseCase
+import com.metoly.metochat.core.domain.friend.usecase.ReportUserUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SearchFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
@@ -89,6 +93,7 @@ import com.metoly.metochat.core.domain.sticker.RemoveStickerUseCase
 import com.metoly.metochat.core.domain.sticker.RenameStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
+import com.metoly.metochat.core.domain.user.usecase.GetUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.RemoveAvatarUseCase
 import com.metoly.metochat.core.domain.user.usecase.SearchUserByUsernameUseCase
@@ -114,6 +119,7 @@ public val domainModule: Module = module {
 
     factoryOf(::ObserveCurrentUserProfileUseCase)
     factoryOf(::SearchUserByUsernameUseCase)
+    factoryOf(::GetUserProfileUseCase)
     factoryOf(::UpdateProfileDetailsUseCase)
     factoryOf(::UpdateBioUseCase)
     factoryOf(::UpdateAvatarUseCase)
@@ -125,6 +131,10 @@ public val domainModule: Module = module {
     factoryOf(::LoadMoreFriendsUseCase)
     factoryOf(::SearchFriendsUseCase)
     factoryOf(::SendFriendRequestUseCase)
+    factoryOf(::ObserveUserRelationshipUseCase)
+    factoryOf(::RemoveFriendUseCase)
+    factoryOf(::BlockUserUseCase)
+    factoryOf(::ReportUserUseCase)
     factoryOf(::RespondToFriendRequestUseCase)
     factoryOf(::ObserveGroupsUseCase)
     factoryOf(::LoadMoreGroupsUseCase)

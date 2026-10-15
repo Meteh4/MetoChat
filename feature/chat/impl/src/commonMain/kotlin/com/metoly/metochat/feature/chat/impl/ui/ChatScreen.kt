@@ -899,6 +899,7 @@ private suspend fun ChatEffect.message(): String = when (this) {
     is ChatEffect.ShowConversationError -> when (error) {
         ConversationError.SessionExpired -> getString(Res.string.chat_error_session_expired)
         ConversationError.Network -> getString(Res.string.chat_error_network)
+        ConversationError.Blocked -> getString(Res.string.chat_error_blocked)
         ConversationError.NotFriends, ConversationError.Unknown -> getString(Res.string.chat_error_unknown)
     }
     is ChatEffect.ShowRecordingError -> when (error) {

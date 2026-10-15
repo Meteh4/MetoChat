@@ -20,6 +20,7 @@ internal fun Throwable.toMessageError(): MessageError = when {
             RemoteErrorCodes.CONVERSATION_NOT_FOUND -> MessageError.ConversationNotFound
             RemoteErrorCodes.MESSAGE_ACTION_NOT_ALLOWED -> MessageError.ActionNotAllowed
             RemoteErrorCodes.MESSAGE_NOT_FOUND -> MessageError.MessageNotFound
+            RemoteErrorCodes.USER_BLOCKED -> MessageError.Blocked
             // The client validates messages before sending, and re-uploads missing files once
             // (MC009), so a rejection here is unexpected.
             else -> MessageError.Unknown

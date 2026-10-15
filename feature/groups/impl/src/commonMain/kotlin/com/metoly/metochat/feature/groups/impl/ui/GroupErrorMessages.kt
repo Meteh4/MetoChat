@@ -42,5 +42,5 @@ internal fun FriendError.groupsMessage(): StringResource = Res.string.groups_err
 internal fun ConversationError.muteMessage(): StringResource = when (this) {
     ConversationError.SessionExpired -> Res.string.groups_error_session
     ConversationError.Network -> Res.string.groups_error_mute_network
-    ConversationError.NotFriends, ConversationError.Unknown -> Res.string.groups_error_mute_unknown
+    ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown -> Res.string.groups_error_mute_unknown
 }
