@@ -40,13 +40,15 @@ internal sealed interface StickerSection {
          * Where the picker opens: the pack it was last on, else the recent stickers when there
          * are any, else the first pack, else the included ones — never an empty page first.
          */
-        fun initial(packs: List<StickerPackUi>, recents: List<StickerRef>, activePackId: String?): StickerSection =
-            when {
-                packs.any { it.id == activePackId } -> Pack(activePackId!!)
+        fun initial(packs: List<StickerPackUi>, recents: List<StickerRef>, activePackId: String?): StickerSection {
+            val active = packs.firstOrNull { it.id == activePackId }
+            return when {
+                active != null -> Pack(active.id)
                 recents.isNotEmpty() -> Recent
                 packs.isNotEmpty() -> Pack(packs.first().id)
                 else -> Included
             }
+        }
     }
 }
 
