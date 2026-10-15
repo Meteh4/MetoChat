@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -48,6 +49,7 @@ private const val SHEET_HEIGHT_FRACTION = 0.88f
  * The open section is remembered across configuration changes. When it is a pack, the view model
  * is told, so a sticker cut out of a photo lands back in that pack.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun StickerPickerSheet(
     packs: ImmutableList<StickerPackUi>,

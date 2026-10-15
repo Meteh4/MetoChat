@@ -17,6 +17,7 @@ import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
@@ -71,6 +72,7 @@ import org.jetbrains.compose.resources.stringResource
  * @param toastState the editor's toast state, hosted here while the sheet is up because a toast
  *   under a modal sheet is hidden; the editor stops hosting it meanwhile.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun StickerSaveSheet(
     state: StickerEditorState,
