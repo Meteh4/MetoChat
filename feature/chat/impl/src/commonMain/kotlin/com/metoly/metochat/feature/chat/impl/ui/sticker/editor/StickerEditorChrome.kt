@@ -8,8 +8,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -18,6 +16,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
+import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
+import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
@@ -134,21 +134,17 @@ internal fun StickerEditorCard(
 /** Asks before edits are thrown away (R-FB-7); keeping them is the safe default. */
 @Composable
 internal fun DiscardStickerDialog(onKeepEditing: () -> Unit, onDiscard: () -> Unit) {
-    AlertDialog(
+    MetoAlertDialog(
         onDismissRequest = onKeepEditing,
-        icon = { Icon(painter = painterResource(MetoIcons.Delete), contentDescription = null) },
-        title = { Text(stringResource(Res.string.chat_sticker_editor_discard_title)) },
-        text = { Text(stringResource(Res.string.chat_sticker_editor_discard_body)) },
-        confirmButton = {
-            TextButton(
-                onClick = onDiscard,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-                Text(stringResource(Res.string.chat_sticker_editor_discard_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onKeepEditing) { Text(stringResource(Res.string.chat_sticker_editor_discard_keep)) }
-        },
+        title = stringResource(Res.string.chat_sticker_editor_discard_title),
+        body = stringResource(Res.string.chat_sticker_editor_discard_body),
+        icon = MetoIcons.Delete,
+        tint = MaterialTheme.colorScheme.error,
+        confirm = MetoDialogAction(
+            text = stringResource(Res.string.chat_sticker_editor_discard_confirm),
+            onClick = onDiscard,
+            isDestructive = true,
+        ),
+        dismiss = MetoDialogAction(text = stringResource(Res.string.chat_sticker_editor_discard_keep), onClick = onKeepEditing),
     )
 }

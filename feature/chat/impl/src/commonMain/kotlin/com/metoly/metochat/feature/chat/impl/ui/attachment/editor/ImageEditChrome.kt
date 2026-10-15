@@ -7,16 +7,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
+import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
+import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
 import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
@@ -138,22 +137,18 @@ internal fun DiscardImageEditsDialog(
     onDiscard: () -> Unit,
     body: String = stringResource(Res.string.chat_media_editor_discard_body),
 ) {
-    AlertDialog(
+    MetoAlertDialog(
         onDismissRequest = onKeepEditing,
-        icon = { Icon(painter = painterResource(MetoIcons.Delete), contentDescription = null) },
-        title = { Text(stringResource(Res.string.chat_media_editor_discard_title)) },
-        text = { Text(body) },
-        confirmButton = {
-            TextButton(
-                onClick = onDiscard,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-                Text(stringResource(Res.string.chat_media_editor_discard_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onKeepEditing) { Text(stringResource(Res.string.chat_media_editor_discard_keep)) }
-        },
+        title = stringResource(Res.string.chat_media_editor_discard_title),
+        body = body,
+        icon = MetoIcons.Delete,
+        tint = MaterialTheme.colorScheme.error,
+        confirm = MetoDialogAction(
+            text = stringResource(Res.string.chat_media_editor_discard_confirm),
+            onClick = onDiscard,
+            isDestructive = true,
+        ),
+        dismiss = MetoDialogAction(text = stringResource(Res.string.chat_media_editor_discard_keep), onClick = onKeepEditing),
     )
 }
 

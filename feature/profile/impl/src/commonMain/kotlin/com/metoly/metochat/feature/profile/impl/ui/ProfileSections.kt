@@ -6,17 +6,15 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
+import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoDisclosureRow
 import com.metoly.metochat.core.designsystem.component.MetoEditableAvatar
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -39,7 +37,6 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_body
 import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row
 import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row_description
-import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -160,21 +157,13 @@ internal fun ProfileSheetHeader(title: String, subtitle: String, modifier: Modif
 
 @Composable
 internal fun SignOutConfirmationDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    AlertDialog(
+    // Logging out is the page's primary-coloured action; its confirmation answers in the same colour.
+    MetoAlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(painter = painterResource(MetoIcons.Logout), contentDescription = null) },
-        title = { Text(stringResource(Res.string.profile_sign_out_title)) },
-        text = { Text(stringResource(Res.string.profile_sign_out_body)) },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-                Text(stringResource(Res.string.profile_action_sign_out))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(Res.string.profile_action_cancel)) }
-        },
+        title = stringResource(Res.string.profile_sign_out_title),
+        body = stringResource(Res.string.profile_sign_out_body),
+        icon = MetoIcons.Logout,
+        confirm = MetoDialogAction(text = stringResource(Res.string.profile_action_sign_out), onClick = onConfirm),
+        dismiss = MetoDialogAction(text = stringResource(Res.string.profile_action_cancel), onClick = onDismiss),
     )
 }

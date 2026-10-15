@@ -1,15 +1,10 @@
 package com.metoly.metochat.feature.groups.impl.ui
 
-import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Modifier
-import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
+import com.metoly.metochat.core.designsystem.component.MetoDialogAction
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_cancel
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_leave_confirm
@@ -19,6 +14,7 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_leave_body
 import com.metoly.metochat.feature.groups.impl.resources.groups_leave_title
 import com.metoly.metochat.feature.groups.impl.resources.groups_remove_member_body
 import com.metoly.metochat.feature.groups.impl.resources.groups_remove_member_title
+import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.stringResource
 
 /** Leaving is final for the member: asked once, over the settings (R-FB-7). */
@@ -32,6 +28,7 @@ internal fun LeaveGroupDialog(dialog: GroupDialogUi.Manage, onAction: (GroupsAct
         isRunning = dialog.isLeaving,
         onConfirm = { onAction(GroupsAction.ConfirmLeave) },
         onDismiss = { onAction(GroupsAction.DismissLeave) },
+        icon = MetoIcons.Logout,
     )
 }
 
@@ -50,6 +47,7 @@ internal fun RemoveMemberDialog(
         isRunning = dialog.isSavingMembers,
         onConfirm = { onAction(GroupsAction.ConfirmRemoveMember) },
         onDismiss = { onAction(GroupsAction.DismissRemoveMember) },
+        icon = MetoIcons.Remove,
     )
 }
 
@@ -65,31 +63,15 @@ private fun DestructiveConfirmationDialog(
     isRunning: Boolean,
     onConfirm: () -> Unit,
     onDismiss: () -> Unit,
+    icon: DrawableResource,
 ) {
-    AlertDialog(
-        onDismissRequest = { if (!isRunning) onDismiss() },
-        title = { Text(title) },
-        text = { Text(body) },
-        confirmButton = {
-            TextButton(
-                onClick = onConfirm,
-                enabled = !isRunning,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-                if (isRunning) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(MetoSpacing.lg + MetoSpacing.xxs),
-                        strokeWidth = MetoSpacing.xxs,
-                    )
-                } else {
-                    Text(confirmText)
-                }
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss, enabled = !isRunning) {
-                Text(stringResource(Res.string.groups_action_cancel))
-            }
-        },
+    MetoAlertDialog(
+        onDismissRequest = onDismiss,
+        title = title,
+        body = body,
+        icon = icon,
+        tint = MaterialTheme.colorScheme.error,
+        confirm = MetoDialogAction(text = confirmText, onClick = onConfirm, loading = isRunning, isDestructive = true),
+        dismiss = MetoDialogAction(text = stringResource(Res.string.groups_action_cancel), onClick = onDismiss),
     )
 }

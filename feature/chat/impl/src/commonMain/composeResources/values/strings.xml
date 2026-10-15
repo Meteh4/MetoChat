@@ -216,6 +216,7 @@
     <string name="chat_sticker_action_from_photo">From photo</string>
     <string name="chat_sticker_action_import">Import files</string>
     <string name="chat_sticker_preview_action">Preview</string>
+    <string name="chat_sticker_preview_title">Sticker</string>
     <string name="chat_sticker_preview_send">Send</string>
     <string name="chat_sticker_preview_remove">Remove from pack</string>
     <string name="chat_sticker_preview_in_pack">In %1$s</string>

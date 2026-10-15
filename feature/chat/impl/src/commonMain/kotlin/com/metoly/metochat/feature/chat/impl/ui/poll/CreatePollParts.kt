@@ -10,13 +10,9 @@ import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.KeyboardActionHandler
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.maxLength
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
@@ -25,6 +21,8 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.metoly.metochat.core.designsystem.component.MetoGlassToggle
+import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
+import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -168,21 +166,17 @@ internal fun PollMultipleTile(checked: Boolean, onCheckedChange: (Boolean) -> Un
 /** Asks before a typed poll is thrown away (R-FB-7); keeping it is the safe default. */
 @Composable
 internal fun DiscardPollDialog(onKeepEditing: () -> Unit, onDiscard: () -> Unit) {
-    AlertDialog(
+    MetoAlertDialog(
         onDismissRequest = onKeepEditing,
-        icon = { Icon(painter = painterResource(MetoIcons.Delete), contentDescription = null) },
-        title = { Text(stringResource(Res.string.chat_poll_discard_title)) },
-        text = { Text(stringResource(Res.string.chat_poll_discard_body)) },
-        confirmButton = {
-            TextButton(
-                onClick = onDiscard,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-                Text(stringResource(Res.string.chat_poll_discard_confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onKeepEditing) { Text(stringResource(Res.string.chat_poll_discard_keep)) }
-        },
+        title = stringResource(Res.string.chat_poll_discard_title),
+        body = stringResource(Res.string.chat_poll_discard_body),
+        icon = MetoIcons.Delete,
+        tint = MaterialTheme.colorScheme.error,
+        confirm = MetoDialogAction(
+            text = stringResource(Res.string.chat_poll_discard_confirm),
+            onClick = onDiscard,
+            isDestructive = true,
+        ),
+        dismiss = MetoDialogAction(text = stringResource(Res.string.chat_poll_discard_keep), onClick = onKeepEditing),
     )
 }

@@ -4,12 +4,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.foundation.text.input.rememberTextFieldState
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -19,8 +14,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.text.input.ImeAction
+import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
+import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_cancel
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_create
@@ -30,7 +28,6 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_name
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_rename
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_rename_save
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_pack_save
-import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /** What the name dialog is for: a new pack, or a new name for [PackNameRequest.Rename.pack]. */
@@ -60,53 +57,40 @@ internal fun PackNameDialog(request: PackNameRequest, onDismiss: () -> Unit, onC
     val isRename = request is PackNameRequest.Rename
     val titleRes = if (isRename) Res.string.chat_sticker_pack_rename else Res.string.chat_sticker_pack_create
     val confirmRes = if (isRename) Res.string.chat_sticker_pack_rename_save else Res.string.chat_sticker_pack_save
-    AlertDialog(
+    MetoAlertDialog(
         onDismissRequest = onDismiss,
-        icon = {
-            Icon(
-                painter = painterResource(if (isRename) MetoIcons.Edit else MetoIcons.Collections),
-                contentDescription = null,
-            )
-        },
-        title = { Text(stringResource(titleRes)) },
-        text = {
-            MetoTextField(
-                state = nameState,
-                label = stringResource(Res.string.chat_sticker_pack_name),
-                modifier = Modifier.focusRequester(focus),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                onKeyboardAction = { confirm() },
-                inputTransformation = PackNameInputTransformation,
-            )
-        },
-        confirmButton = {
-            TextButton(onClick = confirm, enabled = canConfirm) { Text(stringResource(confirmRes)) }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(Res.string.chat_sticker_cancel)) }
-        },
-    )
+        title = stringResource(titleRes),
+        icon = if (isRename) MetoIcons.Edit else MetoIcons.Collections,
+        tint = MetoAttachmentColors.Sticker,
+        confirm = MetoDialogAction(text = stringResource(confirmRes), onClick = confirm, enabled = canConfirm),
+        dismiss = MetoDialogAction(text = stringResource(Res.string.chat_sticker_cancel), onClick = onDismiss),
+    ) {
+        MetoTextField(
+            state = nameState,
+            label = stringResource(Res.string.chat_sticker_pack_name),
+            modifier = Modifier.focusRequester(focus),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+            onKeyboardAction = { confirm() },
+            inputTransformation = PackNameInputTransformation,
+        )
+    }
 }
 
 /** Asks before a pack and everything in it goes, here and in the backup (R-FB-7). */
 @Composable
 internal fun DeletePackDialog(packName: String, onDismiss: () -> Unit, onDelete: () -> Unit) {
-    AlertDialog(
+    MetoAlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(painter = painterResource(MetoIcons.Delete), contentDescription = null) },
-        title = { Text(stringResource(Res.string.chat_sticker_pack_delete)) },
-        text = { Text(stringResource(Res.string.chat_sticker_pack_delete_confirm, packName)) },
-        confirmButton = {
-            TextButton(
-                onClick = onDelete,
-                colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-            ) {
-                Text(stringResource(Res.string.chat_sticker_pack_delete))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(Res.string.chat_sticker_cancel)) }
-        },
+        title = stringResource(Res.string.chat_sticker_pack_delete),
+        body = stringResource(Res.string.chat_sticker_pack_delete_confirm, packName),
+        icon = MetoIcons.Delete,
+        tint = MaterialTheme.colorScheme.error,
+        confirm = MetoDialogAction(
+            text = stringResource(Res.string.chat_sticker_pack_delete),
+            onClick = onDelete,
+            isDestructive = true,
+        ),
+        dismiss = MetoDialogAction(text = stringResource(Res.string.chat_sticker_cancel), onClick = onDismiss),
     )
 }
 

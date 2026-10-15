@@ -20,14 +20,10 @@ import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -46,6 +42,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
+import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
+import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
@@ -55,6 +53,7 @@ import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.friend.ReportReason
 import com.metoly.metochat.feature.chat.impl.resources.Res
@@ -120,24 +119,19 @@ internal fun ContactConfirmDialog(
         )
         ContactDialog.ConfirmDeleteChat, ContactDialog.MuteDuration, ContactDialog.Report -> return
     }
-    AlertDialog(
+    MetoAlertDialog(
         onDismissRequest = onDismiss,
-        icon = { Icon(painter = painterResource(texts.icon), contentDescription = null) },
-        title = { Text(stringResource(texts.title, handle)) },
-        text = { Text(stringResource(texts.body, handle)) },
-        confirmButton = {
-            val colors = if (texts.isDestructive) {
-                ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-            } else {
-                ButtonDefaults.textButtonColors()
-            }
-            TextButton(onClick = onConfirm, enabled = !isBusy, colors = colors) {
-                Text(stringResource(texts.confirm))
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(stringResource(Res.string.chat_dialog_cancel)) }
-        },
+        title = stringResource(texts.title, handle),
+        body = stringResource(texts.body, handle),
+        icon = texts.icon,
+        tint = if (texts.isDestructive) MaterialTheme.colorScheme.error else MetoSettingColors.Profile,
+        confirm = MetoDialogAction(
+            text = stringResource(texts.confirm),
+            onClick = onConfirm,
+            loading = isBusy,
+            isDestructive = texts.isDestructive,
+        ),
+        dismiss = MetoDialogAction(text = stringResource(Res.string.chat_dialog_cancel), onClick = onDismiss),
     )
 }
 

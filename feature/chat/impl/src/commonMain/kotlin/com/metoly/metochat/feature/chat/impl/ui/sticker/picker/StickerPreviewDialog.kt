@@ -7,16 +7,16 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
+import com.metoly.metochat.core.designsystem.component.MetoDialogAction
+import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.sticker.StickerFormats
 import com.metoly.metochat.feature.chat.impl.resources.Res
@@ -26,6 +26,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_preview_in_p
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_preview_included
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_preview_remove
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_preview_send
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_preview_title
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -42,25 +43,24 @@ internal fun StickerPreviewDialog(
     onRemove: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    MetoAlertDialog(
         onDismissRequest = onDismiss,
-        text = { PreviewContent(tile = tile, packName = packName) },
-        confirmButton = {
-            TextButton(onClick = onSend) { Text(stringResource(Res.string.chat_sticker_preview_send)) }
-        },
-        dismissButton = {
-            if (onRemove != null) {
-                TextButton(
-                    onClick = onRemove,
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                ) {
-                    Text(stringResource(Res.string.chat_sticker_preview_remove))
-                }
-            } else {
-                TextButton(onClick = onDismiss) { Text(stringResource(Res.string.chat_sticker_cancel)) }
-            }
-        },
-    )
+        title = stringResource(Res.string.chat_sticker_preview_title),
+        tint = MetoAttachmentColors.Sticker,
+        confirm = MetoDialogAction(text = stringResource(Res.string.chat_sticker_preview_send), onClick = onSend),
+        alternatives = listOfNotNull(
+            onRemove?.let { remove ->
+                MetoDialogAction(
+                    text = stringResource(Res.string.chat_sticker_preview_remove),
+                    onClick = remove,
+                    isDestructive = true,
+                )
+            },
+        ),
+        dismiss = MetoDialogAction(text = stringResource(Res.string.chat_sticker_cancel), onClick = onDismiss),
+    ) {
+        PreviewContent(tile = tile, packName = packName)
+    }
 }
 
 @Composable
