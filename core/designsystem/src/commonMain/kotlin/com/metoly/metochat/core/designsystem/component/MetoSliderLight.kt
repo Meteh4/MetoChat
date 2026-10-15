@@ -10,9 +10,9 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 
 /**
  * One frame of a [MetoSlider]'s light and thumb, resolved from the thumb's place on a track
- * [trackWidth] by [trackHeight] px: where the thumb is, how strongly the light is cast, the brushes
- * of the beam and of its source, and the thumb's colour. Built in `drawWithCache`, so the brushes
- * are rebuilt only while the thumb moves (R-COMP-31).
+ * [trackWidth] by [trackHeight] px with a thumb [thumbHeight] px tall: where the thumb is, how
+ * strongly the light is cast, the brushes of the beam and of its source, and the thumb's colour.
+ * Built in `drawWithCache`, so the brushes are rebuilt only while the thumb moves (R-COMP-31).
  *
  * The light is the toggle's idea at a slider's length (R-COMP-44): a lamp at the thumb, shining
  * back along the track it has covered. Its **beam** is a pill from the track's start to the
@@ -27,21 +27,22 @@ internal class SliderLight(
     fraction: Float,
     val trackWidth: Float,
     val trackHeight: Float,
+    thumbHeight: Float,
     mirrored: Boolean,
     colors: MetoSliderColors,
     enabled: Boolean,
 ) {
     /** The thumb's centre, in track coordinates. */
-    val center: Offset = Offset(thumbCenterX(fraction, trackWidth, trackHeight, mirrored), trackHeight / 2f)
+    val center: Offset = Offset(
+        x = thumbCenterX(fraction, trackWidth, thumbInset(trackHeight, thumbHeight), mirrored),
+        y = trackHeight / 2f,
+    )
 
     /** How strongly the light is cast: none at the start of the range. */
     val alpha: Float = beamAlpha(fraction)
 
-    /** The resting thumb: a small solid pill inside the track, the toggle's unlit disc. */
-    val thumbSize: Size = Size(
-        width = trackHeight * THUMB_HEIGHT_FRACTION * THUMB_ASPECT,
-        height = trackHeight * THUMB_HEIGHT_FRACTION,
-    )
+    /** The resting thumb: a solid pill filling the track inside its ring, the toggle's unlit disc. */
+    val thumbSize: Size = thumbSizeFor(thumbHeight)
     val thumbColor: Color = colors.thumbColorFor(enabled)
 
     /** The beam's pill: from the track's start edge to the thumb's centre, where its nose ends. */
@@ -76,9 +77,9 @@ internal fun DrawScope.drawSliderBeam(light: SliderLight) {
 }
 
 /**
- * The resting thumb over the glass — the glass's content, one flat colour to a crisp edge, a small
- * pill lying along the track — at [alpha]: 1 at rest, dissolving to 0 as the press lens grows out
- * of it and takes its place.
+ * The resting thumb over the glass — the glass's content, one flat colour to a crisp edge, a pill
+ * lying along the track and filling it from ring to ring — at [alpha]: 1 at rest, dissolving to 0
+ * as the press lens grows out of it and takes its place.
  */
 internal fun DrawScope.drawSliderThumb(light: SliderLight, alpha: Float) {
     if (alpha <= 0f) return

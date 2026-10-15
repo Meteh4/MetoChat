@@ -11,10 +11,13 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
+import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -135,20 +138,24 @@ internal fun rememberMetoSliderMotion(fraction: Float): MetoSliderMotion {
 }
 
 /**
- * The track of a [MetoSlider] as a touch and the thumb see it, in pixels: its height, from which
- * the thumb's travel follows (the thumb's centre moves from the start cap's centre to the end
- * cap's), and whether it reads right to left, so the range's start is at the right.
+ * The track of a [MetoSlider] as a touch and the thumb see it, in pixels: its height, the thumb's
+ * height — the track's inside its ring — from which the thumb's travel follows (the thumb's centre
+ * moves from [inset] in from one end to [inset] in from the other), and whether it reads right to
+ * left, so the range's start is at the right.
  */
 @Immutable
-internal class SliderGeometry(val trackHeightPx: Float, val mirrored: Boolean) {
+internal class SliderGeometry(val trackHeightPx: Float, val thumbHeightPx: Float, val mirrored: Boolean) {
+
+    /** The resting thumb's centre at either end of the range, in from the track's end. */
+    val inset: Float = thumbInset(trackHeightPx, thumbHeightPx)
 
     /** The thumb's centre on a track [width] px wide when the value is at [fraction]. */
     fun thumbCenterX(fraction: Float, width: Float): Float =
-        thumbCenterX(fraction, width, trackHeightPx, mirrored)
+        thumbCenterX(fraction, width, inset, mirrored)
 
     /** The fraction under a finger at [x] on a track [width] px wide. */
     fun fractionAt(x: Float, width: Float): Float =
-        fractionAt(x, width, trackHeightPx, mirrored)
+        fractionAt(x, width, inset, mirrored)
 }
 
 /** The [SliderGeometry] of the standard track in the current density and layout direction. */
@@ -157,9 +164,19 @@ internal fun rememberSliderGeometry(): SliderGeometry {
     val density = LocalDensity.current
     val mirrored = LocalLayoutDirection.current == LayoutDirection.Rtl
     return remember(density, mirrored) {
-        SliderGeometry(trackHeightPx = with(density) { MetoSpacing.sliderTrackHeight.toPx() }, mirrored = mirrored)
+        with(density) {
+            val track = MetoSpacing.sliderTrackHeight.toPx()
+            SliderGeometry(trackHeightPx = track, thumbHeightPx = thumbHeightIn(track), mirrored = mirrored)
+        }
     }
 }
+
+/**
+ * The resting thumb's height on a track [trackHeight] px tall: the track's height inside the
+ * shared ring ([MetoBorder.width] on each side), so the thumb fills the track from ring to ring.
+ */
+internal fun Density.thumbHeightIn(trackHeight: Float): Float =
+    (trackHeight - 2f * MetoBorder.width.toPx()).coerceAtLeast(0f)
 
 /** Where [value] lies in [range] as a fraction of it, clamped to the range; 0 for an empty range. */
 internal fun fractionOf(value: Float, range: ClosedFloatingPointRange<Float>): Float {
@@ -172,21 +189,30 @@ internal fun fractionOf(value: Float, range: ClosedFloatingPointRange<Float>): F
 internal fun valueOf(fraction: Float, range: ClosedFloatingPointRange<Float>): Float =
     range.start + (range.endInclusive - range.start) * fraction.coerceIn(0f, 1f)
 
+/** The resting thumb's size for a thumb [thumbHeight] px tall: a pill [THUMB_ASPECT] times as wide. */
+internal fun thumbSizeFor(thumbHeight: Float): Size = Size(width = thumbHeight * THUMB_ASPECT, height = thumbHeight)
+
 /**
- * The thumb's centre for [fraction] on a track [width] by [height] px: [THUMB_INSET_FRACTION]
- * heights in from the start end at 0 and from the end at 1, so the thumb's end cap sits inside the
- * track's with the same margin round it as above and below it, and the thumb never leaves the
- * pill; [mirrored], the start is the right end.
+ * The resting thumb's centre at either end of the range, in from the track's end, on a track
+ * [trackHeight] px tall with a thumb [thumbHeight] px tall: the margin between the thumb's end
+ * cap and the track's is the one above and below the thumb, so the two caps are concentric, as
+ * the toggle's disc sits in its track.
  */
-internal fun thumbCenterX(fraction: Float, width: Float, height: Float, mirrored: Boolean): Float {
-    val inset = height * THUMB_INSET_FRACTION
+internal fun thumbInset(trackHeight: Float, thumbHeight: Float): Float =
+    (trackHeight - thumbHeight) / 2f + thumbHeight * THUMB_ASPECT / 2f
+
+/**
+ * The thumb's centre for [fraction] on a track [width] px wide whose thumb rests [inset] px in from
+ * either end ([thumbInset]), so the thumb never leaves the pill; [mirrored], the start is the
+ * right end.
+ */
+internal fun thumbCenterX(fraction: Float, width: Float, inset: Float, mirrored: Boolean): Float {
     val x = inset + (width - 2f * inset).coerceAtLeast(0f) * fraction.coerceIn(0f, 1f)
     return if (mirrored) width - x else x
 }
 
 /** The fraction under a finger at [x]: the inverse of [thumbCenterX], clamped to the travel. */
-internal fun fractionAt(x: Float, width: Float, height: Float, mirrored: Boolean): Float {
-    val inset = height * THUMB_INSET_FRACTION
+internal fun fractionAt(x: Float, width: Float, inset: Float, mirrored: Boolean): Float {
     val travel = width - 2f * inset
     if (travel <= 0f) return 0f
     val along = if (mirrored) width - x else x
@@ -224,9 +250,6 @@ internal fun keyboardTarget(key: Key, fraction: Float, mirrored: Boolean): Float
     return target.coerceIn(0f, 1f)
 }
 
-/** The resting thumb's height as a share of the track's: inside the pill, the toggle's disc. */
-internal const val THUMB_HEIGHT_FRACTION = 0.625f
-
 /**
  * Width over height of the thumb, at rest and as the lens: a short pill lying along the track —
  * the toggle's unlit disc's proportions ([DISC_ASPECT]) — so the slider's thumb is the toggle's.
@@ -235,15 +258,6 @@ internal const val THUMB_ASPECT = DISC_ASPECT
 
 /** The lens' height as a share of the track's: well past the pill, so the glass is seen under a finger. */
 internal const val LENS_HEIGHT_FRACTION = 1.75f
-
-/**
- * The resting thumb's centre at either end of the range, in from the track's end, as a share of
- * the track height: the margin between the thumb's end cap and the track's is the one above and
- * below the thumb, so the two caps are concentric, as the toggle's disc sits in its track.
- * Derived, so it follows the thumb's size.
- */
-internal const val THUMB_INSET_FRACTION =
-    (1f - THUMB_HEIGHT_FRACTION) / 2f + THUMB_HEIGHT_FRACTION * THUMB_ASPECT / 2f
 
 /** The travel over which the light comes on: about half a cap's width on a track of usual length. */
 private const val BEAM_FADE_IN = 0.04f

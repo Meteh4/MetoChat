@@ -42,48 +42,51 @@ class MetoSliderTest {
 
     @Test
     fun `the thumb rests inside the end caps and never leaves the pill`() {
-        // A 16px track: a 10px by 14.5px thumb, 3px in from the track's end at either end of the range.
-        val inset = 16f * THUMB_INSET_FRACTION
-        assertEquals(10.25f, inset, 0.001f)
-        assertEquals(inset, thumbCenterX(0f, width = 300f, height = 16f, mirrored = false), 0.001f)
-        assertEquals(300f - inset, thumbCenterX(1f, width = 300f, height = 16f, mirrored = false), 0.001f)
-        assertEquals(150f, thumbCenterX(0.5f, width = 300f, height = 16f, mirrored = false), 0.001f)
-        assertEquals(300f - inset, thumbCenterX(-1f, width = 300f, height = 16f, mirrored = true), 0.001f)
+        // A 16px track with a 2px ring: a 12px by 17.4px thumb, 2px in from the track's end at either end.
+        val inset = thumbInset(trackHeight = 16f, thumbHeight = 12f)
+        assertEquals(10.7f, inset, 0.001f)
+        assertEquals(inset, thumbCenterX(0f, width = 300f, inset = inset, mirrored = false), 0.001f)
+        assertEquals(300f - inset, thumbCenterX(1f, width = 300f, inset = inset, mirrored = false), 0.001f)
+        assertEquals(150f, thumbCenterX(0.5f, width = 300f, inset = inset, mirrored = false), 0.001f)
+        assertEquals(300f - inset, thumbCenterX(-1f, width = 300f, inset = inset, mirrored = true), 0.001f)
     }
 
     @Test
     fun `the thumb's end cap is concentric with the track's at either end of the range`() {
         val height = 16f
-        val thumbHeight = height * THUMB_HEIGHT_FRACTION
-        val thumbWidth = thumbHeight * THUMB_ASPECT
-        val center = thumbCenterX(0f, width = 300f, height = height, mirrored = false)
-        assertEquals(height / 2f, center - (thumbWidth - thumbHeight) / 2f, 0.001f)
-        // The margin round the thumb's end is the one above and below it.
-        assertEquals((height - thumbHeight) / 2f, center - thumbWidth / 2f, 0.001f)
+        val thumb = thumbSizeFor(thumbHeight = 12f)
+        assertEquals(12f * THUMB_ASPECT, thumb.width, 0.001f)
+        val inset = thumbInset(trackHeight = height, thumbHeight = thumb.height)
+        val center = thumbCenterX(0f, width = 300f, inset = inset, mirrored = false)
+        assertEquals(height / 2f, center - (thumb.width - thumb.height) / 2f, 0.001f)
+        // The margin round the thumb's end is the one above and below it: the ring's width.
+        assertEquals((height - thumb.height) / 2f, center - thumb.width / 2f, 0.001f)
     }
 
     @Test
     fun `right to left the range starts at the right`() {
-        val inset = 16f * THUMB_INSET_FRACTION
-        assertEquals(300f - inset, thumbCenterX(0f, width = 300f, height = 16f, mirrored = true), 0.001f)
-        assertEquals(inset, thumbCenterX(1f, width = 300f, height = 16f, mirrored = true), 0.001f)
+        val inset = thumbInset(trackHeight = 16f, thumbHeight = 12f)
+        assertEquals(300f - inset, thumbCenterX(0f, width = 300f, inset = inset, mirrored = true), 0.001f)
+        assertEquals(inset, thumbCenterX(1f, width = 300f, inset = inset, mirrored = true), 0.001f)
     }
 
     @Test
     fun `the finger's place is the inverse of the thumb's`() {
+        val inset = thumbInset(trackHeight = 16f, thumbHeight = 12f)
         listOf(0f, 0.2f, 0.5f, 0.9f, 1f).forEach { fraction ->
             listOf(false, true).forEach { mirrored ->
-                val x = thumbCenterX(fraction, width = 300f, height = 16f, mirrored = mirrored)
-                assertEquals(fraction, fractionAt(x, width = 300f, height = 16f, mirrored = mirrored), 0.0001f)
+                val x = thumbCenterX(fraction, width = 300f, inset = inset, mirrored = mirrored)
+                assertEquals(fraction, fractionAt(x, width = 300f, inset = inset, mirrored = mirrored), 0.0001f)
             }
         }
     }
 
     @Test
     fun `a finger past the caps is clamped and a track without travel rests at the start`() {
-        assertEquals(0f, fractionAt(-40f, width = 300f, height = 16f, mirrored = false))
-        assertEquals(1f, fractionAt(340f, width = 300f, height = 16f, mirrored = false))
-        assertEquals(0f, fractionAt(5f, width = 20f, height = 16f, mirrored = false))
+        val inset = thumbInset(trackHeight = 16f, thumbHeight = 12f)
+        assertEquals(0f, fractionAt(-40f, width = 300f, inset = inset, mirrored = false))
+        assertEquals(1f, fractionAt(340f, width = 300f, inset = inset, mirrored = false))
+        assertEquals(0f, fractionAt(5f, width = 20f, inset = inset, mirrored = false))
     }
 
     @Test

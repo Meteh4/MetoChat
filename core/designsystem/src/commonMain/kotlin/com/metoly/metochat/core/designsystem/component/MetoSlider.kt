@@ -53,15 +53,15 @@ import kotlin.math.roundToInt
  * a beam from the track's start to the thumb, hottest at the thumb and fading towards the glow
  * colour behind it, so progress reads as lit rather than painted.
  *
- * The **thumb** is a small, solid pill inside the track — the toggle's unlit disc, lying along the
- * track — drawn over the glass as its content. When a finger touches the track the thumb becomes
- * glass: the tab bar's lens grows out of the pill, in the pill's own proportions, to past the track
- * while the pill dissolves into it ([SliderThumbLens], R-COMP-45), stays as long as the finger
- * does, and shrinks back into the pill when it lifts; a quick tap still sees the whole motion.
- * Meanwhile the thumb goes where the finger is: a tap sends it gliding there on the motion scheme's
- * spatial spring, a drag takes it to the finger the same way and then carries it 1:1, and a value
- * set from outside — a player's position, a reset — sends it there on the same spring
- * ([MetoSliderMotion]). The thumb never jumps.
+ * The **thumb** is a solid pill inside the track — the toggle's unlit disc, lying along the track
+ * and filling it from ring to ring — drawn over the glass as its content. When a finger touches
+ * the track the thumb becomes glass: the tab bar's lens grows out of the pill, in the pill's own
+ * proportions, to past the track while the pill dissolves into it ([SliderThumbLens], R-COMP-45),
+ * stays as long as the finger does, and shrinks back into the pill when it lifts; a quick tap
+ * still sees the whole motion. Meanwhile the thumb goes where the finger is: a tap sends it
+ * gliding there on the motion scheme's spatial spring, a drag takes it to the finger the same way
+ * and then carries it 1:1, and a value set from outside — a player's position, a reset — sends it
+ * there on the same spring ([MetoSliderMotion]). The thumb never jumps.
  *
  * The value is the caller's (R-COMP-15): [onValueChange] reports every value the finger or a key
  * chooses, [onValueChangeFinished] follows the last of a touch or a key press, and the thumb
@@ -234,10 +234,9 @@ private fun Modifier.atThumb(motion: MetoSliderMotion, swell: State<Float>, geom
     layout { measurable, constraints ->
         val width = constraints.maxWidth
         val height = constraints.maxHeight
-        val track = geometry.trackHeightPx
         val lensHeight = lerp(
-            track * THUMB_HEIGHT_FRACTION,
-            track * LENS_HEIGHT_FRACTION,
+            geometry.thumbHeightPx,
+            geometry.trackHeightPx * LENS_HEIGHT_FRACTION,
             swell.value.coerceIn(0f, 1f),
         )
         val lensWidth = (lensHeight * THUMB_ASPECT).roundToInt()
@@ -281,6 +280,7 @@ private fun CacheDrawScope.sliderLight(motion: MetoSliderMotion, colors: MetoSli
         fraction = motion.fraction,
         trackWidth = size.width,
         trackHeight = size.height,
+        thumbHeight = thumbHeightIn(size.height),
         mirrored = layoutDirection == LayoutDirection.Rtl,
         colors = colors,
         enabled = enabled,
