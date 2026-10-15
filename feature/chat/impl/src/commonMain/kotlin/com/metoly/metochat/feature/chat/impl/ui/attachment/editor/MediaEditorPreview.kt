@@ -189,10 +189,12 @@ private fun MediaEditorTopBar(
     FloatingTopBar(actions.onBack, modifier, backLabel = stringResource(Res.string.chat_media_editor_back)) {
         val title = if (current?.isEdited == true) "$counter · $edited" else counter
         FloatingTitlePill(title = title, modifier = Modifier.weight(1f))
-        when {
-            current == null -> Unit
-            current.kind == AttachmentKind.Image -> PhotoTools(current, actions)
-            current.kind == AttachmentKind.Video && canEditVideos -> VideoTools(current, actions)
+        if (current != null) {
+            when (current.kind) {
+                AttachmentKind.Image -> PhotoTools(current, actions)
+                AttachmentKind.Video -> if (canEditVideos) VideoTools(current, actions)
+                AttachmentKind.Audio, AttachmentKind.Document -> Unit
+            }
         }
     }
 }

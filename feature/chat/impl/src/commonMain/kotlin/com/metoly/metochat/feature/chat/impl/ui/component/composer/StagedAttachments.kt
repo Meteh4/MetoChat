@@ -150,9 +150,10 @@ private fun VideoTile(attachment: StagedAttachmentUi, preview: VideoPreviewUi?) 
             modifier = Modifier.align(Alignment.Center).size(VideoGlyphSize),
         )
         preview.durationMillis?.let { duration ->
-            val kept = edits?.keptDurationMillis(duration) ?: duration
+            val kept = MediaFormatter.duration(edits?.keptDurationMillis(duration) ?: duration)
+            val label = stringResource(Res.string.chat_attachment_video_duration, kept)
             Text(
-                text = MediaFormatter.duration(kept),
+                text = kept,
                 style = MaterialTheme.typography.labelSmall,
                 color = Color.White,
                 modifier = Modifier
@@ -160,15 +161,11 @@ private fun VideoTile(attachment: StagedAttachmentUi, preview: VideoPreviewUi?) 
                     .padding(MetoSpacing.xs)
                     .background(Color.Black.copy(alpha = BADGE_BACKGROUND_ALPHA), MaterialTheme.shapes.extraSmall)
                     .padding(horizontal = MetoSpacing.xs, vertical = MetoSpacing.xxs)
-                    .semantics { contentDescription = durationLabel(kept) },
+                    .semantics { contentDescription = label },
             )
         }
     }
 }
-
-@Composable
-private fun durationLabel(millis: Long): String =
-    stringResource(Res.string.chat_attachment_video_duration, MediaFormatter.duration(millis))
 
 @Composable
 private fun FileTile(icon: DrawableResource, name: String) {

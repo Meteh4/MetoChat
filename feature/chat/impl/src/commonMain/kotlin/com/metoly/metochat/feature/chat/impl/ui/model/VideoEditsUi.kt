@@ -1,16 +1,12 @@
-@file:UseSerializers(ImmutableListSerializer::class)
-
 package com.metoly.metochat.feature.chat.impl.ui.model
 
 import androidx.compose.runtime.Immutable
-import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.core.model.media.VideoEdits
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
-import kotlinx.serialization.UseSerializers
 
 /**
  * What the user did to a staged video in the media editor (ADR 0028): the part that is kept and
