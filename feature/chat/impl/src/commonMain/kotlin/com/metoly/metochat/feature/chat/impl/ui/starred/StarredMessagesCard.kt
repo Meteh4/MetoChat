@@ -38,8 +38,8 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.feature.chat.impl.resources.Res
-import com.metoly.metochat.feature.chat.impl.resources.chat_action_copy
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_untitled
+import com.metoly.metochat.feature.chat.impl.resources.chat_selection_copy
 import com.metoly.metochat.feature.chat.impl.resources.chat_starred_attachment
 import com.metoly.metochat.feature.chat.impl.resources.chat_starred_filter_all
 import com.metoly.metochat.feature.chat.impl.resources.chat_starred_filter_audio
@@ -266,7 +266,7 @@ private fun StarredCardHeader(
             IconButton(onClick = onCopy, modifier = Modifier.size(ActionButtonSize)) {
                 Icon(
                     painter = painterResource(MetoIcons.ContentCopy),
-                    contentDescription = stringResource(Res.string.chat_action_copy),
+                    contentDescription = stringResource(Res.string.chat_selection_copy),
                     tint = colors.onSurfaceVariant,
                     modifier = Modifier.size(ActionIconSize),
                 )
