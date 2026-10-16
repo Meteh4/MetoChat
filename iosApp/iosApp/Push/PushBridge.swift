@@ -141,7 +141,7 @@ final class PushBridge: NSObject, IosPushBridge {
     }
 
     /// Reports on the main thread, which is where Kotlin expects platform callbacks.
-    private func report(_ deliver: (IosPushListener) -> Void) {
+    private func report(_ deliver: @escaping (IosPushListener) -> Void) {
         if Thread.isMainThread {
             listener.map(deliver)
         } else {
