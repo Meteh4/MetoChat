@@ -58,7 +58,7 @@ private suspend fun AwaitPointerEventScope.cropGesture(
 ) {
     if (footprint.isEmpty) return
     val handle = cropHandleAt(first.position, state.edits.shownCrop.onCanvas(footprint), slop)
-    if (handle == null) return viewportGesture(state)
+        ?: return viewportGesture(state)
     first.consume()
     do {
         val event = awaitPointerEvent()
