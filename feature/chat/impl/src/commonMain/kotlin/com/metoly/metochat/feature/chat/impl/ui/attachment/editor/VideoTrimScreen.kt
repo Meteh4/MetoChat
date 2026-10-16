@@ -3,9 +3,10 @@ package com.metoly.metochat.feature.chat.impl.ui.attachment.editor
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -27,6 +28,7 @@ import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
 import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
+import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicator
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
@@ -35,9 +37,11 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_cancel
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_redo
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_reset
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_trim_discard_body
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_trim_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_media_editor_undo
 import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTitlePill
 import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTopBar
 import com.metoly.metochat.feature.chat.impl.ui.media.PlaybackWindow
@@ -53,11 +57,12 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * The trim of a staged video (ADR 0028): the video playing the kept part over a black backdrop,
- * the glass chrome of the photo editor — cancel, title and start over at the top, the card with
- * the times, the trim strip, a word of help and Done at the bottom. Dragging a handle pauses the
- * video on the frame under it, so the cut is made by eye; a tap on the kept part goes there, and
- * play loops the kept part. Nothing is rendered here: Done hands the edits to the staged file,
- * the data layer cuts the video when the message is sent. Back asks before changes are thrown away.
+ * the glass chrome of the photo editor — cancel, title, undo, redo and start over at the top, the
+ * card with the times, the trim strip, a word of help and Done at the bottom. Dragging a handle
+ * pauses the video on the frame under it, so the cut is made by eye; a tap on the kept part goes
+ * there, and play loops the kept part. Nothing is rendered here: Done hands the edits to the
+ * staged file, the data layer cuts the video when the message is sent. Back asks before changes
+ * are thrown away.
  */
 @Composable
 internal fun VideoTrimScreen(
@@ -86,7 +91,7 @@ internal fun VideoTrimScreen(
             )
         } else {
             TrimVideo(attachment, window = null, onPlaybackChange = { playback = it })
-            CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
+            MetoLoadingIndicator(modifier = Modifier.align(Alignment.Center))
             FloatingTopBar(onBack = onCancel, backLabel = stringResource(Res.string.chat_media_editor_cancel)) {}
         }
     }
@@ -127,10 +132,6 @@ private fun VideoTrimContent(
         estimatedBytes = attachment.copy(videoEdits = state.edits(muted)).estimatedSentBytes(preview),
         callbacks = callbacks,
         onPlaybackChange = onPlaybackChange,
-        onReset = {
-            state.reset()
-            haptics.discarded()
-        },
         onDone = { onApply(state.edits(muted)) },
         onCancel = requestCancel,
     )
@@ -157,7 +158,6 @@ private fun VideoTrimLayout(
     estimatedBytes: Long?,
     callbacks: TrimStripCallbacks,
     onPlaybackChange: (VideoPlayback?) -> Unit,
-    onReset: () -> Unit,
     onDone: () -> Unit,
     onCancel: () -> Unit,
 ) {
@@ -177,20 +177,11 @@ private fun VideoTrimLayout(
             TrimVideo(attachment, window = window, onPlaybackChange = onPlaybackChange)
         }
         CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
-            FloatingTopBar(
-                onBack = onCancel,
+            VideoTrimTopBar(
+                state = state,
+                onCancel = onCancel,
                 modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topHeightPx = it.height },
-                backLabel = stringResource(Res.string.chat_media_editor_cancel),
-            ) {
-                val title = stringResource(Res.string.chat_media_editor_trim_title)
-                FloatingTitlePill(title = title, modifier = Modifier.weight(1f))
-                MetoGlassIconButton(onClick = onReset, tint = MetoGlassDefaults.chromeTint, enabled = !state.isWhole) {
-                    Icon(
-                        painter = painterResource(MetoIcons.History),
-                        contentDescription = stringResource(Res.string.chat_media_editor_reset),
-                    )
-                }
-            }
+            )
             Column(
                 modifier = Modifier.align(Alignment.BottomCenter),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -206,6 +197,60 @@ private fun VideoTrimLayout(
                     modifier = Modifier.onSizeChanged { cardHeightPx = it.height },
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun VideoTrimTopBar(
+    state: VideoTrimState,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val haptics = rememberMetoHaptics()
+    FloatingTopBar(
+        onBack = onCancel,
+        modifier = modifier,
+        backLabel = stringResource(Res.string.chat_media_editor_cancel),
+    ) {
+        FloatingTitlePill(
+            title = stringResource(Res.string.chat_media_editor_trim_title),
+            modifier = Modifier.weight(1f),
+        )
+        MetoGlassIconButton(
+            onClick = { if (state.undo()) haptics.selectionChanged() },
+            tint = MetoGlassDefaults.chromeTint,
+            enabled = state.canUndo,
+        ) {
+            Icon(
+                painter = painterResource(MetoIcons.Undo),
+                contentDescription = stringResource(Res.string.chat_media_editor_undo),
+            )
+        }
+        Spacer(modifier = Modifier.width(MetoSpacing.xs))
+        MetoGlassIconButton(
+            onClick = { if (state.redo()) haptics.selectionChanged() },
+            tint = MetoGlassDefaults.chromeTint,
+            enabled = state.canRedo,
+        ) {
+            Icon(
+                painter = painterResource(MetoIcons.Redo),
+                contentDescription = stringResource(Res.string.chat_media_editor_redo),
+            )
+        }
+        Spacer(modifier = Modifier.width(MetoSpacing.xs))
+        MetoGlassIconButton(
+            onClick = {
+                state.reset()
+                haptics.discarded()
+            },
+            tint = MetoGlassDefaults.chromeTint,
+            enabled = !state.isWhole,
+        ) {
+            Icon(
+                painter = painterResource(MetoIcons.History),
+                contentDescription = stringResource(Res.string.chat_media_editor_reset),
+            )
         }
     }
 }

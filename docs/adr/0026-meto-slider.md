@@ -18,10 +18,14 @@ glass while a finger holds it.
 
 ## Decisions
 
-1. **The track is the toggle's pill at a slider's length.** `MetoSlider`'s track is the glass of
-   `MetoGlassToggle` — `glassFill` over an untinted theme surface, `litContent`, no rim, ringed by
-   `MetoBorder` — at Material's track height (`MetoSpacing.sliderTrackHeight`, 16dp) and touch
-   target (48dp), filling the width it is given, so no screen is laid out again.
+1. **The track is the toggle's pill at a slider's length (and `MetoRangeSlider` is its two-bound and media-strip counterpart).** `MetoSlider`'s track is the glass of
+   `MetoGlassToggle` — `glassFill` over an untinted theme surface, `litContent`, no rim, ringed
+   **outside** its bounds by `MetoBorder` (`drawSliderBorder` / `drawRangeSliderBorder`, expanded by
+   half the 2dp stroke width on every side with concentric outer corner radius so the ring never
+   narrows the 16dp interior or clips the thumb) — at Material's track height
+   (`MetoSpacing.sliderTrackHeight`, 16dp, or `MetoSpacing.trimStripHeight`, 56dp, when
+   `MetoRangeSlider` frames media `trackContent`) and touch target (48dp), filling the width it is
+   given, so no screen is laid out again.
 2. **Progress is a light, not a bar.** The covered part of the track is drawn by the slider and
    captured as its own backdrop, with the glass over it as a sibling (R-COMP-42, R-COMP-44): a beam
    from the track's start to the **middle** of the thumb — its round nose ends at the thumb's

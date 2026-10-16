@@ -39,6 +39,12 @@ public object MetoSpacing {
      */
     public val sliderTrackHeight: Dp = lg
 
+    /** Visual height of the range slider when framing a media strip (e.g. video trim frames). */
+    public val trimStripHeight: Dp = floatingActionButtonSize
+
+    /** Width of each capsule handle on a media-strip range slider. */
+    public val trimHandleWidth: Dp = lg
+
     /** Shared width for media, audio-file and poll message content; parent constraints may reduce it. */
     public val messageMediaWidth: Dp = 280.dp
 

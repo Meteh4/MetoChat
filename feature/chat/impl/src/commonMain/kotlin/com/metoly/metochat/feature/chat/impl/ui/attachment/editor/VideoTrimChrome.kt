@@ -1,5 +1,7 @@
 package com.metoly.metochat.feature.chat.impl.ui.attachment.editor
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -9,6 +11,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -20,6 +23,7 @@ import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
 import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
+import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.validation.MessageLimits
@@ -94,7 +98,21 @@ internal fun VideoTrimCard(
     onDone: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val haptics = rememberMetoHaptics()
     val tooLarge = estimatedBytes != null && estimatedBytes > MessageLimits.MAX_FILE_BYTES
+    var wasTooLarge by remember { mutableStateOf(tooLarge) }
+    LaunchedEffect(tooLarge) {
+        if (tooLarge && !wasTooLarge) haptics.error()
+        wasTooLarge = tooLarge
+    }
+
+    val scheme = MaterialTheme.colorScheme
+    val helpColor by animateColorAsState(
+        targetValue = if (tooLarge) scheme.error else scheme.onSurfaceVariant,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
+        label = "trimHelpColor",
+    )
+
     FloatingCard(modifier = modifier) {
         TrimReadout(state = state, estimatedBytes = estimatedBytes, tooLarge = tooLarge)
         VideoTrimStrip(
@@ -102,17 +120,21 @@ internal fun VideoTrimCard(
             frames = frames,
             playheadFraction = { playback?.fraction ?: 0f },
             callbacks = callbacks,
+            tooLarge = tooLarge,
         )
-        val help = if (tooLarge) Res.string.chat_media_editor_trim_too_large else Res.string.chat_media_editor_trim_hint
-        Text(
-            text = stringResource(help),
-            style = MaterialTheme.typography.bodySmall,
-            color = if (tooLarge) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        AnimatedContent(targetState = tooLarge, label = "trimHelpText") { isOverLimit ->
+            val help = if (isOverLimit) Res.string.chat_media_editor_trim_too_large else Res.string.chat_media_editor_trim_hint
+            Text(
+                text = stringResource(help),
+                style = MaterialTheme.typography.bodySmall,
+                color = helpColor,
+            )
+        }
         MetoPrimaryButton(
             text = stringResource(Res.string.chat_media_editor_done),
             onClick = onDone,
             modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.xs),
+            enabled = !tooLarge,
         )
     }
 }
@@ -121,33 +143,53 @@ internal fun VideoTrimCard(
 @Composable
 private fun TrimReadout(state: VideoTrimState, estimatedBytes: Long?, tooLarge: Boolean) {
     val style = MaterialTheme.typography.labelMedium
-    val quiet = MaterialTheme.colorScheme.onSurfaceVariant
+    val scheme = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val keptColor by animateColorAsState(
+        targetValue = if (tooLarge) scheme.error else scheme.primary,
+        animationSpec = motion.defaultEffectsSpec(),
+        label = "trimKeptColor",
+    )
+    val sizeColor by animateColorAsState(
+        targetValue = if (tooLarge) scheme.error else scheme.onSurfaceVariant,
+        animationSpec = motion.defaultEffectsSpec(),
+        label = "trimSizeColor",
+    )
+
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text = MediaFormatter.duration(state.startMillis), style = style)
+        Text(
+            text = MediaFormatter.preciseDuration(state.startMillis),
+            style = style,
+            color = scheme.onSurfaceVariant,
+        )
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
         ) {
             Text(
-                text = MediaFormatter.duration(state.keptMillis),
+                text = MediaFormatter.preciseDuration(state.keptMillis),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.primary,
+                color = keptColor,
             )
             if (estimatedBytes != null) {
                 val size = MediaFormatter.fileSize(estimatedBytes)
                 Text(
                     text = stringResource(Res.string.chat_media_editor_video_about_size, size),
                     style = style,
-                    color = if (tooLarge) MaterialTheme.colorScheme.error else quiet,
+                    color = sizeColor,
                 )
             }
         }
-        Text(text = MediaFormatter.duration(state.endMillis), style = style)
+        Text(
+            text = MediaFormatter.preciseDuration(state.endMillis),
+            style = style,
+            color = scheme.onSurfaceVariant,
+        )
     }
 }
 

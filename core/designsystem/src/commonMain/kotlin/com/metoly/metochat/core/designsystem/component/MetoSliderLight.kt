@@ -7,6 +7,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 
 /**
  * One frame of a [MetoSlider]'s light and thumb, resolved from the thumb's place on a track
@@ -78,7 +79,7 @@ internal fun DrawScope.drawSliderBeam(light: SliderLight) {
 
 /**
  * The resting thumb over the glass — the glass's content, one flat colour to a crisp edge, a pill
- * lying along the track and filling its whole height, the ring drawn over its edges — at [alpha]:
+ * lying along the track and filling its whole height, edged outside by the shared ring — at [alpha]:
  * 1 at rest, dissolving to 0 as the press lens grows out of it and takes its place.
  */
 internal fun DrawScope.drawSliderThumb(light: SliderLight, alpha: Float) {
@@ -89,6 +90,46 @@ internal fun DrawScope.drawSliderThumb(light: SliderLight, alpha: Float) {
         size = light.thumbSize,
         cornerRadius = CornerRadius(light.thumbSize.height / 2f),
         alpha = alpha,
+    )
+}
+
+/**
+ * Top-left of an outset stroke of [borderWidthPx] drawn outside the component's `(0, 0)` bounds:
+ * shifted outward by half the stroke so the inner edge of the stroke lies at `(0, 0)`.
+ */
+internal fun outsetBorderTopLeft(borderWidthPx: Float): Offset {
+    val half = borderWidthPx.coerceAtLeast(0f) / 2f
+    return Offset(-half, -half)
+}
+
+/**
+ * Size of the centerline rectangle of an outset stroke of [borderWidthPx] around [trackSize]:
+ * expanded by the stroke width so the stroke extends from `0` to [borderWidthPx] outside each edge.
+ */
+internal fun outsetBorderSize(trackSize: Size, borderWidthPx: Float): Size {
+    val stroke = borderWidthPx.coerceAtLeast(0f)
+    return Size(trackSize.width + stroke, trackSize.height + stroke)
+}
+
+/**
+ * Corner radius of the centerline of an outset stroke of [borderWidthPx] around a corner of
+ * [cornerRadiusPx], keeping the outer ring concentric with the inner corner.
+ */
+internal fun outsetBorderCornerRadius(cornerRadiusPx: Float, borderWidthPx: Float): CornerRadius =
+    CornerRadius(cornerRadiusPx.coerceAtLeast(0f) + borderWidthPx.coerceAtLeast(0f) / 2f)
+
+/**
+ * Draws the shared [color] ring of [borderWidthPx] **outside** the track's pill bounds, never
+ * inside them, so the track, its light and its thumb keep their full height without being narrowed.
+ */
+internal fun DrawScope.drawSliderBorder(borderWidthPx: Float, color: Color) {
+    if (borderWidthPx <= 0f) return
+    drawRoundRect(
+        color = color,
+        topLeft = outsetBorderTopLeft(borderWidthPx),
+        size = outsetBorderSize(size, borderWidthPx),
+        cornerRadius = outsetBorderCornerRadius(size.height / 2f, borderWidthPx),
+        style = Stroke(width = borderWidthPx),
     )
 }
 
