@@ -50,8 +50,9 @@ class MetoSliderTest {
         val thumb = thumbSpring(scheme) as SpringSpec<Float>
         assertEquals(0.8f, thumb.dampingRatio)
         assertEquals(380f, thumb.stiffness)
-        assertEquals(THUMB_SETTLE_THRESHOLD, thumb.visibilityThreshold)
-        assertTrue(THUMB_SETTLE_THRESHOLD < 0.001f, "a playing video's tick must be well above the threshold")
+        val threshold = checkNotNull(thumb.visibilityThreshold)
+        assertEquals(THUMB_SETTLE_THRESHOLD, threshold)
+        assertTrue(threshold < 0.001f, "a playing video's tick must be well above the threshold")
         // A scheme that is not a spring is used as it is.
         val other = tween<Float>()
         assertEquals(other, thumbSpring(other))
