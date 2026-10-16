@@ -123,7 +123,7 @@ private fun ReplySummary(reply: ReplyUi) {
             )
         }
         Text(
-            text = text.orEmpty(),
+            text = text,
             style = MaterialTheme.typography.bodySmall,
             fontStyle = if (reply.kind == MessageKind.Deleted) FontStyle.Italic else null,
             maxLines = 2,
