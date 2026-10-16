@@ -29,7 +29,7 @@ class FriendSearchControllerTest {
         val queries = mutableListOf<Pair<String, FriendCursor?>>()
         var result: FriendSearchResult = AppResult.Success(SearchPage(items = emptyList()))
 
-        suspend fun page(query: String, after: FriendCursor?): FriendSearchResult {
+        fun page(query: String, after: FriendCursor?): FriendSearchResult {
             queries += query to after
             return result
         }
