@@ -1,118 +1,98 @@
 package com.metoly.metochat.feature.chat.impl.ui.audio
 
-import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
-import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.component.MetoSlider
+import com.metoly.metochat.core.designsystem.component.MetoSliderDefaults
+import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_audio_seek_backward
 import com.metoly.metochat.feature.chat.impl.resources.chat_audio_seek_forward
 import com.metoly.metochat.feature.chat.impl.resources.chat_audio_seek_position
 import org.jetbrains.compose.resources.stringResource
 
-private val TouchHeight = MetoSpacing.touchTarget
-private val TrackHeight = MetoSpacing.xs
-private val ThumbRadius = MetoSpacing.sm - MetoSpacing.xxs
 private const val SEEK_STEP = 0.1f
-private const val UNPLAYED_ALPHA = 0.3f
+private const val GLOW_SURFACE_MIX = 0.48f
 
 /**
- * The played part of an audio file, as a line with a knob. Tap or drag to jump (when [enabled]).
+ * The seek bar of an audio file message or the media viewer's audio page, built on [MetoSlider]
+ * (R-COMP-51, ADR 0026) so audio seeking shares the app's liquid-glass track, light-under-glass
+ * progress beam, outset [com.metoly.metochat.core.designsystem.theme.MetoBorder], and swelling
+ * press-lens thumb.
  *
- * [progress] (0..1) is read while drawing and only when an accessibility seek action is invoked,
- * so playback redraws the bar without recomposing anything; while dragging, the knob follows the
- * finger and [onSeek] is called on release.
+ * [onScrub] receives the live `0f..1f` position while the user drags the thumb and `null` once the
+ * gesture finishes so the parent card can preview the target timestamp in real time.
  */
 @Composable
 internal fun AudioSeekBar(
-    progress: () -> Float,
+    progress: Float,
+    activeColor: Color = MetoAttachmentColors.Audio,
+    inactiveColor: Color = MaterialTheme.colorScheme.outline,
     enabled: Boolean,
-    color: Color,
-    onSeek: (fraction: Float) -> Unit,
+    onSeek: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    onScrub: ((Float?) -> Unit)? = null,
 ) {
-    var dragFraction by remember { mutableStateOf<Float?>(null) }
-    val currentOnSeek by rememberUpdatedState(onSeek)
-    val currentProgress by rememberUpdatedState(progress)
-    val progressDescription = stringResource(Res.string.chat_audio_seek_position)
-    val seekBackwardLabel = stringResource(Res.string.chat_audio_seek_backward)
-    val seekForwardLabel = stringResource(Res.string.chat_audio_seek_forward)
-    Canvas(
+    val surfaceContainer = MaterialTheme.colorScheme.surfaceContainerLow
+    val positionDesc = stringResource(Res.string.chat_audio_seek_position)
+    val backwardLabel = stringResource(Res.string.chat_audio_seek_backward)
+    val forwardLabel = stringResource(Res.string.chat_audio_seek_forward)
+
+    var scrubFraction by remember { mutableStateOf<Float?>(null) }
+    val displayValue = (scrubFraction ?: progress).coerceIn(0f, 1f)
+
+    val sliderColors = MetoSliderDefaults.colors(
+        coreColor = activeColor,
+        glowColor = lerp(activeColor, surfaceContainer, GLOW_SURFACE_MIX),
+        thumbColor = inactiveColor,
+    )
+
+    MetoSlider(
+        value = displayValue,
+        onValueChange = { fraction ->
+            val clamped = fraction.coerceIn(0f, 1f)
+            scrubFraction = clamped
+            onScrub?.invoke(clamped)
+            onSeek(clamped)
+        },
+        onValueChangeFinished = {
+            val finalFraction = scrubFraction
+            scrubFraction = null
+            onScrub?.invoke(null)
+            if (finalFraction != null) {
+                onSeek(finalFraction)
+            }
+        },
+        enabled = enabled,
+        colors = sliderColors,
         modifier = modifier
-            .height(TouchHeight)
+            .fillMaxWidth()
             .semantics {
-                contentDescription = progressDescription
-                customActions = if (enabled) {
-                    listOf(
-                        CustomAccessibilityAction(seekBackwardLabel) {
-                            currentOnSeek((currentProgress().coerceIn(0f, 1f) - SEEK_STEP).coerceAtLeast(0f))
+                contentDescription = positionDesc
+                if (enabled) {
+                    customActions = listOf(
+                        CustomAccessibilityAction(backwardLabel) {
+                            onSeek((displayValue - SEEK_STEP).coerceIn(0f, 1f))
                             true
                         },
-                        CustomAccessibilityAction(seekForwardLabel) {
-                            currentOnSeek((currentProgress().coerceIn(0f, 1f) + SEEK_STEP).coerceAtMost(1f))
+                        CustomAccessibilityAction(forwardLabel) {
+                            onSeek((displayValue + SEEK_STEP).coerceIn(0f, 1f))
                             true
                         },
                     )
-                } else {
-                    emptyList()
-                }
-            }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                detectTapGestures { offset -> currentOnSeek((offset.x / size.width).coerceIn(0f, 1f)) }
-            }
-            .pointerInput(enabled) {
-                if (!enabled) return@pointerInput
-                detectHorizontalDragGestures(
-                    onDragStart = { offset -> dragFraction = (offset.x / size.width).coerceIn(0f, 1f) },
-                    onDragEnd = {
-                        dragFraction?.let(currentOnSeek)
-                        dragFraction = null
-                    },
-                    onDragCancel = { dragFraction = null },
-                ) { change, _ ->
-                    change.consume()
-                    dragFraction = (change.position.x / size.width).coerceIn(0f, 1f)
                 }
             },
-    ) {
-        val thumbRadius = ThumbRadius.toPx()
-        val trackHeight = TrackHeight.toPx()
-        val start = thumbRadius
-        val width = (size.width - 2 * thumbRadius).coerceAtLeast(0f)
-        val centerY = size.height / 2
-        val fraction = (dragFraction ?: progress()).coerceIn(0f, 1f)
-        val playedUntil = start + width * fraction
-        val corner = CornerRadius(trackHeight / 2)
-        drawRoundRect(
-            color = color.copy(alpha = UNPLAYED_ALPHA),
-            topLeft = Offset(start, centerY - trackHeight / 2),
-            size = Size(width, trackHeight),
-            cornerRadius = corner,
-        )
-        drawRoundRect(
-            color = color,
-            topLeft = Offset(start, centerY - trackHeight / 2),
-            size = Size(playedUntil - start, trackHeight),
-            cornerRadius = corner,
-        )
-        drawCircle(color = color, radius = thumbRadius, center = Offset(playedUntil, centerY))
-    }
+    )
 }

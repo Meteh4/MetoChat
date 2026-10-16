@@ -1,41 +1,64 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LocalContentColor
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.ui.format.MediaFormatter
+import com.metoly.metochat.core.model.MediaFormatter
+import com.metoly.metochat.feature.chat.impl.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_audio_file_download
 import com.metoly.metochat.feature.chat.impl.resources.chat_audio_file_pause
 import com.metoly.metochat.feature.chat.impl.resources.chat_audio_file_play
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioSeekBar
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
-import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
+private val CardOutlineWidth = 1.dp
+private val TrackIconSize = 14.dp
+private const val ACTIVE_SURFACE_TINT = 0.12f
+private const val ACTIVE_BORDER_ALPHA = 0.52f
+private const val IDLE_BORDER_ALPHA = 0.3f
+private const val BADGE_BG_ALPHA = 0.14f
+private const val MAX_EXTENSION_LENGTH = 4
+
 /**
- * A compact audio card: its control, filename, seek track and file details. It plays in the chat's
- * shared [playback], so starting it stops any other message.
- *
- * The control shows the file's own journey ([AudioControlButton]): the upload while the user's file
- * is on its way out, the download until somebody else's file is on this device, the progress of
- * that download, and the play button once the file is here. A file of the user's own ([isOwn])
- * plays straight away. Playback and seeking stop when [enabled] is false.
+ * An audio file attached to a message: a radial-lit play/download disc in [MetoAttachmentColors.Audio]
+ * ([AudioControlButton]), a header row with audio track icon, file name and format badge, a liquid-glass
+ * [AudioSeekBar] ([com.metoly.metochat.core.designsystem.component.MetoSlider], R-COMP-51) with live
+ * scrub preview, and a tabular-nums time and file size footer.
  */
 @Composable
 internal fun AudioFileMessage(
@@ -48,29 +71,31 @@ internal fun AudioFileMessage(
     onDownload: () -> Unit,
     onPrepare: () -> Unit,
     isOwn: Boolean,
-    shape: RoundedCornerShape,
+    shape: Shape,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val accentColor = MetoAttachmentColors.Audio
+    val download = downloads.stateOf(audio.source)
     val isActive = playback.activeKey == messageKey
-    val isPreparing = playback.preparingKey == messageKey
     val isPlaying = isActive && playback.isPlaying
-    val colors = MaterialTheme.colorScheme
-    val contentColor = LocalContentColor.current
-    val accent = colors.primary
+    val isReady = isOwn || download is MediaDownloadUi.Downloaded
+    var playWhenDownloaded by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableStateOf<Float?>(null) }
 
-    Row(
-        modifier = modifier
-            .width(MediaBubbleWidth)
-            .mediaContentOutline(shape)
-            .clip(shape)
-            .background(colors.surfaceContainerLow)
-            .padding(MetoSpacing.sm),
-        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    LaunchedEffect(download, playWhenDownloaded) {
+        if (playWhenDownloaded && download is MediaDownloadUi.Downloaded) {
+            playWhenDownloaded = false
+            playback.toggle(messageKey, audio.durationMillis ?: 0L, onPrepare)
+        } else if (download is MediaDownloadUi.Failed) {
+            playWhenDownloaded = false
+        }
+    }
+
+    val isHighlighted = isPlaying || scrubFraction != null
+    AudioCardSurface(shape = shape, isActive = isActive, isHighlighted = isHighlighted, modifier = modifier) {
         AudioControlButton(
-            download = downloads.stateOf(audio.source),
+            download = download,
             isPlaying = isPlaying,
             enabled = enabled,
             words = AudioControlWords(
@@ -78,44 +103,193 @@ internal fun AudioFileMessage(
                 play = stringResource(Res.string.chat_audio_file_play),
                 pause = stringResource(Res.string.chat_audio_file_pause),
             ),
-            onDownload = onDownload,
-            isOwn = isOwn,
+            onDownload = {
+                playWhenDownloaded = true
+                onDownload()
+            },
             onPlay = { playback.toggle(messageKey, audio.durationMillis ?: 0L, onPrepare) },
+            isOwn = isOwn,
+            tint = accentColor,
             uploadProgress = uploadProgress,
-            isBusy = isSending || isPreparing,
+            isBusy = playback.preparingKey == messageKey || (isSending && uploadProgress == null),
         )
-
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs)) {
-            Text(
-                text = audio.fileName,
-                style = MaterialTheme.typography.titleSmall,
-                // Keeps the extension visible: "Long song…name.mp3".
-                maxLines = 1,
-                overflow = TextOverflow.MiddleEllipsis,
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxxs)) {
+            AudioFileHeader(
+                fileName = audio.fileName,
+                badge = audioFormatBadgeLabel(audio.fileName, audio.file.mimeType),
             )
             AudioSeekBar(
-                progress = { if (playback.activeKey == messageKey) playback.progress else 0f },
-                enabled = enabled && isActive,
-                color = accent,
-                onSeek = { fraction -> playback.seek(messageKey, fraction) },
-                modifier = Modifier.fillMaxWidth(),
+                progress = if (isActive) playback.progress else 0f,
+                activeColor = accentColor,
+                inactiveColor = MaterialTheme.colorScheme.outline,
+                enabled = enabled && isReady && !isSending,
+                onScrub = { fraction -> scrubFraction = fraction },
+                onSeek = { fraction ->
+                    playback.seekOrStart(messageKey, fraction, audio.durationMillis ?: 0L, onPrepare)
+                },
             )
-            val duration = audio.durationMillis?.let(MediaFormatter::duration)
-            val position = when {
-                isActive && duration != null -> "${MediaFormatter.duration(playback.positionMillis)} / $duration"
-                isActive -> MediaFormatter.duration(playback.positionMillis)
-                else -> duration
-            }
-            val details = listOfNotNull(position, audio.details.ifEmpty { null }).joinToString(separator = " · ")
-            if (details.isNotEmpty()) {
-                Text(
-                    text = details,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = contentColor.copy(alpha = SECONDARY_CONTENT_ALPHA),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
+            AudioFileFooter(audio, playback, isActive, isHighlighted, scrubFraction)
         }
+    }
+}
+
+@Composable
+private fun AudioCardSurface(
+    shape: Shape,
+    isActive: Boolean,
+    isHighlighted: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val accentColor = MetoAttachmentColors.Audio
+    val containerColor by animateColorAsState(
+        targetValue = if (isHighlighted) {
+            lerp(colors.surfaceContainerLow, accentColor, ACTIVE_SURFACE_TINT)
+        } else {
+            colors.surfaceContainerLow
+        },
+        animationSpec = motion.defaultEffectsSpec(),
+        label = "audioFileContainer",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isHighlighted || isActive) {
+            accentColor.copy(alpha = ACTIVE_BORDER_ALPHA)
+        } else {
+            colors.outlineVariant.copy(alpha = IDLE_BORDER_ALPHA)
+        },
+        animationSpec = motion.defaultEffectsSpec(),
+        label = "audioFileBorder",
+    )
+    Surface(
+        shape = shape,
+        color = containerColor,
+        contentColor = colors.onSurface,
+        modifier = modifier.width(MediaBubbleWidth).border(CardOutlineWidth, borderColor, shape),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun AudioFileHeader(fileName: String, badge: String?) {
+    val accentColor = MetoAttachmentColors.Audio
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
+    ) {
+        Icon(
+            painter = painterResource(MetoIcons.Audiotrack),
+            contentDescription = null,
+            tint = accentColor,
+            modifier = Modifier.size(TrackIconSize),
+        )
+        Text(
+            text = fileName,
+            style = MaterialTheme.typography.titleSmall,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (badge != null) {
+            Text(
+                text = badge,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                color = accentColor,
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .background(accentColor.copy(alpha = BADGE_BG_ALPHA))
+                    .padding(horizontal = MetoSpacing.xs, vertical = MetoSpacing.xxxs),
+            )
+        }
+    }
+}
+
+@Composable
+private fun AudioFileFooter(
+    audio: MessageBodyUi.AudioFile,
+    playback: AudioPlayback,
+    isActive: Boolean,
+    isHighlighted: Boolean,
+    scrubFraction: Float?,
+) {
+    val colors = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val timeText = formatAudioFileTime(audio.durationMillis, playback, isActive, scrubFraction)
+    val sizeText = audio.file.sizeBytes?.takeIf { it > 0L }?.let(MediaFormatter::formatFileSize)
+    if (timeText == null && sizeText == null) return
+    val timeColor by animateColorAsState(
+        targetValue = if (isHighlighted) MetoAttachmentColors.Audio else colors.onSurfaceVariant,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "audioFileFooterColor",
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = timeText ?: sizeText.orEmpty(),
+            style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+            color = if (timeText != null) timeColor else colors.onSurfaceVariant,
+        )
+        if (timeText != null && sizeText != null) {
+            Text(text = sizeText, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
+        }
+    }
+}
+
+private fun formatAudioFileTime(
+    durationMillis: Long?,
+    playback: AudioPlayback,
+    isActive: Boolean,
+    scrubFraction: Float?,
+): String? {
+    val totalMillis = if (isActive && playback.activeDurationMillis > 0L) {
+        playback.activeDurationMillis
+    } else {
+        durationMillis?.takeIf { it > 0L }
+    }
+    return when {
+        scrubFraction != null && totalMillis != null -> {
+            val targetMillis = (totalMillis * scrubFraction.coerceIn(0f, 1f)).toLong()
+            "${MediaFormatter.formatDurationMillis(targetMillis)} / ${MediaFormatter.formatDurationMillis(totalMillis)}"
+        }
+        isActive && totalMillis != null -> {
+            "${MediaFormatter.formatDurationMillis(playback.positionMillis)} / ${MediaFormatter.formatDurationMillis(totalMillis)}"
+        }
+        isActive -> MediaFormatter.formatDurationMillis(playback.positionMillis)
+        totalMillis != null -> MediaFormatter.formatDurationMillis(totalMillis)
+        else -> null
+    }
+}
+
+internal fun audioFormatBadgeLabel(fileName: String, mimeType: String?): String? {
+    val ext = fileName.substringAfterLast('.', missingDelimiterValue = "")
+        .trim()
+        .uppercase()
+        .takeIf { it.length in 2..MAX_EXTENSION_LENGTH && it.all(Char::isLetterOrDigit) }
+    if (ext != null) return ext
+    val subType = mimeType
+        ?.substringAfter('/', missingDelimiterValue = "")
+        ?.substringBefore(';')
+        ?.removePrefix("x-")
+        ?.trim()
+        ?.uppercase()
+    return when (subType) {
+        "MPEG" -> "MP3"
+        "MP4", "MP4A-LATM" -> "M4A"
+        "VORBIS", "OGG" -> "OGG"
+        "WAV", "WAVE", "VND.WAVE" -> "WAV"
+        "FLAC", "AAC", "OPUS" -> subType
+        else -> subType?.takeIf { it.length in 2..MAX_EXTENSION_LENGTH && it.all(Char::isLetterOrDigit) }
     }
 }

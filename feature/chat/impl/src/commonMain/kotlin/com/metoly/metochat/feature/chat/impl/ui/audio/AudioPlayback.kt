@@ -7,6 +7,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,6 +41,8 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
             playerOrNull = created
         }
 
+    private val playedKeys = mutableStateMapOf<String, Boolean>()
+
     /** The message being played or paused, `null` when nothing is. */
     var activeKey: String? by mutableStateOf(null)
         private set
@@ -66,8 +69,12 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
         private set
 
     private var knownDurationMillis = 0L
+    private var pendingSeekFraction: Float? = null
     private var hasStarted = false
     private var waitingTicks = 0
+
+    /** Whether message [key] has been started at least once during this session. */
+    fun hasBeenPlayed(key: String): Boolean = playedKeys[key] == true
 
     /**
      * A tap on the play button of message [key] (of [durationMillis], 0 when unknown): pauses,
@@ -92,8 +99,10 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
         if (preparingKey != key) return
         preparingKey = null
         activeKey = key
-        progress = 0f
-        positionMillis = 0L
+        playedKeys[key] = true
+        val initialFraction = pendingSeekFraction?.coerceIn(0f, 1f) ?: 0f
+        progress = initialFraction
+        positionMillis = (knownDurationMillis * initialFraction).toLong()
         activeDurationMillis = knownDurationMillis
         hasStarted = false
         waitingTicks = 0
@@ -103,18 +112,49 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
 
     /** Preparing message [key] failed. */
     fun cancelPreparing(key: String) {
-        if (preparingKey == key) preparingKey = null
+        if (preparingKey == key) {
+            preparingKey = null
+            pendingSeekFraction = null
+        }
     }
 
     /** Jumps to [fraction] (0..1) of the active message. */
     fun seek(key: String, fraction: Float) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        if (key == preparingKey) {
+            pendingSeekFraction = clamped
+            progress = clamped
+            positionMillis = (knownDurationMillis * clamped).toLong()
+            return
+        }
         if (key != activeKey) return
         val duration = currentDuration()
-        if (duration <= 0) return
-        val target = (duration * fraction.coerceIn(0f, 1f)).toLong()
+        if (duration <= 0) {
+            pendingSeekFraction = clamped
+            progress = clamped
+            return
+        }
+        val target = (duration * clamped).toLong()
         player.seekTo(target)
         positionMillis = target
-        progress = fraction.coerceIn(0f, 1f)
+        progress = clamped
+    }
+
+    /**
+     * Seeks message [key] to [fraction] if it is already active, or starts playing it from
+     * [fraction] when it is ready on this device but not yet active.
+     */
+    fun seekOrStart(key: String, fraction: Float, durationMillis: Long, onPrepare: () -> Unit) {
+        val clamped = fraction.coerceIn(0f, 1f)
+        if (key == activeKey || key == preparingKey) {
+            seek(key, clamped)
+        } else {
+            stop()
+            pendingSeekFraction = clamped
+            preparingKey = key
+            knownDurationMillis = durationMillis
+            onPrepare()
+        }
     }
 
     fun pause() {
@@ -130,6 +170,7 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
         progress = 0f
         positionMillis = 0L
         activeDurationMillis = 0L
+        pendingSeekFraction = null
     }
 
     private fun resume() {
@@ -150,6 +191,15 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
                 hasStarted = true
                 val duration = currentDuration()
                 if (duration != activeDurationMillis) activeDurationMillis = duration
+                val queuedSeek = pendingSeekFraction
+                if (queuedSeek != null && duration > 0) {
+                    pendingSeekFraction = null
+                    val target = (duration * queuedSeek).toLong()
+                    player.seekTo(target)
+                    positionMillis = target
+                    progress = queuedSeek
+                    continue
+                }
                 val position = player.currentPosition() ?: 0L
                 positionMillis = position
                 progress = if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f
@@ -171,8 +221,8 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
     }
 
     private companion object {
-        const val TICK_MILLIS = 100L
-        const val START_TIMEOUT_TICKS = 150
+        const val TICK_MILLIS = 32L
+        const val START_TIMEOUT_TICKS = 450
         const val TAG = "AudioPlayback"
     }
 }
