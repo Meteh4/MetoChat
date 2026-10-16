@@ -9,7 +9,7 @@ private const val DESKTOP_APP_ID = "MetoChat"
  * Desktop-only setup that Android and iOS do automatically. Call once at the start of `main`,
  * before [com.metoly.metochat.di.initKoin].
  */
-public fun initDesktopPlatform() {
+fun initDesktopPlatform() {
     // Gives FileKit (picked files, caches of media messages) the app's directories.
     FileKit.init(appId = DESKTOP_APP_ID)
 }

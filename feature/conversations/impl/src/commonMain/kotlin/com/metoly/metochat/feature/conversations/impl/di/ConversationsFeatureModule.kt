@@ -8,7 +8,7 @@ import org.koin.core.module.dsl.viewModel
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
-public val conversationsFeatureModule: Module = module {
+val conversationsFeatureModule: Module = module {
     // Explicit: the time zone keeps its default (the device's), which viewModelOf would not.
     viewModel {
         ConversationsViewModel(

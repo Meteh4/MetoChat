@@ -11,7 +11,7 @@ import kotlin.native.ObjCName
  * Swift bridge may only see types of this module. [IosPushMessaging] maps the value.
  */
 @OptIn(ExperimentalObjCName::class)
-public enum class IosNotificationPermission {
+enum class IosNotificationPermission {
 
     /** iOS shows its prompt the first time the app asks. */
     @ObjCName("notDetermined")
@@ -40,26 +40,26 @@ public enum class IosNotificationPermission {
  * - [registerForRemoteNotifications] asks iOS for a device token; the permission is asked by the UI
  *   (`AppPermission.Notifications`), not here.
  */
-public interface IosPushBridge {
+interface IosPushBridge {
 
     /** The notification permission iOS currently reports. */
-    public fun currentPermission(): IosNotificationPermission
+    fun currentPermission(): IosNotificationPermission
 
     /** The APNs device token as hex, or `null` before iOS delivered one. */
-    public fun currentDeviceToken(): String?
+    fun currentDeviceToken(): String?
 
     /** Asks iOS for a device token; every change arrives through the listener. */
-    public fun registerForRemoteNotifications()
+    fun registerForRemoteNotifications()
 
     /** Registers the listener of permission and device-token changes. */
-    public fun setListener(listener: IosPushListener)
+    fun setListener(listener: IosPushListener)
 }
 
 /** What the Kotlin side wants to know about the platform. Called on the main thread. */
-public interface IosPushListener {
+interface IosPushListener {
 
-    public fun onPermissionChanged(permission: IosNotificationPermission)
+    fun onPermissionChanged(permission: IosNotificationPermission)
 
     /** A new device token, or `null` when iOS retired the old one. */
-    public fun onDeviceTokenChanged(token: String?)
+    fun onDeviceTokenChanged(token: String?)
 }

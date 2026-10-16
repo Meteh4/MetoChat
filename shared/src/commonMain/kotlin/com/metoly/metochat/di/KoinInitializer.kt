@@ -37,11 +37,11 @@ internal val appModule: Module = module {
 }
 
 /** Starts Koin once (Android/desktop). iOS uses `initKoin(nativeSignIn:)` from iosMain. Repeated calls are ignored. */
-public fun initKoin() {
+fun initKoin() {
     initKoin {}
 }
 
-public fun initKoin(appDeclaration: KoinAppDeclaration) {
+fun initKoin(appDeclaration: KoinAppDeclaration) {
     if (KoinPlatform.getKoinOrNull() != null) return
     startKoin {
         appDeclaration()

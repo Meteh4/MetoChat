@@ -9,7 +9,7 @@ import org.koin.core.module.dsl.viewModelOf
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
-public val contactsFeatureModule: Module = module {
+val contactsFeatureModule: Module = module {
     viewModelOf(::AddFriendViewModel)
     viewModelOf(::CreateChatViewModel)
     single<EntryProviderInstaller>(named("contacts")) { ContactsEntryProviderInstaller() }

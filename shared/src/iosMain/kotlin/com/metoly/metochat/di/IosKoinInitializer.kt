@@ -17,7 +17,7 @@ import org.koin.dsl.module
  * `IosKoinInitializerKt.doInitKoin(nativeSignIn: NativeSignInBridge(), location: LocationBridge(),
  * push: PushBridge())`), before any UI exists.
  */
-public fun initKoin(
+fun initKoin(
     nativeSignIn: IosNativeSignInBridge,
     location: IosLocationBridge,
     push: IosPushBridge,

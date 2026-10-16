@@ -10,7 +10,7 @@ import org.koin.core.module.dsl.viewModelOf
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
-public val profileFeatureModule: Module = module {
+val profileFeatureModule: Module = module {
     viewModelOf(::ProfileViewModel)
     // Spelled out: the view model's time zone is a default of its own, not something Koin resolves.
     viewModel {

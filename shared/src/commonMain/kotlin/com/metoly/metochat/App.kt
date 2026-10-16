@@ -51,7 +51,7 @@ import org.koin.compose.viewmodel.koinViewModel
  * Requires [initKoin] to have been called by the platform entry point.
  */
 @Composable
-public fun App() {
+fun App() {
     val mediaRepository = koinInject<MediaRepository>()
     setSingletonImageLoaderFactory { context -> createMetoImageLoader(context, mediaRepository) }
     MetoChatTheme {

@@ -6,21 +6,21 @@ import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.location.LocationError
 
 /** Result sink handed to Swift. Only the first invocation is delivered; later ones are ignored. */
-public class IosLocationCallback internal constructor(
+class IosLocationCallback internal constructor(
     private val deliver: (AppResult<GeoPoint, LocationError>) -> Unit,
 ) {
 
-    public fun onLocation(latitude: Double, longitude: Double) {
+    fun onLocation(latitude: Double, longitude: Double) {
         deliver(AppResult.Success(GeoPoint(latitude = latitude, longitude = longitude)))
     }
 
     /** The user denied location access (or Location Services are off). */
-    public fun onPermissionDenied() {
+    fun onPermissionDenied() {
         deliver(AppResult.Failure(LocationError.PermissionDenied))
     }
 
     /** Core Location failed. [message] is logged only, never shown to the user. */
-    public fun onError(message: String) {
+    fun onError(message: String) {
         Logger.withTag("IosLocation").w { "Core Location failed: $message" }
         deliver(AppResult.Failure(LocationError.Unavailable))
     }

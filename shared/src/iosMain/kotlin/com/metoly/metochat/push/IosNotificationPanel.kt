@@ -71,7 +71,7 @@ internal object IosNotificationPanel {
  * (`PushBridge.didReceiveRemoteNotification`) with the payload's `type` and `conversation_id`.
  * Only `conversation_read` means anything to this version; `true` when it was handled.
  */
-public fun handleSilentPush(type: String?, conversationId: String?): Boolean {
+fun handleSilentPush(type: String?, conversationId: String?): Boolean {
     if (type != "conversation_read" || conversationId.isNullOrBlank()) return false
     IosNotificationPanel.conversationRead(conversationId)
     return true

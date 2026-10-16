@@ -9,6 +9,6 @@ package com.metoly.metochat.location
  * - Every [requestCurrentLocation] call MUST finish by invoking exactly one [IosLocationCallback]
  *   method, on the main thread.
  */
-public interface IosLocationBridge {
-    public fun requestCurrentLocation(callback: IosLocationCallback)
+interface IosLocationBridge {
+    fun requestCurrentLocation(callback: IosLocationCallback)
 }
