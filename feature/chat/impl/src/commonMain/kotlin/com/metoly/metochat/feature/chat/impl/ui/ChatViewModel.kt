@@ -42,6 +42,7 @@ import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.media.fileKey
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
+import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
@@ -480,6 +481,7 @@ internal class ChatViewModel(
                 if (chatIntents.consume(intent, clock.now())) {
                     when (intent) {
                         is ChatOpenIntent.Search -> openSearch()
+                        is ChatOpenIntent.JumpToMessage -> openSearchResult(intent.messageId)
                     }
                 }
             }
@@ -1497,12 +1499,18 @@ internal class ChatViewModel(
         val zone = timeZone()
         val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
         val senderNames = if (preview?.kind == ConversationKind.Group) preview.toGroupMemberNames() else emptyMap()
+        val senderAvatars = when (preview?.kind) {
+            ConversationKind.Group -> preview.participants.associate { it.profile.id.value to it.profile.avatarUrl }
+            ConversationKind.Direct -> preview.peer?.let { mapOf(it.id.value to it.avatarUrl) } ?: emptyMap()
+            null -> emptyMap()
+        }
         return ChatSearchUi(
             isActive = search.isActive,
             query = search.query,
             results = search.results.map { message ->
                 message.toSearchResultUi(
                     senderNames = senderNames,
+                    senderAvatars = senderAvatars,
                     viewerId = viewerId,
                     zone = zone,
                     today = today,
@@ -1519,6 +1527,7 @@ internal class ChatViewModel(
     /** One match as a row: who wrote it (in a group), what it says, the day and the time. */
     private fun Message.toSearchResultUi(
         senderNames: Map<String, String>,
+        senderAvatars: Map<String, String?>,
         viewerId: String?,
         zone: TimeZone,
         today: LocalDate,
@@ -1528,7 +1537,37 @@ internal class ChatViewModel(
         text = searchSnippet(),
         day = MetoDateTimeFormatter.messageDay(MetoDateTimeFormatter.localDate(sentAt, zone), today),
         time = MetoDateTimeFormatter.time(sentAt, zone),
+        isOwnMessage = viewerId != null && senderId.value == viewerId,
+        senderAvatarUrl = senderAvatars[senderId.value]?.takeIf { senderId.value != viewerId },
+        kind = searchResultKind(),
+        detail = searchDetail(),
+        thumbnailSource = searchThumbnail(),
     )
+
+    private fun Message.searchResultKind(): ChatSearchResultKind = when (content) {
+        is MessageContent.Image, is MessageContent.MultiImage -> ChatSearchResultKind.Photo
+        is MessageContent.Video -> ChatSearchResultKind.Video
+        is MessageContent.Audio, is MessageContent.AudioFile -> ChatSearchResultKind.Audio
+        is MessageContent.Document -> ChatSearchResultKind.Document
+        is MessageContent.Location -> ChatSearchResultKind.Location
+        is MessageContent.Poll -> ChatSearchResultKind.Poll
+        else -> ChatSearchResultKind.Text
+    }
+
+    private fun Message.searchDetail(): String? = when (val current = content) {
+        is MessageContent.Document -> current.document.fileName
+        is MessageContent.AudioFile -> current.audio.fileName
+        is MessageContent.Video -> current.video.durationMillis?.let(MediaFormatter::duration)
+        is MessageContent.Audio -> MediaFormatter.duration(current.audio.durationMillis)
+        else -> null
+    }
+
+    private fun Message.searchThumbnail(): MediaSource? = when (val current = content) {
+        is MessageContent.Image -> current.image.source
+        is MessageContent.MultiImage -> current.images.firstOrNull()?.source
+        is MessageContent.Video -> current.video.thumbnail
+        else -> null
+    }
 
     /**
      * The text of a match the way the chat shows it: the body of a text message, the caption of an

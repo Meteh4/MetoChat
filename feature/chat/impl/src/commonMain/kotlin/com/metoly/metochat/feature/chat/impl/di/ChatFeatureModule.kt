@@ -92,7 +92,16 @@ public val chatFeatureModule: Module = module {
             sendMessage = get(),
         )
     }
-    viewModel { StarredMessagesViewModel(loadStarredMessages = get()) }
+    viewModel {
+        StarredMessagesViewModel(
+            loadStarredMessages = get(),
+            setMessageStar = get(),
+            observeConversations = get(),
+            observeCurrentUser = get(),
+            chatIntents = get(),
+            clock = get(),
+        )
+    }
     // What another screen asks of a chat (the contact info's "search in chat"): one for the app.
     single { ChatOpenIntents() }
     factoryOf(::ContactInfoUseCases)
