@@ -1,6 +1,10 @@
 package com.metoly.metochat.feature.chat.impl.ui.audio
 
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -21,6 +25,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -37,7 +42,10 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_audio_seek_backward
 import com.metoly.metochat.feature.chat.impl.resources.chat_audio_seek_forward
 import com.metoly.metochat.feature.chat.impl.resources.chat_voice_seek_position
+import kotlin.math.PI
 import kotlin.math.abs
+import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.max
 import org.jetbrains.compose.resources.stringResource
 
@@ -47,20 +55,20 @@ private val BarMinHeight = 4.dp
 private const val BAR_FILL_RATIO = 0.56f
 private const val MAX_LEVEL = 100f
 private const val SEEK_STEP = 0.1f
-private const val FRONTIER_SWELL_RADIUS_BARS = 1.8f
-private const val FRONTIER_IDLE_LIFT = 0.10f
-private const val FRONTIER_SCRUB_LIFT = 0.22f
-private const val FRONTIER_GLOW_ALPHA = 0.24f
+private const val FRONTIER_SWELL_RADIUS_BARS = 2.6f
+private const val FRONTIER_COLOR_BLEND_BARS = 1.8f
+private const val FRONTIER_IDLE_LIFT = 0.12f
+private const val FRONTIER_SCRUB_LIFT = 0.24f
+private const val FRONTIER_GLOW_ALPHA = 0.26f
+private const val FRONTIER_HOT_WHITE_MIX = 0.22f
+private const val PROGRESS_VISIBILITY_THRESHOLD = 1e-4f
+private const val PLAYBACK_TWEEN_MILLIS = 32
 private const val HAPTIC_BAR_STRIDE = 2
 
 /**
  * Interactive loudness bars of a voice message: filled in [activeColor] up to the playback or scrub
- * frontier and in [inactiveColor] beyond it, with a subtle radial glow and vertical swell under the
- * frontier bar.
- *
- * When [enabled], both tapping and horizontal dragging seek through the recording and trigger
- * tactile bar-by-bar haptics. [onScrub] receives the live `0f..1f` finger position while dragging
- * and `null` once released so the parent bubble can preview the target timestamp.
+ * frontier and in [inactiveColor] beyond it, with sub-pixel horizontal progress clipping, a raised-cosine
+ * wave swell, and a soft radial glow under the frontier.
  */
 @Composable
 internal fun VoiceWaveform(
@@ -80,7 +88,16 @@ internal fun VoiceWaveform(
     val targetProgress = (dragFraction ?: progress).coerceIn(0f, 1f)
     val animatedProgress by animateFloatAsState(
         targetValue = targetProgress,
-        animationSpec = motion.fastSpatialSpec(),
+        animationSpec = if (isPlaying && dragFraction == null && targetProgress > 0f) {
+            tween(durationMillis = PLAYBACK_TWEEN_MILLIS, easing = LinearEasing)
+        } else {
+            spring(
+                dampingRatio = Spring.DampingRatioNoBouncy,
+                stiffness = Spring.StiffnessMediumLow,
+                visibilityThreshold = PROGRESS_VISIBILITY_THRESHOLD,
+            )
+        },
+        visibilityThreshold = PROGRESS_VISIBILITY_THRESHOLD,
         label = "voiceWaveformProgress",
     )
     val scrubBoost by animateFloatAsState(
@@ -207,44 +224,71 @@ private fun DrawScope.drawWaveformBars(
 ) {
     val minBarW = BarWidth.toPx()
     val minBarH = BarMinHeight.toPx()
-    val maxSlots = max(1, (size.width / (minBarW / BAR_FILL_RATIO)).toInt())
-    val count = if (waveform.isEmpty()) maxSlots else minOf(waveform.size, maxSlots)
+    val count = max(1, (size.width / (minBarW / BAR_FILL_RATIO)).toInt())
     val slotWidth = size.width / count
     val barW = max(minBarW, slotWidth * BAR_FILL_RATIO)
     val radius = CornerRadius(barW / 2f, barW / 2f)
-    val frontierBar = progress * count
+    val frontierX = progress * size.width
+    val hotActiveColor = lerp(activeColor, Color.White.copy(alpha = activeColor.alpha), FRONTIER_HOT_WHITE_MIX)
 
     if (swellBoost > 0f && progress > 0f) {
-        val frontierX = (progress * size.width).coerceIn(barW, size.width - barW)
-        val glowRadius = size.height * 0.75f
-        val glowAlpha = FRONTIER_GLOW_ALPHA * (swellBoost / FRONTIER_SCRUB_LIFT).coerceIn(0.4f, 1f)
+        val glowCenterX = frontierX.coerceIn(barW, size.width - barW)
+        val glowRadius = size.height * 0.85f
+        val glowAlpha = FRONTIER_GLOW_ALPHA * (swellBoost / FRONTIER_SCRUB_LIFT).coerceIn(0.45f, 1f)
         drawCircle(
             brush = Brush.radialGradient(
                 0f to activeColor.copy(alpha = glowAlpha),
                 1f to Color.Transparent,
-                center = Offset(frontierX, size.height / 2f),
+                center = Offset(glowCenterX, size.height / 2f),
                 radius = glowRadius,
             ),
             radius = glowRadius,
-            center = Offset(frontierX, size.height / 2f),
+            center = Offset(glowCenterX, size.height / 2f),
         )
     }
 
     for (i in 0 until count) {
-        val sampleIndex = if (waveform.isEmpty()) 0 else (i * waveform.size) / count
-        val raw = waveform.getOrElse(sampleIndex) { 0 }.coerceIn(0, 100) / MAX_LEVEL
-        val proximity = (1f - (abs((i + 0.5f) - frontierBar) / FRONTIER_SWELL_RADIUS_BARS)).coerceIn(0f, 1f)
-        val barH = max(minBarH, (raw + proximity * swellBoost).coerceIn(0f, 1f) * size.height)
+        val raw = sampleWaveformSmooth(waveform, i, count)
         val x = i * slotWidth + (slotWidth - barW) / 2f
-        val cover = (frontierBar - i).coerceIn(0f, 1f)
-        drawRoundRect(
-            color = lerp(inactiveColor, activeColor, cover),
-            topLeft = Offset(x, (size.height - barH) / 2f),
-            size = Size(barW, barH),
-            cornerRadius = radius,
-        )
+        val barCenterX = x + barW / 2f
+        val distSlots = abs(barCenterX - frontierX) / slotWidth
+        val waveBell = if (distSlots < FRONTIER_SWELL_RADIUS_BARS && progress > 0f) {
+            0.5f * (1f + cos(PI.toFloat() * (distSlots / FRONTIER_SWELL_RADIUS_BARS)))
+        } else {
+            0f
+        }
+        val barH = max(minBarH, (raw + waveBell * swellBoost).coerceIn(0f, 1f) * size.height)
+        val topLeft = Offset(x, (size.height - barH) / 2f)
+        val barSize = Size(barW, barH)
+
+        val signedSlots = (frontierX - barCenterX) / (slotWidth * FRONTIER_COLOR_BLEND_BARS)
+        val smoothCover = smoothStep((signedSlots + 0.5f).coerceIn(0f, 1f))
+        val activeTint = lerp(activeColor, hotActiveColor, waveBell * 0.65f)
+        val blendedColor = lerp(inactiveColor, activeTint, smoothCover)
+
+        drawRoundRect(color = blendedColor, topLeft = topLeft, size = barSize, cornerRadius = radius)
+        if (frontierX > x && frontierX < x + barW) {
+            clipRect(left = x, top = topLeft.y, right = frontierX, bottom = topLeft.y + barH) {
+                drawRoundRect(color = activeTint, topLeft = topLeft, size = barSize, cornerRadius = radius)
+            }
+        }
     }
 }
+
+internal fun sampleWaveformSmooth(waveform: List<Int>, slotIndex: Int, slotCount: Int): Float {
+    if (waveform.isEmpty()) return 0f
+    if (waveform.size == 1 || slotCount <= 1) return waveform[0].coerceIn(0, 100) / MAX_LEVEL
+    val exactIndex = (slotIndex.toFloat() / (slotCount - 1)) * (waveform.size - 1)
+    val leftIndex = floor(exactIndex).toInt().coerceIn(0, waveform.lastIndex)
+    val rightIndex = (leftIndex + 1).coerceAtMost(waveform.lastIndex)
+    val fraction = exactIndex - leftIndex
+    val cosineBlend = 0.5f * (1f - cos(PI.toFloat() * fraction))
+    val leftVal = waveform[leftIndex].coerceIn(0, 100) / MAX_LEVEL
+    val rightVal = waveform[rightIndex].coerceIn(0, 100) / MAX_LEVEL
+    return leftVal + (rightVal - leftVal) * cosineBlend
+}
+
+private fun smoothStep(t: Float): Float = t * t * (3f - 2f * t)
 
 internal fun waveformFractionAt(x: Float, width: Float): Float =
     if (width <= 0f) 0f else (x / width).coerceIn(0f, 1f)

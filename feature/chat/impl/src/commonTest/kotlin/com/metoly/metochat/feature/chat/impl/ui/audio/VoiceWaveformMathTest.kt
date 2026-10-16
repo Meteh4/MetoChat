@@ -4,6 +4,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.bubble.audioFormatBadg
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class VoiceWaveformMathTest {
 
@@ -22,6 +23,18 @@ class VoiceWaveformMathTest {
         assertEquals(0, waveformBarIndexAt(fraction = 0f, barCount = 21))
         assertEquals(10, waveformBarIndexAt(fraction = 0.5f, barCount = 21))
         assertEquals(20, waveformBarIndexAt(fraction = 1f, barCount = 21))
+    }
+
+    @Test
+    fun sampleWaveformSmoothInterpolatesCosineBetweenSamples() {
+        assertEquals(0f, sampleWaveformSmooth(emptyList(), slotIndex = 0, slotCount = 10))
+        assertEquals(0.5f, sampleWaveformSmooth(listOf(50), slotIndex = 3, slotCount = 10))
+        val start = sampleWaveformSmooth(listOf(0, 100), slotIndex = 0, slotCount = 5)
+        val mid = sampleWaveformSmooth(listOf(0, 100), slotIndex = 2, slotCount = 5)
+        val end = sampleWaveformSmooth(listOf(0, 100), slotIndex = 4, slotCount = 5)
+        assertEquals(0f, start)
+        assertTrue(mid in 0.49f..0.51f)
+        assertEquals(1f, end)
     }
 
     @Test
