@@ -273,7 +273,7 @@ internal class OfflineFirstMessageRepository(
         store.jobs.value[clientId]?.cancel()
         store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
         outbox.remove(store.userId, clientId)
-        applicationScope.launch { cleanUp(clientId, delivery, deleteUploads = true) }
+        applicationScope.launch { cleanUp(clientId, delivery) }
     }
 
     override suspend fun editMessage(conversationId: ConversationId, messageId: MessageId, text: String?): EmptyResult<MessageError> =
@@ -655,12 +655,12 @@ internal class OfflineFirstMessageRepository(
     }
 
     /** Removes what a discarded message left behind. Best effort: failures are only logged. */
-    private suspend fun cleanUp(clientId: ClientMessageId, delivery: Delivery, deleteUploads: Boolean) {
+    private suspend fun cleanUp(clientId: ClientMessageId, delivery: Delivery) {
         delivery.plan?.let { deleteScratchFiles(clientId, it) } ?: run {
             files.delete(files.outboxDirectory(clientId.value))
             (delivery.draft as? MessageDraft.VoiceNote)?.let { files.delete(it.recording.file.uri) }
         }
-        if (deleteUploads && delivery.uploadedPaths.isNotEmpty()) {
+        if (delivery.uploadedPaths.isNotEmpty()) {
             suspendRunCatching { media.delete(delivery.uploadedPaths.toList()) }
                 .onFailure { log.w(it) { "Deleting the files of a discarded message failed" } }
         }

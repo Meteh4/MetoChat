@@ -103,7 +103,7 @@ private suspend fun AwaitPointerEventScope.drawGesture(
     livePoints.clear()
     if (!footprint.isEmpty) {
         livePoints += first.position
-        state.orientation.toSource(first.position, footprint, clamp = true)?.let { sourcePoints += it }
+        state.orientation.toSource(first.position, footprint)?.let { sourcePoints += it }
     }
     do {
         val event = awaitPointerEvent()
@@ -128,7 +128,7 @@ private suspend fun AwaitPointerEventScope.drawGesture(
                 if (previous == null || (change.position - previous).getDistance() >= MIN_POINT_DISTANCE_PX) {
                     if (livePoints.size < MAX_STROKE_POINTS) {
                         livePoints += change.position
-                        state.orientation.toSource(change.position, footprint, clamp = true)?.let { sourcePoints += it }
+                        state.orientation.toSource(change.position, footprint)?.let { sourcePoints += it }
                     }
                 }
             }
@@ -211,7 +211,7 @@ private fun TextOverlayUi.transformed(
 ): TextOverlayUi {
     val orientation = state.orientation
     val center = orientation.toCanvas(Offset(x, y), footprint) + pan
-    val moved = orientation.toSource(center, footprint, clamp = true) ?: Offset(x, y)
+    val moved = orientation.toSource(center, footprint) ?: Offset(x, y)
     return copy(
         x = moved.x,
         y = moved.y,

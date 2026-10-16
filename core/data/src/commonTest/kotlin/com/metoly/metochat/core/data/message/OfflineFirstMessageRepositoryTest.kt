@@ -648,6 +648,11 @@ class OfflineFirstMessageRepositoryTest {
         runCurrent()
 
         assertEquals(listOf(MessageReaction(UserId(ME), "👍")), latest.messages.single().reactions)
+
+        repository.setReaction(conversationId, id, null)
+        runCurrent()
+
+        assertEquals(emptyList(), latest.messages.single().reactions)
     }
 
     @Test

@@ -26,9 +26,9 @@ internal class AndroidStickerBackgroundRemover : StickerBackgroundRemover {
     override val isSupported: Boolean = true
 
     override suspend fun removeBackground(imageBytes: ByteArray): AppResult<ByteArray, StickerLibraryError> {
-        val source = imageBytes.decodeWithinDimension(MAX_DIMENSION)
+        val source = imageBytes.decodeWithinDimension()
             ?: return AppResult.Failure(StickerLibraryError.ProcessingFailed)
-        val inputBitmap = source.fitWithin(MAX_DIMENSION)
+        val inputBitmap = source.fitWithin()
         val options = SelfieSegmenterOptions.Builder()
             .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
             .enableRawSizeMask()
@@ -87,13 +87,13 @@ internal class AndroidStickerBackgroundRemover : StickerBackgroundRemover {
         }
     }
 
-    private fun ByteArray.decodeWithinDimension(maxDimension: Int): Bitmap? {
+    private fun ByteArray.decodeWithinDimension(): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(this, 0, size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         var sampleSize = 1
-        while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > maxDimension) sampleSize *= 2
+        while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > MAX_DIMENSION) sampleSize *= 2
         return BitmapFactory.decodeByteArray(
             this,
             0,
@@ -105,10 +105,10 @@ internal class AndroidStickerBackgroundRemover : StickerBackgroundRemover {
         )
     }
 
-    private fun Bitmap.fitWithin(maxDimension: Int): Bitmap {
+    private fun Bitmap.fitWithin(): Bitmap {
         val longestSide = maxOf(width, height)
-        if (longestSide <= maxDimension) return this
-        val ratio = maxDimension.toFloat() / longestSide
+        if (longestSide <= MAX_DIMENSION) return this
+        val ratio = MAX_DIMENSION.toFloat() / longestSide
         val targetWidth = (width * ratio).toInt().coerceAtLeast(1)
         val targetHeight = (height * ratio).toInt().coerceAtLeast(1)
         return Bitmap.createScaledBitmap(this, targetWidth, targetHeight, true)

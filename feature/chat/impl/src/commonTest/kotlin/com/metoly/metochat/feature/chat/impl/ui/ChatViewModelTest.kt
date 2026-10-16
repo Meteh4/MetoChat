@@ -199,9 +199,9 @@ class ChatViewModelTest {
         sizeBytes = 486_211,
     )
 
-    private fun storedVideo(path: String) = StoredMediaFile(
-        path = path,
-        localPath = "/files/media/${path.replace('/', '_')}",
+    private fun storedVideo() = StoredMediaFile(
+        path = "c/u/1/0.mp4",
+        localPath = "/files/media/c_u_1_0.mp4",
         fileName = "clip.mp4",
         kind = MediaFileKind.Video,
         mimeType = "video/mp4",
@@ -979,7 +979,7 @@ class ChatViewModelTest {
     @Test
     fun aFileTheDeviceAlreadyHoldsIsNotDownloadedAgain() = runTest(dispatcher) {
         val source = MediaSource.Remote("c/u/1/0.mp4")
-        mediaFiles.stored.value = listOf(storedVideo("c/u/1/0.mp4"))
+        mediaFiles.stored.value = listOf(storedVideo())
         val (viewModel, _) = createViewModel()
 
         advanceUntilIdle()

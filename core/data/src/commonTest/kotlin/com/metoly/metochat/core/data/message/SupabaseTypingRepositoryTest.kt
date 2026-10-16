@@ -69,7 +69,14 @@ class SupabaseTypingRepositoryTest {
     @Test
     fun setTypingSendsTheSignedInUser() = runTest {
         repository.setTyping(conversationId, isTyping = true)
+        repository.setTyping(conversationId, isTyping = false)
 
-        assertEquals(listOf(TypingEventDto(userId = "me", isTyping = true)), remote.sent)
+        assertEquals(
+            listOf(
+                TypingEventDto(userId = "me", isTyping = true),
+                TypingEventDto(userId = "me", isTyping = false),
+            ),
+            remote.sent,
+        )
     }
 }

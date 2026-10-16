@@ -81,33 +81,30 @@ public fun MetoStarBackdrop(
     ) {
         AnimatedRoundedStar(
             brush = starBrush,
-            modifier = Modifier.bleedingDecoration(
-                sizeFraction = 1.3f,
-                centerFractionX = 0.12f,
-                centerFractionY = 0.14f,
-            ),
+            modifier = Modifier.bleedingDecoration(),
         )
     }
 }
 
+private const val STAR_SIZE_FRACTION = 1.3f
+private const val STAR_CENTER_X_FRACTION = 0.12f
+private const val STAR_CENTER_Y_FRACTION = 0.14f
+
 /**
- * Lays out a square decoration whose side is [sizeFraction] of the parent's shorter side and whose
- * center sits at the given fractions of the parent size, so it may extend past the parent bounds.
- * Pure layout math: works on every window size without platform configuration APIs.
+ * Lays out a square decoration whose side is [STAR_SIZE_FRACTION] of the parent's shorter side and
+ * whose center sits at [STAR_CENTER_X_FRACTION] / [STAR_CENTER_Y_FRACTION] of the parent size, so
+ * it may extend past the parent bounds. Pure layout math: works on every window size without
+ * platform configuration APIs.
  */
-private fun Modifier.bleedingDecoration(
-    sizeFraction: Float,
-    centerFractionX: Float,
-    centerFractionY: Float,
-): Modifier = layout { measurable, constraints ->
+private fun Modifier.bleedingDecoration(): Modifier = layout { measurable, constraints ->
     val width = constraints.maxWidth
     val height = constraints.maxHeight
-    val side = (min(width, height) * sizeFraction).roundToInt()
+    val side = (min(width, height) * STAR_SIZE_FRACTION).roundToInt()
     val placeable = measurable.measure(Constraints.fixed(side, side))
     layout(width, height) {
         placeable.place(
-            x = (width * centerFractionX).roundToInt() - side / 2,
-            y = (height * centerFractionY).roundToInt() - side / 2,
+            x = (width * STAR_CENTER_X_FRACTION).roundToInt() - side / 2,
+            y = (height * STAR_CENTER_Y_FRACTION).roundToInt() - side / 2,
         )
     }
 }

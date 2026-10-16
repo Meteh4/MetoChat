@@ -72,12 +72,11 @@ internal fun StickerOrientation.toCanvas(point: Offset, footprint: Rect): Offset
     return Offset(footprint.left + shown.x * footprint.width, footprint.top + shown.y * footprint.height)
 }
 
-/** The inverse of [toCanvas]; [clamp] pins points outside the photo to its edge instead of returning `null`. */
-internal fun StickerOrientation.toSource(position: Offset, footprint: Rect, clamp: Boolean): Offset? {
+/** The inverse of [toCanvas]; pins points outside the photo to its edge. */
+internal fun StickerOrientation.toSource(position: Offset, footprint: Rect): Offset? {
     if (footprint.width <= 0f || footprint.height <= 0f) return null
     val u = (position.x - footprint.left) / footprint.width
     val v = (position.y - footprint.top) / footprint.height
-    if (!clamp && (u < 0f || u > 1f || v < 0f || v > 1f)) return null
     return toSource(Offset(u.coerceIn(0f, 1f), v.coerceIn(0f, 1f)))
 }
 
