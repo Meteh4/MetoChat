@@ -447,7 +447,7 @@ data class MessageUi(
 )
 
 // core/data — Mapper (OCP: behavior lives outside the class)
-internal fun MessageDto.toDomain(): Message = Message(/* … */)
+internal fun MessageDto.toDomain(): Message = Message(id = MessageId(id), /* … */)
 ```
 
 ---

@@ -4,7 +4,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -87,7 +86,7 @@ internal fun ContactHeader(
 
 /** The name, the handle under it when there is a name, "Online" while they are, and the bio. */
 @Composable
-private fun ColumnScope.ContactIdentity(profile: ContactProfileUi, isOnline: Boolean) {
+private fun ContactIdentity(profile: ContactProfileUi, isOnline: Boolean) {
     Text(text = profile.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
     if (profile.displayName != null) {
         Text(

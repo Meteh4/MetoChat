@@ -320,7 +320,7 @@ private fun BoxWithConstraintsScope.BarLayers(
  * unselected row is announced.
  */
 @Composable
-private fun BoxWithConstraintsScope.LensWindow(
+private fun LensWindow(
     lens: MetoLensState,
     lensPress: State<Float>,
     source: Modifier,
