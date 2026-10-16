@@ -882,7 +882,7 @@ internal class ChatViewModel(
         val message = storedMessage(MessageId(editing.messageId))
         if (message != null && MessageActionPolicy.editableText(message) == text.trim()) return
         viewModelScope.launch {
-            useCases.editMessage(conversationId, MessageId(editing.messageId), text, editing.isCaption).onFailure { error ->
+            useCases.editMessage(MessageId(editing.messageId), text, editing.isCaption).onFailure { error ->
                 localState.update { local ->
                     if (local.composerMode == ComposerModeUi.Compose) local.copy(composerMode = editing, replyTo = null) else local
                 }
@@ -935,7 +935,7 @@ internal class ChatViewModel(
         if (!MessageActionPolicy.canReact(message)) return
         val mine = message.reactions.firstOrNull { it.userId == current.viewerId }?.emoji
         viewModelScope.launch {
-            useCases.setMessageReaction(conversationId, message.id, emoji.takeUnless { it == mine })
+            useCases.setMessageReaction(message.id, emoji.takeUnless { it == mine })
                 .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         }
     }
@@ -967,7 +967,7 @@ internal class ChatViewModel(
     private fun toggleStar(messageId: String, starred: Boolean) {
         localState.update { it.copy(messageActions = null) }
         viewModelScope.launch {
-            useCases.setMessageStar(conversationId, MessageId(messageId), starred)
+            useCases.setMessageStar(MessageId(messageId), starred)
                 .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         }
     }
@@ -983,7 +983,7 @@ internal class ChatViewModel(
         viewModelScope.launch {
             var firstError: MessageError? = null
             for (message in messages) {
-                val result = useCases.setMessageStar(conversationId, message.id, starred)
+                val result = useCases.setMessageStar(message.id, starred)
                 if (result is AppResult.Failure && firstError == null) firstError = result.error
             }
             firstError?.let { emit(ChatEffect.ShowMessageError(it)) }
@@ -1065,9 +1065,9 @@ internal class ChatViewModel(
         val messageId = MessageId(deletion.messageId)
         viewModelScope.launch {
             val result = if (forEveryone && deletion.canDeleteForEveryone) {
-                useCases.deleteMessageForEveryone(conversationId, messageId)
+                useCases.deleteMessageForEveryone(messageId)
             } else {
-                useCases.deleteMessagesForMe(conversationId, listOf(messageId))
+                useCases.deleteMessagesForMe(listOf(messageId))
             }
             result.onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         }
@@ -1103,7 +1103,7 @@ internal class ChatViewModel(
 
         viewModelScope.launch {
             if (stored.isNotEmpty()) {
-                useCases.deleteMessagesForMe(conversationId, stored.map { it.id }.distinct())
+                useCases.deleteMessagesForMe(stored.map { it.id }.distinct())
                     .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
             }
             failedOutgoing.forEach { outgoing ->

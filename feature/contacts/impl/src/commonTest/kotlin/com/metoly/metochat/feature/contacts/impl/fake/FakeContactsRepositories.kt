@@ -55,6 +55,7 @@ class FakeUserRepository(private val users: List<UserProfile> = emptyList()) : U
 fun <T> loaded(vararg items: T, hasMore: Boolean = false): AppResult.Success<PagedList<T>> =
     AppResult.Success(PagedList(items = items.toList(), hasMore = hasMore, isLoaded = true))
 
+@Suppress("unused")
 class FakeFriendRepository : FriendRepository {
     val incomingRequests = MutableStateFlow<AppResult<PagedList<FriendRequest>, FriendError>>(loaded())
     val friends = MutableStateFlow<AppResult<PagedList<UserProfile>, FriendError>>(loaded())
@@ -138,6 +139,7 @@ class FakeFriendRepository : FriendRepository {
     }
 }
 
+@Suppress("unused")
 class FakeConversationRepository : ConversationRepository {
     var createResult: AppResult<ConversationId, ConversationError> = AppResult.Success(ConversationId("conversation-1"))
     val createdWith = mutableListOf<UserId>()

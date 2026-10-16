@@ -62,7 +62,6 @@ internal fun NotificationSettingsSection(
             Column(modifier = Modifier.padding(vertical = MetoSpacing.xs)) {
                 if (settings.isPushSupported && settings.permission != PushPermission.Granted) {
                     PermissionRow(
-                        permission = settings.permission,
                         canPrompt = settings.permission != PushPermission.Denied || canPromptForNotifications,
                         onRequestNotificationPermission = onRequestNotificationPermission,
                         onOpenNotificationSettings = onOpenNotificationSettings,
@@ -116,7 +115,6 @@ internal fun NotificationSettingsSection(
  */
 @Composable
 private fun PermissionRow(
-    permission: PushPermission,
     canPrompt: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onOpenNotificationSettings: (() -> Unit)?,

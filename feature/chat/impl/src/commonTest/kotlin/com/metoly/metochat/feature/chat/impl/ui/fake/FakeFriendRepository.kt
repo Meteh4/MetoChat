@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 
 /** The chat only reads the relationship with its peer and lifts a block (ADR 0029). */
+@Suppress("unused")
 class FakeFriendRepository : FriendRepository {
     val relationship = MutableStateFlow<AppResult<UserRelationship, FriendError>>(
         AppResult.Success(UserRelationship.None),

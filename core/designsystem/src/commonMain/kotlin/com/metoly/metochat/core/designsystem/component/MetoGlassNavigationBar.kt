@@ -227,7 +227,6 @@ public fun MetoGlassNavigationBar(
                     }
                     BarLayers(
                         lens = lens,
-                        itemCount = itemCount,
                         lensSource = if (glassComposed) lensSource else Modifier,
                         lensGlass = if (glassComposed) lensGlass else null,
                         lensIdle = lensIdle,
@@ -265,7 +264,6 @@ private fun rememberBarPressScale(touch: MutableInteractionSource): State<Float>
 @Suppress("LongParameterList") // Each is a distinct layer input of the bar; a holder would only hide them.
 private fun BoxWithConstraintsScope.BarLayers(
     lens: MetoLensState,
-    itemCount: Int,
     lensSource: Modifier,
     lensGlass: Modifier?,
     lensIdle: Modifier,

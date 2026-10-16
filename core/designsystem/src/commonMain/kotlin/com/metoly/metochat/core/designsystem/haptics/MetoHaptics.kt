@@ -96,7 +96,7 @@ public fun HapticOnNewValue(value: Any?, perform: MetoHaptics.() -> Unit) {
     // Plain holder: what was last seen, never read by composition.
     val lastSeen = remember { arrayOf(value) }
     LaunchedEffect(value) {
-        if (value != null && value != lastSeen[0]) haptics.perform()
+        if (value != null && value != lastSeen[0]) perform(haptics)
         lastSeen[0] = value
     }
 }

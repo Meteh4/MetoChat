@@ -422,7 +422,7 @@ private fun StarredList(
                     onAction(StarredMessagesAction.OpenMessage(item.conversationId, item.messageId))
                     onOpenConversation(item.conversationId)
                 },
-                onUnstar = { onAction(StarredMessagesAction.Unstar(item.conversationId, item.messageId)) },
+                onUnstar = { onAction(StarredMessagesAction.Unstar(item.messageId)) },
                 onCopy = onCopyText,
                 modifier = Modifier.animateItem(),
             )
@@ -501,6 +501,7 @@ internal fun formatSentAt(sentAt: Instant): String {
 }
 
 @Stable
+@Suppress("unused") // PaddingValues contract requires layoutDirection.
 private class StarredListPadding(private val topInset: () -> Dp) : PaddingValues {
     override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = MetoSpacing.lg
     override fun calculateTopPadding(): Dp = MetoSpacing.sm + topInset()

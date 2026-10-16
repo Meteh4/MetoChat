@@ -284,6 +284,7 @@ private class MenuPositionProvider(
     private val margin: IntOffset,
     private val onTransformOrigin: (TransformOrigin) -> Unit,
 ) : PopupPositionProvider {
+    @Suppress("unused") // PopupPositionProvider contract requires layoutDirection.
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,

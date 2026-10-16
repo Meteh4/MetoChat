@@ -84,7 +84,7 @@ internal class StarredMessagesViewModel(
             is StarredMessagesAction.FilterSelected -> updateFilter(filter = action.filter)
             StarredMessagesAction.ClearFilters -> updateFilter(query = "", filter = StarredFilter.All)
             is StarredMessagesAction.OpenMessage -> openMessage(action.conversationId, action.messageId)
-            is StarredMessagesAction.Unstar -> unstar(action.conversationId, action.messageId)
+            is StarredMessagesAction.Unstar -> unstar(action.messageId)
         }
     }
 
@@ -140,7 +140,7 @@ internal class StarredMessagesViewModel(
         )
     }
 
-    private fun unstar(conversationId: String, messageId: String) {
+    private fun unstar(messageId: String) {
         val previous = rawMessages.value
         val removed = previous.firstOrNull { it.id.value == messageId } ?: return
         rawMessages.value = previous.filterNot { it.id.value == messageId }
@@ -149,7 +149,7 @@ internal class StarredMessagesViewModel(
 
         val useCase = setMessageStar ?: return
         viewModelScope.launch {
-            val result = useCase(ConversationId(conversationId), MessageId(messageId), starred = false)
+            val result = useCase(MessageId(messageId), starred = false)
             if (result is AppResult.Failure) {
                 rawMessages.value = (rawMessages.value + removed).sortedByDescending { it.sentAt }
                 rebuildItems()

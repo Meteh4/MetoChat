@@ -38,6 +38,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import com.metoly.metochat.core.model.message.Message
 import kotlin.time.Instant
 
+@Suppress("unused")
 class FakeConversationRepository : ConversationRepository {
     val conversations = MutableStateFlow<AppResult<PagedList<ConversationPreview>, ConversationError>>(
         AppResult.Success(PagedList(isLoaded = true)),
@@ -69,6 +70,7 @@ class FakeConversationRepository : ConversationRepository {
     }
 }
 
+@Suppress("unused")
 class FakeMessageRepository : MessageRepository {
     val timeline = MutableSharedFlow<AppResult<MessageTimeline, MessageError>>(replay = 1)
     val sent = mutableListOf<MessageDraft>()
@@ -97,22 +99,22 @@ class FakeMessageRepository : MessageRepository {
         replies += replyTo
     }
 
-    override suspend fun editMessage(conversationId: ConversationId, messageId: MessageId, text: String?): EmptyResult<MessageError> {
+    override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> {
         edits += messageId to text
         return actionResult
     }
 
-    override suspend fun deleteMessageForEveryone(conversationId: ConversationId, messageId: MessageId): EmptyResult<MessageError> {
+    override suspend fun deleteMessageForEveryone(messageId: MessageId): EmptyResult<MessageError> {
         deletedForEveryone += messageId
         return actionResult
     }
 
-    override suspend fun deleteMessagesForMe(conversationId: ConversationId, messageIds: List<MessageId>): EmptyResult<MessageError> {
+    override suspend fun deleteMessagesForMe(messageIds: List<MessageId>): EmptyResult<MessageError> {
         deletedForMe += messageIds
         return actionResult
     }
 
-    override suspend fun setStarred(conversationId: ConversationId, messageId: MessageId, starred: Boolean): EmptyResult<MessageError> {
+    override suspend fun setStarred(messageId: MessageId, starred: Boolean): EmptyResult<MessageError> {
         starChanges += messageId to starred
         return actionResult
     }
@@ -156,7 +158,7 @@ class FakeMessageRepository : MessageRepository {
         }
     }
 
-    override suspend fun setReaction(conversationId: ConversationId, messageId: MessageId, emoji: String?): EmptyResult<MessageError> {
+    override suspend fun setReaction(messageId: MessageId, emoji: String?): EmptyResult<MessageError> {
         reactions += messageId to emoji
         return actionResult
     }
@@ -170,6 +172,7 @@ class FakeMessageRepository : MessageRepository {
     }
 }
 
+@Suppress("unused")
 class FakeTypingRepository : TypingRepository {
     val typingUserIds = MutableStateFlow<Set<UserId>>(emptySet())
     val signals = mutableListOf<Boolean>()

@@ -119,6 +119,7 @@ internal fun rememberMessageListFollowState(): MessageListFollowState =
  * relays the list out without recomposing it.
  */
 @Stable
+@Suppress("unused") // PaddingValues contract requires layoutDirection.
 private class MessageListPadding(private val topInset: () -> Dp, private val bottomInset: () -> Dp) : PaddingValues {
     override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = MetoSpacing.lg
     override fun calculateTopPadding(): Dp = MetoSpacing.sm + topInset()

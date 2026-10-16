@@ -171,7 +171,7 @@ class StarredMessagesViewModelTest {
         assertEquals(1, viewModel.state.value.items.size)
 
         messages.actionResult = AppResult.Failure(MessageError.Network)
-        viewModel.onAction(StarredMessagesAction.Unstar(conversationId.value, "m-1"))
+        viewModel.onAction(StarredMessagesAction.Unstar("m-1"))
         // Optimistically removed before the coroutine finishes.
         assertTrue(viewModel.state.value.items.isEmpty())
 

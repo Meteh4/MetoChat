@@ -30,6 +30,7 @@ public object RoundedStarShape : Shape {
 
     private val pathSize: Size by lazy { normalizedPath.getBounds().size }
 
+    @Suppress("unused") // Shape contract requires layoutDirection and density.
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val scale = Matrix().apply {
             scale(x = size.width / pathSize.width, y = size.height / pathSize.height)

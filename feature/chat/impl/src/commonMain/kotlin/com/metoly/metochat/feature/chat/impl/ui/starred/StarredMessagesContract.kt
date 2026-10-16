@@ -109,7 +109,7 @@ internal sealed interface StarredMessagesAction {
 
     /** Removes the star from this message. */
     @Serializable
-    data class Unstar(val conversationId: String, val messageId: String) : StarredMessagesAction
+    data class Unstar(val messageId: String) : StarredMessagesAction
 }
 
 @Serializable

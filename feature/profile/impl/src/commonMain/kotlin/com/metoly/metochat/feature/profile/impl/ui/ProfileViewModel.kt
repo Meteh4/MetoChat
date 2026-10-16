@@ -196,11 +196,11 @@ internal class ProfileViewModel(
     }
 
     private inline fun updateDetailsSheet(transform: ProfileSheet.Details.() -> ProfileSheet.Details) {
-        sheet.update { open -> if (open is ProfileSheet.Details) open.transform() else open }
+        sheet.update { open -> if (open is ProfileSheet.Details) transform(open) else open }
     }
 
     private inline fun updateBioSheet(transform: ProfileSheet.Bio.() -> ProfileSheet.Bio) {
-        sheet.update { open -> if (open is ProfileSheet.Bio) open.transform() else open }
+        sheet.update { open -> if (open is ProfileSheet.Bio) transform(open) else open }
     }
 
     // Photo

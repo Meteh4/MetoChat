@@ -276,12 +276,12 @@ internal class OfflineFirstMessageRepository(
         applicationScope.launch { cleanUp(clientId, delivery) }
     }
 
-    override suspend fun editMessage(conversationId: ConversationId, messageId: MessageId, text: String?): EmptyResult<MessageError> =
+    override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> =
         runAction("Editing a message") {
             storeIfPresent(remote.editMessage(messageId.value, text).toDomain())
         }
 
-    override suspend fun deleteMessageForEveryone(conversationId: ConversationId, messageId: MessageId): EmptyResult<MessageError> =
+    override suspend fun deleteMessageForEveryone(messageId: MessageId): EmptyResult<MessageError> =
         runAction("Deleting a message for everyone") {
             val paths = remote.deleteMessageForEveryone(messageId.value)
             messages.get(messageId.value)?.let { row ->
@@ -296,19 +296,19 @@ internal class OfflineFirstMessageRepository(
             }
         }
 
-    override suspend fun deleteMessagesForMe(conversationId: ConversationId, messageIds: List<MessageId>): EmptyResult<MessageError> =
+    override suspend fun deleteMessagesForMe(messageIds: List<MessageId>): EmptyResult<MessageError> =
         runAction("Deleting messages for me") {
             val ids = messageIds.map { it.value }
             for (chunk in ids.chunked(MAX_IDS_PER_DELETE)) remote.deleteMessagesForMe(chunk)
             transactions.write { for (chunk in ids.chunked(MAX_IDS_PER_STATEMENT)) messages.delete(chunk) }
         }
 
-    override suspend fun setReaction(conversationId: ConversationId, messageId: MessageId, emoji: String?): EmptyResult<MessageError> =
+    override suspend fun setReaction(messageId: MessageId, emoji: String?): EmptyResult<MessageError> =
         runAction("Reacting to a message") {
             storeIfPresent(remote.setReaction(messageId.value, emoji).toDomain())
         }
 
-    override suspend fun setStarred(conversationId: ConversationId, messageId: MessageId, starred: Boolean): EmptyResult<MessageError> =
+    override suspend fun setStarred(messageId: MessageId, starred: Boolean): EmptyResult<MessageError> =
         runAction("Starring a message") {
             remote.setStar(messageId.value, starred)
             transactions.write { messages.setStarred(messageId.value, starred) }

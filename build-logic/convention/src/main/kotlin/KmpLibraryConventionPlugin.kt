@@ -58,6 +58,10 @@ private class PostProcessKspGeneratedSourcesAction(
                     val transformed = ktFile.readText()
                         .replace("com.metoly.metochat.core.database.MetoDatabase", "MetoDatabase")
                         .replace("RoomOpenDelegate.ValidationResult", "ValidationResult")
+                        .replace(
+                            "val _autoMigrations: MutableList<Migration> = mutableListOf()",
+                            "val _autoMigrations: MutableList<Migration> = ArrayList(autoMigrationSpecs.size)",
+                        )
                         .let { doubleUnderscoreRegex.replace(it, "_$1") }
                         .let { performSuspendingRegex.replace(it, "performSuspending(_db, isReadOnly = $1, inTransaction = $2)") }
                         .let { putCallRegex.replace(it, "$1$2[$3] = $4") }

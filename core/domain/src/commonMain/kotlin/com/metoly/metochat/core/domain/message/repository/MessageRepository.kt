@@ -52,19 +52,19 @@ public interface MessageRepository {
     // only work online; offline they fail with MessageError.Network (ADR 0005).
 
     /** Replaces the text, or the caption (`null` removes it), of one of the user's own messages. */
-    public suspend fun editMessage(conversationId: ConversationId, messageId: MessageId, text: String?): EmptyResult<MessageError>
+    public suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError>
 
     /** Deletes one of the user's own messages for everyone; a placeholder remains. */
-    public suspend fun deleteMessageForEveryone(conversationId: ConversationId, messageId: MessageId): EmptyResult<MessageError>
+    public suspend fun deleteMessageForEveryone(messageId: MessageId): EmptyResult<MessageError>
 
     /** Removes messages from the signed-in user's view only; the other participant keeps them. */
-    public suspend fun deleteMessagesForMe(conversationId: ConversationId, messageIds: List<MessageId>): EmptyResult<MessageError>
+    public suspend fun deleteMessagesForMe(messageIds: List<MessageId>): EmptyResult<MessageError>
 
     /** Sets the user's reaction to a message, replacing an earlier one; `null` removes it. */
-    public suspend fun setReaction(conversationId: ConversationId, messageId: MessageId, emoji: String?): EmptyResult<MessageError>
+    public suspend fun setReaction(messageId: MessageId, emoji: String?): EmptyResult<MessageError>
 
     /** Stars or unstars a message for the signed-in user only. */
-    public suspend fun setStarred(conversationId: ConversationId, messageId: MessageId, starred: Boolean): EmptyResult<MessageError>
+    public suspend fun setStarred(messageId: MessageId, starred: Boolean): EmptyResult<MessageError>
 
     /** Replaces the signed-in user's votes on a poll; an empty [optionIds] withdraws the vote. */
     public suspend fun voteOnPoll(

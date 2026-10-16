@@ -366,9 +366,9 @@ internal class MediaViewerViewModel(
         viewModelScope.launch {
             val messageId = MessageId(deletion.messageId)
             val result = if (forEveryone && deletion.canDeleteForEveryone) {
-                useCases.deleteMessageForEveryone(conversationId, messageId)
+                useCases.deleteMessageForEveryone(messageId)
             } else {
-                useCases.deleteMessagesForMe(conversationId, listOf(messageId))
+                useCases.deleteMessagesForMe(listOf(messageId))
             }
             // On success the pages update by themselves.
             if (result is AppResult.Failure) emit(MediaViewerEffect.ShowMessageError(result.error))

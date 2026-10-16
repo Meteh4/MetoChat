@@ -35,4 +35,5 @@ public fun MetoChatTheme(
 
 /** Returns the platform dynamic color scheme, or `null` when unsupported. */
 @Composable
+@Suppress("unused") // Used by the Android actual implementation.
 internal expect fun platformDynamicColorScheme(darkTheme: Boolean): ColorScheme?

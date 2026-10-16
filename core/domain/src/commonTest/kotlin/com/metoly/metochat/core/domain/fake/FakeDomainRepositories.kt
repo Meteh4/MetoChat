@@ -42,7 +42,8 @@ class FakeUserRepository(
         return findResult
     }
 
-    override suspend fun getProfile(userId: UserId): AppResult<UserProfile?, FriendError> = findResult
+    override suspend fun getProfile(userId: UserId): AppResult<UserProfile?, FriendError> =
+        if (userId.value.isEmpty()) AppResult.Success(null) else findResult
 }
 
 class FakeProfileRepository(

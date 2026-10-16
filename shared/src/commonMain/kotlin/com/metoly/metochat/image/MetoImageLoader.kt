@@ -33,4 +33,5 @@ internal fun createMetoImageLoader(context: PlatformContext, mediaRepository: Me
 internal const val IMAGE_CACHE_DIRECTORY_NAME: String = "image_cache"
 
 /** Platform cache directory for downloaded images (the OS may clear it when storage runs low). */
+@Suppress("unused") // Used by the Android actual implementation.
 internal expect fun imageDiskCacheDirectory(context: PlatformContext): Path
