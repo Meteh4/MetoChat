@@ -21,7 +21,7 @@ internal class LruCache<K : Any, V>(private val maxSize: Int) {
             hit = found
             LinkedHashMap(current).apply {
                 remove(key)
-                put(key, found)
+                this[key] = found
             }
         }
         return hit
@@ -35,7 +35,7 @@ internal class LruCache<K : Any, V>(private val maxSize: Int) {
         entries.update { current ->
             LinkedHashMap(current).apply {
                 remove(key)
-                put(key, Hit(value))
+                this[key] = Hit(value)
                 while (size > maxSize) remove(keys.first())
             }
         }

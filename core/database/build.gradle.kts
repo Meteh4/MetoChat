@@ -36,14 +36,14 @@ dependencies {
 }
 
 // Room's KSP codegen emits explicit `public`/`protected` modifiers inside `internal` `_Impl`
-// classes, split declarations/assignments, and fully-qualified type names, which IntelliJ
-// inspections flag when scanning `build/generated/ksp/`.
+// classes, split declarations/assignments, `map.put()` calls, and fully-qualified type names,
+// which IntelliJ inspections flag when scanning `build/generated/ksp/`.
 tasks.matching { it.name.startsWith("ksp") }.configureEach {
-    inputs.property("suppressGeneratedIdeWarnings", 3)
+    inputs.property("suppressGeneratedIdeWarnings", 4)
     val kspGeneratedRoot = layout.buildDirectory.dir("generated/ksp")
     doLast {
         val suppression =
-            "@file:Suppress(\"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\")\n"
+            "@file:Suppress(\"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"MayBeConstant\")\n"
         val roots = outputs.files.files + listOfNotNull(kspGeneratedRoot.orNull?.asFile)
         roots.filter { it.exists() }.forEach { outputRoot ->
             outputRoot.walkTopDown()
