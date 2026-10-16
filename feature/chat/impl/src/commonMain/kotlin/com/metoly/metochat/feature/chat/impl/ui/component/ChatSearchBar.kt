@@ -56,6 +56,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_search_placeholder
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -107,7 +108,7 @@ internal fun ChatSearchBar(
     val currentOnQueryChange by rememberUpdatedState(onQueryChange)
     LaunchedEffect(fieldState) {
         snapshotFlow { fieldState.text.toString() }
-            .debounce(SearchDebounceMillis)
+            .debounce(SearchDebounceMillis.milliseconds)
             .distinctUntilChanged()
             .collect { text -> currentOnQueryChange(text) }
     }

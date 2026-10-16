@@ -25,6 +25,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.time.Duration.Companion.milliseconds
 
 private const val MAX_FRAME_COUNT = 150
 private const val MAX_DIMENSION = 1_024
@@ -98,7 +99,7 @@ internal fun AnimatedStickerImage(
             if (currentIsScrolling.value) {
                 snapshotFlow { currentIsScrolling.value }.first { scrolling -> !scrolling }
             }
-            delay(animation.delaysMillis[visibleIndex].toLong())
+            delay(animation.delaysMillis[visibleIndex].milliseconds)
             // A gesture that began during the delay pauses the sequence at its current frame.
             if (currentIsScrolling.value) continue
 

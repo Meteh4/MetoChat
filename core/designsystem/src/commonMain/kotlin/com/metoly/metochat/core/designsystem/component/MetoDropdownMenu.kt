@@ -56,6 +56,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
@@ -111,7 +112,7 @@ public fun MetoDropdownMenu(
             progresses.forEachIndexed { index, progress ->
                 val order = if (opensUp) progresses.lastIndex - index else index
                 launch {
-                    delay(order * STAGGER_MILLIS)
+                    delay((order * STAGGER_MILLIS).milliseconds)
                     progress.animateTo(1f, enterSpec)
                 }
             }

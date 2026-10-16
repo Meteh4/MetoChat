@@ -36,6 +36,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_voting
 import kotlinx.coroutines.delay
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.compose.resources.stringResource
 
 private val PollBarHeight = MetoSpacing.xs
@@ -98,7 +99,7 @@ internal fun PollChoiceIndicator(selected: Boolean, multiple: Boolean, enabled: 
         if (!isBusy) {
             showsRing = false
         } else {
-            delay(BUSY_RING_DELAY_MILLIS)
+            delay(BUSY_RING_DELAY_MILLIS.milliseconds)
             showsRing = true
         }
     }

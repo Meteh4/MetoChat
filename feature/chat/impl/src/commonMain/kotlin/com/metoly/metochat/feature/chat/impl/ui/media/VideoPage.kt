@@ -42,6 +42,7 @@ import io.github.kdroidfilter.composemediaplayer.VideoPlayerSurface
 import io.github.kdroidfilter.composemediaplayer.rememberVideoPlayerState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.compose.resources.stringResource
 
 private const val CONTROLS_ALPHA = 0.5f
@@ -187,7 +188,7 @@ private fun rememberDelayedLoading(player: VideoPlayerState): Boolean {
     val loading = player.isLoading
     var delayed by remember { mutableStateOf(false) }
     LaunchedEffect(loading) {
-        if (loading) delay(LOADING_INDICATOR_DELAY_MS)
+        if (loading) delay(LOADING_INDICATOR_DELAY_MS.milliseconds)
         delayed = loading
     }
     return delayed

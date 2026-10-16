@@ -33,6 +33,7 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Videos through Media3's Transformer: trimmed by a clipping configuration, muted by leaving the
@@ -134,7 +135,7 @@ internal class AndroidVideoTranscoder(private val context: Context) : VideoTrans
             if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
                 onProgress(holder.progress / PERCENT)
             }
-            delay(PROGRESS_INTERVAL_MS)
+            delay(PROGRESS_INTERVAL_MS.milliseconds)
         }
     }
 

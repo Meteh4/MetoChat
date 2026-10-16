@@ -15,6 +15,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * A video's playback as the viewer shows it: the seek bar's position, who it belongs to, and
@@ -129,17 +130,17 @@ internal class VideoPlayback(
     }
 
     private suspend fun followLive() {
-        delay(LIVE_SEEK_DELAY_MS)
+        delay(LIVE_SEEK_DELAY_MS.milliseconds)
         if (player.isPlaying) {
             resumesOnRelease = true
             player.pause()
             // A seek made before the player knows it is paused plays on when it completes (iOS).
-            withTimeoutOrNull(PAUSE_TIMEOUT_MS) { snapshotFlow { player.isPlaying }.first { !it } }
+            withTimeoutOrNull(PAUSE_TIMEOUT_MS.milliseconds) { snapshotFlow { player.isPlaying }.first { !it } }
         }
         // Conflated: a seek is in flight for at most the latest value, never a backlog.
         snapshotFlow { fraction }.collect { value ->
             player.seekTo(value * SEEK_RANGE)
-            delay(LIVE_SEEK_INTERVAL_MS)
+            delay(LIVE_SEEK_INTERVAL_MS.milliseconds)
         }
     }
 

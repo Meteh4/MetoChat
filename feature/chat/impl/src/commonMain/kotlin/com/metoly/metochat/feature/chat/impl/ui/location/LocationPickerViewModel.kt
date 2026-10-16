@@ -29,6 +29,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Choosing a location to send (MVI). The address under the pin is looked up once the map has
@@ -60,7 +61,7 @@ internal class LocationPickerViewModel(
     init {
         viewModelScope.launch {
             // `null` (a picked place) also restarts the debounce, dropping a pending lookup.
-            center.debounce(DESCRIBE_DEBOUNCE_MILLIS)
+            center.debounce(DESCRIBE_DEBOUNCE_MILLIS.milliseconds)
                 .filterNotNull()
                 .collectLatest { point -> describe(point) }
         }

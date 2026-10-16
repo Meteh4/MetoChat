@@ -21,6 +21,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Reconciles the signed-in user's local sticker library with their private Supabase backup.
@@ -51,7 +52,7 @@ internal class StickerLibraryBackupSynchronizer(
                 var retryDelayMillis = INITIAL_RETRY_DELAY_MILLIS
                 while (isCurrent(userId)) {
                     if (synchronizeOnce(userId)) break
-                    delay(retryDelayMillis)
+                    delay(retryDelayMillis.milliseconds)
                     retryDelayMillis = (retryDelayMillis * 2).coerceAtMost(MAX_RETRY_DELAY_MILLIS)
                 }
             }

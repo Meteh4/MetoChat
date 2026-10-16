@@ -57,6 +57,7 @@ import com.metoly.metochat.feature.chat.impl.ui.ChatAction
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
@@ -177,7 +178,7 @@ private fun EmojiButton(emoji: String, index: Int, isSelected: Boolean, onClick:
     val appearance = remember { Animatable(0f) }
     val appearanceSpec = motion.fastSpatialSpec<Float>()
     LaunchedEffect(appearance) {
-        delay(index * EMOJI_STAGGER_MILLIS)
+        delay((index * EMOJI_STAGGER_MILLIS).milliseconds)
         appearance.animateTo(1f, appearanceSpec)
     }
     val scale by animateFloatAsState(

@@ -16,6 +16,7 @@ import com.metoly.metochat.feature.chat.impl.platform.playableUri
 import io.github.kdroidfilter.composemediaplayer.audio.AudioPlayer
 import io.github.kdroidfilter.composemediaplayer.audio.AudioPlayerState
 import io.github.kdroidfilter.composemediaplayer.audio.ErrorListener
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
 
@@ -198,7 +199,7 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
      */
     suspend fun track() {
         while (true) {
-            delay(TICK_MILLIS)
+            delay(TICK_MILLIS.milliseconds)
             if (activeKey == null || !isPlaying) continue
             val state = player.currentPlayerState()
             val isBuffering = state == AudioPlayerState.BUFFERING

@@ -31,6 +31,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_attach_sticker
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -69,7 +70,7 @@ internal fun AttachChoices(
     LaunchedEffect(Unit) {
         appearance.forEachIndexed { index, item ->
             launch {
-                delay(index * CHOICE_STAGGER_MILLIS)
+                delay((index * CHOICE_STAGGER_MILLIS).milliseconds)
                 item.animateTo(1f, choiceSpec)
             }
         }

@@ -41,6 +41,7 @@ import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -86,7 +87,7 @@ internal fun FriendQueryEffect(state: TextFieldState, onAction: (GroupsAction) -
         snapshotFlow { state.text.toString() }
             .map(MetoUserSearch::normalize)
             .distinctUntilChanged()
-            .debounce(MetoUserSearch.DEBOUNCE_MILLIS)
+            .debounce(MetoUserSearch.DEBOUNCE_MILLIS.milliseconds)
             .collect { query -> onAction(GroupsAction.FriendQueryChanged(query)) }
     }
 }

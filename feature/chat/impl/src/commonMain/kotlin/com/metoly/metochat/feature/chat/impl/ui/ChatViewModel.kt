@@ -106,6 +106,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -1617,7 +1618,7 @@ internal class ChatViewModel(
                 }
                 .filterNotNull()
                 .distinctUntilChanged()
-                .debounce(MARK_READ_DEBOUNCE_MILLIS)
+                .debounce(MARK_READ_DEBOUNCE_MILLIS.milliseconds)
                 .collect { newestId -> markAsRead(newestId) }
         }
     }

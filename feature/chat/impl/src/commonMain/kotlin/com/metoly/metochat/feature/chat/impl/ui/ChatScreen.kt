@@ -156,6 +156,7 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
+import kotlin.time.Duration.Companion.milliseconds
 
 /** Shows the scroll-to-bottom button once the newest rows are this far out of view. */
 private const val SCROLL_TO_BOTTOM_THRESHOLD = 3
@@ -389,7 +390,7 @@ internal fun ChatScreen(
     // The tint of a message the chat jumped to goes away by itself; a new jump restarts it.
     LaunchedEffect(highlightedKey) {
         val jumped = highlightedKey ?: return@LaunchedEffect
-        delay(HIGHLIGHT_MILLIS)
+        delay(HIGHLIGHT_MILLIS.milliseconds)
         if (highlightedKey == jumped) highlightedKey = null
     }
     // A picked search result: scroll the timeline to that message, paging back until it is there.
@@ -448,7 +449,7 @@ internal fun ChatScreen(
                     } else {
                         listState.animateScrollToItem(index)
                         highlightedKey = currentItems.getOrNull(index)?.key
-                        delay(HIGHLIGHT_MILLIS)
+                        delay(HIGHLIGHT_MILLIS.milliseconds)
                         highlightedKey = null
                     }
                 }

@@ -41,6 +41,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The signed-in user's own profile — photo, names, username, bio (ADR 0017) — and the
@@ -245,7 +246,7 @@ internal class ProfileViewModel(
     @OptIn(FlowPreview::class)
     private suspend fun observeTypedUsername() {
         typedUsername
-            .debounce(USERNAME_LOOKUP_DEBOUNCE_MILLIS)
+            .debounce(USERNAME_LOOKUP_DEBOUNCE_MILLIS.milliseconds)
             .distinctUntilChanged()
             .collectLatest { typed ->
                 if (sheet.value !is ProfileSheet.Details) return@collectLatest

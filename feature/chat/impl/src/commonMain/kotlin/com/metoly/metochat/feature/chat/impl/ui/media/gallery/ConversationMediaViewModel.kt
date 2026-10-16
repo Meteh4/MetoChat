@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.datetime.TimeZone
 
 /**
@@ -103,7 +104,7 @@ internal class ConversationMediaViewModel(
         when (val result = loadOlderMessages(conversationId)) {
             is AppResult.Success -> {
                 // A page without media changes nothing here: wait briefly for one that does.
-                withTimeoutOrNull(OLDER_PAGE_WAIT_MS) { media.first { it !== before } }
+                withTimeoutOrNull(OLDER_PAGE_WAIT_MS.milliseconds) { media.first { it !== before } }
                 if ((media.value?.items?.size ?: 0) <= before.items.size) fruitlessLoads++
             }
             is AppResult.Failure -> {

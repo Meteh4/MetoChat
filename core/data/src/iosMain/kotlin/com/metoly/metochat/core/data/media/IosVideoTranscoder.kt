@@ -8,6 +8,7 @@ import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
@@ -140,7 +141,7 @@ internal class IosVideoTranscoder(private val ioDispatcher: CoroutineDispatcher)
     private suspend fun reportProgress(session: AVAssetExportSession, onProgress: (Float) -> Unit) {
         while (currentCoroutineContext().isActive) {
             onProgress(session.progress.coerceIn(0f, 1f))
-            delay(PROGRESS_INTERVAL_MS)
+            delay(PROGRESS_INTERVAL_MS.milliseconds)
         }
     }
 
