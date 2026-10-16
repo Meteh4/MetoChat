@@ -483,7 +483,6 @@ private fun StarredHeroState(
             MetoSecondaryButton(
                 text = actionLabel,
                 onClick = onAction,
-                fillMaxWidth = false,
                 modifier = Modifier.padding(top = MetoSpacing.xs),
             )
         }

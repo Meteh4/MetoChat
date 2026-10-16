@@ -352,7 +352,6 @@ private fun SearchHeroState(
             MetoSecondaryButton(
                 text = actionLabel,
                 onClick = onAction,
-                fillMaxWidth = false,
                 modifier = Modifier.padding(top = MetoSpacing.xs),
             )
         }
