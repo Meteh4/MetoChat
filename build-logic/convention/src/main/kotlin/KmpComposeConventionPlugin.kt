@@ -52,6 +52,29 @@ class KmpComposeConventionPlugin : Plugin<Project> {
             configurations.matching { it.name == "androidRuntimeClasspath" }.configureEach {
                 dependencies.addLater(libs.library("compose-uiTooling"))
             }
+
+            // Compose Resource Generator (KotlinPoet) wraps `impl` in backticks in package headers;
+            // strip redundant backticks from generated accessors/collectors so IDE inspections stay clean.
+            tasks.matching {
+                it.name == "generateResClass" ||
+                    it.name.startsWith("generateResourceAccessorsFor") ||
+                    it.name.startsWith("generateExpectResourceCollectorsFor") ||
+                    it.name.startsWith("generateActualResourceCollectorsFor")
+            }.configureEach {
+                inputs.property("suppressGeneratedIdeWarnings", 1)
+                doLast {
+                    val suppression = "@file:Suppress(\"RemoveRedundantBackticks\")\n"
+                    outputs.files.files.forEach { outputRoot ->
+                        outputRoot.walkTopDown()
+                            .filter { it.isFile && it.extension == "kt" }
+                            .forEach { ktFile ->
+                                val content = ktFile.readText().replace(".`impl`.", ".impl.")
+                                val updated = if (content.startsWith(suppression)) content else suppression + content
+                                ktFile.writeText(updated)
+                            }
+                    }
+                }
+            }
         }
     }
 }
