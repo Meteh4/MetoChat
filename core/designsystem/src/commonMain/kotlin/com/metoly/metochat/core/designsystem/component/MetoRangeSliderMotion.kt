@@ -48,9 +48,9 @@ internal class MetoRangeSliderMotion(
     private val spec: AnimationSpec<Float>,
     private val scope: CoroutineScope,
 ) {
-    private val startAnim = Animatable(initialStart.coerceIn(0f, 1f), visibilityThreshold = SETTLE_THRESHOLD)
-    private val endAnim = Animatable(initialEnd.coerceIn(0f, 1f), visibilityThreshold = SETTLE_THRESHOLD)
-    private val playheadAnim = Animatable(initialPlayhead.coerceIn(0f, 1f), visibilityThreshold = SETTLE_THRESHOLD)
+    private val startAnim = Animatable(initialStart.coerceIn(0f, 1f), visibilityThreshold = THUMB_SETTLE_THRESHOLD)
+    private val endAnim = Animatable(initialEnd.coerceIn(0f, 1f), visibilityThreshold = THUMB_SETTLE_THRESHOLD)
+    private val playheadAnim = Animatable(initialPlayhead.coerceIn(0f, 1f), visibilityThreshold = THUMB_SETTLE_THRESHOLD)
 
     private var activeThumb: MetoRangeActiveThumb? by mutableStateOf(null)
     private var startPoint: Float by mutableStateOf(initialStart.coerceIn(0f, 1f))
@@ -210,7 +210,7 @@ internal class RangeSliderGeometry(
         handleCenterX(endFraction, width, insetPx, handleWidthPx, isStart = false, hasTrackContent, mirrored)
 
     fun fractionAt(x: Float, width: Float): Float =
-        pointerFraction(x, width, insetPx, mirrored)
+        fractionAt(x, width, insetPx, mirrored)
 }
 
 @Composable
