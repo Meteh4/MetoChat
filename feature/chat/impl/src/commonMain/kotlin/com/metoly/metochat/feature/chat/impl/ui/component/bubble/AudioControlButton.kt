@@ -279,7 +279,15 @@ private fun DrawScope.drawDiscPerimeterRing(
     val arcSize = Size(size.width - strokePx, size.height - strokePx)
     val topLeft = Offset(inset, inset)
     if (active) {
-        drawArc(tint.copy(alpha = PROGRESS_TRACK_ALPHA), 0f, FULL_CIRCLE_DEGREES, false, topLeft, arcSize, Stroke(width = strokePx))
+        drawArc(
+            color = tint.copy(alpha = PROGRESS_TRACK_ALPHA),
+            startAngle = 0f,
+            sweepAngle = FULL_CIRCLE_DEGREES,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokePx),
+        )
         drawArc(
             color = tint,
             startAngle = if (hasDeterminateProgress) TOP_START_ANGLE else spinAngle,
@@ -290,6 +298,14 @@ private fun DrawScope.drawDiscPerimeterRing(
             style = Stroke(width = strokePx, cap = StrokeCap.Round),
         )
     } else if (isPlaying) {
-        drawArc(tint.copy(alpha = ACTIVE_RING_ALPHA), 0f, FULL_CIRCLE_DEGREES, false, topLeft, arcSize, Stroke(width = strokePx))
+        drawArc(
+            color = tint.copy(alpha = ACTIVE_RING_ALPHA),
+            startAngle = 0f,
+            sweepAngle = FULL_CIRCLE_DEGREES,
+            useCenter = false,
+            topLeft = topLeft,
+            size = arcSize,
+            style = Stroke(width = strokePx),
+        )
     }
 }

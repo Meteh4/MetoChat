@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -25,7 +26,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -33,8 +33,7 @@ import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.model.MediaFormatter
-import com.metoly.metochat.feature.chat.impl.model.MessageBodyUi
+import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_audio_file_download
 import com.metoly.metochat.feature.chat.impl.resources.chat_audio_file_pause
@@ -43,6 +42,7 @@ import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioSeekBar
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -71,7 +71,7 @@ internal fun AudioFileMessage(
     onDownload: () -> Unit,
     onPrepare: () -> Unit,
     isOwn: Boolean,
-    shape: Shape,
+    shape: RoundedCornerShape,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
@@ -113,7 +113,7 @@ internal fun AudioFileMessage(
             uploadProgress = uploadProgress,
             isBusy = playback.preparingKey == messageKey || (isSending && uploadProgress == null),
         )
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxxs)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs)) {
             AudioFileHeader(
                 fileName = audio.fileName,
                 badge = audioFormatBadgeLabel(audio.fileName, audio.file.mimeType),
@@ -135,7 +135,7 @@ internal fun AudioFileMessage(
 
 @Composable
 private fun AudioCardSurface(
-    shape: Shape,
+    shape: RoundedCornerShape,
     isActive: Boolean,
     isHighlighted: Boolean,
     modifier: Modifier = Modifier,
@@ -195,7 +195,7 @@ private fun AudioFileHeader(fileName: String, badge: String?) {
             text = fileName,
             style = MaterialTheme.typography.titleSmall,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
+            overflow = TextOverflow.MiddleEllipsis,
             modifier = Modifier.weight(1f),
         )
         if (badge != null) {
@@ -207,7 +207,7 @@ private fun AudioFileHeader(fileName: String, badge: String?) {
                 modifier = Modifier
                     .clip(CircleShape)
                     .background(accentColor.copy(alpha = BADGE_BG_ALPHA))
-                    .padding(horizontal = MetoSpacing.xs, vertical = MetoSpacing.xxxs),
+                    .padding(horizontal = MetoSpacing.xs, vertical = MetoSpacing.xxs / 2),
             )
         }
     }
@@ -224,7 +224,8 @@ private fun AudioFileFooter(
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
     val timeText = formatAudioFileTime(audio.durationMillis, playback, isActive, scrubFraction)
-    val sizeText = audio.file.sizeBytes?.takeIf { it > 0L }?.let(MediaFormatter::formatFileSize)
+    val sizeText = audio.file.sizeBytes?.takeIf { it > 0L }?.let(MediaFormatter::fileSize)
+        ?: audio.details.takeIf { it.isNotEmpty() }
     if (timeText == null && sizeText == null) return
     val timeColor by animateColorAsState(
         targetValue = if (isHighlighted) MetoAttachmentColors.Audio else colors.onSurfaceVariant,
@@ -261,13 +262,13 @@ private fun formatAudioFileTime(
     return when {
         scrubFraction != null && totalMillis != null -> {
             val targetMillis = (totalMillis * scrubFraction.coerceIn(0f, 1f)).toLong()
-            "${MediaFormatter.formatDurationMillis(targetMillis)} / ${MediaFormatter.formatDurationMillis(totalMillis)}"
+            "${MediaFormatter.duration(targetMillis)} / ${MediaFormatter.duration(totalMillis)}"
         }
         isActive && totalMillis != null -> {
-            "${MediaFormatter.formatDurationMillis(playback.positionMillis)} / ${MediaFormatter.formatDurationMillis(totalMillis)}"
+            "${MediaFormatter.duration(playback.positionMillis)} / ${MediaFormatter.duration(totalMillis)}"
         }
-        isActive -> MediaFormatter.formatDurationMillis(playback.positionMillis)
-        totalMillis != null -> MediaFormatter.formatDurationMillis(totalMillis)
+        isActive -> MediaFormatter.duration(playback.positionMillis)
+        totalMillis != null -> MediaFormatter.duration(totalMillis)
         else -> null
     }
 }

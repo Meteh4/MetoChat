@@ -45,7 +45,7 @@ private val WaveformHeight = 32.dp
 private val BarWidth = 3.dp
 private val BarMinHeight = 4.dp
 private const val BAR_FILL_RATIO = 0.56f
-private const val BYTE_MAX = 255f
+private const val MAX_LEVEL = 100f
 private const val SEEK_STEP = 0.1f
 private const val FRONTIER_SWELL_RADIUS_BARS = 1.8f
 private const val FRONTIER_IDLE_LIFT = 0.10f
@@ -232,7 +232,7 @@ private fun DrawScope.drawWaveformBars(
 
     for (i in 0 until count) {
         val sampleIndex = if (waveform.isEmpty()) 0 else (i * waveform.size) / count
-        val raw = waveform.getOrElse(sampleIndex) { 0 }.coerceIn(0, 255) / BYTE_MAX
+        val raw = waveform.getOrElse(sampleIndex) { 0 }.coerceIn(0, 100) / MAX_LEVEL
         val proximity = (1f - (abs((i + 0.5f) - frontierBar) / FRONTIER_SWELL_RADIUS_BARS)).coerceIn(0f, 1f)
         val barH = max(minBarH, (raw + proximity * swellBoost).coerceIn(0f, 1f) * size.height)
         val x = i * slotWidth + (slotWidth - barW) / 2f

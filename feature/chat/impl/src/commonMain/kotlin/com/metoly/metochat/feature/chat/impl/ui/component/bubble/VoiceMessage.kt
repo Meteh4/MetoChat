@@ -34,14 +34,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.theme.MetoRadius
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.model.MediaFormatter
-import com.metoly.metochat.feature.chat.impl.model.MessageBodyUi
+import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_voice_download
 import com.metoly.metochat.feature.chat.impl.resources.chat_voice_pause
@@ -50,10 +47,10 @@ import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.audio.VoiceWaveform
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-private val DefaultVoiceShape = RoundedCornerShape(MetoRadius.lg)
 private val CardOutlineWidth = 1.dp
 private val MicIconSize = 13.dp
 private val UnplayedDotSize = 6.dp
@@ -76,9 +73,9 @@ internal fun VoiceMessage(
     onDownload: () -> Unit,
     onPrepare: () -> Unit,
     isOwn: Boolean,
+    shape: RoundedCornerShape,
     modifier: Modifier = Modifier,
     uploadProgress: Float? = null,
-    shape: Shape = DefaultVoiceShape,
     enabled: Boolean = true,
 ) {
     val download = downloads.stateOf(audio.source)
@@ -146,7 +143,7 @@ internal fun VoiceMessage(
 
 @Composable
 private fun VoiceCardSurface(
-    shape: Shape,
+    shape: RoundedCornerShape,
     isActive: Boolean,
     isHighlighted: Boolean,
     modifier: Modifier = Modifier,
@@ -233,7 +230,7 @@ private fun VoiceMessageFooter(
             ) {
                 Box(
                     modifier = Modifier
-                        .padding(start = MetoSpacing.xxxs)
+                        .padding(start = MetoSpacing.xxs)
                         .size(UnplayedDotSize)
                         .clip(CircleShape)
                         .background(colors.primary),
@@ -243,7 +240,7 @@ private fun VoiceMessageFooter(
         val sizeBytes = audio.file.sizeBytes
         if (!isOwn && download !is MediaDownloadUi.Downloaded && sizeBytes != null && sizeBytes > 0L) {
             Text(
-                text = MediaFormatter.formatFileSize(sizeBytes),
+                text = MediaFormatter.fileSize(sizeBytes),
                 style = MaterialTheme.typography.labelSmall,
                 color = colors.onSurfaceVariant,
             )
@@ -265,12 +262,12 @@ private fun formatVoiceTime(
     return when {
         scrubFraction != null && totalMillis > 0L -> {
             val targetMillis = (totalMillis * scrubFraction.coerceIn(0f, 1f)).toLong()
-            "${MediaFormatter.formatDurationMillis(targetMillis)} / ${MediaFormatter.formatDurationMillis(totalMillis)}"
+            "${MediaFormatter.duration(targetMillis)} / ${MediaFormatter.duration(totalMillis)}"
         }
         isActive && totalMillis > 0L -> {
-            "${MediaFormatter.formatDurationMillis(playback.positionMillis)} / ${MediaFormatter.formatDurationMillis(totalMillis)}"
+            "${MediaFormatter.duration(playback.positionMillis)} / ${MediaFormatter.duration(totalMillis)}"
         }
-        isActive -> MediaFormatter.formatDurationMillis(playback.positionMillis)
-        else -> MediaFormatter.formatDurationMillis(totalMillis)
+        isActive -> MediaFormatter.duration(playback.positionMillis)
+        else -> MediaFormatter.duration(totalMillis)
     }
 }
