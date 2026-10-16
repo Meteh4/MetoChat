@@ -36,10 +36,14 @@ dependencies {
 }
 
 // Room's KSP codegen emits explicit `public`/`protected` modifiers inside `internal` `_Impl`
-// classes, split declarations/assignments, `map.put()` calls, and fully-qualified type names,
-// which IntelliJ inspections flag when scanning `build/generated/ksp/`.
+// classes, split declarations/assignments, `map.put()` calls, and unmutated `var _index` locals;
+// rewrite those patterns in generated sources and add file-level suppressions for remaining codegen output.
+val kspPutCallRegex = Regex("""^(\s+)([A-Za-z0-9_]+)\.put\(([^,\n]+),\s*([^)\n]+)\)$""", RegexOption.MULTILINE)
+val kspSplitAssignRegex = Regex("""^(\s+)val (_[A-Za-z0-9_]+): ([^\n=]+)\n\1\2 = """, RegexOption.MULTILINE)
+val kspStmtBlockRegex = Regex("""var _index: Int = 1\b[\s\S]*?_stmt\.close\(\)""")
+
 tasks.matching { it.name.startsWith("ksp") }.configureEach {
-    inputs.property("suppressGeneratedIdeWarnings", 6)
+    inputs.property("suppressGeneratedIdeWarnings", 7)
     val kspGeneratedRoot = layout.buildDirectory.dir("generated/ksp")
     doLast {
         val suppression =
@@ -49,12 +53,26 @@ tasks.matching { it.name.startsWith("ksp") }.configureEach {
             outputRoot.walkTopDown()
                 .filter { it.isFile && it.extension == "kt" }
                 .forEach { ktFile ->
-                    val content = ktFile.readText()
-                    if (!content.startsWith(suppression)) {
-                        val cleaned = content.lineSequence()
+                    val transformed = ktFile.readText()
+                        .let { kspPutCallRegex.replace(it, "$1$2[$3] = $4") }
+                        .let { kspSplitAssignRegex.replace(it, "$1val $2: $3 = ") }
+                        .let { text ->
+                            kspStmtBlockRegex.replace(text) { match ->
+                                val block = match.value
+                                if ("_index++" in block || "_index +=" in block) {
+                                    block
+                                } else {
+                                    block.replaceFirst("var _index: Int = 1", "val _index: Int = 1")
+                                }
+                            }
+                        }
+                    if (!transformed.startsWith(suppression)) {
+                        val cleaned = transformed.lineSequence()
                             .dropWhile { it.startsWith("@file:Suppress(") }
                             .joinToString("\n")
                         ktFile.writeText(suppression + cleaned)
+                    } else {
+                        ktFile.writeText(transformed)
                     }
                 }
         }

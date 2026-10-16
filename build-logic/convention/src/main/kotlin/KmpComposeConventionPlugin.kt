@@ -55,15 +55,16 @@ class KmpComposeConventionPlugin : Plugin<Project> {
             }
 
             // Compose Resource Generator (KotlinPoet) wraps `impl` in backticks in package headers
-            // and emits `map.put(...)` calls in resource collectors; strip redundant backticks and
-            // prepend file-level suppressions so IDE inspections stay clean.
+            // and emits `map.put(...)` calls in resource collectors; rewrite those patterns in the
+            // generated sources and add file-level suppressions for remaining generator artifacts.
+            val putCallRegex = Regex("""^(\s+)([A-Za-z0-9_]+)\.put\(([^,\n]+),\s*([^)\n]+)\)$""", RegexOption.MULTILINE)
             tasks.matching {
                 it.name == "generateResClass" ||
                     it.name.startsWith("generateResourceAccessorsFor") ||
                     it.name.startsWith("generateExpectResourceCollectorsFor") ||
                     it.name.startsWith("generateActualResourceCollectorsFor")
             }.configureEach {
-                inputs.property("suppressGeneratedIdeWarnings", 5)
+                inputs.property("suppressGeneratedIdeWarnings", 6)
                 val composeGeneratedRoot = layout.buildDirectory.dir("generated/compose/resourceGenerator/kotlin")
                 doLast {
                     val suppression =
@@ -73,14 +74,16 @@ class KmpComposeConventionPlugin : Plugin<Project> {
                         outputRoot.walkTopDown()
                             .filter { it.isFile && it.extension == "kt" }
                             .forEach { ktFile ->
-                                val content = ktFile.readText().replace(".`impl`.", ".impl.")
-                                if (!content.startsWith(suppression)) {
-                                    val cleaned = content.lineSequence()
+                                val transformed = ktFile.readText()
+                                    .replace(".`impl`.", ".impl.")
+                                    .let { putCallRegex.replace(it, "$1$2[$3] = $4") }
+                                if (!transformed.startsWith(suppression)) {
+                                    val cleaned = transformed.lineSequence()
                                         .dropWhile { it.startsWith("@file:Suppress(") }
                                         .joinToString("\n")
                                     ktFile.writeText(suppression + cleaned)
                                 } else {
-                                    ktFile.writeText(content)
+                                    ktFile.writeText(transformed)
                                 }
                             }
                     }
