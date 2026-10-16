@@ -15,8 +15,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.ClipOp
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -252,19 +250,6 @@ internal fun rememberMetoLensState(
             settleSpec = settleSpec,
         )
     }
-}
-
-/**
- * Draws the block with its output clipped to [rect] ([ClipOp.Intersect]) or to everything outside
- * it ([ClipOp.Difference]). The tab labels use this to show the selected colour only inside the
- * lens, which is how the focused colour is revealed as the lens moves.
- */
-internal inline fun DrawScope.clipToRect(rect: Rect, clipOp: ClipOp, block: () -> Unit) {
-    val canvas = drawContext.canvas
-    canvas.save()
-    canvas.clipRect(rect.left, rect.top, rect.right, rect.bottom, clipOp)
-    block()
-    canvas.restore()
 }
 
 /** How far a fast lens stretches along its motion, at most. */

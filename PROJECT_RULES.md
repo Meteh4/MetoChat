@@ -212,7 +212,7 @@ All modules are configured through plugins in `build-logic/convention`; module `
 
 Example feature module:
 
-```kotlin
+```
 // feature/chat/impl/build.gradle.kts
 plugins {
     id("metochat.kmp.feature.impl")
@@ -329,7 +329,7 @@ feature/chat/impl/src/
 - State is produced with `stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)`.
 - Composables obtain the ViewModel **only at the `…Screen` level**; passing a ViewModel to child composables is **forbidden**.
 
-```kotlin
+```
 class ChatViewModel(
     private val conversationId: String,
     private val observeMessages: ObserveMessagesUseCase,
@@ -380,7 +380,7 @@ class ChatViewModel(
 
 Shared serializers for `ImmutableList` are provided in `core:common`:
 
-```kotlin
+```
 // core/common/.../serialization/ImmutableListSerializer.kt
 class ImmutableListSerializer<T>(elementSerializer: KSerializer<T>) : KSerializer<ImmutableList<T>> {
     private val delegate = ListSerializer(elementSerializer)
@@ -406,7 +406,7 @@ Every new data class is reviewed in the PR against the following five questions:
 
 ### 6.3 Example: the message model across three layers
 
-```kotlin
+```
 // core/network — DTO (Supabase contract only)
 @Serializable
 data class MessageDto(
@@ -479,7 +479,7 @@ Navigation is done **exclusively** with `androidx.navigation3` (for Compose Mult
 
 ### 7.2 Route definitions (feature `api`)
 
-```kotlin
+```
 // feature/chat/api/.../ChatRoute.kt
 @Serializable
 data class ChatRoute(val conversationId: String) : NavKey
@@ -500,14 +500,14 @@ val chatNavSerializersModule = SerializersModule {
 
 Features register their own entries without knowing about the app shell:
 
-```kotlin
+```
 // core/navigation/.../EntryProviderInstaller.kt
 fun interface EntryProviderInstaller {
     fun EntryProviderScope<NavKey>.install(navigator: Navigator)
 }
 ```
 
-```kotlin
+```
 // feature/chat/impl/.../navigation/ChatEntryInstaller.kt
 internal object ChatEntryInstaller : EntryProviderInstaller {
     override fun EntryProviderScope<NavKey>.install(navigator: Navigator) {
@@ -530,7 +530,7 @@ val chatModule = module {
 
 ### 7.4 App shell (`:shared`)
 
-```kotlin
+```
 @Composable
 fun MetoChatNavDisplay(
     navigationState: NavigationState,
@@ -582,7 +582,7 @@ All backend capabilities of the app are provided by Supabase:
 - `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (anon/publishable key) are read via **BuildKonfig** from `local.properties` / CI secrets; they MUST NOT be written in source code.
 - **The `service_role` / secret key MUST NEVER be present in the client.**
 
-```kotlin
+```
 val networkModule = module {
     single {
         createSupabaseClient(
@@ -732,7 +732,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 | **R-DI-8** | Platform-specific dependencies are provided via `expect val platformModule: Module`. |
 | **R-DI-9** | The **entire module graph** is tested in `commonTest` with `verify()` / `checkModules`; a missing definition fails CI. |
 
-```kotlin
+```
 val dataModule = module {
     singleOf(::OfflineFirstMessageRepository) { bind<MessageRepository>() }
     singleOf(::SupabaseAuthRepository) { bind<AuthRepository>() }

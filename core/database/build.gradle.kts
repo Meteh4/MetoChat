@@ -39,11 +39,11 @@ dependencies {
 // classes, split declarations/assignments, `map.put()` calls, and fully-qualified type names,
 // which IntelliJ inspections flag when scanning `build/generated/ksp/`.
 tasks.matching { it.name.startsWith("ksp") }.configureEach {
-    inputs.property("suppressGeneratedIdeWarnings", 4)
+    inputs.property("suppressGeneratedIdeWarnings", 5)
     val kspGeneratedRoot = layout.buildDirectory.dir("generated/ksp")
     doLast {
         val suppression =
-            "@file:Suppress(\"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"MayBeConstant\")\n"
+            "@file:Suppress(\"unused\", \"UnusedSymbol\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"MayBeConstant\")\n"
         val roots = outputs.files.files + listOfNotNull(kspGeneratedRoot.orNull?.asFile)
         roots.filter { it.exists() }.forEach { outputRoot ->
             outputRoot.walkTopDown()

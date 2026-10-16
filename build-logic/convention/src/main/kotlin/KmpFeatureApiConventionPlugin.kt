@@ -10,6 +10,7 @@ import org.gradle.api.Project
  * An api module only exposes `@Serializable` [androidx.navigation3.runtime.NavKey] routes
  * and must never depend on another feature's `impl`.
  */
+@Suppress("unused")
 class KmpFeatureApiConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) {
         with(target) {

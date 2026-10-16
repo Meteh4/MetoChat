@@ -28,7 +28,6 @@ class FakeMediaFileRepository : MediaFileRepository {
     val downloads = mutableListOf<String>()
     val downloadNames = mutableListOf<String>()
     val downloadKinds = mutableListOf<MediaFileKind>()
-    val progresses = mutableListOf<Float?>()
     val deleted = mutableListOf<String>()
     val savedToDevice = mutableListOf<String>()
     var deleteAllCount = 0

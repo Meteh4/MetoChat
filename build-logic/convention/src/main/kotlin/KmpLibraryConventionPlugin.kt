@@ -7,6 +7,7 @@ import org.gradle.api.Project
  * Base convention for every Kotlin Multiplatform library module.
  * Targets: Android, iosArm64, iosSimulatorArm64, Desktop (JVM).
  */
+@Suppress("unused")
 class KmpLibraryConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) {
         with(target) {

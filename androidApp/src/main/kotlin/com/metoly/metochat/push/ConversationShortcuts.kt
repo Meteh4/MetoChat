@@ -44,11 +44,6 @@ internal object ConversationShortcuts {
         runCatching { ShortcutManagerCompat.pushDynamicShortcut(context, shortcut) }
     }
 
-    /** Forgets one conversation's shortcut (the user left the chat, or it was deleted). */
-    fun remove(context: Context, conversationId: String) {
-        runCatching { ShortcutManagerCompat.removeLongLivedShortcuts(context, listOf(conversationId)) }
-    }
-
     /** Forgets every shortcut: nothing of an account may outlive its sign-out. */
     fun removeAll(context: Context) {
         runCatching { ShortcutManagerCompat.removeAllDynamicShortcuts(context) }

@@ -9,6 +9,7 @@ import org.gradle.api.Project
  * Convention for `:feature:<name>:impl` modules (screens, ViewModels, Koin module, entry installer).
  * Wires the common UI/DI/navigation stack so feature build files only list feature-specific deps.
  */
+@Suppress("unused")
 class KmpFeatureImplConventionPlugin : Plugin<Project> {
     override fun apply(target: Project) {
         with(target) {
