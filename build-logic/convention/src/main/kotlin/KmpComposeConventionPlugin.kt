@@ -3,8 +3,12 @@ import com.metoly.metochat.buildlogic.androidLibrary
 import com.metoly.metochat.buildlogic.kotlinMultiplatform
 import com.metoly.metochat.buildlogic.libs
 import com.metoly.metochat.buildlogic.library
+import org.gradle.api.Action
 import org.gradle.api.Plugin
 import org.gradle.api.Project
+import org.gradle.api.Task
+import org.gradle.api.file.Directory
+import org.gradle.api.provider.Provider
 import org.gradle.kotlin.dsl.configure
 import org.jetbrains.kotlin.compose.compiler.gradle.ComposeCompilerGradlePluginExtension
 
@@ -57,38 +61,45 @@ class KmpComposeConventionPlugin : Plugin<Project> {
             // Compose Resource Generator (KotlinPoet) wraps `impl` in backticks in package headers
             // and emits `map.put(...)` calls in resource collectors; rewrite those patterns in the
             // generated sources and add file-level suppressions for remaining generator artifacts.
-            val putCallRegex = Regex("""^(\s+)([A-Za-z0-9_]+)\.put\(([^,\n]+),\s*([^)\n]+)\)$""", RegexOption.MULTILINE)
+            val composeGeneratedRoot = layout.buildDirectory.dir("generated/compose/resourceGenerator/kotlin")
             tasks.matching {
                 it.name == "generateResClass" ||
+                    it.name == "generateComposeResClass" ||
                     it.name.startsWith("generateResourceAccessorsFor") ||
                     it.name.startsWith("generateExpectResourceCollectorsFor") ||
                     it.name.startsWith("generateActualResourceCollectorsFor")
             }.configureEach {
-                inputs.property("suppressGeneratedIdeWarnings", 6)
-                val composeGeneratedRoot = layout.buildDirectory.dir("generated/compose/resourceGenerator/kotlin")
-                doLast {
-                    val suppression =
-                        "@file:Suppress(\"unused\", \"UnusedSymbol\", \"CanBeVal\", \"RemoveRedundantBackticks\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"MayBeConstant\")\n"
-                    val roots = outputs.files.files + listOfNotNull(composeGeneratedRoot.orNull?.asFile)
-                    roots.filter { it.exists() }.forEach { outputRoot ->
-                        outputRoot.walkTopDown()
-                            .filter { it.isFile && it.extension == "kt" }
-                            .forEach { ktFile ->
-                                val transformed = ktFile.readText()
-                                    .replace(".`impl`.", ".impl.")
-                                    .let { putCallRegex.replace(it, "$1$2[$3] = $4") }
-                                if (!transformed.startsWith(suppression)) {
-                                    val cleaned = transformed.lineSequence()
-                                        .dropWhile { it.startsWith("@file:Suppress(") }
-                                        .joinToString("\n")
-                                    ktFile.writeText(suppression + cleaned)
-                                } else {
-                                    ktFile.writeText(transformed)
-                                }
-                            }
-                    }
-                }
+                inputs.property("suppressGeneratedIdeWarnings", 9)
+                doLast(PostProcessComposeResourcesAction(composeGeneratedRoot))
             }
+        }
+    }
+}
+
+/**
+ * Post-processes Compose Multiplatform resource generator outputs with a standalone [Action] class
+ * so Gradle's configuration cache never serializes a plugin or script receiver.
+ */
+private class PostProcessComposeResourcesAction(
+    private val composeGeneratedRoot: Provider<Directory>,
+) : Action<Task> {
+    override fun execute(task: Task) {
+        val putCallRegex = Regex("""^(\s+)([A-Za-z0-9_]+)\.put\(([^,\n]+),\s*([^)\n]+)\)$""", RegexOption.MULTILINE)
+        val existingSuppressRegex = Regex("""@file:Suppress\([\s\S]*?\)[ \t]*\r?\n*""")
+        val suppression =
+            "@file:Suppress(\"unused\", \"UnusedSymbol\", \"CanBeVal\", \"RemoveRedundantBackticks\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"MayBeConstant\")\n"
+
+        val roots = task.outputs.files.files + listOfNotNull(composeGeneratedRoot.orNull?.asFile)
+        roots.filter { it.exists() }.forEach { outputRoot ->
+            outputRoot.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .forEach { ktFile ->
+                    val transformed = ktFile.readText()
+                        .replace(".`impl`.", ".impl.")
+                        .let { putCallRegex.replace(it, "$1$2[$3] = $4") }
+                    val cleaned = existingSuppressRegex.replace(transformed, "").trimStart('\r', '\n')
+                    ktFile.writeText(suppression + cleaned)
+                }
         }
     }
 }
