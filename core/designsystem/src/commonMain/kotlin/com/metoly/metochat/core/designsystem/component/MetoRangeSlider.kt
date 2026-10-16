@@ -29,6 +29,7 @@ import androidx.compose.ui.draw.CacheDrawScope
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.semantics.CustomAccessibilityAction
@@ -157,10 +158,10 @@ private fun RangeSliderTrack(
     trackContent: (@Composable BoxScope.() -> Unit)?,
 ) {
     val lightBackdrop = rememberMetoBackdropState()
-    val trackShape: RoundedCornerShape = if (geometry.hasTrackContent) MaterialTheme.shapes.large else CircleShape
+    val trackShape: Shape = if (geometry.hasTrackContent) MaterialTheme.shapes.large else CircleShape
     val fill = glassFill(
         backdrop = lightBackdrop,
-        shape = trackShape,
+        shape = trackShape as? RoundedCornerShape,
         opaqueColor = MaterialTheme.colorScheme.surfaceContainerLow,
         containerColor = MaterialTheme.colorScheme.surface,
         withRim = false,
@@ -216,7 +217,7 @@ private fun RangeGlassLayer(
     geometry: RangeSliderGeometry,
     colors: MetoSliderColors,
     enabled: Boolean,
-    trackShape: RoundedCornerShape,
+    trackShape: Shape,
     glassModifier: Modifier,
 ) {
     if (!geometry.hasTrackContent) {
