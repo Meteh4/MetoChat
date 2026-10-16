@@ -263,4 +263,4 @@ private const val LENS_RIM_TOP_ALPHA = 0.48f
 private const val LENS_RIM_MID_ALPHA = 0.32f
 private const val LENS_RIM_BOTTOM_ALPHA = 0.28f
 
-private val TWO_PI: Float = 2f * PI.toFloat()
+private const val TWO_PI: Float = 2f * PI.toFloat()
