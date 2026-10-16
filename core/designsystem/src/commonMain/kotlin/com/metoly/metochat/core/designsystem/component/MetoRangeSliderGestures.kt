@@ -29,7 +29,7 @@ import kotlin.math.abs
 internal class RangeSliderGestureCallbacks(
     val restStart: State<Float>,
     val restEnd: State<Float>,
-    val restPlayhead: State<Float>,
+    val playhead: State<(() -> Float)?>,
     val minSpan: State<Float>,
     val hasPlayhead: Boolean,
     val startSource: MutableInteractionSource,
@@ -39,7 +39,10 @@ internal class RangeSliderGestureCallbacks(
     val onPlayheadFraction: State<((Float) -> Unit)?>,
     val onActiveThumb: State<((MetoRangeActiveThumb?) -> Unit)?>,
     val onFinished: State<() -> Unit>,
-)
+) {
+    fun currentPlayhead(): Float =
+        (playhead.value?.invoke() ?: restStart.value).coerceIn(restStart.value, restEnd.value)
+}
 
 @Composable
 internal fun rememberRangeGestureCallbacks(
@@ -47,7 +50,7 @@ internal fun rememberRangeGestureCallbacks(
     valueRange: ClosedFloatingPointRange<Float>,
     restStart: State<Float>,
     restEnd: State<Float>,
-    restPlayhead: State<Float>,
+    playhead: State<(() -> Float)?>,
     restMinSpan: State<Float>,
     hasPlayhead: Boolean,
     startSource: MutableInteractionSource,
@@ -68,7 +71,7 @@ internal fun rememberRangeGestureCallbacks(
     val reportFinished = rememberUpdatedState<() -> Unit> { onValueChangeFinished?.invoke() }
     return remember(startSource, endSource, playheadSource, hasPlayhead) {
         RangeSliderGestureCallbacks(
-            restStart, restEnd, restPlayhead, restMinSpan, hasPlayhead,
+            restStart, restEnd, playhead, restMinSpan, hasPlayhead,
             startSource, endSource, playheadSource,
             reportRange, reportPlayhead, reportActiveThumb, reportFinished,
         )
@@ -109,12 +112,12 @@ internal fun Modifier.metoRangeSliderGestures(
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
             val width = size.width.toFloat().coerceAtLeast(1f)
-            val initialGrip = pickRangeGrip(
+            val activeGrip = pickRangeGrip(
                 down.position.x, width, motion.startFraction, motion.endFraction, geometry, callbacks.hasPlayhead,
             ) ?: return@awaitEachGesture
 
             val press = PressInteraction.Press(down.position)
-            val primarySource = sourceForGrip(initialGrip, callbacks)
+            val primarySource = sourceForGrip(activeGrip, callbacks)
             primarySource.tryEmit(press)
 
             val claim = awaitRangeSliderClaim(down.id, slop, holdMillis)
@@ -123,32 +126,23 @@ internal fun Modifier.metoRangeSliderGestures(
                 return@awaitEachGesture
             }
 
-            val canSlideWindow = initialGrip == MetoRangeActiveThumb.Playhead &&
-                claim.heldWithoutMoving &&
-                (callbacks.restEnd.value - callbacks.restStart.value) < WHOLE_WINDOW_THRESHOLD
-            val activeGrip = if (canSlideWindow) MetoRangeActiveThumb.Window else initialGrip
-            if (activeGrip == MetoRangeActiveThumb.Window) {
-                callbacks.startSource.tryEmit(press)
-                callbacks.endSource.tryEmit(press)
-            }
-
-            haptics.selectionChanged()
-            callbacks.onActiveThumb.value?.invoke(activeGrip)
-
             if (claim.change != null) {
+                haptics.selectionChanged()
+                callbacks.onActiveThumb.value?.invoke(activeGrip)
                 val downSpan = (callbacks.restEnd.value - callbacks.restStart.value).coerceAtLeast(callbacks.minSpan.value)
                 val dragged = dragRangeGrip(
                     down.id, claim.change, activeGrip, down.position.x, callbacks.restStart.value,
                     downSpan, width, motion, geometry, callbacks, haptics,
                 )
                 releaseGripSources(activeGrip, press, dragged, callbacks)
-                motion.releaseThumb(activeGrip, callbacks.restStart, callbacks.restEnd, callbacks.restPlayhead)
+                motion.releaseThumb(callbacks.restStart.value, callbacks.restEnd.value, callbacks.currentPlayhead())
+                callbacks.onActiveThumb.value?.invoke(null)
+                callbacks.onFinished.value()
             } else {
-                handleTapOnRange(activeGrip, down.position.x, width, geometry, callbacks)
+                haptics.selectionChanged()
+                handleTapOnRange(activeGrip, down.position.x, width, motion, geometry, callbacks)
                 releaseGripSources(activeGrip, press, completed = true, callbacks)
             }
-            callbacks.onActiveThumb.value?.invoke(null)
-            callbacks.onFinished.value()
         }
     }
 }
@@ -183,6 +177,7 @@ private fun handleTapOnRange(
     grip: MetoRangeActiveThumb,
     pointerX: Float,
     width: Float,
+    motion: MetoRangeSliderMotion,
     geometry: RangeSliderGeometry,
     callbacks: RangeSliderGestureCallbacks,
 ) {
@@ -190,21 +185,28 @@ private fun handleTapOnRange(
     when (grip) {
         MetoRangeActiveThumb.Playhead -> {
             val clamped = fraction.coerceIn(callbacks.restStart.value, callbacks.restEnd.value)
+            motion.settlePlayheadTo(clamped)
             callbacks.onPlayheadFraction.value?.invoke(clamped)
         }
         MetoRangeActiveThumb.Start -> {
-            val (nextStart, _) = clampRangeStart(fraction, callbacks.restEnd.value, callbacks.minSpan.value)
-            callbacks.onRangeFraction.value(nextStart..callbacks.restEnd.value)
+            if (!geometry.hasTrackContent) {
+                val (nextStart, _) = clampRangeStart(fraction, callbacks.restEnd.value, callbacks.minSpan.value)
+                callbacks.onRangeFraction.value(nextStart..callbacks.restEnd.value)
+                callbacks.onFinished.value()
+            }
         }
         MetoRangeActiveThumb.End -> {
-            val (nextEnd, _) = clampRangeEnd(fraction, callbacks.restStart.value, callbacks.minSpan.value)
-            callbacks.onRangeFraction.value(callbacks.restStart.value..nextEnd)
+            if (!geometry.hasTrackContent) {
+                val (nextEnd, _) = clampRangeEnd(fraction, callbacks.restStart.value, callbacks.minSpan.value)
+                callbacks.onRangeFraction.value(callbacks.restStart.value..nextEnd)
+                callbacks.onFinished.value()
+            }
         }
         MetoRangeActiveThumb.Window -> Unit
     }
 }
 
-private class RangeSliderClaim(val change: PointerInputChange?, val aborted: Boolean, val heldWithoutMoving: Boolean)
+private class RangeSliderClaim(val change: PointerInputChange?, val aborted: Boolean)
 
 private suspend fun AwaitPointerEventScope.awaitRangeSliderClaim(
     pointerId: PointerId,
@@ -219,21 +221,21 @@ private suspend fun AwaitPointerEventScope.awaitRangeSliderClaim(
             held = true
             continue
         }
-        val change = event.changes.firstOrNull { it.id == pointerId } ?: return RangeSliderClaim(null, true, held)
+        val change = event.changes.firstOrNull { it.id == pointerId } ?: return RangeSliderClaim(null, aborted = true)
         if (!change.pressed) {
             change.consume()
-            return RangeSliderClaim(null, aborted = false, held)
+            return RangeSliderClaim(null, aborted = false)
         }
         if (held) {
             change.consume()
-            return RangeSliderClaim(change, aborted = false, heldWithoutMoving = true)
+            return RangeSliderClaim(change, aborted = false)
         }
         moved += change.positionChange()
         if (abs(moved.x) > slop) {
             change.consume()
-            return RangeSliderClaim(change, aborted = false, heldWithoutMoving = false)
+            return RangeSliderClaim(change, aborted = false)
         }
-        if (abs(moved.y) > slop || change.isConsumed) return RangeSliderClaim(null, aborted = true, false)
+        if (abs(moved.y) > slop || change.isConsumed) return RangeSliderClaim(null, aborted = true)
     }
 }
 
@@ -288,7 +290,7 @@ private fun stepGripAt(
     val raw = geometry.fractionAt(pointerX, width)
     var nextStart = callbacks.restStart.value
     var nextEnd = callbacks.restEnd.value
-    var nextPlayhead = callbacks.restPlayhead.value
+    var nextPlayhead = callbacks.currentPlayhead()
     var bounded = false
     when (grip) {
         MetoRangeActiveThumb.Start -> {
@@ -355,5 +357,3 @@ internal fun Modifier.metoRangeSliderKeys(
     }
     true
 }
-
-private const val WHOLE_WINDOW_THRESHOLD = 0.98f

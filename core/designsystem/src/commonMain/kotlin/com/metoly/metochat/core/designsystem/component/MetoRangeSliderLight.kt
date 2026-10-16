@@ -49,6 +49,20 @@ internal class RangeSliderLight(
     val thumbColor: Color = colors.thumbColorFor(enabled)
     val thumbSize: Size = thumbSizeFor(trackHeight)
 
+    /** Deep darkened variation of [coreColor] for media-strip handles and rails. */
+    val handleBaseColor: Color = lerp(
+        coreColor,
+        Color.Black,
+        if (enabled) HANDLE_DARKEN_FRACTION else DISABLED_HANDLE_DARKEN_FRACTION,
+    )
+    val handleRailColor: Color = lerp(
+        coreColor,
+        Color.Black,
+        if (enabled) RAIL_DARKEN_FRACTION else DISABLED_HANDLE_DARKEN_FRACTION,
+    )
+    val handleHeldColor: Color = lerp(coreColor, Color.Black, HELD_HANDLE_DARKEN_FRACTION)
+    val handleGripColor: Color = lerp(coreColor, Color.White, GRIP_LIGHTEN_FRACTION)
+
     val beamLeft: Float = if (geometry.hasTrackContent) {
         (leftEdgeX - geometry.handleWidthPx).coerceAtLeast(0f)
     } else {
@@ -60,24 +74,35 @@ internal class RangeSliderLight(
         rightHandleCenterX
     }
 
-    val beamBrush: Brush = Brush.horizontalGradient(
-        0f to coreColor,
-        0.5f to tailColor,
-        1f to coreColor,
-        startX = beamLeft,
-        endX = beamRight.coerceAtLeast(beamLeft + 1f),
-    )
+    val beamBrush: Brush = if (geometry.hasTrackContent) {
+        Brush.horizontalGradient(
+            0f to handleBaseColor,
+            0.5f to handleRailColor,
+            1f to handleBaseColor,
+            startX = beamLeft,
+            endX = beamRight.coerceAtLeast(beamLeft + 1f),
+        )
+    } else {
+        Brush.horizontalGradient(
+            0f to coreColor,
+            0.5f to tailColor,
+            1f to coreColor,
+            startX = beamLeft,
+            endX = beamRight.coerceAtLeast(beamLeft + 1f),
+        )
+    }
 
     val sourceRadius: Float = trackHeight * SOURCE_RADIUS_FRACTION
+    private val sourceAccent: Color = if (geometry.hasTrackContent) handleHeldColor else hotColor
     val startSourceBrush: Brush = Brush.radialGradient(
-        0f to hotColor,
-        1f to hotColor.copy(alpha = 0f),
+        0f to sourceAccent,
+        1f to sourceAccent.copy(alpha = 0f),
         center = startCenter,
         radius = sourceRadius,
     )
     val endSourceBrush: Brush = Brush.radialGradient(
-        0f to hotColor,
-        1f to hotColor.copy(alpha = 0f),
+        0f to sourceAccent,
+        1f to sourceAccent.copy(alpha = 0f),
         center = endCenter,
         radius = sourceRadius,
     )
@@ -133,7 +158,7 @@ internal fun DrawScope.drawRangeSliderCutScrim(light: RangeSliderLight) {
 
 /**
  * Draws the light behind the glass: either the pill beam between the two thumbs (`!hasTrackContent`)
- * or the illuminated bracket and handle sources around the kept media frames (`hasTrackContent`).
+ * or the darkened-primary bracket and handle sources around the kept media frames (`hasTrackContent`).
  */
 internal fun DrawScope.drawRangeSliderBeam(
     light: RangeSliderLight,
@@ -179,7 +204,11 @@ internal fun DrawScope.drawRangeSliderThumbs(
         return
     }
     val gripSize = Size(GripWidth.toPx(), GripHeight.toPx())
-    val gripColor = lerp(Color.White.copy(alpha = GRIP_REST_ALPHA), Color.White, maxOf(startSwell, endSwell))
+    val gripColor = lerp(
+        light.handleGripColor.copy(alpha = GRIP_REST_ALPHA),
+         Color.White,
+        maxOf(startSwell, endSwell),
+    )
     drawHandleGrip(light.startCenter, gripSize, gripColor, startAlpha)
     drawHandleGrip(light.endCenter, gripSize, gripColor, endAlpha)
 }
@@ -207,50 +236,31 @@ private fun DrawScope.drawHandleGrip(center: Offset, gripSize: Size, color: Colo
 }
 
 /**
- * Draws the illuminated capsule playhead needle inside the kept window, with a soft radial halo
- * and crisp capsule core that swells when the user scrubs the playhead directly ([playheadSwell]).
+ * Draws the thin, borderless light core of the playhead bar behind its liquid glass (`RangePlayheadGlass`),
+ * strictly inside the kept frame window (shorter than the component's height, with no outer border).
  */
-internal fun DrawScope.drawRangeSliderPlayhead(
+internal fun DrawScope.drawRangeSliderPlayheadLight(
     light: RangeSliderLight,
     playheadFraction: Float,
     playheadSwell: Float,
 ) {
     val clamped = playheadFraction.coerceIn(light.startFraction, light.endFraction)
     val x = light.geometry.xOf(clamped, light.trackWidth)
-    val swellFactor = lerp(1f, PLAYHEAD_SWELL_SCALE, playheadSwell.coerceIn(0f, 1f))
-    val width = PlayheadWidth.toPx() * swellFactor
-    val overhang = PlayheadOverhang.toPx() * swellFactor
-    val height = light.trackHeight + 2f * overhang
-    val haloRadius = PlayheadHaloRadius.toPx() * swellFactor
-    val center = Offset(x, light.trackHeight / 2f)
-
-    drawCircle(
-        brush = Brush.radialGradient(
-            0f to light.hotColor.copy(alpha = PLAYHEAD_HALO_ALPHA),
-            1f to light.hotColor.copy(alpha = 0f),
-            center = center,
-            radius = haloRadius,
-        ),
-        radius = haloRadius,
-        center = center,
-    )
+    val width = lerp(PlayheadRestWidth.toPx(), PlayheadHeldWidth.toPx(), playheadSwell.coerceIn(0f, 1f))
+    val verticalInset = PlayheadVerticalInset.toPx()
+    val height = (light.trackHeight - 2f * verticalInset).coerceAtLeast(0f)
+    if (height <= 0f) return
+    val barColor = lerp(Color.White.copy(alpha = PLAYHEAD_LIGHT_REST_ALPHA), Color.White, playheadSwell.coerceIn(0f, 1f))
     drawRoundRect(
-        color = PlayheadShadowColor,
-        topLeft = Offset(x - width, -overhang),
-        size = Size(width * 2f, height),
-        cornerRadius = CornerRadius(width),
-    )
-    drawRoundRect(
-        color = Color.White,
-        topLeft = Offset(x - width / 2f, -overhang),
+        color = barColor,
+        topLeft = Offset(x - width / 2f, verticalInset),
         size = Size(width, height),
         cornerRadius = CornerRadius(width / 2f),
     )
 }
 
 /**
- * Draws the shared [color] ring of [borderWidthPx] **outside** the range slider's bounds so neither
- * the pill track nor the media frames and handles are narrowed by the border.
+ * Draws the shared [color] ring of [borderWidthPx] **outside** the pill range slider's bounds.
  */
 internal fun DrawScope.drawRangeSliderBorder(borderWidthPx: Float, cornerRadiusPx: Float, color: Color) {
     if (borderWidthPx <= 0f) return
@@ -263,18 +273,22 @@ internal fun DrawScope.drawRangeSliderBorder(borderWidthPx: Float, cornerRadiusP
     )
 }
 
+internal val PlayheadRestWidth = 2.5.dp
+internal val PlayheadHeldWidth = 3.5.dp
+internal val PlayheadVerticalInset = 5.dp
+internal const val HANDLE_DARKEN_FRACTION = 0.52f
+
 private val RailHeight = 3.5.dp
-private val GripWidth = 3.5.dp
-private val GripHeight = 20.dp
-private val PlayheadWidth = 3.5.dp
-private val PlayheadOverhang = 3.dp
-private val PlayheadHaloRadius = 14.dp
+private val GripWidth = 3.dp
+private val GripHeight = 18.dp
 private val CutScrimColor = Color.Black.copy(alpha = 0.58f)
-private val PlayheadShadowColor = Color.Black.copy(alpha = 0.38f)
+private const val RAIL_DARKEN_FRACTION = 0.38f
+private const val HELD_HANDLE_DARKEN_FRACTION = 0.25f
+private const val DISABLED_HANDLE_DARKEN_FRACTION = 0.65f
+private const val GRIP_LIGHTEN_FRACTION = 0.45f
 private const val SOURCE_RADIUS_FRACTION = 0.85f
-private const val IDLE_SOURCE_ALPHA = 0.65f
-private const val HELD_SOURCE_ALPHA = 1f
-private const val GRIP_REST_ALPHA = 0.92f
-private const val PLAYHEAD_HALO_ALPHA = 0.45f
-private const val PLAYHEAD_SWELL_SCALE = 1.35f
+private const val IDLE_SOURCE_ALPHA = 0.45f
+private const val HELD_SOURCE_ALPHA = 0.9f
+private const val GRIP_REST_ALPHA = 0.88f
+private const val PLAYHEAD_LIGHT_REST_ALPHA = 0.65f
 private const val INNER_CORNER_INSET = 0.25f

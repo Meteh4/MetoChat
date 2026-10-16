@@ -2,7 +2,6 @@ package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.BroadcastFrameClock
-import androidx.compose.runtime.mutableStateOf
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -60,10 +59,9 @@ class MetoRangeSliderMotionTest {
         assertEquals(0.65f, motion.endFraction, 0.001f)
 
         motion.releaseThumb(
-            thumb = MetoRangeActiveThumb.Window,
-            restStart = mutableStateOf(0.35f),
-            restEnd = mutableStateOf(0.65f),
-            restPlayhead = mutableStateOf(0.35f),
+            restStart = 0.35f,
+            restEnd = 0.65f,
+            restPlayhead = 0.35f,
         )
         frames(SETTLE_FRAMES)
         assertEquals(0.35f, motion.startFraction, 0.001f)
