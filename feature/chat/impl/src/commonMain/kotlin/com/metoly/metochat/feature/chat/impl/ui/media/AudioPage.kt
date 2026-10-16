@@ -149,7 +149,7 @@ private fun AudioPageContent(
             tint = accentColor,
             size = ArtworkSize,
             lightIntensity = {
-                val base = if (isPlaying) MetoIconDiscDefaults.PressedLight else MetoIconDiscDefaults.IdleLight
+                val base = if (isPlaying) MetoIconDiscDefaults.PRESSED_LIGHT else MetoIconDiscDefaults.IDLE_LIGHT
                 base * artworkBreath()
             },
         )

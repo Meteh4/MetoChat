@@ -106,7 +106,7 @@ internal fun AudioControlButton(
         label = "audioControlTint",
     )
     val baseIntensity by animateFloatAsState(
-        targetValue = if ((isPressed && canClick) || isPlaying) MetoIconDiscDefaults.PressedLight else MetoIconDiscDefaults.IdleLight,
+        targetValue = if ((isPressed && canClick) || isPlaying) MetoIconDiscDefaults.PRESSED_LIGHT else MetoIconDiscDefaults.IDLE_LIGHT,
         animationSpec = motion.fastEffectsSpec(),
         label = "audioControlLight",
     )

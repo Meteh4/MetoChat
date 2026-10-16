@@ -42,7 +42,7 @@ glass while a finger holds it.
    rest, it is a solid pill in the theme's `outline` — as tall as the track (16dp) and, like the
    toggle's disc, 1.45 times as wide as it is tall, its end cap concentric with the track's at
    either end of the range so its end lies on the track's end — drawn over the glass as its
-   content, crisp, with the shared ring drawn over it: the ring is faint (`MetoBorder.alpha`), so
+   content, crisp, with the shared ring drawn over it: the ring is faint (`MetoBorder.ALPHA`), so
    the thumb shows through it to the track's edge and the ring is never broken where the thumb
    is. There is no Material handle and no gap in the track. (Amended 2026-10-15, three times: the
    first version drew a 10dp round disc; the user asked for a pill, then for one that fills the

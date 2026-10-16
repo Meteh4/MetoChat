@@ -39,7 +39,7 @@ public fun MetoIconDisc(
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
     size: Dp = MetoIconDiscDefaults.Size,
-    lightIntensity: () -> Float = { MetoIconDiscDefaults.IdleLight },
+    lightIntensity: () -> Float = { MetoIconDiscDefaults.IDLE_LIGHT },
 ) {
     Box(
         modifier = modifier
@@ -67,7 +67,7 @@ public object MetoIconDiscDefaults {
     /** The standard icon size inside the disc. */
     public val IconSize: Dp = MetoSpacing.xl
 
-    /** The light of a disc at rest; a pressed one goes up to [PressedLight]. */
-    public const val IdleLight: Float = LIGHT_IDLE_INTENSITY
-    public const val PressedLight: Float = LIGHT_PRESSED_INTENSITY
+    /** The light of a disc at rest; a pressed one goes up to [PRESSED_LIGHT]. */
+    public const val IDLE_LIGHT: Float = LIGHT_IDLE_INTENSITY
+    public const val PRESSED_LIGHT: Float = LIGHT_PRESSED_INTENSITY
 }

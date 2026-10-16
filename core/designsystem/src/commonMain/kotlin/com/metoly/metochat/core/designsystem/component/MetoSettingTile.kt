@@ -89,7 +89,7 @@ public fun MetoSettingTile(
         label = "metoSettingTilePress",
     )
     val lightIntensity by animateFloatAsState(
-        targetValue = if (isPressed && enabled) MetoIconDiscDefaults.PressedLight else MetoIconDiscDefaults.IdleLight,
+        targetValue = if (isPressed && enabled) MetoIconDiscDefaults.PRESSED_LIGHT else MetoIconDiscDefaults.IDLE_LIGHT,
         animationSpec = motion.fastEffectsSpec(),
         label = "metoSettingTileLight",
     )

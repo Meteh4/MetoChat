@@ -22,11 +22,11 @@ public object MetoBorder {
      * 80/255. Deliberately faint so content behind a control shows through the ring instead of
      * being stamped over; a full-strength outline would compete with the control's own light.
      */
-    public const val alpha: Float = 0.31f
+    public const val ALPHA: Float = 0.31f
 
-    /** The ring colour: the theme's `outlineVariant` at [alpha], so it follows light and dark. */
+    /** The ring colour: the theme's `outlineVariant` at [ALPHA], so it follows light and dark. */
     public val color: Color
         @Composable
         @ReadOnlyComposable
-        get() = MaterialTheme.colorScheme.outlineVariant.copy(alpha = alpha)
+        get() = MaterialTheme.colorScheme.outlineVariant.copy(alpha = ALPHA)
 }
