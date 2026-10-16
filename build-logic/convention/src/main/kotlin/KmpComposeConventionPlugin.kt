@@ -61,16 +61,25 @@ class KmpComposeConventionPlugin : Plugin<Project> {
                     it.name.startsWith("generateExpectResourceCollectorsFor") ||
                     it.name.startsWith("generateActualResourceCollectorsFor")
             }.configureEach {
-                inputs.property("suppressGeneratedIdeWarnings", 1)
+                inputs.property("suppressGeneratedIdeWarnings", 2)
+                val composeGeneratedRoot = layout.buildDirectory.dir("generated/compose/resourceGenerator/kotlin")
                 doLast {
-                    val suppression = "@file:Suppress(\"RemoveRedundantBackticks\")\n"
-                    outputs.files.files.forEach { outputRoot ->
+                    val suppression =
+                        "@file:Suppress(\"RemoveRedundantBackticks\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\")\n"
+                    val roots = outputs.files.files + listOfNotNull(composeGeneratedRoot.orNull?.asFile)
+                    roots.filter { it.exists() }.forEach { outputRoot ->
                         outputRoot.walkTopDown()
                             .filter { it.isFile && it.extension == "kt" }
                             .forEach { ktFile ->
                                 val content = ktFile.readText().replace(".`impl`.", ".impl.")
-                                val updated = if (content.startsWith(suppression)) content else suppression + content
-                                ktFile.writeText(updated)
+                                if (!content.startsWith(suppression)) {
+                                    val cleaned = content.lineSequence()
+                                        .dropWhile { it.startsWith("@file:Suppress(") }
+                                        .joinToString("\n")
+                                    ktFile.writeText(suppression + cleaned)
+                                } else {
+                                    ktFile.writeText(content)
+                                }
                             }
                     }
                 }

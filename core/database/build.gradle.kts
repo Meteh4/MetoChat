@@ -36,21 +36,24 @@ dependencies {
 }
 
 // Room's KSP codegen emits explicit `public`/`protected` modifiers inside `internal` `_Impl`
-// classes and fully-qualified type names, which IntelliJ inspections flag when scanning `build/`.
+// classes, split declarations/assignments, and fully-qualified type names, which IntelliJ
+// inspections flag when scanning `build/generated/ksp/`.
 tasks.matching { it.name.startsWith("ksp") }.configureEach {
-    inputs.property("suppressGeneratedIdeWarnings", 2)
+    inputs.property("suppressGeneratedIdeWarnings", 3)
+    val kspGeneratedRoot = layout.buildDirectory.dir("generated/ksp")
     doLast {
         val suppression =
-            "@file:Suppress(\"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\")\n"
-        outputs.files.files.forEach { outputRoot ->
+            "@file:Suppress(\"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\")\n"
+        val roots = outputs.files.files + listOfNotNull(kspGeneratedRoot.orNull?.asFile)
+        roots.filter { it.exists() }.forEach { outputRoot ->
             outputRoot.walkTopDown()
                 .filter { it.isFile && it.extension == "kt" }
                 .forEach { ktFile ->
                     val content = ktFile.readText()
                     if (!content.startsWith(suppression)) {
-                        val cleaned = content.removePrefix(
-                            "@file:Suppress(\"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\")\n",
-                        )
+                        val cleaned = content.lineSequence()
+                            .dropWhile { it.startsWith("@file:Suppress(") }
+                            .joinToString("\n")
                         ktFile.writeText(suppression + cleaned)
                     }
                 }
