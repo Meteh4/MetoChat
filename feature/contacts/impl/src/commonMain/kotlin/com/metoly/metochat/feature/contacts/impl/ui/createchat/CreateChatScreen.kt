@@ -5,6 +5,8 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -46,8 +48,6 @@ import com.metoly.metochat.feature.contacts.impl.resources.create_chat_search
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_search_clear
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_section_friends
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_section_results
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_subtitle
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_title
 import com.metoly.metochat.feature.contacts.impl.ui.component.ContactsSectionHeader
 import com.metoly.metochat.feature.contacts.impl.ui.component.ContactsSheetLayout
 import com.metoly.metochat.feature.contacts.impl.ui.message.message
@@ -91,10 +91,10 @@ internal fun CreateChatDestination(
 }
 
 /**
- * The sheet that starts a direct chat, in the group sheets' language: the search box, a tile that
- * leads to adding a friend, the caption with the count, the friends as radio tiles (the chosen one
- * lit) and the primary button at the bottom, which names the friend it will open the chat with.
- * Without any friends the sheet says so and the button leads to adding one instead.
+ * The sheet that starts a direct chat, in the group sheets' language: the header, search box, a
+ * tile that leads to adding a friend, the caption with the count, and the friends as radio tiles
+ * (the chosen one lit) all scroll together above the primary button at the bottom, which names the
+ * friend it will open the chat with.
  */
 @OptIn(FlowPreview::class)
 @Composable
@@ -106,7 +106,8 @@ internal fun CreateChatScreen(
     modifier: Modifier = Modifier,
 ) {
     val searchState = rememberTextFieldState()
-    val selectedFriend = state.friends.firstOrNull { it.contact.id == state.selectedFriendId }
+    val selectedFriend = state.selectedFriend
+        ?: state.friends.firstOrNull { it.contact.id == state.selectedFriendId }
     val hasNoFriends = !state.isLoading && !state.hasFriends
     val listState = rememberLazyListState()
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -125,20 +126,15 @@ internal fun CreateChatScreen(
     }
 
     ContactsSheetLayout(
-        title = stringResource(Res.string.create_chat_title),
-        subtitle = stringResource(Res.string.create_chat_subtitle),
         toastState = toastState,
         modifier = modifier,
     ) {
-        // The device knowing friends is what keeps the search box: a search without matches must not
-        // take away the way to change or clear the query.
-        if (state.isLoading || state.hasFriends) {
-            CreateChatSearchField(state = searchState, onSearch = { keyboardController?.hide() })
-            CreateChatListHeader(state = state, onAddFriend = onAddFriend)
-        }
         CreateChatContent(
             state = state,
             listState = listState,
+            searchState = searchState,
+            onSearch = { keyboardController?.hide() },
+            onAddFriend = onAddFriend,
             onAction = onAction,
             onClearSearch = { searchState.clearText() },
             modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -185,26 +181,30 @@ private fun CreateChatPrimaryButton(
 
 /** Over the friends: the tile that leads to adding one, and the caption with how many are listed. */
 @Composable
-private fun CreateChatListHeader(state: CreateChatUiState, onAddFriend: () -> Unit) {
-    MetoDisclosureRow(
-        title = stringResource(Res.string.create_chat_action_add_friend),
-        onClick = onAddFriend,
-        icon = MetoIcons.PersonAdd,
-        tint = MetoSettingColors.Members,
-        supportingText = stringResource(Res.string.create_chat_add_friend_hint),
-        enabled = !state.isCreating,
-    )
-    ContactsSectionHeader(
-        title = stringResource(
-            if (state.searchQuery.isBlank()) Res.string.create_chat_section_friends
-            else Res.string.create_chat_section_results,
-        ),
-        count = state.friends.size.takeUnless { state.isLoading },
-    )
+internal fun CreateChatListHeader(state: CreateChatUiState, onAddFriend: () -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+        if (state.searchQuery.isBlank()) {
+            MetoDisclosureRow(
+                title = stringResource(Res.string.create_chat_action_add_friend),
+                onClick = onAddFriend,
+                icon = MetoIcons.PersonAdd,
+                tint = MetoSettingColors.Members,
+                supportingText = stringResource(Res.string.create_chat_add_friend_hint),
+                enabled = !state.isCreating,
+            )
+        }
+        ContactsSectionHeader(
+            title = stringResource(
+                if (state.searchQuery.isBlank()) Res.string.create_chat_section_friends
+                else Res.string.create_chat_section_results,
+            ),
+            count = state.friends.size.takeUnless { state.isLoading },
+        )
+    }
 }
 
 @Composable
-private fun CreateChatSearchField(state: TextFieldState, onSearch: () -> Unit) {
+internal fun CreateChatSearchField(state: TextFieldState, onSearch: () -> Unit) {
     val hasText by remember(state) { derivedStateOf { state.text.isNotEmpty() } }
     val motion = MaterialTheme.motionScheme
     MetoTextField(

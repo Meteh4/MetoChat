@@ -4,4 +4,9 @@
     <string name="designsystem_navigate_back">Navigate back</string>
     <string name="designsystem_dismiss">Dismiss</string>
     <string name="designsystem_loading">Loading</string>
+    <string name="designsystem_range_state">%1$d% to %2$d%</string>
+    <string name="designsystem_range_start_back">Move start earlier</string>
+    <string name="designsystem_range_start_forward">Move start later</string>
+    <string name="designsystem_range_end_back">Move end earlier</string>
+    <string name="designsystem_range_end_forward">Move end later</string>
 </resources>

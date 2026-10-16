@@ -65,6 +65,18 @@ internal data class StickerEditorUi(
 @Immutable
 internal class StickerCutoutUi(val revision: Int, val pngBytes: ByteArray)
 
+/** The content category of a search match, used to display an icon badge alongside the snippet. */
+@Serializable
+internal enum class ChatSearchResultKind {
+    Text,
+    Photo,
+    Video,
+    Audio,
+    Document,
+    Location,
+    Poll,
+}
+
 /**
  * One match of the chat search, ready for the results list.
  *
@@ -75,6 +87,11 @@ internal class StickerCutoutUi(val revision: Int, val pngBytes: ByteArray)
  * @property text the matched text, `null` when this kind of message has none to show.
  * @property day the day it was sent (Today, Yesterday, "3 October"), as the timeline labels it.
  * @property time the clock time ("14:05") it was sent at.
+ * @property isOwnMessage `true` when the signed-in user sent this message.
+ * @property senderAvatarUrl avatar URL of the sender when known.
+ * @property kind the kind of message content that matched.
+ * @property detail secondary metadata such as file name, duration, or option count.
+ * @property thumbnailSource optional preview image for photo or video matches.
  */
 @Immutable
 @Serializable
@@ -84,6 +101,11 @@ internal data class ChatSearchResultUi(
     val text: String? = null,
     val day: DateLabel,
     val time: String,
+    val isOwnMessage: Boolean = false,
+    val senderAvatarUrl: String? = null,
+    val kind: ChatSearchResultKind = ChatSearchResultKind.Text,
+    val detail: String? = null,
+    val thumbnailSource: MediaSource? = null,
 )
 
 /**

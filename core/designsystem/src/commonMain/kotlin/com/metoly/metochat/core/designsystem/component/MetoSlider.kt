@@ -1,6 +1,5 @@
 package com.metoly.metochat.core.designsystem.component
 
-import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -54,7 +53,7 @@ import kotlin.math.roundToInt
  * colour behind it, so progress reads as lit rather than painted.
  *
  * The **thumb** is a solid pill inside the track — the toggle's unlit disc, lying along the track
- * and filling its whole height, under the ring — drawn over the glass as its content. When a finger touches
+ * and filling its whole height, edged outside by the ring — drawn over the glass as its content. When a finger touches
  * the track the thumb becomes glass: the tab bar's lens grows out of the pill, in the pill's own
  * proportions, to past the track while the pill dissolves into it ([SliderThumbLens], R-COMP-45),
  * stays as long as the finger does, and shrinks back into the pill when it lifts; a quick tap
@@ -184,17 +183,23 @@ private fun SliderTrack(
                 .then(fill.modifier),
         )
         // 3. The thumb over the glass — the glass's content — dissolving into the lens as it grows,
-        //    and the shared ring over both, so the thumb fills the track's height under the ring
-        //    and the ring is never broken by it.
+        //    clipped to the pill.
         Box(
             modifier = Modifier
                 .matchParentSize()
                 .clip(TrackShape)
-                .border(width = MetoBorder.width, color = MetoBorder.color, shape = TrackShape)
                 .drawWithCache {
                     val light = sliderLight(motion, colors, enabled)
                     onDrawBehind { drawSliderThumb(light, alpha = if (dissolves) 1f - swell.value else 1f) }
                 },
+        )
+        // 4. The shared ring drawn outside the track pill so it never narrows the track or thumb.
+        val borderColor = MetoBorder.color
+        Box(
+            modifier = Modifier.matchParentSize().drawWithCache {
+                val borderWidthPx = MetoBorder.width.toPx()
+                onDrawBehind { drawSliderBorder(borderWidthPx, borderColor) }
+            },
         )
     }
 }

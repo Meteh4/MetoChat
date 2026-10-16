@@ -60,7 +60,7 @@ internal class CreateChatViewModel(
         onFailure = { error -> _effects.send(CreateChatEffect.ShowFriendsError(error)) },
     )
 
-    private val selectedFriendId = MutableStateFlow<String?>(null)
+    private val selectedFriend = MutableStateFlow<FriendOptionUi?>(null)
     private val isCreating = MutableStateFlow(false)
 
     /** Not loaded until the list is known; on a failed refresh the last good list is kept. */
@@ -95,8 +95,10 @@ internal class CreateChatViewModel(
                 // Nothing from the server (and nothing on its way): the device's own matches.
                 else -> PagedList(MetoUserSearch.filter(page.items, searchState.query), isLoaded = true)
             },
+            storedPage = page,
             hasFriends = page.items.isNotEmpty(),
             query = searchState.query,
+            isSearchActive = searchState.isActive,
         )
     }
 
@@ -108,16 +110,25 @@ internal class CreateChatViewModel(
     val state: StateFlow<CreateChatUiState> = combine(
         shownFriends,
         observeOnlineUsers(),
-        selectedFriendId,
+        selectedFriend,
         isCreating,
         loadMoreStatus,
-    ) { shown, online, selectedId, creating, loadStatus ->
+    ) { shown, online, pickedFriend, creating, loadStatus ->
         val options = shown.friends.items.map { FriendOptionUi(contact = it.toContactUi(), isOnline = it.id in online) }
+        val resolvedFriend = resolveSelectedFriend(
+            picked = pickedFriend,
+            options = options,
+            storedPage = shown.storedPage,
+            online = online,
+            isSearchActive = shown.isSearchActive,
+        )
         CreateChatUiState(
             isLoading = !shown.friends.isLoaded,
             friends = options.toImmutableList(),
-            // A friend removed meanwhile can no longer be selected.
-            selectedFriendId = selectedId?.takeIf { id -> options.any { it.contact.id == id } },
+            // A friend removed meanwhile can no longer be selected, while a friend picked via
+            // search or from another page stays selected when returning to the paged list.
+            selectedFriendId = resolvedFriend?.contact?.id,
+            selectedFriend = resolvedFriend,
             isCreating = creating,
             canLoadMore = shown.friends.hasMore,
             loadMoreStatus = loadStatus,
@@ -128,14 +139,39 @@ internal class CreateChatViewModel(
 
     fun onAction(action: CreateChatAction) {
         when (action) {
-            is CreateChatAction.FriendClicked -> selectedFriendId.update { current ->
-                if (current == action.friendId) null else action.friendId
-            }
+            is CreateChatAction.FriendClicked -> toggleSelection(action.friendId)
             is CreateChatAction.SearchQueryChanged -> search.search(action.query)
             CreateChatAction.CreateClicked -> create()
             CreateChatAction.LoadMore -> if (search.state.value.isActive) search.loadMore() else loadMore.loadMore()
             CreateChatAction.RetryLoadMore -> if (search.state.value.isActive) search.retry() else loadMore.retry()
         }
+    }
+
+    private fun toggleSelection(friendId: String) {
+        val currentOptions = state.value.friends
+        selectedFriend.update { current ->
+            if (current?.contact?.id == friendId) {
+                null
+            } else {
+                currentOptions.firstOrNull { it.contact.id == friendId } ?: current
+            }
+        }
+    }
+
+    private fun resolveSelectedFriend(
+        picked: FriendOptionUi?,
+        options: List<FriendOptionUi>,
+        storedPage: PagedList<UserProfile>,
+        online: Set<UserId>,
+        isSearchActive: Boolean,
+    ): FriendOptionUi? {
+        if (picked == null) return null
+        val id = picked.contact.id
+        options.firstOrNull { it.contact.id == id }?.let { return it }
+        storedPage.items.firstOrNull { it.id.value == id }?.let { profile ->
+            return FriendOptionUi(contact = profile.toContactUi(), isOnline = profile.id in online)
+        }
+        return if (isSearchActive || storedPage.hasMore || !storedPage.isLoaded) picked else null
     }
 
     private fun create() {
@@ -159,8 +195,10 @@ internal class CreateChatViewModel(
     /** The list the sheet shows, and what is known about the friends behind it. */
     private data class ShownFriends(
         val friends: PagedList<UserProfile>,
+        val storedPage: PagedList<UserProfile>,
         val hasFriends: Boolean,
         val query: String,
+        val isSearchActive: Boolean,
     )
 
     private companion object {

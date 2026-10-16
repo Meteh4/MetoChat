@@ -25,7 +25,7 @@ class VideoTrimStateTest {
     fun handlesNeverComeCloserThanTheLeastSpan() {
         val state = VideoTrimState(durationMillis = 10_000, VideoEditsUi())
 
-        assertTrue(state.moveEnd(0.25f))
+        assertFalse(state.moveEnd(0.25f))
         assertEquals(2_500, state.endMillis)
         // The start stops a second before the end and says so (a haptic).
         assertTrue(state.moveStart(0.2f))
@@ -58,5 +58,53 @@ class VideoTrimStateTest {
         state.reset()
         assertTrue(state.isWhole)
         assertTrue(state.edits(muted = false).isIdentity)
+    }
+
+    @Test
+    fun panningTheWindowPreservesItsKeptDurationAndClampsAtEnds() {
+        val state = VideoTrimState(
+            durationMillis = 10_000,
+            initial = VideoEditsUi(trimStartMillis = 2_000, trimEndMillis = 5_000),
+        )
+
+        assertFalse(state.moveWindowToStart(0.4f))
+        assertEquals(4_000, state.startMillis)
+        assertEquals(7_000, state.endMillis)
+        assertEquals(3_000, state.keptMillis)
+
+        assertTrue(state.moveWindowToStart(0.85f))
+        assertEquals(7_000, state.startMillis)
+        assertEquals(10_000, state.endMillis)
+    }
+
+    @Test
+    fun commitUndoAndRedoStepThroughTrimSnapshotsIncludingReset() {
+        val state = VideoTrimState(durationMillis = 10_000, VideoEditsUi())
+        assertFalse(state.canUndo)
+        assertFalse(state.canRedo)
+
+        state.moveRange(0.2f..0.8f)
+        state.commit()
+        assertTrue(state.canUndo)
+        assertEquals(2_000, state.startMillis)
+        assertEquals(8_000, state.endMillis)
+
+        state.reset()
+        assertTrue(state.isWhole)
+        assertTrue(state.canUndo)
+
+        assertTrue(state.undo())
+        assertEquals(2_000, state.startMillis)
+        assertEquals(8_000, state.endMillis)
+        assertTrue(state.canRedo)
+
+        assertTrue(state.undo())
+        assertEquals(0, state.startMillis)
+        assertEquals(10_000, state.endMillis)
+        assertFalse(state.canUndo)
+
+        assertTrue(state.redo())
+        assertEquals(2_000, state.startMillis)
+        assertEquals(8_000, state.endMillis)
     }
 }

@@ -1,10 +1,5 @@
 package com.metoly.metochat.feature.contacts.impl.ui.createchat
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -14,20 +9,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.ui.paging.LOAD_MORE_THRESHOLD
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
@@ -39,79 +38,42 @@ import com.metoly.metochat.feature.contacts.impl.resources.create_chat_empty
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_no_friends_title
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_no_results_hint
 import com.metoly.metochat.feature.contacts.impl.resources.create_chat_no_results_message
+import com.metoly.metochat.feature.contacts.impl.resources.create_chat_subtitle
+import com.metoly.metochat.feature.contacts.impl.resources.create_chat_title
+import com.metoly.metochat.feature.contacts.impl.ui.component.ContactsSheetHeader
 import com.metoly.metochat.feature.contacts.impl.ui.createchat.component.FriendOptionItem
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private const val PLACEHOLDER_COUNT = 5
+private const val CONTENT_TYPE_SHEET_HEADER = "sheet_header"
+private const val CONTENT_TYPE_SEARCH_FIELD = "search_field"
+private const val CONTENT_TYPE_LIST_HEADER = "list_header"
 private const val CONTENT_TYPE_PLACEHOLDER = "placeholder"
+private const val CONTENT_TYPE_EMPTY = "empty"
 private const val CONTENT_TYPE_FRIEND = "friend"
 private const val CONTENT_TYPE_LOAD_MORE = "load_more"
+private const val KEY_SHEET_HEADER = "create_chat_sheet_header"
+private const val KEY_SEARCH_FIELD = "create_chat_search_field"
+private const val KEY_LIST_HEADER = "create_chat_list_header"
+private const val KEY_EMPTY = "create_chat_empty"
 private const val KEY_LOAD_MORE = "load_more"
 
 /**
- * The middle of the new-chat sheet: the friend tiles (empty ones while the first page loads) or,
- * in their place, the word that there are no friends yet or none matching the search. The list
- * stays composed under the empty states so its scroll position survives a search that finds nobody.
+ * The scrollable body of the new-chat sheet: the sheet header, search box, "Add a friend" tile,
+ * section header, and the friend tiles (or empty/no-results states) all share one [LazyColumn] so
+ * the header parts scroll out of the way when browsing a large friend list.
  */
 @Composable
 internal fun CreateChatContent(
     state: CreateChatUiState,
     listState: LazyListState,
+    searchState: TextFieldState,
+    onSearch: () -> Unit,
+    onAddFriend: () -> Unit,
     onAction: (CreateChatAction) -> Unit,
     onClearSearch: () -> Unit,
     modifier: Modifier = Modifier,
-) {
-    val mode = when {
-        state.isLoading -> CreateChatContentMode.Loading
-        !state.hasFriends -> CreateChatContentMode.NoFriends
-        state.friends.isEmpty() -> CreateChatContentMode.NoResults
-        else -> CreateChatContentMode.Friends
-    }
-    val motion = MaterialTheme.motionScheme
-    Box(modifier = modifier) {
-        AnimatedVisibility(
-            visible = mode == CreateChatContentMode.Loading || mode == CreateChatContentMode.Friends,
-            modifier = Modifier.fillMaxSize(),
-            enter = fadeIn(motion.fastEffectsSpec()),
-            exit = fadeOut(motion.fastEffectsSpec()),
-        ) {
-            FriendList(state = state, listState = listState, onAction = onAction)
-        }
-        AnimatedVisibility(
-            visible = mode == CreateChatContentMode.NoFriends || mode == CreateChatContentMode.NoResults,
-            modifier = Modifier.fillMaxSize(),
-            enter = fadeIn(motion.fastEffectsSpec()),
-            exit = fadeOut(motion.fastEffectsSpec()),
-        ) {
-            AnimatedContent(
-                targetState = mode,
-                modifier = Modifier.fillMaxSize(),
-                transitionSpec = { fadeIn(motion.fastEffectsSpec()).togetherWith(fadeOut(motion.fastEffectsSpec())) },
-                label = "createChatEmptyContent",
-            ) { shown ->
-                when (shown) {
-                    CreateChatContentMode.NoFriends -> NoFriendsState()
-                    CreateChatContentMode.NoResults -> NoMatchingFriends(
-                        query = state.searchQuery,
-                        canLoadMore = state.canLoadMore,
-                        loadMoreStatus = state.loadMoreStatus,
-                        onLoadMore = { onAction(CreateChatAction.LoadMore) },
-                        onRetryLoadMore = { onAction(CreateChatAction.RetryLoadMore) },
-                        onClearSearch = onClearSearch,
-                    )
-                    else -> Box(Modifier.fillMaxSize())
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FriendList(
-    state: CreateChatUiState,
-    listState: LazyListState,
-    onAction: (CreateChatAction) -> Unit,
 ) {
     LoadMoreNearEnd(
         listState = listState,
@@ -119,13 +81,54 @@ private fun FriendList(
         status = state.loadMoreStatus,
         onLoadMore = { onAction(CreateChatAction.LoadMore) },
     )
+    LaunchedEffect(state.friends.size, state.canLoadMore, state.loadMoreStatus, state.isLoading) {
+        if (
+            !state.isLoading &&
+            state.canLoadMore &&
+            state.loadMoreStatus == LoadMoreStatus.Idle &&
+            state.friends.size < LOAD_MORE_THRESHOLD
+        ) {
+            onAction(CreateChatAction.LoadMore)
+        }
+    }
+
     LazyColumn(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxSize(),
         state = listState,
         contentPadding = PaddingValues(bottom = MetoSpacing.sm),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {
-        if (state.isLoading) {
+        item(key = KEY_SHEET_HEADER, contentType = CONTENT_TYPE_SHEET_HEADER) {
+            ContactsSheetHeader(
+                title = stringResource(Res.string.create_chat_title),
+                subtitle = stringResource(Res.string.create_chat_subtitle),
+            )
+        }
+        // The device knowing friends is what keeps the search box: a search without matches must
+        // not take away the way to change or clear the query.
+        if (state.isLoading || state.hasFriends) {
+            item(key = KEY_SEARCH_FIELD, contentType = CONTENT_TYPE_SEARCH_FIELD) {
+                CreateChatSearchField(state = searchState, onSearch = onSearch)
+            }
+            item(key = KEY_LIST_HEADER, contentType = CONTENT_TYPE_LIST_HEADER) {
+                CreateChatListHeader(state = state, onAddFriend = onAddFriend)
+            }
+        }
+        createChatBodyItems(
+            state = state,
+            onAction = onAction,
+            onClearSearch = onClearSearch,
+        )
+    }
+}
+
+private fun LazyListScope.createChatBodyItems(
+    state: CreateChatUiState,
+    onAction: (CreateChatAction) -> Unit,
+    onClearSearch: () -> Unit,
+) {
+    when {
+        state.isLoading -> {
             items(
                 count = PLACEHOLDER_COUNT,
                 key = { index -> "placeholder_$index" },
@@ -133,7 +136,26 @@ private fun FriendList(
             ) {
                 UserTilePlaceholder()
             }
-        } else {
+        }
+        !state.hasFriends -> {
+            item(key = KEY_EMPTY, contentType = CONTENT_TYPE_EMPTY) {
+                NoFriendsState(modifier = Modifier.padding(vertical = MetoSpacing.xl))
+            }
+        }
+        state.friends.isEmpty() -> {
+            item(key = KEY_EMPTY, contentType = CONTENT_TYPE_EMPTY) {
+                NoMatchingFriends(
+                    query = state.searchQuery,
+                    canLoadMore = state.canLoadMore,
+                    loadMoreStatus = state.loadMoreStatus,
+                    onLoadMore = { onAction(CreateChatAction.LoadMore) },
+                    onRetryLoadMore = { onAction(CreateChatAction.RetryLoadMore) },
+                    onClearSearch = onClearSearch,
+                    modifier = Modifier.padding(vertical = MetoSpacing.xl),
+                )
+            }
+        }
+        else -> {
             items(items = state.friends, key = { it.contact.id }, contentType = { CONTENT_TYPE_FRIEND }) { friend ->
                 FriendOptionItem(
                     friend = friend,
@@ -159,7 +181,7 @@ private fun FriendList(
 @Composable
 private fun NoFriendsState(modifier: Modifier = Modifier) {
     Column(
-        modifier = modifier.fillMaxSize().padding(horizontal = MetoSpacing.xl),
+        modifier = modifier.fillMaxWidth().padding(horizontal = MetoSpacing.xl),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.CenterVertically),
     ) {
@@ -195,9 +217,10 @@ private fun NoMatchingFriends(
     onLoadMore: () -> Unit,
     onRetryLoadMore: () -> Unit,
     onClearSearch: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = MetoSpacing.lg),
+        modifier = modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.CenterVertically),
     ) {
@@ -230,11 +253,4 @@ private fun NoMatchingFriends(
             Text(stringResource(Res.string.create_chat_action_clear_search))
         }
     }
-}
-
-private enum class CreateChatContentMode {
-    Loading,
-    NoFriends,
-    NoResults,
-    Friends,
 }

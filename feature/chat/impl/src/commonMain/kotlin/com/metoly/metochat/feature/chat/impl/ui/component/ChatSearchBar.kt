@@ -1,5 +1,10 @@
 package com.metoly.metochat.feature.chat.impl.ui.component
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -17,6 +22,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -31,6 +37,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -58,6 +65,7 @@ private val FieldMinHeight = 48.dp
 private val SearchIconSize = 20.dp
 private val ClearIconSize = 18.dp
 private val ProgressSize = 18.dp
+private const val COUNT_BADGE_ALPHA = 0.72f
 
 /** Above this many matches the bar says "99+" instead of counting on. */
 private const val CountCap = 99
@@ -104,6 +112,9 @@ internal fun ChatSearchBar(
             .collect { text -> currentOnQueryChange(text) }
     }
     val hasText by remember(fieldState) { derivedStateOf { fieldState.text.isNotEmpty() } }
+    val motion = MaterialTheme.motionScheme
+    val colors = MaterialTheme.colorScheme
+
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -112,7 +123,7 @@ internal fun ChatSearchBar(
     ) {
         MetoGlassIconButton(onClick = onClose, tint = MetoGlassDefaults.chromeTint) {
             Icon(
-                painter = painterResource(MetoIcons.Close),
+                painter = painterResource(MetoIcons.ArrowBack),
                 contentDescription = stringResource(Res.string.chat_search_close),
             )
         }
@@ -129,7 +140,7 @@ internal fun ChatSearchBar(
                     Icon(
                         painter = painterResource(MetoIcons.Search),
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        tint = if (hasText) colors.primary else colors.onSurfaceVariant,
                         modifier = Modifier.size(SearchIconSize),
                     )
                     SearchField(
@@ -139,16 +150,24 @@ internal fun ChatSearchBar(
                         modifier = Modifier.weight(1f),
                     )
                     if (isSearching) {
-                        CircularProgressIndicator(modifier = Modifier.size(ProgressSize), strokeWidth = 2.dp)
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(ProgressSize),
+                            strokeWidth = 2.dp,
+                            color = colors.primary,
+                        )
                     } else if (resultCount != null) {
                         SearchResultCount(count = resultCount, hasMore = hasMoreResults)
                     }
-                    if (hasText) {
+                    AnimatedVisibility(
+                        visible = hasText,
+                        enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec()),
+                        exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec()),
+                    ) {
                         IconButton(onClick = { fieldState.clearText() }) {
                             Icon(
                                 painter = painterResource(MetoIcons.Cancel),
                                 contentDescription = stringResource(Res.string.chat_search_clear),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = colors.onSurfaceVariant,
                                 modifier = Modifier.size(ClearIconSize),
                             )
                         }
@@ -196,15 +215,22 @@ private fun SearchField(
  */
 @Composable
 private fun SearchResultCount(count: Int, hasMore: Boolean) {
-    Text(
-        text = if (count > CountCap || hasMore) {
-            stringResource(Res.string.chat_search_count_capped, minOf(count, CountCap))
-        } else {
-            pluralStringResource(Res.plurals.chat_search_count, count, count)
-        },
-        style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        maxLines = 1,
-    )
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        shape = CircleShape,
+        color = colors.primaryContainer.copy(alpha = COUNT_BADGE_ALPHA),
+        contentColor = colors.onPrimaryContainer,
+    ) {
+        Text(
+            text = if (count > CountCap || hasMore) {
+                stringResource(Res.string.chat_search_count_capped, minOf(count, CountCap))
+            } else {
+                pluralStringResource(Res.plurals.chat_search_count, count, count)
+            },
+            style = MaterialTheme.typography.labelSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+        )
+    }
 }
-

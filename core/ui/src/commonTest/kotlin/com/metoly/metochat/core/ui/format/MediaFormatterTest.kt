@@ -23,6 +23,14 @@ class MediaFormatterTest {
     }
 
     @Test
+    fun preciseDurationsIncludeTenthOfASecond() {
+        assertEquals("0:00.0", MediaFormatter.preciseDuration(0))
+        assertEquals("0:04.2", MediaFormatter.preciseDuration(4_260))
+        assertEquals("1:02:03.9", MediaFormatter.preciseDuration(3_723_950))
+        assertEquals("0:00.0", MediaFormatter.preciseDuration(-400))
+    }
+
+    @Test
     fun fileSizesUseBinaryUnits() {
         assertEquals("0 B", MediaFormatter.fileSize(-1))
         assertEquals("512 B", MediaFormatter.fileSize(512))

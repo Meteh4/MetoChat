@@ -97,16 +97,26 @@ in progress.
 ### 6. The trim screen
 
 A mode of the media editor like a photo's tools: the video over black, the glass chrome — cancel,
-title, start over — and the card with the times either side of the kept length and its estimated
-size, the trim strip, a line of help and Done. The strip (`VideoTrimStrip`) is the row of frames
-edge to edge, the cut parts dimmed, the kept part in a primary bracket with two handles and a
-playhead. A handle drags the trim's bound (`VideoTrimState`: never closer than a second,
+title, undo, redo, start over (`MetoIcons.Undo`, `MetoIcons.Redo`, `MetoIcons.History`) — and the
+card with tenth-of-a-second times (`MediaFormatter.preciseDuration`) either side of the kept length
+and its estimated size, the trim strip, a line of help and Done. While the video duration is
+loading, the screen shows `MetoLoadingIndicator`. The strip (`VideoTrimStrip`) is built on
+`MetoRangeSlider` (`core:designsystem`, [ADR 0026](0026-meto-slider.md)): its `trackContent` holds
+the row of frames edge to edge (`MetoShimmer` while frames load, then `VideoFrame` cells separated
+by subtle 1dp filmstrip dividers), the cut parts dimmed outside the kept range, the kept part
+framed inside a liquid-glass bracket (`glassFill(litContent = true)`) lit from behind by dual radial
+and linear beams, with start and end handles that swell into `MetoPressLens` when held and a
+spring-driven playhead. Above the strip, a floating glass loupe (`TrimTimeBubble`,
+`MetoGlassSurface`) tracks the active handle, playhead or panned window with tenth-of-a-second
+timestamps. A handle drags the trim's bound (`VideoTrimState`: never closer than a second,
 `MIN_VIDEO_DURATION`, or the whole of a shorter video) and pauses the video on the frame under
-it through the live scrub of ADR 0027, so the cut is made by eye; the kept part scrubs and seeks;
-reaching a bound is a haptic. A size over the file limit turns the readout and the help to the
-error colour: keep less, or send in standard quality. Back asks before changes are thrown away.
-The preview's top bar holds the one-tap video tools — HD, sound, trim — and their toasts say
-about how large the video will be.
+it through the live scrub of ADR 0027, so the cut is made by eye; a long press inside a trimmed
+window slides the whole range together while preserving its duration; the kept part scrubs and
+seeks; releasing commits the snapshot to the undo/redo stack; reaching a bound is a haptic. A size
+over the file limit animates the strip's light, the readout and the help to the error colour, fires
+an error haptic once, and disables Done until the selection fits: keep less, or send in standard
+quality. Back asks before changes are thrown away. The preview's top bar holds the one-tap video
+tools — HD, sound, trim — and their toasts say about how large the video will be.
 
 ## Alternatives considered
 

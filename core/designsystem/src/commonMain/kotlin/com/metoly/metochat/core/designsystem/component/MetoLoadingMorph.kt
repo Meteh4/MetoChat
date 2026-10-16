@@ -1,6 +1,7 @@
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -100,12 +101,6 @@ internal const val TURN_DEGREES = 360f
 /**
  * The shape's own-axis turn at [progress] through the cycle: **one full turn per morph step**, so
  * the shape spins as it changes and settles into the next one with a bounce.
- *
- * Material 3's loading indicator couples the two exactly this way — it turns a quarter per morph
- * (`rotate(progress * 90 + ...)`) on the same low-damping spring that morphs its shapes
- * (`spring(dampingRatio = 0.6f, stiffness = 200f)`), so the bounce of the morph is the bounce of the
- * turn. This is that coupling with a whole turn instead of a quarter, on the same damping, and it is
- * pure: one progress picks both the shapes and the angle, so the two can never drift apart.
  */
 internal fun morphTurnAt(progress: Float): Float {
     val count = MetoMorphCycle.size
@@ -119,9 +114,6 @@ internal fun morphTurnAt(progress: Float): Float {
  * How far through its turn one morph step is at [t] of that step: an underdamped spring's step
  * response, so the shape whips round, overshoots the turn by about a tenth of it, rebounds once and
  * holds — the bounce Material 3's indicator gets from driving its morph at `dampingRatio = 0.6`.
- *
- * Normalised to land on exactly 1, so consecutive steps join without a jump, and clamped, so a stray
- * progress value cannot unwind the shape. Pure: unit-tested without a composition.
  */
 internal fun turnBounce(t: Float): Float = turnSpring(t.coerceIn(0f, 1f)) / TURN_SETTLED
 
@@ -131,22 +123,9 @@ private fun turnSpring(x: Float): Float =
 
 /** Damping of the turn's spring: Material 3 drives its loading morph at 0.6. */
 private const val TURN_DAMPING = 0.6f
-
-/**
- * How much of the spring's life one morph step plays out. At 12 the bounce is spent early: the turn
- * is within five degrees of its target from half the step on, within one degree from 0.82 of it, and
- * then holds still — the rhythm Material 3 keeps, whose morph spring "ends in less than 650 ms" of
- * its 650 ms interval before the shape changes again.
- */
 private const val TURN_SPAN = 12f
-
-/** The damped frequency across the step: √(1 − ζ²) · span. */
 private val TURN_WAVE: Float = sqrt(1f - TURN_DAMPING * TURN_DAMPING) * TURN_SPAN
-
-/** The sine's weight in an underdamped step response: ζ / √(1 − ζ²). */
 private val TURN_DAMPING_RATIO: Float = TURN_DAMPING / sqrt(1f - TURN_DAMPING * TURN_DAMPING)
-
-/** Where the spring lands at the end of a step, so [turnBounce] can normalise it to exactly 1. */
 private val TURN_SETTLED: Float = turnSpring(1f)
 
 /** Radius of the outline at [angle] radians, as a multiple of the shape's own base radius. */
@@ -155,8 +134,7 @@ internal fun morphRadius(frame: MetoMorphFrame, angle: Float): Float =
 
 /**
  * The largest radius any frame reaches, so every shape of the cycle is scaled by the same amount:
- * each one fits the box, and a shallow shape reads as smaller than a deep one — the breathing that
- * makes the loop feel alive, instead of a size jump at every keyframe.
+ * each one fits the box, and a shallow shape reads as smaller than a deep one.
  */
 internal val MetoMorphNormaliser: Float = 1f + MetoMorphCycle.maxOf { it.depth }
 
@@ -184,15 +162,54 @@ internal fun buildMorphPath(
 }
 
 /**
- * Draws one moment of the morph into this scope: a faint body of [color], the shared radial light
- * inside the shape (R-COMP-21: clipped to it, so nothing spills), and the app's 2dp hairline as
- * its edge — in the indicator's own colour, because a loading shape is lit by what it is rather
- * than edged by the neutral ring a control wears.
- *
- * The one place the loading shape is drawn: the live indicator and its previews both call this.
- *
- * @param path Reused across frames, so a morph costs a redraw and never an allocation.
- * @param intensity Brightness of the light; the live indicator breathes it.
+ * Draws the outer liquid-glass lens that houses the morphing shape: a soft radial refraction wash
+ * in [indicatorColor], a diagonal top-lit specular glass sheen, and a luminous glass rim.
+ */
+internal fun DrawScope.drawGlassLensOverlay(
+    indicatorColor: Color,
+    borderColor: Color,
+    intensity: Float,
+) {
+    val radius = min(size.width, size.height) / 2f
+    drawRadialLight(
+        color = indicatorColor,
+        radius = radius,
+        intensity = intensity * LENS_GLOW_FACTOR,
+    )
+    drawCircle(
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = LENS_SPECULAR_TOP_ALPHA),
+                Color.Transparent,
+                indicatorColor.copy(alpha = LENS_REFRACTION_BOTTOM_ALPHA),
+            ),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height),
+        ),
+        radius = radius,
+        center = center,
+    )
+    val strokeWidth = MetoBorder.width.toPx()
+    drawCircle(
+        brush = Brush.linearGradient(
+            colors = listOf(
+                Color.White.copy(alpha = LENS_RIM_TOP_ALPHA),
+                borderColor.copy(alpha = LENS_RIM_MID_ALPHA),
+                indicatorColor.copy(alpha = LENS_RIM_BOTTOM_ALPHA),
+            ),
+            start = Offset.Zero,
+            end = Offset(size.width, size.height),
+        ),
+        radius = (radius - strokeWidth / 2f).coerceAtLeast(0f),
+        center = center,
+        style = Stroke(width = strokeWidth),
+    )
+}
+
+/**
+ * Draws one moment of the morph into this scope: a translucent body of [color], the shared radial
+ * light and liquid-glass specular sheen clipped inside the shape (R-COMP-21), and a luminous
+ * glass-etched edge.
  */
 internal fun DrawScope.drawMorphShape(
     path: Path,
@@ -209,6 +226,17 @@ internal fun DrawScope.drawMorphShape(
     drawPath(path = path, color = color.copy(alpha = BODY_ALPHA))
     clipPath(path) {
         drawRadialLight(color = color, radius = size.minDimension / 2f, intensity = intensity)
+        drawRect(
+            brush = Brush.linearGradient(
+                colors = listOf(
+                    Color.White.copy(alpha = SHAPE_SPECULAR_ALPHA),
+                    Color.Transparent,
+                    color.copy(alpha = SHAPE_INNER_TINT_ALPHA),
+                ),
+                start = Offset.Zero,
+                end = Offset(size.width, size.height),
+            ),
+        )
     }
     drawPath(
         path = path,
@@ -220,10 +248,19 @@ internal fun DrawScope.drawMorphShape(
 /** Outline samples per turn; at indicator sizes each step is well under a pixel of arc. */
 private const val MORPH_PATH_SAMPLES = 220
 
-/** The body the light sits on, so the shape holds together on a bright surface. */
-private const val BODY_ALPHA = 0.12f
+/** The body the light sits on, so the shape holds together inside the glass lens. */
+private const val BODY_ALPHA = 0.18f
 
 /** The hairline edge: present enough to read as a shape, faint enough to stay light. */
-private const val EDGE_ALPHA = 0.55f
+private const val EDGE_ALPHA = 0.68f
+private const val SHAPE_SPECULAR_ALPHA = 0.24f
+private const val SHAPE_INNER_TINT_ALPHA = 0.14f
+
+private const val LENS_GLOW_FACTOR = 0.42f
+private const val LENS_SPECULAR_TOP_ALPHA = 0.22f
+private const val LENS_REFRACTION_BOTTOM_ALPHA = 0.10f
+private const val LENS_RIM_TOP_ALPHA = 0.48f
+private const val LENS_RIM_MID_ALPHA = 0.32f
+private const val LENS_RIM_BOTTOM_ALPHA = 0.28f
 
 private val TWO_PI: Float = 2f * PI.toFloat()

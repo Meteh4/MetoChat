@@ -17,7 +17,7 @@ composeMultiplatform = "1.12.1"
 filekit = "0.16.0"
 firebase-messaging = "26.0.0"
 # Transcoding videos before they are sent (ADR 0028); the version ComposeMediaPlayer's Android player pulls in.
-media3 = "1.10.1"
+media3 = "1.11.1"
 googleid = "1.2.1"
 mlkit-segmentation-selfie = "16.0.0-beta6"
 haze = "2.0.1"

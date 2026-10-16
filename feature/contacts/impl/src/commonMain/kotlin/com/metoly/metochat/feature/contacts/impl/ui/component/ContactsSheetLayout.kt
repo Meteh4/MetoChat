@@ -18,7 +18,7 @@ import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 /** How much of the screen a contacts sheet takes: nearly all, leaving the page visible above. */
-private const val SHEET_HEIGHT_FRACTION = 0.88f
+private const val SHEET_HEIGHT_FRACTION = 0.92f
 
 /**
  * The frame the contacts sheets share, the same as the group sheets': a title with a quieter
@@ -28,9 +28,9 @@ private const val SHEET_HEIGHT_FRACTION = 0.88f
  */
 @Composable
 internal fun ContactsSheetLayout(
-    title: String,
     toastState: MetoToastState,
     modifier: Modifier = Modifier,
+    title: String? = null,
     subtitle: String? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -44,7 +44,9 @@ internal fun ContactsSheetLayout(
                 .padding(horizontal = MetoSpacing.lg),
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
         ) {
-            ContactsSheetHeader(title = title, subtitle = subtitle)
+            if (title != null) {
+                ContactsSheetHeader(title = title, subtitle = subtitle)
+            }
             content()
         }
         MetoToastHost(
@@ -57,7 +59,7 @@ internal fun ContactsSheetLayout(
 }
 
 @Composable
-private fun ContactsSheetHeader(title: String, subtitle: String?) {
+internal fun ContactsSheetHeader(title: String, subtitle: String?) {
     Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs)) {
         Text(text = title, style = MaterialTheme.typography.titleLarge)
         if (subtitle != null) {

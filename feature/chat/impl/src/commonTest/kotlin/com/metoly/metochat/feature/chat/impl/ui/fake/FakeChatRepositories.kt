@@ -39,10 +39,14 @@ import com.metoly.metochat.core.model.message.Message
 import kotlin.time.Instant
 
 class FakeConversationRepository : ConversationRepository {
+    val conversations = MutableStateFlow<AppResult<PagedList<ConversationPreview>, ConversationError>>(
+        AppResult.Success(PagedList(isLoaded = true)),
+    )
     val conversation = MutableStateFlow<AppResult<ConversationPreview?, ConversationError>?>(null)
     val markedAsRead = mutableListOf<MessageId>()
 
-    override fun observeConversations(): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> = error("Not used")
+    override fun observeConversations(): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
+        conversations
 
     override suspend fun loadMoreConversations(): EmptyResult<ConversationError> = error("Not used")
 
@@ -127,8 +131,11 @@ class FakeMessageRepository : MessageRepository {
         return actionResult
     }
 
+    var starredMessages: List<Message> = emptyList()
+    var starredResult: AppResult<List<Message>, MessageError>? = null
+
     override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> =
-        AppResult.Success(emptyList())
+        starredResult ?: AppResult.Success(starredMessages)
 
     /** What every search asked for, in order. */
     val searches = mutableListOf<Pair<String, MessageCursor?>>()

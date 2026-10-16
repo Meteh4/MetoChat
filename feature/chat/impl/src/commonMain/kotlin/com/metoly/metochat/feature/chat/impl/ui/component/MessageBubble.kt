@@ -329,12 +329,12 @@ internal fun MessageBubble(
     }
 }
 
-/** Photos, videos, files and maps have a set width; the quote above them follows it. */
+/** Photos, videos, voice notes, files and maps have a set width; the quote above them follows it. */
 private fun MessageBodyUi.hasFixedWidth(): Boolean = when (this) {
-    is MessageBodyUi.Images, is MessageBodyUi.Video, is MessageBodyUi.AudioFile, is MessageBodyUi.Document,
-    is MessageBodyUi.Location, is MessageBodyUi.Sticker, is MessageBodyUi.Poll,
+    is MessageBodyUi.Images, is MessageBodyUi.Video, is MessageBodyUi.Audio, is MessageBodyUi.AudioFile,
+    is MessageBodyUi.Document, is MessageBodyUi.Location, is MessageBodyUi.Sticker, is MessageBodyUi.Poll,
     -> true
-    is MessageBodyUi.Text, is MessageBodyUi.Audio, is MessageBodyUi.System,
+    is MessageBodyUi.Text, is MessageBodyUi.System,
     MessageBodyUi.Unsupported, MessageBodyUi.Deleted -> false
 }
 
@@ -435,20 +435,28 @@ private fun BubbleBody(
             )
         }
 
-        is MessageBodyUi.Audio -> Column(modifier = Modifier.padding(MetoSpacing.sm)) {
+        is MessageBodyUi.Audio -> Column(modifier = Modifier.padding(MediaInset)) {
             VoiceMessage(
                 messageKey = message.key,
                 audio = body,
                 downloads = downloads,
                 playback = playback,
                 isSending = isSending,
+                uploadProgress = message.uploadProgress,
                 onDownload = { callbacks.onDownloadMedia(body.source, body.file, /* isAutomatic = */ false) },
                 onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
                 isOwn = message.isMine,
-                shape = BubbleShape,
+                shape = mediaShape,
                 enabled = interactive,
             )
-            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End), isStarred = message.isStarred)
+            MessageMeta(
+                message.time,
+                message.status,
+                message.isEdited,
+                contentColor,
+                Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+                isStarred = message.isStarred,
+            )
         }
 
         is MessageBodyUi.AudioFile -> Column(modifier = Modifier.padding(MediaInset)) {

@@ -15,6 +15,13 @@ public object MediaFormatter {
         return if (hours > 0) "$hours:${minutes.toString().padStart(2, '0')}:$secondsText" else "$minutes:$secondsText"
     }
 
+    /** `0:04.2`, `12:34.8`, `1:02:03.5` (tenth-of-a-second precision). Negative values count as zero. */
+    public fun preciseDuration(millis: Long): String {
+        val clamped = millis.coerceAtLeast(0L)
+        val tenths = (clamped % MILLIS_PER_SECOND) / MILLIS_PER_TENTH
+        return "${duration(clamped)}.$tenths"
+    }
+
     /** `512 B`, `12 KB`, `3.4 MB`, `1.2 GB` (1 KB = 1024 B, one decimal below 10). */
     public fun fileSize(bytes: Long): String {
         if (bytes < KILO) return "${bytes.coerceAtLeast(0)} B"
@@ -33,6 +40,7 @@ public object MediaFormatter {
         return "$text ${UNITS[unit]}"
     }
 
+    private const val MILLIS_PER_TENTH = 100L
     private const val MILLIS_PER_SECOND = 1000L
     private const val SECONDS_PER_MINUTE = 60L
     private const val SECONDS_PER_HOUR = 3600L

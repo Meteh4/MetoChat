@@ -151,6 +151,6 @@ internal abstract class PollingVoiceRecorder(
     }
 
     private companion object {
-        val SAMPLE_INTERVAL = 100.milliseconds
+        val SAMPLE_INTERVAL = 40.milliseconds
     }
 }

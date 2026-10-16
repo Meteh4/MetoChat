@@ -47,7 +47,7 @@ import org.jetbrains.compose.resources.stringResource
 /** The parts the group sheets share: headers, feedback, the friend search box and the name rules. */
 
 /** How much of the screen a sheet with a list takes: nearly all, leaving the page visible above. */
-internal const val SHEET_CONTENT_HEIGHT = 0.88f
+internal const val SHEET_CONTENT_HEIGHT = 0.92f
 
 /** The longest a group name may be (the server enforces the same). */
 internal const val MAX_GROUP_NAME_LENGTH = 64

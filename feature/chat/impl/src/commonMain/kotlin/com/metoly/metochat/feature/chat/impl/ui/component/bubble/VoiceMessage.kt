@@ -1,28 +1,42 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
-import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.togetherWith
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.dp
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.resources.Res
@@ -31,22 +45,23 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_voice_pause
 import com.metoly.metochat.feature.chat.impl.resources.chat_voice_play
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.audio.VoiceWaveform
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-private val VoiceWidth = MetoSpacing.messageMediaWidth - MetoSpacing.xxl
-private val WaveformHeight = MetoSpacing.touchTarget
+private val CardOutlineWidth = 1.dp
+private val MicIconSize = 13.dp
+private val UnplayedDotSize = 6.dp
+private const val ACTIVE_SURFACE_TINT = 0.14f
+private const val ACTIVE_BORDER_ALPHA = 0.52f
+private const val IDLE_BORDER_ALPHA = 0.3f
 
 /**
- * A voice message with its control, live waveform and elapsed / total time. The control is a
- * download until the recording is on this device, a ring that fills while it arrives, and the play
- * button once it is there ([AudioControlButton]) — playback then runs from the copy on the device,
- * so a recording somebody sent can be heard with no connection at all. A recording of the user's
- * own ([isOwn]) plays straight away, as it always did.
- *
- * Only the bubble that plays redraws during playback; playback and seeking stop when [enabled] is
- * false.
+ * A voice message inside a bubble: a radial-lit play/download disc ([AudioControlButton]), an
+ * interactive scrubbable [VoiceWaveform] with live timestamp preview, and a metadata footer with
+ * microphone badge, tabular duration readout, and an unplayed indicator dot for incoming recordings.
  */
 @Composable
 internal fun VoiceMessage(
@@ -60,27 +75,30 @@ internal fun VoiceMessage(
     isOwn: Boolean,
     shape: RoundedCornerShape,
     modifier: Modifier = Modifier,
+    uploadProgress: Float? = null,
     enabled: Boolean = true,
 ) {
+    val download = downloads.stateOf(audio.source)
     val isActive = playback.activeKey == messageKey
-    val isPreparing = playback.preparingKey == messageKey
     val isPlaying = isActive && playback.isPlaying
-    val colors = MaterialTheme.colorScheme
-    val contentColor = LocalContentColor.current
-    val motion = MaterialTheme.motionScheme
+    val isReady = isOwn || download is MediaDownloadUi.Downloaded
+    val isUnplayed = !isOwn && !isActive && !playback.hasBeenPlayed(messageKey)
+    var playWhenDownloaded by remember { mutableStateOf(false) }
+    var scrubFraction by remember { mutableStateOf<Float?>(null) }
 
-    Row(
-        modifier = modifier
-            .width(VoiceWidth)
-            .mediaContentOutline(shape)
-            .clip(shape)
-            .background(colors.surfaceContainerLow)
-            .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
-        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    LaunchedEffect(download, playWhenDownloaded) {
+        if (playWhenDownloaded && download is MediaDownloadUi.Downloaded) {
+            playWhenDownloaded = false
+            playback.toggle(messageKey, audio.durationMillis, onPrepare)
+        } else if (download is MediaDownloadUi.Failed) {
+            playWhenDownloaded = false
+        }
+    }
+
+    val isHighlighted = isPlaying || scrubFraction != null
+    VoiceCardSurface(shape = shape, isActive = isActive, isHighlighted = isHighlighted, modifier = modifier) {
         AudioControlButton(
-            download = downloads.stateOf(audio.source),
+            download = download,
             isPlaying = isPlaying,
             enabled = enabled,
             words = AudioControlWords(
@@ -88,44 +106,168 @@ internal fun VoiceMessage(
                 play = stringResource(Res.string.chat_voice_play),
                 pause = stringResource(Res.string.chat_voice_pause),
             ),
-            onDownload = onDownload,
-            isOwn = isOwn,
+            onDownload = {
+                playWhenDownloaded = true
+                onDownload()
+            },
             onPlay = { playback.toggle(messageKey, audio.durationMillis, onPrepare) },
-            isBusy = isSending || isPreparing,
+            isOwn = isOwn,
+            uploadProgress = uploadProgress,
+            isBusy = playback.preparingKey == messageKey || (isSending && uploadProgress == null),
         )
-
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs)) {
+        Column(modifier = Modifier.weight(1f)) {
             VoiceWaveform(
-                bars = audio.waveform,
-                progress = { if (playback.activeKey == messageKey) playback.progress else 0f },
-                playedColor = colors.primary,
-                enabled = enabled && isActive,
-                onSeek = { fraction -> playback.seek(messageKey, fraction) },
-                modifier = Modifier.fillMaxWidth().height(WaveformHeight),
+                waveform = audio.waveform,
+                progress = if (isActive) playback.progress else 0f,
+                activeColor = MaterialTheme.colorScheme.primary,
+                inactiveColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.32f),
+                enabled = enabled && isReady && !isSending,
+                isPlaying = isPlaying,
+                onScrub = { fraction -> scrubFraction = fraction },
+                onSeek = { fraction -> playback.seekOrStart(messageKey, fraction, audio.durationMillis, onPrepare) },
             )
-            val total = MediaFormatter.duration(audio.durationMillis)
-            val position = if (isActive) "${MediaFormatter.duration(playback.positionMillis)} / $total" else total
-            AnimatedContent(
-                targetState = position,
-                transitionSpec = {
-                    (
-                        slideInVertically(motion.fastSpatialSpec()) { height -> height / 4 } +
-                            fadeIn(motion.fastEffectsSpec())
-                        ).togetherWith(
-                        slideOutVertically(motion.fastSpatialSpec()) { height -> -height / 4 } +
-                            fadeOut(motion.fastEffectsSpec()),
-                    )
-                },
-                label = "voicePosition",
-            ) { label ->
-                Text(
-                    text = label,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = contentColor.copy(alpha = SECONDARY_CONTENT_ALPHA),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            Spacer(modifier = Modifier.height(MetoSpacing.xxs))
+            VoiceMessageFooter(
+                audio = audio,
+                download = download,
+                playback = playback,
+                isActive = isActive,
+                isHighlighted = isHighlighted,
+                isOwn = isOwn,
+                isUnplayed = isUnplayed,
+                scrubFraction = scrubFraction,
+            )
+        }
+    }
+}
+
+@Composable
+private fun VoiceCardSurface(
+    shape: RoundedCornerShape,
+    isActive: Boolean,
+    isHighlighted: Boolean,
+    modifier: Modifier = Modifier,
+    content: @Composable RowScope.() -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val containerColor by animateColorAsState(
+        targetValue = if (isHighlighted) {
+            lerp(colors.surfaceContainerLow, colors.primaryContainer, ACTIVE_SURFACE_TINT)
+        } else {
+            colors.surfaceContainerLow
+        },
+        animationSpec = motion.defaultEffectsSpec(),
+        label = "voiceCardContainer",
+    )
+    val borderColor by animateColorAsState(
+        targetValue = if (isHighlighted || isActive) {
+            colors.primary.copy(alpha = ACTIVE_BORDER_ALPHA)
+        } else {
+            colors.outlineVariant.copy(alpha = IDLE_BORDER_ALPHA)
+        },
+        animationSpec = motion.defaultEffectsSpec(),
+        label = "voiceCardBorder",
+    )
+    Surface(
+        shape = shape,
+        color = containerColor,
+        contentColor = colors.onSurface,
+        modifier = modifier.width(MediaBubbleWidth).border(CardOutlineWidth, borderColor, shape),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+            content = content,
+        )
+    }
+}
+
+@Composable
+private fun VoiceMessageFooter(
+    audio: MessageBodyUi.Audio,
+    download: MediaDownloadUi,
+    playback: AudioPlayback,
+    isActive: Boolean,
+    isHighlighted: Boolean,
+    isOwn: Boolean,
+    isUnplayed: Boolean,
+    scrubFraction: Float?,
+) {
+    val colors = MaterialTheme.colorScheme
+    val motion = MaterialTheme.motionScheme
+    val timeText = formatVoiceTime(audio.durationMillis, playback, isActive, scrubFraction)
+    val metaColor by animateColorAsState(
+        targetValue = if (isHighlighted) colors.primary else colors.onSurfaceVariant,
+        animationSpec = motion.fastEffectsSpec(),
+        label = "voiceFooterColor",
+    )
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
+        ) {
+            Icon(
+                painter = painterResource(MetoIcons.Mic),
+                contentDescription = null,
+                tint = if (isHighlighted || isUnplayed) colors.primary else colors.onSurfaceVariant,
+                modifier = Modifier.size(MicIconSize),
+            )
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.labelSmall.copy(fontFeatureSettings = "tnum"),
+                color = metaColor,
+            )
+            AnimatedVisibility(
+                visible = isUnplayed,
+                enter = scaleIn(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                exit = scaleOut(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .padding(start = MetoSpacing.xxs)
+                        .size(UnplayedDotSize)
+                        .clip(CircleShape)
+                        .background(colors.primary),
                 )
             }
         }
+        val sizeBytes = audio.file.sizeBytes
+        if (!isOwn && download !is MediaDownloadUi.Downloaded && sizeBytes != null && sizeBytes > 0L) {
+            Text(
+                text = MediaFormatter.fileSize(sizeBytes),
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+private fun formatVoiceTime(
+    durationMillis: Long,
+    playback: AudioPlayback,
+    isActive: Boolean,
+    scrubFraction: Float?,
+): String {
+    val totalMillis = if (isActive && playback.activeDurationMillis > 0L) {
+        playback.activeDurationMillis
+    } else {
+        durationMillis
+    }
+    return when {
+        scrubFraction != null && totalMillis > 0L -> {
+            val targetMillis = (totalMillis * scrubFraction.coerceIn(0f, 1f)).toLong()
+            "${MediaFormatter.duration(targetMillis)} / ${MediaFormatter.duration(totalMillis)}"
+        }
+        isActive && totalMillis > 0L -> {
+            "${MediaFormatter.duration(playback.positionMillis)} / ${MediaFormatter.duration(totalMillis)}"
+        }
+        isActive -> MediaFormatter.duration(playback.positionMillis)
+        else -> MediaFormatter.duration(totalMillis)
     }
 }

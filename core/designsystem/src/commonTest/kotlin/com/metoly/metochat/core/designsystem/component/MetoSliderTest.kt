@@ -3,6 +3,7 @@ package com.metoly.metochat.core.designsystem.component
 import androidx.compose.animation.core.SpringSpec
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.input.key.Key
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -152,5 +153,24 @@ class MetoSliderTest {
         assertEquals(0f, keyboardTarget(Key.PageDown, 0.05f, mirrored = false))
         assertNull(keyboardTarget(Key.Enter, 0.5f, mirrored = false))
         assertNull(keyboardTarget(Key.Spacebar, 0.5f, mirrored = false))
+    }
+
+    @Test
+    fun `the ring is drawn outside the track so it never narrows the component`() {
+        val trackSize = Size(width = 300f, height = 16f)
+        val borderWidth = 2f
+        val topLeft = outsetBorderTopLeft(borderWidth)
+        val borderSize = outsetBorderSize(trackSize, borderWidth)
+        val corner = outsetBorderCornerRadius(trackSize.height / 2f, borderWidth)
+
+        // A stroke centered on topLeft..borderSize extends half its width inward and half outward:
+        // its inner edge lies at (0, 0)..(300, 16) and its outer edge at (-2, -2)..(302, 18).
+        assertEquals(-1f, topLeft.x, 0.001f)
+        assertEquals(-1f, topLeft.y, 0.001f)
+        assertEquals(302f, borderSize.width, 0.001f)
+        assertEquals(18f, borderSize.height, 0.001f)
+        assertEquals(9f, corner.x, 0.001f)
+        assertEquals(0f, topLeft.y + borderWidth / 2f, 0.001f)
+        assertEquals(trackSize.height, topLeft.y + borderSize.height - borderWidth / 2f, 0.001f)
     }
 }
