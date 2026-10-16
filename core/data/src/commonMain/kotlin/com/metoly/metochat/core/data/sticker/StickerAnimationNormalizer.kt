@@ -9,8 +9,8 @@ import io.github.yuroyami.imagekodec.KiteAnimation
 import io.github.yuroyami.imagekodec.KiteFrame
 import io.github.yuroyami.imagekodec.scaled
 import kotlin.coroutines.cancellation.CancellationException
-import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /** A sticker file as it is kept: the bytes to store and the type they are. */
@@ -48,7 +48,7 @@ internal class StickerAnimationNormalizer {
             return AppResult.Failure(StickerLibraryError.AnimationTooLong)
         }
         return try {
-            val context = coroutineContext
+            val context = currentCoroutineContext()
             val animation = ImageKodec.decodeAnimation(bytes, maxFrames = MAX_SOURCE_FRAMES) { context.ensureActive() }
             encodeWithinBudget(thinFrames(animation, StickerFormats.MAX_ANIMATION_FRAMES))
         } catch (cancellation: CancellationException) {
@@ -68,7 +68,7 @@ internal class StickerAnimationNormalizer {
             width.toLong() * height * frames <= StickerFormats.MAX_ANIMATION_PIXELS
         }.coerceAtLeast(0)
         for (index in firstSide..OUTPUT_SIDES.lastIndex) {
-            coroutineContext.ensureActive()
+            currentCoroutineContext().ensureActive()
             val side = OUTPUT_SIDES[index]
             val scaled = animation.scaledTo(side)
             val encoded = ImageKodec.encodeGif(scaled, dither = true)
@@ -88,7 +88,7 @@ internal class StickerAnimationNormalizer {
     private suspend fun KiteAnimation.scaledTo(side: Int): KiteAnimation {
         if (width <= side && height <= side) return this
         val frames = frames.map { frame ->
-            coroutineContext.ensureActive()
+            currentCoroutineContext().ensureActive()
             KiteFrame(frame.bitmap.scaled(side, side), frame.delayMillis, frame.delayRawCentiseconds)
         }
         val first = frames.first().bitmap

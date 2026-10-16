@@ -5,9 +5,9 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.domain.media.video.VideoPreview
 import com.metoly.metochat.core.domain.media.video.VideoToolkit
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
-import kotlin.coroutines.coroutineContext
 
 /** The video facts and trim-strip frames from [android.media.MediaMetadataRetriever]. */
 internal class AndroidVideoToolkit(
@@ -36,14 +36,14 @@ internal class AndroidVideoToolkit(
             if (durationMillis != null && frameCount > 0) {
                 // Each frame from the middle of its slice, so the strip spans the whole video.
                 for (index in 0 until frameCount) {
-                    coroutineContext.ensureActive()
+                    currentCoroutineContext().ensureActive()
                     val timeUs = (durationMillis * MICROS_PER_MILLI * (2 * index + 1)) / (2 * frameCount)
                     AndroidVideoReader.frameJpeg(retriever, timeUs, frameMaxDimension, FRAME_QUALITY)?.let(frames::add)
                 }
             }
             VideoPreview(durationMillis, width, height, frames)
         } catch (error: Exception) {
-            coroutineContext.ensureActive()
+            currentCoroutineContext().ensureActive()
             log.w(error) { "Reading a video failed" }
             VideoPreview.Empty
         } finally {
