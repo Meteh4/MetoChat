@@ -100,7 +100,7 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
    `MetoGlassToggleDefaults.colors`, so a themed palette carries into the toggle unchanged. The
    track was narrowed from 76×36dp to 64×36dp at the same time: the beam's 2:1 oval reaches 45% of
    the track from the rim either way, and a shorter travel suits a one-finger drag.
-6. **Drag to toggle.** `toggleable` keeps taps, keyboard and the `Switch` semantics; a horizontal
+7. **Drag to toggle.** `toggleable` keeps taps, keyboard and the `Switch` semantics; a horizontal
    drag detector after it in the chain takes the gesture over once the touch slop is crossed, which
    cancels the tap. The indicator follows the finger 1:1 along its travel range, so the light comes
    on under the finger; the glass is pressed for the length of the drag (a `PressInteraction` at
