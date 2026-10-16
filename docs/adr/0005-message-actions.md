@@ -20,7 +20,7 @@ Server side: `supabase/migrations/20261011120000_message_actions.sql` (M6).
 rules again and fail with `MC010 message_action_not_allowed` / `MC011 message_not_found`:
 
 | Action | Who | Window | Kinds |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Edit (`edit_message`) | sender | 15 minutes | text, and the caption of image / video / document messages |
 | Delete for everyone (`delete_message_for_everyone`) | sender | 48 hours | any message that is not deleted |
 | Delete for me (`delete_messages_for_me`) | any participant | none | any |

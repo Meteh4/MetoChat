@@ -145,7 +145,7 @@ None of this needs an API key, a billing account or a domain.
 ## Deviations from PROJECT_RULES.md
 
 | Rule | Deviation | Reason |
-|---|---|---|
+| --- | --- | --- |
 | §8.6 buckets `avatars`, `attachments` | Message files are in the bucket `chat-media` | The name says what it holds. `avatars` is unchanged. |
 | §8.6 path `attachments/{conversation_id}/{message_id}/{file_name}` | `<conversation_id>/<sender_id>/<client_id>/<index>.<ext>` | The message id does not exist before the upload, but the client id does. The sender folder lets Storage RLS check uploads, and names without user input cannot be abused. |
 | §8.6 "private files are displayed through signed URLs" | Images use authenticated URLs with an `Authorization` header. Signed URLs are only used for media players. | Stable cache keys (decision 4). Signed URLs change on every request and would defeat Coil's caches. |

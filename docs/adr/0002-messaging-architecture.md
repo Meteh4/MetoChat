@@ -35,7 +35,7 @@ capped at 100 by `get_my_conversations`.
 Triggers call `realtime.send(..., private => true)`:
 
 | Topic | Event | Sent by | Meaning |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `conversation:<id>` | `messages_changed` | database (new message) | Refresh the open chat |
 | `conversation:<id>` | `typing` | clients (`{ user_id, is_typing }`) | Typing indicator |
 | `inbox:<user_id>` | `conversations_changed` | database (new message, new membership, read cursor moved) | Refresh the chat list / the open chat's header |
@@ -98,7 +98,7 @@ The ViewModel turns composer edits into signals (`toTypingSignals`):
 ## Deviations from PROJECT_RULES.md
 
 | Rule | Deviation | Reason |
-|---|---|---|
+| --- | --- | --- |
 | §8.3 core tables include `message_reads` | Read cursor `conversation_participants.last_read_at` | Decision 2: constant-size, one write per read, same features for 1:1 chats. |
 | §8.5 "new messages use Postgres Changes" | Database Broadcast (`realtime.send`) on private channels | Decision 3: Postgres Changes runs an RLS check per subscriber per change and cannot filter on membership. Broadcast is the documented approach for scale. |
 | §8.5 "every Postgres Changes collection uses a unique topic" | Broadcast topics are fixed (`conversation:<id>`, `inbox:<uid>`) and reference-counted | Private Broadcast authorization is per topic name, so topics cannot be random. Decision 4 handles the sharing. |

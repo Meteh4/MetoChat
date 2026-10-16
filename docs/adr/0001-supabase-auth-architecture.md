@@ -43,7 +43,7 @@ ever used. Missing values fall back to a placeholder so the app still starts and
 ## Deviations from PROJECT_RULES.md
 
 | Rule | Deviation | Reason |
-|---|---|---|
+| --- | --- | --- |
 | §8.1 / R-DI-1: align versions with `supabase-bom` / `koin-bom` | One shared `version.ref` per library family in `libs.versions.toml` | Gives the same alignment without depending on `platform()` support in KMP source sets (native targets). Re-evaluate when BOMs in KMP `commonMain` are fully supported. |
 | R-NAV-1: `NavigationState` as the single source of truth | `Navigator` in `core:navigation` wraps the `NavBackStack` of the current root graph | Same intent: the app owns the back stack and features only call `navigate` / `goBack`. The type is named after its role. |
 | §8.1: install Postgrest, Realtime, Storage, Functions | Only `Auth` is installed for now | Avoids unused dependencies. Each plugin is added with the feature that needs it. |

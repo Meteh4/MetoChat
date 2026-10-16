@@ -28,7 +28,7 @@ defaults to 50 and is clamped to 1–100. Without a cursor the RPC returns the f
 app versions keep working.
 
 | List | RPC | Order (total) |
-|---|---|---|
+| --- | --- | --- |
 | Messages | `get_messages` (M3/M4) | `created_at desc, id desc` |
 | Conversations | `get_my_conversations` | `coalesce(last_message_at, created_at) desc, id desc` |
 | Friends | `get_friends` | `profile_sort_key(display_name, username) collate "C", id` |

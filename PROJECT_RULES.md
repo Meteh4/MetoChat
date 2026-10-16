@@ -37,7 +37,7 @@
 > **Everything written for this application MUST be in English.** There are no exceptions.
 
 | Rule | Scope |
-|---|---|
+| --- | --- |
 | **R-LANG-1** | **Source code:** all identifiers (packages, modules, classes, functions, variables, parameters, constants, enum entries, resource keys) MUST be English. |
 | **R-LANG-2** | **Comments & KDoc:** all code comments, KDoc, and `TODO`/`FIXME` notes MUST be English. |
 | **R-LANG-3** | **User-facing text:** all UI strings (labels, buttons, errors, notifications, empty states, accessibility `contentDescription`s) MUST be English and live in `composeResources/values/strings.xml`. English is the only supported UI language; adding another locale requires an approved ADR. |
@@ -57,7 +57,7 @@ Non-English text found in any of the above is treated as a defect and MUST be fi
 MetoChat is a real-time chat application built with **Kotlin Multiplatform + Compose Multiplatform**, with **all** backend capabilities provided by **Supabase**.
 
 | Platform | Entry point | Note |
-|---|---|---|
+| --- | --- | --- |
 | Android | `:androidApp` | `MainActivity` only calls `App()` |
 | iOS | `iosApp/` (Xcode) | Compose UI is embedded via `MainViewController()` |
 | Desktop (JVM) | `:desktopApp` | `main.kt` only calls `App()` |
@@ -79,7 +79,7 @@ MetoChat is a real-time chat application built with **Kotlin Multiplatform + Com
 > All libraries are kept on their **latest stable** version; for Material 3, the **latest version** published for Compose Multiplatform is used.
 
 | Area | Library | Maven coordinate (group) |
-|---|---|---|
+| --- | --- | --- |
 | Language | Kotlin (K2) | `org.jetbrains.kotlin` |
 | UI | Compose Multiplatform | `org.jetbrains.compose.*` |
 | Design system | Material 3 (CMP, latest version) | `org.jetbrains.compose.material3:material3` |
@@ -188,7 +188,7 @@ androidApp / desktopApp / iosApp
 ```
 
 | Rule | Description |
-|---|---|
+| --- | --- |
 | **R-MOD-1** | `feature:*:impl` modules **MUST NOT depend on each other**. To navigate to another feature, depend only on that feature's `:api` module. |
 | **R-MOD-2** | `feature:*:api` modules may depend only on `core:navigation` and `kotlinx-serialization`. They MUST NOT contain UI, ViewModels, or DI. |
 | **R-MOD-3** | `feature:*` modules MUST NOT depend directly on `core:data` or `core:network`; they only see `core:domain` interfaces (DIP). |
@@ -202,7 +202,7 @@ androidApp / desktopApp / iosApp
 All modules are configured through plugins in `build-logic/convention`; module `build.gradle.kts` files stay short.
 
 | Plugin ID | Purpose |
-|---|---|
+| --- | --- |
 | `metochat.kmp.library` | KMP targets (android, iosArm64, iosSimulatorArm64, jvm), JVM toolchain, shared compiler options |
 | `metochat.kmp.compose` | `kmp.library` + Compose Multiplatform + Compose Compiler + stability configuration |
 | `metochat.kmp.feature.api` | `kmp.library` + serialization + `core:navigation` |
@@ -239,7 +239,7 @@ kotlin {
 Root package: `com.metoly.metochat`. Each module has its own sub-package:
 
 | Module | Package |
-|---|---|
+| --- | --- |
 | `core:model` | `com.metoly.metochat.core.model` |
 | `core:network` | `com.metoly.metochat.core.network` |
 | `feature:chat:api` | `com.metoly.metochat.feature.chat.api` |
@@ -280,7 +280,7 @@ feature/chat/impl/src/
 ### 4.3 Naming conventions
 
 | Kind | Rule | Example |
-|---|---|---|
+| --- | --- | --- |
 | Network DTO | `…Dto` | `MessageDto` |
 | Domain model | No suffix | `Message` |
 | UI model | `…Ui` | `MessageUi` |
@@ -309,7 +309,7 @@ feature/chat/impl/src/
 ### 5.1 Layers
 
 | Layer | Module | Responsibility | May depend on |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | **Presentation** | `feature:*:impl` | Composables, ViewModel, UiState | Domain |
 | **Domain** | `core:domain`, `core:model` | Business rules, repository interfaces, use cases | Nothing (pure Kotlin) |
 | **Data** | `core:data` | Repository implementations, DTO ↔ domain mapping, caching | Domain, Network |
@@ -365,7 +365,7 @@ class ChatViewModel(
 ### 6.1 General rules (MUST, for every data class)
 
 | Rule | Description |
-|---|---|
+| --- | --- |
 | **R-DC-1** | **Every `data class` and `data object` MUST be `@Serializable`.** No exceptions (DTOs, domain models, UI models, UiState, NavKeys, Actions, Effects included). |
 | **R-DC-2** | All properties are `val`. `var` is **forbidden**. |
 | **R-DC-3** | Collections: read-only `List`/`Map`/`Set` in the domain/DTO layers; `ImmutableList`/`ImmutableMap`/`ImmutableSet` in the **UI layer** (`…Ui`, `…UiState`). |
@@ -397,7 +397,7 @@ In UI model files: `@file:UseSerializers(ImmutableListSerializer::class)`.
 Every new data class is reviewed in the PR against the following five questions:
 
 | Principle | Application to data classes | Review question |
-|---|---|---|
+| --- | --- | --- |
 | **S — Single Responsibility** | Each layer has **its own model**: `MessageDto` (network contract), `Message` (business concept), `MessageUi` (presentation). No model tries to serve the needs of multiple layers. | "Does this class have more than one reason to change?" (if a DB schema change forces a UI model change → violation) |
 | **O — Open/Closed** | New behavior is added through **extension functions** and by adding **new subtypes** to a `sealed` hierarchy, not by modifying the class. | "Does adding a new message type require modifying existing classes?" |
 | **L — Liskov Substitution** | Subtypes of `sealed interface MessageContent` (`Text`, `Image`, `File`) can safely be used wherever the supertype is expected; subtypes don't narrow the supertype's contract or throw. | "Does substituting a subtype for its supertype cause unexpected behavior?" |
@@ -459,7 +459,7 @@ Navigation is done **exclusively** with `androidx.navigation3` (for Compose Mult
 ### 7.1 Core principles
 
 | Rule | Description |
-|---|---|
+| --- | --- |
 | **R-NAV-1** | **The back stack is state owned by the app.** The single source of truth is `NavigationState` in `core:navigation`. |
 | **R-NAV-2** | Every route is a `NavKey` and is **`@Serializable`**. Routes without arguments are `data object`s; routes with arguments are `data class`es. |
 | **R-NAV-3** | Routes carry **only IDs/primitive arguments** (`conversationId: String`). Domain objects, lists, or large payloads MUST NOT be put into routes. Screens load data from repositories by ID. |
@@ -567,7 +567,7 @@ fun MetoChatNavDisplay(
 All backend capabilities of the app are provided by Supabase:
 
 | Need | Supabase module (`supabase-kt`) |
-|---|---|
+| --- | --- |
 | Authentication, session | `auth-kt` (native social sign-in via the `id_token` grant, see §8.2.1) |
 | Database (CRUD, queries) | `postgrest-kt` |
 | Real-time messages, typing, presence | `realtime-kt` (Postgres Changes, Broadcast, Presence) |
@@ -616,13 +616,13 @@ val networkModule = module {
 Native platform UI is mandatory wherever the platform offers it; the browser is only a fallback.
 
 | Platform | Google | Apple |
-|---|---|---|
+| --- | --- | --- |
 | Android | **Native**: Credential Manager + `GetSignInWithGoogleOption` (`androidx.credentials`, `googleid`) | Browser (Custom Tabs): Apple ships no Android SDK |
 | iOS | **Native**: GoogleSignIn-iOS SDK (Swift Package) | **Native**: AuthenticationServices (`ASAuthorizationAppleIDProvider`) |
 | Desktop (JVM) | System browser + loopback redirect + PKCE (RFC 8252) | Same |
 
 | ID | Rule |
-|---|---|
+| --- | --- |
 | **R-AUTH-1** | Native flows produce an OIDC ID token that is exchanged with `auth.signInWith(IDToken)`; the browser OAuth flow (PKCE) is used only when `NativeIdTokenSource.isAvailable` is `false` or it returns `Unavailable`. |
 | **R-AUTH-2** | Every native request uses a fresh cryptographically random nonce: the provider gets its SHA-256 (hex), Supabase gets the raw value. "Skip nonce check" stays **off** in the Supabase dashboard. |
 | **R-AUTH-3** | Native SDKs live behind `NativeIdTokenSource` (`core:data`): Android implementation in `core:data/androidMain`, iOS implementation in Swift (`iosApp/iosApp/NativeSignIn/`) exposed to Kotlin through `IosNativeSignInBridge` (`:shared/iosMain`). Feature modules never see these types (R-MOD-3). |
@@ -650,7 +650,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 **Every list that can grow without bound is paginated** — today: messages, conversations, friends, incoming friend requests, and private sticker-backup metadata. Loading a whole table "because it is small for now" is **forbidden**.
 
 | ID | Rule |
-|---|---|
+| --- | --- |
 | **R-PAGE-1** | Pagination is **keyset (cursor)** based; `offset` is never used. The order is **total**: the sort column plus `id` as tie-breaker (`(created_at, id)`, `(coalesce(last_message_at, created_at), id)`, `(profile_sort_key, id)`), and every list has a matching composite index. |
 | **R-PAGE-2** | Chat/social pages are read through `security invoker` RPCs (`get_messages`, `search_messages`, `get_my_conversations`, `get_friends`, `get_incoming_friend_requests`) taking the cursor of the last item and `p_limit`. No cursor means the first page; the server clamps `p_limit` to 1–100. The private sticker-backup synchronizer is the exception: it keyset-selects its metadata directly through PostgREST under RLS, in pages of 100. Page size in user-facing lists: **50** (30–50). |
 | **R-PAGE-3** | Name-ordered lists compare `profile_sort_key(...)` with `collate "C"` (byte order), so the device database (SQLite `BINARY`) orders exactly like the server and cursors stay valid. |
@@ -701,7 +701,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 > The app MUST stay usable without a connection: everything loaded before is shown at once, and messages written offline are sent when the connection returns ([ADR 0004](docs/adr/0004-offline-first-pagination.md)).
 
 | ID | Rule |
-|---|---|
+| --- | --- |
 | **R-OFF-1** | The **device database is the single source of truth** for server-backed chat/social lists: repositories read them from Room (`core:database`) and only *write* what the network returns. The UI never waits for the network to show stored data. The user-authored sticker library is the explicit exception and follows R-OFF-11. |
 | **R-OFF-2** | Paginated lists go through `KeysetPager` (`core:data`): it observes the stored rows, refreshes the first page on start / change signal / reconnect, loads more from the database first and from the server beyond it, and reconciles every fetched page (removed items are deleted, gaps drop the stale tail). Page writes run in **one transaction** (`LocalTransactions`). |
 | **R-OFF-3** | Connectivity comes from `NetworkMonitor` (Android `ConnectivityManager` and Apple `NWPathMonitor` callbacks; Desktop checks its network interfaces every 3 s, without traffic) and reaches the UI through `ObserveConnectivityUseCase`. Offline, background work **pauses** (no retries, no error messages) and resumes when the connection returns. The chat list and the chat screen show `OfflineBanner`. |
@@ -721,7 +721,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 > All dependencies (Supabase client, repositories, use cases, ViewModels, entry installers) are provided by **Koin**. Hand-rolled singleton objects, ad-hoc service locators, or global variables are **forbidden**.
 
 | Rule | Description |
-|---|---|
+| --- | --- |
 | **R-DI-1** | Versions are aligned via `koin-bom`. For KMP use `koin-core`, `koin-compose`, `koin-compose-viewmodel`. |
 | **R-DI-2** | Every Gradle module defines **its own Koin module** (`chatModule`, `dataModule`, `networkModule`…). `:shared` combines them with `includes(...)`. |
 | **R-DI-3** | Use constructor injection. Preferred definition styles: `singleOf(::Impl) { bind<Interface>() }`, `factoryOf(::X)`, `viewModelOf(::X)`. |
@@ -746,7 +746,7 @@ val dataModule = module {
 ## 10. Coil (Image Loading) Rules
 
 | Rule | Description |
-|---|---|
+| --- | --- |
 | **R-IMG-1** | Images are loaded **only with Coil 3** (`io.coil-kt.coil3:coil-compose` + `coil-network-ktor3`). |
 | **R-IMG-2** | There is **a single `ImageLoader`** app-wide, set up in `:shared` via `setSingletonImageLoaderFactory`. Memory cache (~25% of app memory) and disk cache (~100 MB) are configured. |
 | **R-IMG-3** | Supabase Storage images are requested with the domain model `MediaSource` (`Remote(path)` / `Local(uri)`); the app-wide `StoredMediaInterceptor` in `:shared` turns remote paths into authenticated Storage requests. supabase-kt types never reach UI modules ([ADR 0003](docs/adr/0003-media-messages.md)). |
@@ -805,7 +805,7 @@ section; where the two disagree, this document wins.
 > Every state change the user can see is animated: nothing pops in, jumps or disappears abruptly. Motion explains what happened; it never delays the user.
 
 | ID | Rule |
-|---|---|
+| --- | --- |
 | **R-MOT-1** | `MetoChatTheme` uses `MotionScheme.expressive()`. Animation specs come from **`MaterialTheme.motionScheme`**: `fast/default/slowSpatialSpec()` for movement, size and scale; `fast/default/slowEffectsSpec()` for alpha and colour. Explicit `spring()` / `tween()` specs are allowed only for continuous animations (`infiniteRepeatable`: typing dots, decorative rotation) and for motion that follows something outside the theme (e.g. the software keyboard's slide); they are documented where they appear. Older explicit specs move to the motion scheme when their file is touched. |
 | **R-MOT-2** | Appearing / disappearing content uses `AnimatedVisibility` (expand + fade); swapped content (icons, numbers, states) uses `AnimatedContent` with a meaningful `transitionSpec` (scale + fade for icons, vertical slide for counts); size changes use `animateContentSize`; colours use `animateColorAsState`. `Crossfade` is used only for whole-screen content. |
 | **R-MOT-3** | Lazy rows **never replay** animations when they scroll into view or are reused: rely on `AnimatedVisibility` / `AnimatedContent` (which do not animate their initial state), `Modifier.animateItem()` for inserted / removed rows, and entrance animations only for things created while visible (decided once, in `remember`). Entrance state for a lazy item's children is hoisted out of the lazy list. Rows that can appear **while the list scrolls to them** (the chat's newest messages and typing bubble) use `animateItem(fadeInSpec = null)`: a fade-in that starts during an animated scroll can stay at alpha 0 and leave an empty gap; the scroll itself introduces the row. |
@@ -816,7 +816,7 @@ section; where the two disagree, this document wins.
 ### 11.5 Device access & permissions
 
 | ID | Rule |
-|---|---|
+| --- | --- |
 | **R-PERM-1** | Runtime permissions are requested **only at the moment of use**, after an explicit user action (`rememberPermissionRequest(AppPermission.…)` in `core:ui`). Screens never prompt on open. |
 | **R-PERM-2** | Before asking, the UI explains the benefit in place (e.g. the notification settings explain what a notification brings before **Allow**). After a refusal the UI offers **Open settings** (`rememberAppSettingsOpener`) instead of asking again, and the app re-checks access when it returns to the foreground. |
 | **R-PERM-3** | Partial grants (approximate location, a limited photo library should one ever be read) are first-class: the feature works with what was granted and says so, and never asks again in a loop. |
@@ -827,7 +827,7 @@ section; where the two disagree, this document wins.
 ### 11.6 Media viewer
 
 | ID | Rule |
-|---|---|
+| --- | --- |
 | **R-VIEW-1** | The full-screen viewer shows **every photo, video, voice message and audio file of the conversation** (documents are opened in other apps instead), opened at the tapped file (`MediaViewerRoute(conversationId, clientId, position)`). Pages are a live view of the conversation's messages (`ObserveConversationMediaUseCase`), newest first in a `HorizontalPager` with `reverseLayout = true`: swiping to the right walks back in time. Older media load through `LoadOlderMessagesUseCase` as the user nears the oldest page; failures wait for the next swipe and never loop ([ADR 0008](docs/adr/0008-media-viewer.md)). |
 | **R-VIEW-2** | Pages are keyed `"clientId:position"` (stable across the server's confirmation); neighbours are composed only when swiped to (`beyondViewportPageCount = 0`), and streaming URLs are fetched only for shown videos and sound pages (`ResolvePlayback`). |
 | **R-VIEW-3** | Photos zoom with **Telephoto** `Modifier.zoomable` only (pinch, double tap, one-finger zoom, mouse wheel); hand-written transform gestures are not used. Rotation is view-only (the file is never changed). |
@@ -842,7 +842,7 @@ section; where the two disagree, this document wins.
 > Every user action gets an answer the user can perceive: the screen changes, a toast reports the outcome, or the hand feels it. Haptics are reserved for what the eyes may miss; they never decorate ordinary taps.
 
 | ID | Rule |
-|---|---|
+| --- | --- |
 | **R-FB-1** | Haptics go through **`MetoHaptics`** (`rememberMetoHaptics()`, `core:designsystem/haptics`). It names *what happened* and maps it to Android's haptic constants (which follow the system touch-feedback setting) and iOS's feedback generators. Feature modules MUST NOT call `LocalHapticFeedback` / `HapticFeedbackType` directly. |
 | **R-FB-2** | The vocabulary: `longPress()` (a long press opened something), `thresholdReached()` (a drag passed the point where letting go acts), `started()` / `discarded()` (voice recording begins / is thrown away), `toggled(isOn)` (a reaction given or taken back), `success()` / `error()` (the outcome of an explicit action). Outcomes arriving together are felt once. **No haptics** on plain taps, sending, tab switches, scrolling, selection in grids or navigation. `combinedClickable`'s built-in long-press haptic is kept. |
 | **R-FB-3** | Toasts state their **`MetoToastKind`**: `Info` (neutral), `Success` (an explicit action succeeded: a check icon and the success haptic) or `Error` (a failure: an error icon, the error haptic, and it stays longer). Every effect that reports a failure is shown as `Error`. The haptic is played by `MetoToastHost`, never by the caller. A toast is never hidden under a modal sheet: the sheet (`MetoGlassModalBottomSheet`) hosts the toasts of the layer it covers (`LocalMetoToastState`) over its own bottom edge while it is open, and the topmost host alone shows and plays a toast (R-COMP-43). |
@@ -861,7 +861,7 @@ section; where the two disagree, this document wins.
 ### 12.1 Stability
 
 | Rule | Description |
-|---|---|
+| --- | --- |
 | **R-PERF-1** | Strong Skipping Mode is enabled (Kotlin 2.x default); disabling it is **forbidden**. |
 | **R-PERF-2** | A Compose Compiler **stability configuration file** (`compose-stability.conf`) is applied to all Compose modules through the convention plugin; `kotlin.time.Instant`, ID value classes, etc. are declared stable there. |
 | **R-PERF-3** | `List`, `Map`, `Set`, `MutableState`, ViewModels, and `Flow` MUST NOT be passed as composable parameters; use `ImmutableList` and `@Immutable` models. |
@@ -870,7 +870,7 @@ section; where the two disagree, this document wins.
 ### 12.2 Keeping recomposition to a minimum
 
 | Rule | Description |
-|---|---|
+| --- | --- |
 | **R-PERF-5** | State is **read as late as possible**. Frequently changing values (scroll offset, animations) are read in lambda-based modifiers: `Modifier.offset { }`, `Modifier.graphicsLayer { }`, `Modifier.drawBehind { }`. |
 | **R-PERF-6** | Values derived from state that change less often are computed with `derivedStateOf` (e.g. `showScrollToBottom = listState.firstVisibleItemIndex > 3`). |
 | **R-PERF-7** | `LazyColumn`/`LazyRow` items MUST have a **`key`** (stable ID) and a **`contentType`**. The message list is rendered with `reverseLayout = true`. |
@@ -883,7 +883,7 @@ section; where the two disagree, this document wins.
 ### 12.3 Measurable targets
 
 | Scenario | Target |
-|---|---|
+| --- | --- |
 | A new message arrives | Only the **new item** and the list container recompose; existing message items: **0** recompositions |
 | Typing a message | Only the input field recomposes; message list: **0** recompositions |
 | The "typing…" indicator changes | Only the indicator composable recomposes |
@@ -910,7 +910,7 @@ Verification tools: Android Studio **Layout Inspector (recomposition counts)**, 
 ## 14. Testing Strategy
 
 | Level | Scope | Tools | Location |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Unit | Use cases, mappers, ViewModels | `kotlin-test`, `kotlinx-coroutines-test`, Turbine | `commonTest` |
 | DI | Koin graph | `koin-test` (`verify()`) | `:shared` `commonTest` |
 | Data | Repositories (with fake data sources) | Fakes (`core:testing`) | `core:data` `commonTest` |
