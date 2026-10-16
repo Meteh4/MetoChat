@@ -57,7 +57,7 @@ internal abstract class PollingVoiceRecorder(
     /** Stops recording and finishes the file. Throws when nothing usable was recorded. */
     protected abstract suspend fun stopRecorder()
 
-    /** Stops recording and releases the recorder; the file is deleted afterwards. Never throws. */
+    /** Stops recording and releases the recorder; the file is deleted afterward. Never throws. */
     protected abstract suspend fun abortRecorder()
 
     private class Session(val path: String, val startedAt: TimeSource.Monotonic.ValueTimeMark, val samples: MutableList<Float>, val sampler: Job)

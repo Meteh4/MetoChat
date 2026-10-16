@@ -19,7 +19,7 @@ import com.metoly.metochat.core.ui.avatar.MetoAvatar
  * name, else the handle) and [supportingText] the quieter second line (the handle, say).
  *
  * A tile with an [onClick] is a button; one that is a choice ([selected] not `null`) is a radio
- * button or a check box by [role], and the chosen one is lit faintly — put the matching control in
+ * button or a checkbox by [role], and the chosen one is lit faintly — put the matching control in
  * [trailing] with no click of its own, the tile answers the tap.
  *
  * @param isOnline Shows the presence dot on the avatar; `null` hides it.

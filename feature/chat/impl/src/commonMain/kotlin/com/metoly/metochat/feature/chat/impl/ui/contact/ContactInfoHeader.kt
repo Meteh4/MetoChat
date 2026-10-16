@@ -119,7 +119,7 @@ private fun ColumnScope.ContactIdentity(profile: ContactProfileUi, isOnline: Boo
 }
 
 /**
- * The actions people reach for first, as a row of lit discs (the attach menu's): message, search
+ * The actions people reach for first, as a row of lit discs (the attachment menu's): message, search
  * the chat and mute it. Only what can be done shows: the chat's actions need a chat, messaging
  * needs a friend or an existing chat.
  */

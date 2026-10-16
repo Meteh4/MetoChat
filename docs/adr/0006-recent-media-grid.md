@@ -33,7 +33,7 @@ memory-cached, cancelled when a cell leaves the screen and never decoded at full
 `ContentUriFetcher` decodes MediaStore images at full size and does not handle videos.)
 
 ### 3. Access is asked for only when the user taps "Allow access"
-- The panel never prompts on its own. Without access it shows a card explaining the benefit with
+- The panel never prompts on its own. Without access, it shows a card explaining the benefit with
   **Allow access**, and after a refusal **Open settings** (`rememberAppSettingsOpener`).
 - `AppPermission.PhotoLibrary` requests `READ_MEDIA_IMAGES` + `READ_MEDIA_VIDEO` (+
   `READ_MEDIA_VISUAL_USER_SELECTED` on Android 14+), `READ_EXTERNAL_STORAGE` up to Android 12, and
@@ -41,7 +41,7 @@ memory-cached, cancelled when a cell leaves the screen and never decoded at full
 - **Limited access** (Android 14+ "select photos", iOS limited library) shows only the shared items
   with a **Manage** action (`rememberPhotoSelectionEditor`) to change the selection.
 - The **system picker stays available** at all times (the "Photos & videos" choice and the
-  **All photos** tile), so users who refuse lose nothing.
+  "All photos" tile), so users who decline the permission lose nothing.
 - The panel reloads when it opens and when the app returns to the foreground while it was shown
   (the user may have changed access in the settings).
 

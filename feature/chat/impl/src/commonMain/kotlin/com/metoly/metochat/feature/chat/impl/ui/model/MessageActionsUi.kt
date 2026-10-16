@@ -24,7 +24,7 @@ internal sealed interface ComposerModeUi {
     /**
      * The field holds the text of message [messageId]; sending saves it.
      *
-     * @property isCaption a media caption (may be emptied) rather than a text message.
+     * @property isCaption a media caption (which can be emptied) rather than a text message.
      * @property original the message as it was, shown above the field.
      */
     @Serializable

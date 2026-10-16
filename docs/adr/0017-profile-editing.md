@@ -79,7 +79,7 @@ characters, then `maxLength(20)`.
 `MetoGlassIconButton` over its bottom-end rim; the photo is captured as a backdrop the component owns
 (R-COMP-42) so the glass refracts the photo alone, and the pencil becomes a progress ring while a
 change is in flight (R-COMP-46). `MetoDisclosureRow` is the settings tile — its own rounded surface,
-the subject's icon in a disc lit in the subject's colour (`MetoSettingColors`, the attach menu's
+the subject's icon in a disc lit in the subject's colour (`MetoSettingColors`, the attachment menu's
 disc), title, quieter second line, mirrored chevron — stacked `sm` apart like every list of the app,
 shrinking under the finger instead of rippling (R-COMP-47); a card of rows divided by lines was
 tried first and dropped because no list of the app reads that way. `MetoTextField`

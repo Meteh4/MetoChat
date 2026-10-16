@@ -34,7 +34,7 @@ draggable glass thumb is driven from pointer input.
    the lens crosses into another tab. Each change plays `MetoHaptics.selectionChanged()` (R-FB-2:
    "a drag moved the selection onto another choice"). On release the lens springs to the nearest tab
    with the release velocity. A tap on another tab makes the lens travel there as if dragged: it is pressed (swells, glass on) for
-   the whole trip and lets go on arrival. A tap selects the tab under the finger, including the current one,
+   the whole trip and releases on arrival. A tap selects the tab under the finger, including the current one,
    which scrolls it to the top (R-FB-8).
 4. **No haptic on a tap.** The previous bar played a haptic on every tab switch. R-FB-2 lists tab
    switches among the places without haptics, so that feedback was removed.
@@ -45,12 +45,12 @@ draggable glass thumb is driven from pointer input.
    the bar's edges. The bar's container is clipped, but the lens and the tab layers are not.
 6. **Stretch.** The lens stretches along the direction of motion (up to 12%, squeezed 6% in height)
    in proportion to its velocity, read from the drag while the finger is down and from the settle
-   animation afterwards. The stretch is continuous through the release.
+   animation afterward. The stretch is continuous through the release.
 7. **Edge-only glass.** The lens optics set `depth = 0` and `refractionProfile = Edge(16dp)`. The
    boundary refracts and fades to zero 16dp inward, and the centre is not diffused. Clear's default
    diffusion layer is removed, so the centre stays sharp.
 8. **Active and idle lens.** The lens is glass only while it is pressed, dragged or settling
-   (`MetoLensState.isActive`). At rest it is a tinted primary disc, so an idle bar does no blur work.
+   (`MetoLensState.isActive`). At rest, it is a tinted primary disc, so an idle bar does no blur work.
    The glass fades in and out with the motion scheme's effects spec, through Haze's style alpha
    (`GlassStyle.alpha`), which Haze applies to the whole glass. The fade is animated, so the bar
    recomposes once per frame while it runs. The glass is composed only while its opacity is above

@@ -43,7 +43,7 @@ import kotlinx.coroutines.launch
  *
  * There is deliberately no Material ripple (no default Material 3 indication): the press
  * feedback is the circle itself. Under the finger the disc shrinks and a soft circular wash
- * fills the inside of the ring, while the tab bar's lens grows out of its centre — a disc of
+ * fills the interior of the ring, while the tab bar's lens grows out of its centre — a disc of
  * clear glass, tinted with the checked colour, that rises past the ring and stays as long as the
  * finger holds the checkbox ([MetoPressLens], R-COMP-45); on release the lens shrinks back in
  * (a quick tap still sees it grow all the way first) and the disc springs back with a pop,

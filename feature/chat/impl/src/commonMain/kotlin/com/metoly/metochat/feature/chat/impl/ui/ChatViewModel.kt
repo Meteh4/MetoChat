@@ -840,7 +840,7 @@ internal class ChatViewModel(
     /**
      * Sends the staged files (photos as one album, every video and document on its own, [text] as
      * the caption of the first) or [text] alone. Everything is validated before anything is sent,
-     * so a send never goes out half.
+     * so a message never goes out half-sent.
      */
     private fun send(text: String) {
         val local = localState.value
@@ -1047,7 +1047,7 @@ internal class ChatViewModel(
 
     private fun deleteMessage(forEveryone: Boolean) {
         val deletion = localState.value.messageDeletion ?: return
-        // A reply to (or an edit of) the deleted message makes no sense any more.
+        // A reply to (or an edit of) the deleted message makes no sense anymore.
         val mode = localState.value.composerMode
         val affected = when (mode) {
             is ComposerModeUi.Replying -> mode.reply.messageId == deletion.messageId

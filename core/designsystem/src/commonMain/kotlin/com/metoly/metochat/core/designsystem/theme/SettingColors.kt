@@ -4,7 +4,7 @@ import androidx.compose.ui.graphics.Color
 
 /**
  * The colour each settings subject is lit in — the disc of a `MetoSettingTile` — the way
- * [MetoAttachmentColors] colours the attach menu: one vivid colour per subject, the same in both
+ * [MetoAttachmentColors] colours the attachment menu: one vivid colour per subject, the same in both
  * themes, so a subject keeps its colour wherever the app names it (the profile tab, a group's
  * settings, a sheet's header).
  */

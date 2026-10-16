@@ -45,7 +45,7 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** One colour per tool, from the attachment palette, so the tool row reads like the attach menu. */
+/** One colour per tool, from the attachment palette, so the tool row reads like the attachment menu. */
 internal val ImageEditTool.tint: Color
     get() = when (this) {
         ImageEditTool.Crop -> MetoAttachmentColors.Audio

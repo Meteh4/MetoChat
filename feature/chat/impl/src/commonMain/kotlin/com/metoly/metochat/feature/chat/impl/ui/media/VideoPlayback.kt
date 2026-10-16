@@ -27,7 +27,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * plays and, on iOS, when a seek lands), the length, whether the video plays, and the end.
  *
  * The position has an owner. While a finger holds the bar it is the **finger's**, and the video
- * follows it live: once the finger has stayed for [LIVE_SEEK_DELAY_MS] — a tap never does —
+ * follows it in real time: once the finger has stayed for [LIVE_SEEK_DELAY_MS] — a tap never does —
  * playback pauses and the player is seeked to the bar at most every [LIVE_SEEK_INTERVAL_MS], so
  * the frame under the finger is the one being chosen. When the finger lifts the player is seeked
  * to the final value and the position is **pending**: it keeps the finger's value until the
@@ -120,7 +120,7 @@ internal class VideoPlayback(
         finish()
     }
 
-    /** The finger is at [value]: the bar shows it at once and the video follows it live. */
+    /** The finger is at [value]: the bar shows it at once and the video follows it in real time. */
     fun scrubTo(value: Float) {
         fraction = value
         ended = false

@@ -26,7 +26,7 @@ timeout and then let the player snap it back.
 
 ComposeMediaPlayer 0.11.4 keeps its slider position in ways that are not the bar's truth. On
 Android `sliderPos` and the clock are written by a 16ms loop that runs only while playing and
-stops at `STATE_ENDED`, so after a paused seek, and after the end, both are stale. On iOS they
+stops at `STATE_ENDED`, so after a paused seek, and after the end, both are stale. On iOS, they
 come from a periodic observer at 15fps; `sliderPos` is skipped while `userDragging` or
 `isLoading`, and `isLoading` is set by every seek and cleared either by its completion or by a
 time-control KVO, so it can clear early (a stale write) or late (a frozen bar). What both players
@@ -95,7 +95,7 @@ documented, not adopted, until a release is too far off to wait for.
    the players learn of a pause a dispatch after `pause()` — on iOS a KVO, on the desktop a
    mutex-ordered coroutine — and a seek made before that resumes playback when it completes. The
    play / pause button reads a video paused for a scrub as playing, and a tap on it during the
-   scrub keeps the video paused afterwards instead of fighting the resume.
+   scrub keeps the video paused afterward instead of fighting playback resumption.
 5. **The caption is the bar's.** The position under the bar is the bar's fraction of the length,
    so it always agrees with the thumb — scrubbing, pending, playing, paused or ended — and a drag to
    the end reads the length. Both captions use the app's `MediaFormatter` (`0:07`, as the audio
@@ -116,7 +116,7 @@ documented, not adopted, until a release is too far off to wait for.
   moves; ExoPlayer and `AVPlayer` both supersede a seek still in flight, so a fast drag renders the
   frames it can and the frame at the finger as soon as it slows.
 - Audio stops while a finger holds the bar, as it does in the platform players. A video that was
-  paused stays paused; a video that was playing plays on from where the finger left it.
+  paused stays paused; a video that was playing continues from where the finger left it.
 - The bar's smoothness is the slider's: Android's clock ticks every 16ms and iOS's 15 times a
   second, and the thumb's spring turns either into one glide (ADR 0026, decision 5).
 - On the desktop the bar shows where the video really is after a seek: the keyframe its player

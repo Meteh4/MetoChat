@@ -76,7 +76,7 @@ private val LENS_INSET_X: Dp = 6.dp
 private val LENS_INSET_Y: Dp = 0.dp
 
 /**
- * The lens swells to this size under the finger. At rest it is 54dp tall inside the 62dp bar;
+ * The lens swells to this size under the finger. At rest, it is 54dp tall inside the 62dp bar;
  * swollen it is about 70dp, so it rises past the bar's edges as the iOS 26 lens does.
  */
 private const val LENS_PRESSED_SCALE = 1.3f

@@ -57,7 +57,7 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * The strip of covers along the top of the picker: Recent, Included, the user's packs with
  * their first sticker as the cover, and the pack-creating disc at the end. Each cover is the
- * attach panel's lit disc with a caption, so the sheet reads as a sibling of that panel.
+ * attachment panel's lit disc with a caption, so the sheet reads as a sibling of that panel.
  */
 @Composable
 internal fun StickerShelf(

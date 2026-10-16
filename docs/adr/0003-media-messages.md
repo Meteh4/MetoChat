@@ -129,7 +129,7 @@ None of this needs an API key, a billing account or a domain.
 
 ### 7. Chat UI
 - **Composer:**
-  - The attach menu offers photos & videos, camera (mobile), documents and location.
+  - The attachment menu offers photos & videos, camera (mobile), documents and location.
   - Picked files are staged above the text field (at most 10). On send they become messages in a
     fixed order: all photos as one album, then each video and document on its own. The text becomes
     the caption of the first message.

@@ -57,7 +57,7 @@ import kotlin.math.roundToInt
  * the track the thumb becomes glass: the tab bar's lens grows out of the pill, in the pill's own
  * proportions, to past the track while the pill dissolves into it ([SliderThumbLens], R-COMP-45),
  * stays as long as the finger does, and shrinks back into the pill when it lifts; a quick tap
- * still sees the whole motion. Meanwhile the thumb goes where the finger is: a tap sends it
+ * still sees the whole motion. Meanwhile, the thumb goes where the finger is: a tap sends it
  * gliding there on the motion scheme's spatial spring, a drag — or a finger that rests on the
  * track for a long press — takes it to the finger the same way and then carries it 1:1, and a
  * value set from outside — a player's position, a reset — sends it there on the same spring,

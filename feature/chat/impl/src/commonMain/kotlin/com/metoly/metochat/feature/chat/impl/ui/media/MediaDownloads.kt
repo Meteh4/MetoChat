@@ -103,7 +103,7 @@ internal class MediaDownloads {
 
     /**
      * Mirrors what the device's store holds: a file that is there is ready, one that is not there
-     * any more is offered again. A download in flight is left alone — the store does not know about
+     * anymore is offered again. A download in flight is left alone — the store does not know about
      * it yet, and the download itself will report how it ended.
      */
     fun publish(stored: List<StoredMediaFile>) {

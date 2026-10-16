@@ -37,7 +37,7 @@ internal class NotificationMedia(private val context: Context) {
     /** The lettered disc that stands in for [name] until (or instead of) a photo; cheap, no I/O. */
     fun placeholderAvatar(name: String): Bitmap = NotificationImages.letterAvatar(name, AVATAR_PX)
 
-    /** A round avatar from [url], or a lettered disc from [name] when there is none or it fails. */
+    /** A round avatar from [url], or a lettered disc from [name] when absent or when fetching fails. */
     suspend fun avatar(name: String, url: String?): Bitmap {
         cachedAvatar(name, url)?.let { return it }
         val photo = url?.takeIf { it.isNotBlank() }

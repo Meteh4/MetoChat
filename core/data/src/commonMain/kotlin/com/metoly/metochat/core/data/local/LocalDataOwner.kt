@@ -34,7 +34,7 @@ import kotlinx.coroutines.launch
  */
 internal interface LocalDataOwner {
 
-    /** Id of the signed-in user once the database belongs to them; `null` otherwise. */
+    /** ID of the signed-in user once the database belongs to them; `null` otherwise. */
     val userId: StateFlow<String?>
 }
 

@@ -55,7 +55,7 @@ and cache are sized to the same numbers.
 `sticker_recent_uses` (Room 11, `MIGRATION_10_11`) keeps the last 24 stickers sent from this
 device, newest first, as `StickerRef`s — a pack sticker by pack and sticker id, a bundled one by
 its id. `SendSticker` carries the ref it was picked from and the view model records the use after
-the send; the picker's Recent section is `observeRecentStickers()` filtered against the live
+sending; the picker's Recent section is `observeRecentStickers()` filtered against the live
 packs, so a sticker whose pack is gone leaves the list with it. The list is deliberately not
 backed up: it is a convenience of the hand that sent them, not part of the library.
 
@@ -95,7 +95,7 @@ height with `ChatSheetHeader` — the header the poll and save sheets share, now
 and under it:
 
 - **The shelf** (`StickerShelf`): Recent, Included (the app's own stickers), the user's packs with
-  their first sticker as the cover, and New pack — each the attach panel's lit disc with a caption
+  their first sticker as the cover, and New pack — each the attachment panel's lit disc with a caption
   (`MetoLabeledIconButton`, or `PackCover` drawn to match), the open one ringed in its colour.
 - **The section** (`StickerSectionPage`): a `MetoSectionCaption` with the count and, for a pack,
   the `MoreVert` menu (`MetoDropdownMenu`: Rename, Delete), over an adaptive grid of 84 dp cells

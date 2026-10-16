@@ -45,7 +45,7 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** The three tools as a selectable family of labelled discs, as in the attach menu. */
+/** The three tools as a selectable family of labelled discs, as in the attachment menu. */
 @Composable
 internal fun ImageEditToolRow(
     state: ImageEditState,

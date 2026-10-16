@@ -37,7 +37,7 @@ Media messages themselves are described in [ADR 0003](0003-media-messages.md), t
   for a whole one; cancellation deletes the partial file in a `NonCancellable` block.
 - One `Mutex` per path: two bubbles asking for the same file download it once.
 - A file that is already on disk but not recorded is **adopted** (recorded, reported as complete)
-  instead of being fetched again — the case after a reinstall of the record or an interrupted move.
+  instead of being fetched again — the case after a reinstallation of the record or an interrupted move.
 - `localFileFor(path)` trusts the disk, not the record: a file the OS took away is forgotten.
 - Signing out erases the whole directory (`LocalDataOwner.erase()`).
 
@@ -116,9 +116,9 @@ downloads into the store on the way to the gallery.
 - Media that was downloaded once plays, opens and shows **with no connection at all**.
 - The app knows what it holds and what it saved, so a button never offers to do something already
   done.
-- Disk use grows with use and is not bounded by an OS cache policy any more, so the storage screen
+- Disk use grows with use and is not bounded by an OS cache policy anymore, so the storage screen
   of decision 6 is part of the same feature rather than a later idea: the space the app takes is
-  visible and it is the user's to give back.
+  visible, and it is the user's to give back.
 - The send pipeline is unchanged: delivery still retries from the outbox scratch files.
 - `MediaRepository.downloadToCache` is gone; anything that needs a local file goes through the use
   cases above.

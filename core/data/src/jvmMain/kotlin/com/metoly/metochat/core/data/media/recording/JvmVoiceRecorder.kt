@@ -99,7 +99,7 @@ internal class JvmVoiceRecorder(
         current.reader.join(READER_JOIN_TIMEOUT_MS)
     }
 
-    /** Root mean square of little-endian 16-bit samples, 0..1. */
+    /** Root-mean-square of little-endian 16-bit samples, from 0 to 1. */
     private fun rms(buffer: ByteArray, length: Int): Float {
         var sum = 0.0
         val samples = length / 2

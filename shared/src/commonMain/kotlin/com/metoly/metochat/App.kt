@@ -121,7 +121,7 @@ private fun AppToastLayer(content: @Composable () -> Unit) {
  * Tapping it opens the conversation through the very deep link a push carries (R-NAV-13), so the
  * back stack behind the chat is the app's own.
  *
- * For now it is drawn on Desktop only, which is the one platform with no OS push channel: on
+ * For now, it is drawn on Desktop only, which is the one platform with no OS push channel: on
  * Android and iOS a message already announces itself through the system, and two surfaces answering
  * one message is worse than either alone. Suspension, not removal — the state and the deep link stay
  * as they are, so switching the banner back on is this one condition.

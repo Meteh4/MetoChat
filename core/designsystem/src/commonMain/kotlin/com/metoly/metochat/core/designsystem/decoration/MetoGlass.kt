@@ -230,7 +230,7 @@ private val LitContentRefractionEdge = 12.dp
 
 /**
  * Regular's optics for glass over a component's own light (`litContent`). Regular's blur (20dp, 65%
- * deep on a small surface) spreads a light the size of the toggle's into a dim smear; an 8dp blur at
+ * deep on a small surface) spreads a light the size of the toggle's into a dim smear; a blur of 8dp at
  * 60% depth softens its edge and casts its glow while the hot body stays where it is. Refraction
  * decays over 12dp from the rim — a third of the toggle track's height, the proportion the tab bar's
  * lens uses — so the light bends along the pill's ends and is left alone in the middle.

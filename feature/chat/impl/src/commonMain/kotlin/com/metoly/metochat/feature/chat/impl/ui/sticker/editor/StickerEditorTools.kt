@@ -57,7 +57,7 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** One colour per tool, from the attachment palette, so the tool row reads like the attach menu. */
+/** One colour per tool, from the attachment palette, so the tool row reads like the attachment menu. */
 internal val StickerEditorTool.tint: Color
     get() = when (this) {
         StickerEditorTool.Cutout -> MetoAttachmentColors.Sticker
@@ -107,7 +107,7 @@ internal fun StickerToolHint(state: StickerEditorState, isCuttingOut: Boolean, m
 
 /**
  * The tool row: the automatic cut-out (where the device has one), the five tools as a selectable
- * family, then the two turns. Labelled discs as in the attach menu, scrolling sideways on
+ * family, then the two turns. Labelled discs as in the attachment menu, scrolling sideways on
  * narrow screens.
  */
 @Composable

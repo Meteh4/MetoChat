@@ -6,7 +6,7 @@
 ## Context
 
 Tapping a photo or video opened a full-screen viewer that showed only the files of that single
-message. It had a close (X) button, hand-written pinch zoom, and no actions. Users expect what
+message. It had a close (X) button, handwritten pinch zoom, and no actions. Users expect what
 other messengers offer:
 
 - swiping through **every** photo and video of the chat, with older ones to the right;

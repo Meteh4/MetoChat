@@ -88,7 +88,7 @@ internal fun Modifier.metoSliderGestures(
  * Claims the pointer of [down] and follows it, giving [take] every x the finger chooses: the
  * horizontal slop's, then every move's; a finger that stays put for a long press is claimed where
  * it is; a lift without either is a tap. Consuming the slop change claims the pointer — a scroll
- * or pager under the slider sees a consumed change and lets go — and the timeout leaves [lost]
+ * or pager under the slider sees a consumed change and yields — and the timeout leaves [lost]
  * false, which tells a claim by stillness from a pointer lifted or taken. Returns whether the
  * touch ended with a lift rather than being taken by another gesture or cancelled.
  */

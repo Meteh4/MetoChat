@@ -206,7 +206,7 @@ internal fun MessageList(
 
 /**
  * Follows the conversation: when a new message or the typing bubble appears and the user was at
- * the bottom, or the new message is their own, scrolls to it. Otherwise the position is kept, so
+ * the bottom, or the new message is their own, scrolls to it. Otherwise, the position is kept, so
  * reading older messages is never interrupted.
  *
  * Only a **change** of the newest message counts ([followState] remembers the last one, also

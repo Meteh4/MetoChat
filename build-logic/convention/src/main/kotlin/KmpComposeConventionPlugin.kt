@@ -48,7 +48,7 @@ class KmpComposeConventionPlugin : Plugin<Project> {
                 }
             }
 
-            // Preview tooling at Android runtime only (never part of the compile classpath).
+            // Preview tooling at Android runtime only (never part of the compilation classpath).
             configurations.matching { it.name == "androidRuntimeClasspath" }.configureEach {
                 dependencies.addLater(libs.library("compose-uiTooling"))
             }

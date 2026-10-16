@@ -11,7 +11,7 @@ public object StorageBuckets {
 
     /**
      * Public profile photos at `<user_id>/<photo_id>.jpg`: every upload gets a new path, so the URL
-     * stored in `profiles.avatar_url` may be cached forever; the previous object is deleted afterwards.
+     * stored in `profiles.avatar_url` may be cached forever; the previous object is deleted afterward.
      */
     public const val AVATARS: String = "avatars"
 }

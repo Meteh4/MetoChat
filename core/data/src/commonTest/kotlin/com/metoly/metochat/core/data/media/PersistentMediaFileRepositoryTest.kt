@@ -20,7 +20,7 @@ import kotlinx.coroutines.test.runTest
 
 /**
  * The store of the message files a device downloaded and kept. What it promises is what is on
- * disk: a file is fetched once and served from the device afterwards, a record of a file that is
+ * disk: a file is fetched once and served from the device afterward, a record of a file that is
  * gone is forgotten, a copy that lost its record is adopted, and a failed download leaves nothing
  * behind.
  */

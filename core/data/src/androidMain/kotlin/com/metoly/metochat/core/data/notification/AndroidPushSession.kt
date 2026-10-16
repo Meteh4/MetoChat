@@ -88,7 +88,7 @@ public object AndroidPushSession {
     }.getOrDefault(false)
 
     /**
-     * Returns once the access token is one the server accepts. Nothing to wait for without a
+     * Returns once the access token is accepted by the server. Nothing to wait for without a
      * session; an expired token that supabase-kt is already renewing is waited for, one nobody
      * renews is refreshed here (which also restarts the automatic refresh). A refresh that fails
      * is left to the request: it reports the failure the way it always does.

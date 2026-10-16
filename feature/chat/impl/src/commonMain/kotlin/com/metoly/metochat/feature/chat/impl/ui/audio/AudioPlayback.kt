@@ -247,7 +247,7 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
         return if (duration > 0) candidate.coerceIn(0L, duration) else candidate
     }
 
-    /** Frees the native player; the instance cannot be used afterwards. */
+    /** Frees the native player; the instance cannot be used afterward. */
     fun release() {
         stop()
         playerOrNull?.release()

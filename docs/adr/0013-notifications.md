@@ -63,7 +63,7 @@ Consequences of that split: the client never talks to `functions-kt` for notific
 is server-to-server, `verify_jwt = false` plus the shared secret — `supabase/config.toml`), the
 secret never reaches a device, and a trigger can never be trusted to render a sentence.
 
-### 2. Delivering a notification must never break the write that caused it
+### 2. Delivering a notification must never break the database write that caused it
 
 The trigger functions swallow every error (`begin … exception when others then raise warning`), the
 function answers **200 for every well-formed event** (`{ "delivered": n }` or `{ "ignored": reason }`)
@@ -236,7 +236,7 @@ those hosts, iOS needs no extra configuration (`CFBundleURLTypes` already covers
   Android, the `APNS_*` secrets plus the entitlement enable iOS, and a project may use only one of
   them. `supabase/README.md` documents the steps; `send-push` skips a provider whose secrets are
   absent.
-- **Push is best effort by design.** A drop (provider outage, missing configuration, Vault secret
+- **Push is a best-effort channel by design.** A drop (provider outage, missing configuration, Vault secret
   missing, device without a token) is invisible to the user: the message is in the chat list, which
   is the source of truth. Delivery diagnostics live in the function log and in `net._http_response`.
 - **The notification wording lives in one place** (`supabase/functions/_shared/content.ts`), while

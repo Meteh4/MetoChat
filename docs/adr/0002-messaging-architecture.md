@@ -62,7 +62,7 @@ Broadcast channels:
 - Holding, joining and replacing lost channels belong to `RealtimeChannelSupervisor`, so
   cancelling one collector never interrupts a join that another collector is waiting for
   (superseded in detail by [ADR 0007](0007-self-healing-realtime.md)).
-- `broadcastIfJoined` only sends while the channel is `SUBSCRIBED`. Otherwise supabase-kt would fall
+- `broadcastIfJoined` only sends while the channel is `SUBSCRIBED`. Otherwise, supabase-kt would fall
   back to a REST call for every typing event.
 
 The chat list and the chat header share the `inbox:<uid>` channel and filter signals by `conversation_id`.
@@ -71,9 +71,9 @@ The chat list and the chat header share the `inbox:<uid>` channel and filter sig
 `SupabaseMessageRepository` keeps one store per `(user, conversation)` on the application scope:
 - **Remote and outgoing messages:** the store holds the remote pages plus the outgoing messages
   (`Sending` / `Failed`).
-- **Ordering:** messages are sent in order (an `UNDISPATCHED` start plus a send mutex). A message
+- **Ordering:** messages are sent in order (an `UNDISPATCHED` start plus a sending mutex). A message
   that fails stays visible and can be retried or discarded.
-- **Refreshing:** happens after every (re)join and on `messages_changed`. On failure it backs off
+- **Refreshing:** happens after every (re)join and on `messages_changed`. On failure, it backs off
   `2 s · 2^n`, up to 30 s.
 - **Cache size:** when nobody observes a conversation, its cache shrinks to the newest 50 messages.
   Returning to the chat then shows content instantly without keeping long histories in memory.

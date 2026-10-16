@@ -74,7 +74,7 @@ reads as *unmute*, so "mute until further notice" silently did nothing. It now r
 `set_group_photo` only accepts a freshly uploaded object, so a photo could be replaced but never
 taken away. `remove_group_photo(p_conversation_id)` (`20261020120000_group_photo_removal.sql`,
 administrators only, `security definer` like its siblings) clears `group_photo_path` and returns
-the old path, which the client deletes from the bucket afterwards; a failed storage delete leaves
+the old path, which the client deletes from the bucket afterward; a failed storage delete leaves
 only an orphan object, never a dangling reference. `GroupRepository.removeGroupPhoto` and
 `RemoveGroupPhotoUseCase` complete the stack. The photo sheet offers it only while there is a photo;
 without one the pencil opens the library directly.
@@ -109,7 +109,7 @@ page motion) with a back arrow, rather than unfolding inside it.
 from an older copy of the function, without the `group_photo_path` column that
 `20261015120800` had added. Uploads and `set_group_photo` succeeded, but every refreshed row came
 back without the path, so no client ever showed a group photo and changing one looked like a
-no-op (its error, when there was one, was hidden behind the sheet — see the consequence above).
+no-op (its error, when there was one, was hidden behind the sheet — see the preceding consequence).
 The migration restores the column; the chat's top bar now shows the photo too
 (`ChatPeerUi.groupPhotoPath`). Lesson for later return-type changes: recreate a function from its
 *latest* definition in the migrations, not from the version that introduced it.

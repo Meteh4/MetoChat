@@ -81,7 +81,7 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
    is drawn **over** the glass as its content at opacity `1 − lit`, so an unchecked toggle shows no
    glass effect at all (the glass over an empty backdrop is a flat surface). The lamp is drawn
    **behind** the glass at opacity `lit`. As the light grows the disc brightens and then takes the
-   lamp's colour (two Oklab `lerp`s: a straight grey-to-hue lerp dulls half way on a light theme's
+   lamp's colour (two Oklab `lerp`s: a straight grey-to-hue lerp dulls halfway on a light theme's
    dark disc) while it fades, and the refracted, diffused lamp takes over beneath it: the glass
    effect grows with the light. Haze's Glass style is immutable and replaced only through
    recomposition, so the optics themselves cannot follow the travel per frame (R-MOT-4); the

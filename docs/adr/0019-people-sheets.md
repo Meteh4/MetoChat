@@ -54,7 +54,7 @@ button on a 72dp photo read as a different control, and its 48dp touch target ha
 ### 5. Add friend starts with your own username
 
 `AddFriendViewModel` observes the current profile (`ObserveCurrentUserProfileUseCase`) and the sheet
-opens with a *Your username* tile that copies it to the clipboard (`plainTextClipEntry`; the system's
+opens with a "Your username" tile that copies it to the clipboard (`plainTextClipEntry`; the system's
 own confirmation on Android 13+, a toast elsewhere). Friends find each other by exact username, so
 handing one's own out is the first step of adding a friend, and the sheet now says so.
 
@@ -69,7 +69,7 @@ of captioned parts so it scrolls under the keyboard as a whole.
 
 - `UserListItem` remains for the conversations list, which still titles a row with the handle;
   bringing it to `UserTile` and the display name is a separate decision.
-- The friend picker is one composable (`GroupFriendPicker`) for both the create sheet and the
+- The friend picker is one composable (`GroupFriendPicker`) for both the creation sheet and the
   members page; `GroupsViewModel`'s mappers and local state moved to `GroupsUiMappers.kt` /
   `GroupsLocalState.kt`.
-- Outgoing requests (a *Sent* list with cancel) need a new RPC and table read; left as a proposal.
+- Outgoing requests (a "Sent" list with cancellation) need a new RPC and table read; left as a proposal.

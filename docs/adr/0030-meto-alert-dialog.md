@@ -26,7 +26,7 @@ where liquid glass cannot be drawn and opaque without a backdrop. The card is at
 Inside, in one column: the subject's `MetoIconDisc` (R-COMP-49) — lit in the error colour for
 something taken away, in the subject's own colour otherwise — the question as the title, what it
 means as the body, whatever the dialog asks for (`content`: a field, tiles of choices), and the
-answers as full-width buttons **stacked in one order everywhere**: the confirm filled (error when
+answers as full-width buttons **stacked in one order everywhere**: the confirmation filled (error when
 destructive, else the subject's tint), alternatives tonal, and the way out as a quiet text button
 last — so the safe exit is always the same button in the same place, and a destructive answer is
 never beside it.

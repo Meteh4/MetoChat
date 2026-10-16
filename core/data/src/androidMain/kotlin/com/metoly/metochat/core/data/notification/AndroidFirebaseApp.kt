@@ -28,7 +28,7 @@ public object AndroidFirebaseApp {
      * Initializes the default app from the configuration of the dependency graph. Koin has to be up
      * already; the shell starts it first.
      *
-     * @return `true` when a default app exists afterwards; `false` when this build has no complete
+     * @return `true` when a default app exists afterward; `false` when this build has no complete
      *   Firebase configuration, so Android push is unavailable and the settings screen says so.
      */
     public fun initialize(context: Context): Boolean {

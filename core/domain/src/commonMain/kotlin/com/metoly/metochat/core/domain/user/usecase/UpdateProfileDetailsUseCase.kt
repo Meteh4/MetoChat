@@ -11,7 +11,7 @@ import com.metoly.metochat.core.model.user.ProfileError
 /**
  * Saves the first name, last name and username of the signed-in user. The fields are validated
  * on the device first, in field order, so the first invalid field is the one reported; what the
- * server refuses afterwards (a taken username) comes back as [ProfileError.UsernameTaken].
+ * server refuses afterward (a taken username) comes back as [ProfileError.UsernameTaken].
  */
 public class UpdateProfileDetailsUseCase(private val repository: ProfileRepository) {
 

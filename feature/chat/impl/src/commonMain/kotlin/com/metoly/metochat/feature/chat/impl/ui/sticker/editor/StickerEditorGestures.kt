@@ -15,7 +15,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 /**
- * The editor canvas' one gesture loop. A single finger does what the selected tool does — traces
+ * The editor canvas' one gesture loop. A single finger performs the selected tool's action — traces
  * a lasso, paints, draws a crop rectangle, or moves the image with the Move tool — and the moment
  * a second finger lands the stroke is dropped and the fingers pinch and pan the viewport instead,
  * so zooming in to work on a detail never leaves a stray mark. A double tap toggles between the

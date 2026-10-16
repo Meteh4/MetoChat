@@ -35,7 +35,7 @@ private class Entry(
 )
 
 /**
- * Turns a [MessageTimeline] into list rows, **newest first** (the list uses `reverseLayout`):
+ * Turns a [MessageTimeline] into list rows, with the **newest first** (the list uses `reverseLayout`):
  * unconfirmed messages, then stored ones, with a [DaySeparatorUi] after the oldest message of
  * every day (above it on screen) and bubble grouping. Runs off the main thread in the ViewModel.
  *

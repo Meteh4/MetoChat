@@ -26,7 +26,7 @@ private fun item(file: MediaFile, position: Int = 0, fileCount: Int = 1) = Conve
 )
 
 /**
- * The name a file keeps on this device. A bubble's download and the viewer's save must agree on it,
+ * The name a file keeps on this device. A bubble's download and the viewer's saving action must agree on it,
  * or the device ends up holding the same file twice under two names — so every case here asks both.
  */
 class MediaFileNamesTest {

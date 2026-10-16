@@ -33,21 +33,21 @@ import org.jetbrains.compose.resources.DrawableResource
  * backdrop, the low container otherwise), stacked by the caller [MetoSpacing.sm] apart, never
  * rows inside one card divided by lines. Inside: the subject's [icon] in a round disc lit in the
  * subject's own colour ([tint], one of [MetoSettingColors]) with the shared faint ring — the
- * attach menu's disc, so the two read as one family — the [title], an optional quieter second
+ * attachment menu's disc, so the two read as one family — the [title], an optional quieter second
  * line ([supportingText]: what the tile holds, or its current value) and whatever the tile ends
  * in ([trailing]: a chevron for a tile that opens more, see [MetoDisclosureRow]; a switch; nothing
  * for a plain action such as "Leave group").
  *
  * With an [onClick] the whole tile is the target (at least [MetoSpacing.touchTarget] tall) and it
  * answers a press itself (R-COMP-24): it shrinks a little and the disc brightens under the
- * finger, and both spring back; there is no Material ripple. Without one it only informs. A
+ * finger, and both spring back; there is no Material ripple. Without one, it only informs. A
  * disabled tile is muted and does not respond.
  *
  * A list of people is the same tile with a person in the disc's place: [leading] replaces the
  * icon disc (an avatar, say), so members and settings read as one list language.
  *
  * A tile can also be one choice of a list ([selected] not `null`): it then carries selection
- * semantics (a radio button or a check box, by [role]) instead of a button's, and a chosen tile is
+ * semantics (a radio button or a checkbox, by [role]) instead of a button's, and a chosen tile is
  * lit faintly in the brand colour under its content, so the choice reads from across the room and
  * not only from the control at its end.
  *
@@ -151,8 +151,8 @@ public fun MetoSettingTile(
 }
 
 /**
- * How the tile answers the finger: nothing without an action; a button, a radio button or a check
- * box otherwise — always without Material indication, the tile shrinks and lights up instead.
+ * How the tile answers the finger: nothing without an action; a button, a radio button or a checkbox
+ * otherwise — always without Material indication, the tile shrinks and lights up instead.
  */
 private fun tileInteraction(
     onClick: (() -> Unit)?,

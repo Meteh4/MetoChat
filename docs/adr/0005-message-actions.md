@@ -30,7 +30,7 @@ rules again and fail with `MC010 message_action_not_allowed` / `MC011 message_no
 ### 2. Deleting for everyone leaves a tombstone
 The row stays with `deleted_at` set; body, location, reactions and attachment rows are removed, and
 the kind is kept so the app can show "This message was deleted". The sender's app deletes the files
-from Storage afterwards (best effort: a file without an attachment row is unreachable). SQL never
+from Storage afterward (on a best-effort basis: a file without an attachment row is unreachable). SQL never
 deletes from `storage.objects`.
 
 ### 3. Per-user deletion never touches the shared rows

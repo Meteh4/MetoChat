@@ -22,7 +22,7 @@ import kotlinx.coroutines.withContext
 private const val TAG = "SaveFileAs"
 
 /**
- * "Save as" for a local file: the system's save dialog lets the user choose the folder and the
+ * "Save as" for a local file: the system's file-saving dialog lets the user choose the folder and the
  * name (suggested: the file's own), then the file is copied there off the main thread. Returns
  * the function that starts it with the local path and the suggested name.
  *

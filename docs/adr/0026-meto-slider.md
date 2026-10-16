@@ -8,7 +8,7 @@
 Three screens choose a value along a range: the media editor's brush width, the sticker editor's
 brush size and the video viewer's seek bar. All three used Material 3's `Slider` as it ships — a
 flat bar of `primary`, a tall thin handle with gaps, a Material ripple — the last Material control
-left in an interface whose every other control had been rebuilt in the app's own language: the
+left in an interface in which every other control had been rebuilt in the app's own language: the
 glass toggle with its light behind the glass ([ADR 0015](0015-light-under-glass.md)), the selection
 controls with the tab bar's lens as press feedback ([ADR 0016](0016-press-lens.md)), the tiles and
 discs of the settings. The request was for a slider that belongs with them: Material's size kept,
@@ -39,7 +39,7 @@ glass while a finger holds it.
    the first 4 % of travel, so an empty slider shows none. `MetoSliderDefaults.colors` keeps the set
    in one place; a slider that belongs to a coloured subject may pass its own core and glow.
 3. **The thumb is the toggle's unlit disc, a pill filling the track's height, under its ring.** At
-   rest it is a solid pill in the theme's `outline` — as tall as the track (16dp) and, like the
+   rest, it is a solid pill in the theme's `outline` — as tall as the track (16dp) and, like the
    toggle's disc, 1.45 times as wide as it is tall, its end cap concentric with the track's at
    either end of the range so its end lies on the track's end — drawn over the glass as its
    content, crisp, with the shared ring drawn over it: the ring is faint (`MetoBorder.alpha`), so

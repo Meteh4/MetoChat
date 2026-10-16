@@ -131,7 +131,7 @@ internal sealed interface MediaViewerAction {
 
     /**
      * Save page [key]: photos and videos to the gallery (the screen has obtained the permission),
-     * sound through the system's save dialog ([MediaViewerEffect.SaveFileAs]).
+     * sound through the system's file-saving dialog ([MediaViewerEffect.SaveFileAs]).
      */
     @Serializable
     data class Save(val key: String) : MediaViewerAction

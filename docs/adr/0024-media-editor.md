@@ -49,7 +49,7 @@ puts the original back. Nothing else in the pipeline changed: `MessagePreparer` 
 same file again still scrolls to it). Everything else — the pager page, the editing mode, the
 tool, the text being typed — is screen state, as the sticker editor's is. The view model owns the
 list: `OpenMediaEditor`, `CloseMediaEditor`, `RemoveAttachment`, `MoveAttachment`,
-`ApplyImageEdits`, `ClearImageEdits`, `SetAttachmentQuality`; a send clears the editor with the
+`ApplyImageEdits`, `ClearImageEdits`, `SetAttachmentQuality`; sending clears the editor with the
 files; removing the last photo or video closes it. Files picked while the editor is open are
 focused in it.
 

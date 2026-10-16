@@ -164,8 +164,8 @@ class MetoSliderTest {
         val borderSize = outsetBorderSize(trackSize, borderWidth)
         val corner = outsetBorderCornerRadius(trackSize.height / 2f, borderWidth)
 
-        // A stroke centered on topLeft..borderSize extends half its width inward and half outward:
-        // its inner edge lies at (0, 0)..(300, 16) and its outer edge at (-2, -2)..(302, 18).
+        // A stroke centered on topLeft to borderSize extends half its width inward and half outward:
+        // its inner edge lies at (0, 0) to (300, 16) and its outer edge at (-2, -2) to (302, 18).
         assertEquals(-1f, topLeft.x, 0.001f)
         assertEquals(-1f, topLeft.y, 0.001f)
         assertEquals(302f, borderSize.width, 0.001f)

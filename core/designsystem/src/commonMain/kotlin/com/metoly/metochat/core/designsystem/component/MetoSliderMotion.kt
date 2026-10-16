@@ -33,13 +33,13 @@ import kotlinx.coroutines.launch
  * rate a player reports it, is smoothed into one continuous glide rather than shown tick by tick
  * ([thumbSpring]). When a finger takes hold of the track the thumb glides from where it is to the
  * finger on the same spring and from then on moves 1:1 with it: the finger is followed exactly,
- * and only the distance the thumb had to make up is sprung ([catchUp]). When the finger lifts, the
+ * and only the remaining distance to the thumb is sprung ([catchUp]). When the finger lifts, the
  * spring takes over again exactly where the finger left the thumb. [fraction] is read in draw and
  * layout lambdas only, so a moving thumb never recomposes the slider (R-MOT-4).
  *
  * Every hand-over — [hold], [release] — happens **synchronously**, in the caller's frame: who owns
  * the thumb and where it is are plain snapshot writes made before any coroutine runs, and the
- * springs are started afterwards. Nothing waits on an `Animatable`, which would let a release
+ * springs are started afterward. Nothing waits on an `Animatable`, which would let a release
  * overtake a hold still pending and leave the thumb in a finger's hold for good.
  */
 @Stable

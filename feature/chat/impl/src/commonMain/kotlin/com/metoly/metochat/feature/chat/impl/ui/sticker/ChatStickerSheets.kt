@@ -16,7 +16,7 @@ internal data class OpenedSticker(val messageKey: String, val sticker: StickerUi
 
 /**
  * The chat's sticker sheets: the picker under the composer and the sheet of a tapped sticker
- * message. Both close before their action reaches the view model, so a send or a save is seen
+ * message. Both close before their action reaches the view model, so sending or saving is seen
  * in the chat (and its toast on the screen) rather than behind a modal.
  */
 @Composable

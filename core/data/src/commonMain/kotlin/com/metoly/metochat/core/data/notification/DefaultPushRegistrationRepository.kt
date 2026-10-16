@@ -27,7 +27,7 @@ import kotlinx.coroutines.launch
  * keeps the *where* up to date:
  *
  * - signed in, a platform with push support and the permission granted → register the target, and
- *   register it again whenever the platform hands over a new one (a reinstall gets a new Firebase
+ *   register it again whenever the platform hands over a new one (a reinstallation gets a new Firebase
  *   Installation ID, iOS may rotate the device token);
  * - the permission revoked, or a platform without push (desktop) → remove the target, so nothing is
  *   sent anywhere.

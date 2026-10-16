@@ -289,7 +289,7 @@ internal class OfflineFirstMessageRepository(
                 messages.upsert(listOf(deleted.toEntity()))
             }
             if (paths.isNotEmpty()) {
-                // Best effort: an orphaned file is invisible (no message references it any more).
+                // Best effort: an orphaned file is invisible (no message references it anymore).
                 applicationScope.launch {
                     suspendRunCatching { media.delete(paths) }.onFailure { log.w(it) { "Deleting the files of a deleted message failed" } }
                 }

@@ -29,7 +29,7 @@ import kotlinx.datetime.TimeZone
 
 /**
  * Every photo and video of a conversation, by month (ADR 0029). The items are a live view of
- * the conversation's messages, as the media viewer's are; nearing the end of the grid loads
+ * the conversation's messages, as the media viewer's items are; nearing the end of the grid loads
  * older messages page by page until new media appear or the conversation's start is reached — a
  * long run of pages without media stops, and the user's next scroll tries again.
  */

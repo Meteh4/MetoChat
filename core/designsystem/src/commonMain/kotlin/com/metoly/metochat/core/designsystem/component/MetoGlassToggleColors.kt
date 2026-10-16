@@ -31,7 +31,7 @@ public class MetoGlassToggleColors internal constructor(
     /**
      * The indicator's body colour when it is [lit] of the way from the unlit disc (0) to the lamp at
      * full power (1): the disc brightens, then takes the lamp's colour — the way a filament lights
-     * up — rather than crossing straight from grey to the lamp's hue, which dulls half way on a
+     * up — rather than crossing straight from grey to the lamp's hue, which dulls halfway on a
      * dark disc. Both steps interpolate in Oklab (Compose's colour `lerp`).
      */
     internal fun bodyColorFor(enabled: Boolean, lit: Float): Color {

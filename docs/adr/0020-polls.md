@@ -56,7 +56,7 @@ the most votes carries a stronger bar. A press shrinks the row like a tile; a vo
 
 While `isVoting` (the id is in `votingPollIds`), the chosen marks turn into a small progress ring
 **after 400 ms** (`PollChoiceIndicator`): a quick confirmation keeps the mark's own pop and never
-flickers a spinner; a slow network says so where the user looked. A *Withdraw vote* text action
+flickers a spinner; a slow network says so where the user looked. A "Withdraw vote" text action
 grows in under the options while the user has a vote (the server already took an empty list as a
 withdrawal; it was only reachable by re-tapping a single-choice answer).
 
@@ -84,7 +84,7 @@ already hidden it.
 ### 5. A poll icon
 
 `MetoIcons.Poll` (`ic_poll`, the Material bar-chart glyph) replaces the check-circle stand-in in
-the attach panel and marks the bubble's badge and the question field.
+the attachment panel and marks the bubble's badge and the question field.
 
 ## Consequences
 

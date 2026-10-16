@@ -12,7 +12,7 @@ internal expect fun rememberCameraLauncher(onResult: (PlatformFile?) -> Unit): (
 
 /**
  * [uri] of a local media file ([com.metoly.metochat.core.model.media.MediaSource.Local]) or an
- * https URL, in the form the platform media players accept (iOS needs `file://` URLs for paths).
+ * HTTPS URL, in the form the platform media players accept (iOS needs `file://` URLs for paths).
  */
 internal expect fun playableUri(uri: String): String
 

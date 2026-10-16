@@ -31,7 +31,7 @@ device until `MessagePreparer` prepares the message. Done in the trim screen is 
 preview shows the kept part through the player's window (decision 5); the cost is paid once, in
 the background, with progress on the bubble (`OutgoingMessageStatus.Preparing`), the way photos
 are compressed. The picked video stays as it was, so the trim can be moved again at any time
-before the send.
+before sending.
 
 ### 2. One policy says what a quality level means
 
@@ -40,7 +40,7 @@ side of 720 px at 2.5 Mbit/s, High 1080 px at 6 Mbit/s (`MessageLimits`). A vide
 only when its picture is larger than the level's short side or its rate clearly above the level's
 (a quarter over); a video already within its level is never re-encoded — re-encoding makes no
 video better — so a plain trim or mute copies the streams where the platform can, and an unedited
-small video is sent as it is. The same policy estimates the sent size, so what the editor shows
+small video is sent as it is. The same policy estimates the outgoing size, so what the editor shows
 ("about 3.4 MB") is what the preparer will do.
 
 ### 3. A platform transcoder behind an interface, with Desktop sending videos as picked

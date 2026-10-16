@@ -10,7 +10,7 @@ wording in one Edge Function, and left the Android app in charge of drawing the 
 a data-only push. What it drew was the minimum: a title, a body, one notification per chat that a
 newer message replaced, and a tap that opened the chat. Next to WhatsApp that is a telegram:
 
-- **Nothing could be done from the panel.** Answering a message meant opening the app; so did
+- **Nothing could be done from the panel.** Answering a message meant opening the app, as did
   getting rid of the badge of a chat already read on the laptop.
 - **A photo arrived as the word "Photo".** The same for stickers, which exist to be seen.
 - **The panel did not follow the app.** A chat read on the phone stayed in the tablet's shade; a

@@ -114,7 +114,7 @@ class MetoGlassToggleTest {
         val lampInset = width - checked
         assertTrue(lampInset < height / 2f, "the lamp must sit past the cap's centre, inset $lampInset")
         assertTrue(lampInset > 0f, "the lamp's source stays inside the pill, inset $lampInset")
-        // Half way is half way between the two rests.
+        // Halfway is halfway between the two rests.
         assertEquals((unchecked + checked) / 2f, indicatorCenterFromStart(0.5f, width, height), absoluteTolerance = 0.0001f)
     }
 

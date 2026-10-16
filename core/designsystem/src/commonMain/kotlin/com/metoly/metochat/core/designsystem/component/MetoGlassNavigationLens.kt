@@ -125,7 +125,7 @@ internal class MetoLensState(
 
     /**
      * A tap on a far tab: the lens travels there as if dragged. It swells and stretches on the way,
-     * and lets go when it arrives, so the tap reads as the same motion as a drag.
+     * and releases when it arrives, so the tap reads as the same motion as a drag.
      */
     fun travelTo(target: Float) {
         cancelSettle()
@@ -152,7 +152,7 @@ internal class MetoLensState(
         press(Offset(halfWidth, halfHeight))
     }
 
-    /** Lets go of the press that [travelTo] started, if it is still the one held. */
+    /** Releases the press that [travelTo] started, if it is still the one held. */
     private fun endTravel() {
         if (travelling) {
             travelling = false
@@ -221,7 +221,7 @@ internal class MetoLensState(
         interactionSource.tryEmit(pressed)
     }
 
-    /** Lets go of the lens' press, if any. */
+    /** Releases the lens' press, if any. */
     fun release() {
         currentPress?.let { interactionSource.tryEmit(PressInteraction.Release(it)) }
         currentPress = null
