@@ -6,25 +6,22 @@ import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
+import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import platform.CoreImage.CIColor
-import platform.CoreImage.CIContext
-import platform.CoreImage.CIFilter
-import platform.CoreImage.CIImage
-import platform.CoreImage.kCIInputBackgroundImageKey
-import platform.CoreImage.kCIInputImageKey
-import platform.CoreImage.kCIInputMaskImageKey
-import platform.Foundation.NSData
+// Wildcards: Objective-C category members (e.g. CIImage.extent, CIFilter.filterWithName, NSData.create) are Kotlin extensions.
+import platform.CoreGraphics.*
+import platform.CoreImage.*
+import platform.CoreVideo.kCVPixelFormatType_OneComponent8
+import platform.Foundation.*
 import platform.UIKit.UIImage
 import platform.UIKit.UIImagePNGRepresentation
 import platform.Vision.VNGeneratePersonSegmentationRequest
 import platform.Vision.VNGeneratePersonSegmentationRequestQualityLevelAccurate
 import platform.Vision.VNImageRequestHandler
 import platform.Vision.VNPixelBufferObservation
-import platform.CoreVideo.kCVPixelFormatType_OneComponent8
 import platform.posix.memcpy
 
 /** Apple Vision foreground matte, computed on-device without sending the image off the device. */
@@ -53,9 +50,22 @@ internal class IosStickerBackgroundRemover : StickerBackgroundRemover {
                 }
                 val observation = request.results?.firstOrNull() as? VNPixelBufferObservation
                     ?: return@withContext AppResult.Failure(StickerLibraryError.ProcessingFailed)
-                val foreground = CIImage(cgImage = cgImage)
-                val mask = CIImage(cvPixelBuffer = observation.pixelBuffer)
-                val transparent = CIImage(color = CIColor.clear).imageByCroppingToRect(foreground.extent)
+                val foreground = CIImage(cGImage = cgImage)
+                val mask = CIImage(cVPixelBuffer = observation.pixelBuffer).let { rawMask ->
+                    val maskWidth = rawMask.extent.useContents { size.width }
+                    val maskHeight = rawMask.extent.useContents { size.height }
+                    val fgWidth = foreground.extent.useContents { size.width }
+                    val fgHeight = foreground.extent.useContents { size.height }
+                    if (maskWidth > 0.0 && maskHeight > 0.0 && (maskWidth != fgWidth || maskHeight != fgHeight)) {
+                        rawMask.imageByApplyingTransform(
+                            CGAffineTransformMakeScale(fgWidth / maskWidth, fgHeight / maskHeight),
+                        )
+                    } else {
+                        rawMask
+                    }
+                }
+                val transparent = CIImage(color = CIColor(red = 0.0, green = 0.0, blue = 0.0, alpha = 0.0))
+                    .imageByCroppingToRect(foreground.extent)
                 val filter = CIFilter.filterWithName("CIBlendWithMask")
                     ?: return@withContext AppResult.Failure(StickerLibraryError.ProcessingFailed)
                 filter.setValue(foreground, forKey = kCIInputImageKey)
@@ -65,8 +75,11 @@ internal class IosStickerBackgroundRemover : StickerBackgroundRemover {
                     ?: return@withContext AppResult.Failure(StickerLibraryError.ProcessingFailed)
                 val outputCgImage = CIContext(options = null).createCGImage(output, fromRect = foreground.extent)
                     ?: return@withContext AppResult.Failure(StickerLibraryError.ProcessingFailed)
-                val outputData = UIImagePNGRepresentation(UIImage(cGImage = outputCgImage))
-                    ?: return@withContext AppResult.Failure(StickerLibraryError.ProcessingFailed)
+                val outputData = try {
+                    UIImagePNGRepresentation(UIImage(cGImage = outputCgImage))
+                } finally {
+                    CGImageRelease(outputCgImage)
+                } ?: return@withContext AppResult.Failure(StickerLibraryError.ProcessingFailed)
                 AppResult.Success(outputData.toByteArray())
             } catch (cancellation: CancellationException) {
                 throw cancellation
