@@ -19,7 +19,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -37,6 +36,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
@@ -106,7 +106,7 @@ internal fun StickerSaveSheet(
 
     MetoGlassModalBottomSheet(
         onDismissRequest = { if (!locked) onDismiss() },
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberMetoModalBottomSheetState(skipPartiallyExpanded = true),
     ) {
         Box(modifier = Modifier.fillMaxWidth()) {
             SaveSheetForm(

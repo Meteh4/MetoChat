@@ -196,7 +196,7 @@ private fun Message.toStarredUi(
     val isOwn = viewerId != null && senderId.value == viewerId
     val senderName = when {
         isOwn -> null
-        isGroup -> preview?.toGroupMemberNames()?.get(senderId.value)
+        isGroup -> preview.toGroupMemberNames()[senderId.value]
         else -> header?.title
     }
     return StarredMessageUi(

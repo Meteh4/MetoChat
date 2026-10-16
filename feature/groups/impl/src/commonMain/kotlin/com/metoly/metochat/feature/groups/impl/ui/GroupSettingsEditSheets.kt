@@ -15,7 +15,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -25,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.MetoTextField
@@ -56,7 +56,7 @@ internal fun GroupPhotoSheet(
     onAction: (GroupsAction) -> Unit,
     onPickGroupPhoto: () -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMetoModalBottomSheetState(skipPartiallyExpanded = true)
     val colors = MaterialTheme.colorScheme
     MetoGlassModalBottomSheet(
         onDismissRequest = { onAction(GroupsAction.CloseSettingsPage) },
@@ -111,7 +111,7 @@ internal fun GroupNameSheet(
     onAction: (GroupsAction) -> Unit,
 ) {
     val isSavingState = rememberUpdatedState(dialog.isSavingTitle)
-    val sheetState = rememberModalBottomSheetState(
+    val sheetState = rememberMetoModalBottomSheetState(
         skipPartiallyExpanded = true,
         confirmValueChange = { target -> !isSavingState.value || target != SheetValue.Hidden },
     )

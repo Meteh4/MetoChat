@@ -15,7 +15,6 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -27,6 +26,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -53,7 +53,7 @@ internal fun ProfileBioSheet(
     onAction: (ProfileAction) -> Unit,
 ) {
     val isSavingState = rememberUpdatedState(sheet.isSaving)
-    val sheetState = rememberModalBottomSheetState(
+    val sheetState = rememberMetoModalBottomSheetState(
         skipPartiallyExpanded = true,
         confirmValueChange = { target -> !isSavingState.value || target != SheetValue.Hidden },
     )

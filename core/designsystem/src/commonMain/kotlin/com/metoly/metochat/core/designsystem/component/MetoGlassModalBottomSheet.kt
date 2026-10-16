@@ -10,6 +10,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.SheetState
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -43,12 +44,26 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
  * @param sheetState Controls the sheet's expansion and dismissal.
  * @param content Sheet content, laid out in Material's [ColumnScope].
  */
+/**
+ * Remembers a [SheetState] for [MetoGlassModalBottomSheet].
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Suppress("DEPRECATION") // Material 3 1.12-alpha03 deprecates rememberModalBottomSheetState while ModalBottomSheet still expects this state.
+@Composable
+public fun rememberMetoModalBottomSheetState(
+    skipPartiallyExpanded: Boolean = false,
+    confirmValueChange: (SheetValue) -> Boolean = { true },
+): SheetState = rememberModalBottomSheetState(
+    skipPartiallyExpanded = skipPartiallyExpanded,
+    confirmValueChange = confirmValueChange,
+)
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 public fun MetoGlassModalBottomSheet(
     onDismissRequest: () -> Unit,
     modifier: Modifier = Modifier,
-    sheetState: SheetState = rememberModalBottomSheetState(),
+    sheetState: SheetState = rememberMetoModalBottomSheetState(),
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme

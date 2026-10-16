@@ -34,6 +34,7 @@ import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
+import kotlinx.collections.immutable.putting
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -284,7 +285,7 @@ internal class MediaViewerViewModel(
                 is AppResult.Success -> ResolvedPlayback(uri = result.data)
                 is AppResult.Failure -> ResolvedPlayback(uri = null)
             }
-            playbacks.update { it.put(key, resolved) }
+            playbacks.update { it.putting(key, resolved) }
         }
     }
 

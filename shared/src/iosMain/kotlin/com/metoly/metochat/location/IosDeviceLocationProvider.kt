@@ -26,13 +26,13 @@ internal class IosDeviceLocationProvider(
         withContext(Dispatchers.Main) {
             // Generous: the first request also waits for the user to answer the permission prompt.
             withTimeoutOrNull(TIMEOUT) {
-                suspendCancellableCoroutine { continuation ->
+                suspendCancellableCoroutine<AppResult<GeoPoint, LocationError>> { continuation ->
                     val callback = IosLocationCallback { result ->
                         if (continuation.isActive) continuation.resume(result)
                     }
                     bridge.requestCurrentLocation(callback)
                 }
-            } ?: AppResult.Failure<LocationError>(LocationError.Unavailable).also { log.w { "No location fix in time" } }
+            } ?: AppResult.Failure(LocationError.Unavailable).also { log.w { "No location fix in time" } }
         }
 
     private companion object {

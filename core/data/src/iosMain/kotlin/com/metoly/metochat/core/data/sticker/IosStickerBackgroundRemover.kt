@@ -4,6 +4,7 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
+import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.useContents
@@ -25,7 +26,7 @@ import platform.Vision.VNPixelBufferObservation
 import platform.posix.memcpy
 
 /** Apple Vision foreground matte, computed on-device without sending the image off the device. */
-@OptIn(ExperimentalForeignApi::class)
+@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
 internal class IosStickerBackgroundRemover : StickerBackgroundRemover {
 
     private val log = Logger.withTag("StickerCutoutIOS")
@@ -37,7 +38,6 @@ internal class IosStickerBackgroundRemover : StickerBackgroundRemover {
             if (imageBytes.isEmpty()) return@withContext AppResult.Failure(StickerLibraryError.FileUnreadable)
             try {
                 val sourceImage = UIImage(data = imageBytes.toNSData())
-                    ?: return@withContext AppResult.Failure(StickerLibraryError.ProcessingFailed)
                 val cgImage = sourceImage.CGImage
                     ?: return@withContext AppResult.Failure(StickerLibraryError.ProcessingFailed)
                 val request = VNGeneratePersonSegmentationRequest().apply {

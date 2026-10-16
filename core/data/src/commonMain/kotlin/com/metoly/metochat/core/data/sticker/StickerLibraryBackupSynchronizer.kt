@@ -195,7 +195,7 @@ internal class StickerLibraryBackupSynchronizer(
             require(
                 restoredBytes.isNotEmpty() &&
                     restoredBytes.size <= MAX_STICKER_BYTES &&
-                    restoredBytes.size.toLong() == cloud?.sizeBytes,
+                    restoredBytes.size.toLong() == cloud.sizeBytes,
             ) { "Sticker backup object does not match its metadata" }
             val localUri = writeLocalFile(local.packId, local.id, local.mimeType, restoredBytes)
             if (!isCurrent(userId)) {
