@@ -221,7 +221,7 @@ private fun RangeSliderTrack(
 }
 
 @Composable
-private fun RangePlayheadGlass(
+private fun BoxScope.RangePlayheadGlass(
     motion: MetoRangeSliderMotion,
     swell: State<Float>,
     geometry: RangeSliderGeometry,
