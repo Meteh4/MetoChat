@@ -9,7 +9,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.platform.LocalViewConfiguration
 import com.metoly.metochat.core.designsystem.haptics.MetoHaptics
 import kotlin.math.abs
 import kotlin.math.roundToInt

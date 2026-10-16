@@ -8,7 +8,6 @@ import com.metoly.metochat.core.domain.message.usecase.LoadStarredMessagesUseCas
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
-import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.Message

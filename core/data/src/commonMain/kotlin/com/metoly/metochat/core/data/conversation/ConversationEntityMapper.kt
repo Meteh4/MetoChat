@@ -15,8 +15,6 @@ import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
-import kotlinx.serialization.decodeFromString
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
 private val ParticipantJson = Json { ignoreUnknownKeys = true }
