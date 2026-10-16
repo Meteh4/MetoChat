@@ -290,8 +290,8 @@ private fun stepGripAt(
     val raw = geometry.fractionAt(pointerX, width)
     var nextStart = callbacks.restStart.value
     var nextEnd = callbacks.restEnd.value
-    var nextPlayhead = callbacks.currentPlayhead()
-    var bounded = false
+    val nextPlayhead: Float
+    val bounded: Boolean
     when (grip) {
         MetoRangeActiveThumb.Start -> {
             val (clamped, hitBound) = clampRangeStart(raw, nextEnd, callbacks.minSpan.value)
