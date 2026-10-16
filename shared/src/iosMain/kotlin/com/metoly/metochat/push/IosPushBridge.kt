@@ -1,5 +1,8 @@
 package com.metoly.metochat.push
 
+import kotlin.experimental.ExperimentalObjCName
+import kotlin.native.ObjCName
+
 /**
  * The notification permission as iOS reports it.
  *
@@ -7,14 +10,18 @@ package com.metoly.metochat.push
  * exports the declarations of its own module, not those of an `implementation` dependency, so the
  * Swift bridge may only see types of this module. [IosPushMessaging] maps the value.
  */
+@OptIn(ExperimentalObjCName::class)
 public enum class IosNotificationPermission {
 
     /** iOS shows its prompt the first time the app asks. */
+    @ObjCName("notDetermined")
     NotDetermined,
 
+    @ObjCName("granted")
     Granted,
 
     /** Denied (in the prompt or in Settings); only the Settings app can change it. */
+    @ObjCName("denied")
     Denied,
 }
 
