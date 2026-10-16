@@ -21,7 +21,7 @@ class KmpLibraryConventionPlugin : Plugin<Project> {
 
             val kspGeneratedRoot = layout.buildDirectory.dir("generated/ksp")
             tasks.matching { it.name.startsWith("ksp") }.configureEach {
-                inputs.property("suppressGeneratedIdeWarnings", 9)
+                inputs.property("suppressGeneratedIdeWarnings", 10)
                 doLast(PostProcessKspGeneratedSourcesAction(kspGeneratedRoot))
             }
         }
@@ -30,8 +30,9 @@ class KmpLibraryConventionPlugin : Plugin<Project> {
 
 /**
  * Rewrites KSP-generated Kotlin files (such as Room `_Impl` classes) to clean up redundant
- * qualifiers, split declarations/assignments, `map.put()` calls, and unmutated `var _index` locals,
- * and ensures a single file-level `@file:Suppress(...)` annotation is present.
+ * qualifiers, split declarations/assignments, `map.put()` calls, unnamed boolean arguments on
+ * `performSuspending`, and unmutated `var _index` locals, and ensures a single file-level
+ * `@file:Suppress(...)` annotation is present.
  *
  * Implemented as a standalone [Action] class so Gradle's configuration cache never serializes a
  * script or plugin receiver.
@@ -42,10 +43,11 @@ private class PostProcessKspGeneratedSourcesAction(
     override fun execute(task: Task) {
         val putCallRegex = Regex("""^(\s+)([A-Za-z0-9_]+)\.put\(([^,\n]+),\s*([^)\n]+)\)$""", RegexOption.MULTILINE)
         val splitAssignRegex = Regex("""^(\s+)val (_[A-Za-z0-9_]+): ([^\n=]+)\n\1\2 = """, RegexOption.MULTILINE)
+        val performSuspendingRegex = Regex("""performSuspending\(__db,\s*(true|false),\s*(true|false)\)""")
         val stmtBlockRegex = Regex("""var _index: Int = 1\b[\s\S]*?_stmt\.close\(\)""")
         val existingSuppressRegex = Regex("""@file:Suppress\([\s\S]*?\)[ \t]*\r?\n*""")
         val suppression =
-            "@file:Suppress(\"unused\", \"UnusedSymbol\", \"CanBeVal\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"MayBeConstant\")\n"
+            "@file:Suppress(\"unused\", \"UnusedSymbol\", \"CanBeVal\", \"BooleanLiteralArgument\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"RedundantSamConstructor\", \"RedundantLambdaArrow\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"ConstPropertyName\", \"PrivatePropertyName\", \"MayBeConstant\", \"ArrayInDataClass\", \"UnusedReceiverParameter\")\n"
 
         val roots = task.outputs.files.files + listOfNotNull(kspGeneratedRoot.orNull?.asFile)
         roots.filter { it.exists() }.forEach { outputRoot ->
@@ -55,6 +57,7 @@ private class PostProcessKspGeneratedSourcesAction(
                     val transformed = ktFile.readText()
                         .replace("com.metoly.metochat.core.database.MetoDatabase", "MetoDatabase")
                         .replace("RoomOpenDelegate.ValidationResult", "ValidationResult")
+                        .let { performSuspendingRegex.replace(it, "performSuspending(__db, isReadOnly = $1, inTransaction = $2)") }
                         .let { putCallRegex.replace(it, "$1$2[$3] = $4") }
                         .let { splitAssignRegex.replace(it, "$1val $2: $3 = ") }
                         .let { text ->
