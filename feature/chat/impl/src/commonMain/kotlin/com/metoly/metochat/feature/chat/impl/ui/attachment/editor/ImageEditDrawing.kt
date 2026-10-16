@@ -166,11 +166,10 @@ internal fun DrawScope.drawTextOverlay(
         }
         drawText(textLayoutResult = layout, topLeft = topLeft)
         if (selected) {
-            val inset = padding
             drawRect(
                 color = Color.White,
-                topLeft = topLeft - Offset(inset, inset),
-                size = Size(size.width + inset * 2f, size.height + inset * 2f),
+                topLeft = topLeft - Offset(padding, padding),
+                size = Size(size.width + padding * 2f, size.height + padding * 2f),
                 style = Stroke(
                     width = 1.5.dp.toPx(),
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())),
