@@ -99,9 +99,7 @@ private fun LazyItemScope.rowAnimation(): Modifier = Modifier.animateItem(fadeIn
  * Not snapshot state: it is read and written only by [AutoScrollToNewest]'s effect.
  */
 @Stable
-internal class MessageListFollowState(followedKey: String? = null) {
-
-    internal var followedKey: String? = followedKey
+internal class MessageListFollowState(var followedKey: String? = null) {
 
     companion object {
         val Saver: Saver<MessageListFollowState, String> = Saver(
