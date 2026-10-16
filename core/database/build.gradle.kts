@@ -43,7 +43,7 @@ val kspSplitAssignRegex = Regex("""^(\s+)val (_[A-Za-z0-9_]+): ([^\n=]+)\n\1\2 =
 val kspStmtBlockRegex = Regex("""var _index: Int = 1\b[\s\S]*?_stmt\.close\(\)""")
 
 tasks.matching { it.name.startsWith("ksp") }.configureEach {
-    inputs.property("suppressGeneratedIdeWarnings", 7)
+    inputs.property("suppressGeneratedIdeWarnings", 8)
     val kspGeneratedRoot = layout.buildDirectory.dir("generated/ksp")
     doLast {
         val suppression =
@@ -54,6 +54,8 @@ tasks.matching { it.name.startsWith("ksp") }.configureEach {
                 .filter { it.isFile && it.extension == "kt" }
                 .forEach { ktFile ->
                     val transformed = ktFile.readText()
+                        .replace("com.metoly.metochat.core.database.MetoDatabase", "MetoDatabase")
+                        .replace("RoomOpenDelegate.ValidationResult", "ValidationResult")
                         .let { kspPutCallRegex.replace(it, "$1$2[$3] = $4") }
                         .let { kspSplitAssignRegex.replace(it, "$1val $2: $3 = ") }
                         .let { text ->
