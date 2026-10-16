@@ -191,4 +191,26 @@ class StarredMessagesViewModelTest {
         assertEquals("m-42", jump.messageId)
         assertTrue(chatIntents.consume(jump, now))
     }
+
+    @Test
+    fun loadMoreStopsWhenCursorReturnsOnlyAlreadyLoadedMessages() = runTest(dispatcher) {
+        val msg = Message(
+            id = MessageId("m-1"),
+            clientId = ClientMessageId("c-1"),
+            conversationId = conversationId,
+            senderId = peer.id,
+            content = MessageContent.Text("Important note"),
+            sentAt = now,
+            isStarred = true,
+        )
+        messages.starredMessages = listOf(msg)
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.canLoadMore)
+
+        viewModel.onAction(StarredMessagesAction.LoadMore)
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.items.size)
+        assertFalse(viewModel.state.value.canLoadMore)
+    }
 }

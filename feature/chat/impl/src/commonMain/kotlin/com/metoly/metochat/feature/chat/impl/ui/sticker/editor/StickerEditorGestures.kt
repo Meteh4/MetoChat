@@ -42,8 +42,8 @@ internal suspend fun PointerInputScope.stickerEditorGestures(
         var pointerCount = 1
         var lastUptimeMillis = first.uptimeMillis
         livePoints.clear()
-        if (stroking) {
-            livePoints += startSource!!
+        if (stroking && startSource != null) {
+            livePoints += startSource
             onStrokeStarted()
         }
         do {

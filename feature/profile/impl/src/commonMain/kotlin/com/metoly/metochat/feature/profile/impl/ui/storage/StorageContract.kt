@@ -1,11 +1,15 @@
+@file:UseSerializers(ImmutableListSerializer::class)
+
 package com.metoly.metochat.feature.profile.impl.ui.storage
 
 import androidx.compose.runtime.Immutable
+import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.ui.time.DateLabel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.UseSerializers
 
 /**
  * One file this device downloaded and kept.

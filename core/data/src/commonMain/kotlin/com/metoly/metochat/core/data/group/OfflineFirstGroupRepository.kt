@@ -180,18 +180,18 @@ internal class OfflineFirstGroupRepository(
                 throw GroupOperationException(GroupError.PermissionDenied)
             }
 
-            val sourceSize = runCatching { files.size(photo.uri) }.getOrDefault(photo.sizeBytes)
+            val sourceSize = suspendRunCatching { files.size(photo.uri) }.getOrDefault(photo.sizeBytes)
             if (sourceSize > MAX_GROUP_PHOTO_SOURCE_BYTES) {
                 throw GroupOperationException(GroupError.PhotoTooLarge)
             }
-            val source = runCatching { files.readBytes(photo.uri) }
+            val source = suspendRunCatching { files.readBytes(photo.uri) }
                 .getOrElse { throw GroupOperationException(GroupError.InvalidPhoto, it) }
             if (source.isEmpty()) throw GroupOperationException(GroupError.InvalidPhoto)
             if (source.size.toLong() > MAX_GROUP_PHOTO_SOURCE_BYTES) {
                 throw GroupOperationException(GroupError.PhotoTooLarge)
             }
 
-            val jpeg = runCatching {
+            val jpeg = suspendRunCatching {
                 imageCompressor.compress(
                     bytes = source,
                     keepTransparency = false,
@@ -208,25 +208,36 @@ internal class OfflineFirstGroupRepository(
             val photoPath = "${conversationId.value}/$userId/$photoId/group-photo.jpg"
             val temporaryPath = files.write(files.downloadsDirectory(), "group-photo-$photoId.jpg", jpeg)
             try {
-                uploadedPath = photoPath
-                files.open(temporaryPath).buffered().use { content ->
-                    media.upload(
-                        path = photoPath,
-                        content = content,
-                        size = jpeg.size.toLong(),
-                        contentType = JPEG_CONTENT_TYPE,
-                        onProgress = {},
-                    )
+                try {
+                    uploadedPath = photoPath
+                    files.open(temporaryPath).buffered().use { content ->
+                        media.upload(
+                            path = photoPath,
+                            content = content,
+                            size = jpeg.size.toLong(),
+                            contentType = JPEG_CONTENT_TYPE,
+                            onProgress = {},
+                        )
+                    }
+                } finally {
+                    withContext(NonCancellable) {
+                        suspendRunCatching { files.delete(temporaryPath) }
+                            .onFailure { log.w(it) { "Deleting the compressed group photo failed" } }
+                    }
                 }
-            } finally {
-                withContext(NonCancellable) {
-                    suspendRunCatching { files.delete(temporaryPath) }
-                        .onFailure { log.w(it) { "Deleting the compressed group photo failed" } }
-                }
-            }
 
-            remote.setGroupPhoto(conversationId.value, photoPath)
-            uploadedPath = null
+                remote.setGroupPhoto(conversationId.value, photoPath)
+                uploadedPath = null
+            } catch (error: Throwable) {
+                uploadedPath?.let { path ->
+                    uploadedPath = null
+                    withContext(NonCancellable) {
+                        suspendRunCatching { media.delete(listOf(path)) }
+                            .onFailure { log.w(it) { "Deleting an uncommitted group photo failed" } }
+                    }
+                }
+                throw error
+            }
             current.groupPhotoPath?.let { oldPath ->
                 suspendRunCatching { media.delete(listOf(oldPath)) }
                     .onFailure { log.w(it) { "Deleting the previous group photo failed" } }
@@ -234,12 +245,6 @@ internal class OfflineFirstGroupRepository(
         }.exceptionOrNull()
 
         if (error != null) {
-            uploadedPath?.let { path ->
-                withContext(NonCancellable) {
-                    suspendRunCatching { media.delete(listOf(path)) }
-                        .onFailure { log.w(it) { "Deleting an uncommitted group photo failed" } }
-                }
-            }
             log.w(error) { "Updating a group photo failed" }
             return AppResult.Failure(error.toGroupError())
         }

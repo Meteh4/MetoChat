@@ -289,7 +289,7 @@ async function handleFriendRequest(
   const [requesters, devices] = await Promise.all([
     rest.select<ProfileRow>("profiles", {
       id: `eq.${friendship.requester_id}`,
-      select: "id,username,display_name",
+      select: "id,username,display_name,avatar_url",
       limit: "1",
     }),
     loadDevices(rest, [friendship.addressee_id]),

@@ -1,8 +1,10 @@
 package com.metoly.metochat.core.model.media
 
 import kotlin.time.Instant
+import kotlinx.serialization.Serializable
 
 /** What a downloaded file of a message is, so the storage list can name and group it. */
+@Serializable
 public enum class MediaFileKind {
     Image,
     Video,
@@ -26,6 +28,7 @@ public enum class MediaFileKind {
  * @property savedToDevice whether it was also saved to the device gallery, so saving it again is
  *   not offered as if it were new.
  */
+@Serializable
 public data class StoredMediaFile(
     val path: String,
     val localPath: String,

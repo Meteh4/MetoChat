@@ -96,18 +96,21 @@ internal class StarredMessagesViewModel(
         isRequestRunning = true
         _state.update { it.copy(isLoading = true, hasFailed = false) }
         viewModelScope.launch {
-            when (val result = loadStarredMessages(before)) {
-                is AppResult.Success -> {
-                    val existingIds = rawMessages.value.mapTo(HashSet()) { it.id.value }
-                    val added = result.data.filterNot { it.id.value in existingIds }
-                    rawMessages.value = rawMessages.value + added
-                    _state.update { it.copy(canLoadMore = result.data.isNotEmpty()) }
-                    rebuildItems()
+            try {
+                when (val result = loadStarredMessages(before)) {
+                    is AppResult.Success -> {
+                        val existingIds = rawMessages.value.mapTo(HashSet()) { it.id.value }
+                        val added = result.data.filterNot { it.id.value in existingIds }
+                        rawMessages.value = rawMessages.value + added
+                        _state.update { it.copy(canLoadMore = added.isNotEmpty()) }
+                        rebuildItems()
+                    }
+                    is AppResult.Failure -> _state.update { it.copy(hasFailed = true) }
                 }
-                is AppResult.Failure -> _state.update { it.copy(hasFailed = true) }
+            } finally {
+                _state.update { it.copy(isLoading = false) }
+                isRequestRunning = false
             }
-            _state.update { it.copy(isLoading = false) }
-            isRequestRunning = false
         }
     }
 

@@ -119,57 +119,77 @@ internal data class MediaDeletionUi(
     val albumSize: Int,
 )
 
+@Serializable
 internal sealed interface MediaViewerAction {
     /** The pager came to rest on page [key]. */
+    @Serializable
     data class PageSettled(val key: String) : MediaViewerAction
 
     /** A video, voice or audio page became visible and needs its streaming URL. */
+    @Serializable
     data class ResolvePlayback(val key: String) : MediaViewerAction
 
     /**
      * Save page [key]: photos and videos to the gallery (the screen has obtained the permission),
      * sound through the system's save dialog ([MediaViewerEffect.SaveFileAs]).
      */
+    @Serializable
     data class Save(val key: String) : MediaViewerAction
 
     /** The user refused the permission that saving needs. */
+    @Serializable
     data object SaveAccessDenied : MediaViewerAction
 
+    @Serializable
     data class Share(val key: String) : MediaViewerAction
 
+    @Serializable
     data class Delete(val key: String) : MediaViewerAction
 
+    @Serializable
     data class ConfirmDeletion(val forEveryone: Boolean) : MediaViewerAction
 
+    @Serializable
     data object DismissDeletion : MediaViewerAction
 
     /** Sends [text] as a reply quoting the message of page [key]. */
+    @Serializable
     data class SendReply(val key: String, val text: String) : MediaViewerAction
 }
 
+@Serializable
 internal sealed interface MediaViewerEffect {
+    @Serializable
     data object Saved : MediaViewerEffect
 
+    @Serializable
     data class SaveFailed(val error: MediaSaveError) : MediaViewerEffect
 
+    @Serializable
     data object SaveAccessDenied : MediaViewerEffect
 
     /**
      * Let the user pick where the local file at [path] is saved, suggesting [fileName]; the screen
      * then copies it there.
      */
+    @Serializable
     data class SaveFileAs(val path: String, val fileName: String) : MediaViewerEffect
 
     /** Open the share sheet for the local file at [path]. */
+    @Serializable
     data class ShareFile(val path: String) : MediaViewerEffect
 
+    @Serializable
     data object ShareFailed : MediaViewerEffect
 
+    @Serializable
     data class ShowMessageError(val error: MessageError) : MediaViewerEffect
 
     /** The reply was handed over for sending: back to the chat, where it appears. */
+    @Serializable
     data object ReplySent : MediaViewerEffect
 
     /** Nothing is left to show (every item was deleted). */
+    @Serializable
     data object Close : MediaViewerEffect
 }

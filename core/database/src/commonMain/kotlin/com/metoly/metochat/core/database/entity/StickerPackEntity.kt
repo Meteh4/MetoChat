@@ -3,8 +3,10 @@ package com.metoly.metochat.core.database.entity
 import androidx.room3.ColumnInfo
 import androidx.room3.Entity
 import androidx.room3.PrimaryKey
+import kotlinx.serialization.Serializable
 
 /** A user's sticker pack, kept locally for offline use and cloud-backup conflict resolution. */
+@Serializable
 @Entity(tableName = "sticker_packs")
 public data class StickerPackEntity(
     @PrimaryKey

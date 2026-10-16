@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
@@ -69,12 +70,18 @@ internal class RealtimeInAppNotificationCenter(
             }
         }
         applicationScope.launch {
-            combine(owner.userId, liveUpdates.isAppInForeground) { userId, isInForeground -> userId to isInForeground }
+            combine(
+                owner.userId,
+                liveUpdates.isAppInForeground,
+                announcements.subscriptionCount.map { it > 0 }.distinctUntilChanged(),
+            ) { userId, isInForeground, hasSubscribers ->
+                Triple(userId, isInForeground, hasSubscribers)
+            }
                 .distinctUntilChanged()
-                .collectLatest { (userId, isInForeground) ->
+                .collectLatest { (userId, isInForeground, hasSubscribers) ->
                     // A new baseline: whatever happened while the app was away was pushed by the OS.
                     decider.reset()
-                    if (userId == null || !isInForeground) return@collectLatest
+                    if (userId == null || !isInForeground || !hasSubscribers) return@collectLatest
                     listen(userId)
                 }
         }

@@ -1,11 +1,15 @@
 package com.metoly.metochat.feature.groups.impl.ui
 
 import com.metoly.metochat.core.model.media.LocalFile
+import kotlinx.serialization.Serializable
 
 /** What the groups screen remembers on its own: which dialog is open and what was typed or picked in it. */
+@Serializable
 internal data class GroupsLocalState(val dialog: GroupsLocalDialog? = null)
 
+@Serializable
 internal sealed interface GroupsLocalDialog {
+    @Serializable
     data class Create(
         val title: String = "",
         val selectedFriends: Map<String, GroupFriendUi> = emptyMap(),
@@ -13,6 +17,7 @@ internal sealed interface GroupsLocalDialog {
         val photo: LocalFile? = null,
     ) : GroupsLocalDialog
 
+    @Serializable
     data class Manage(
         val groupId: String,
         val page: GroupSettingsPage = GroupSettingsPage.Overview,

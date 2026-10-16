@@ -1336,14 +1336,23 @@ internal class ChatViewModel(
         if (downloads.isBusy(key) || downloads.stateOf(source) is MediaDownloadUi.Downloaded) return
         downloads.begin(key)
         downloadScope.launch {
-            val result = if (isAutomatic) automaticDownloads.withPermit { fetch(source, file) } else fetch(source, file)
-            when (result) {
-                is AppResult.Success -> downloads.complete(key, result.data)
-                is AppResult.Failure -> {
-                    downloads.fail(key)
-                    // A photo nobody asked for fails quietly: its bubble offers the download again.
-                    if (!isAutomatic) _effects.send(ChatEffect.ShowMediaError(result.error))
+            var settled = false
+            try {
+                val result = if (isAutomatic) automaticDownloads.withPermit { fetch(source, file) } else fetch(source, file)
+                when (result) {
+                    is AppResult.Success -> {
+                        settled = true
+                        downloads.complete(key, result.data)
+                    }
+                    is AppResult.Failure -> {
+                        settled = true
+                        downloads.fail(key)
+                        // A photo nobody asked for fails quietly: its bubble offers the download again.
+                        if (!isAutomatic) _effects.send(ChatEffect.ShowMediaError(result.error))
+                    }
                 }
+            } finally {
+                if (!settled) downloads.fail(key)
             }
         }
     }

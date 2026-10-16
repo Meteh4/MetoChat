@@ -102,7 +102,7 @@ internal class DefaultPushRegistrationRepository(
     }
 
     override suspend fun removeCurrentTarget(): EmptyResult<NotificationError> {
-        val target = runCatching { messaging.observeTarget().first() }.getOrNull() ?: return AppResult.Success(Unit)
+        val target = suspendRunCatching { messaging.observeTarget().first() }.getOrNull() ?: return AppResult.Success(Unit)
         return call { remote.unregisterDevice(target) }
     }
 

@@ -76,6 +76,7 @@ internal class ConversationNotifications(private val context: Context) {
         val notification = builder(thread, style, alert = false)
             .setContentTitle(posted.notification.extras?.getCharSequence(Notification.EXTRA_TITLE))
             .setContentText("${context.getString(R.string.notification_you)}: $text")
+            .setLargeIcon(posted.notification.getLargeIcon())
             .build()
         notify(thread, notification)
     }

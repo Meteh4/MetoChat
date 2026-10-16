@@ -1,13 +1,19 @@
+@file:UseSerializers(ImmutableListSerializer::class)
+
 package com.metoly.metochat.feature.chat.impl.ui.starred
 
 import androidx.compose.runtime.Immutable
+import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.time.DateLabel
 import kotlin.time.Instant
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.UseSerializers
 
 /** The content category of a starred message. */
+@Serializable
 internal enum class StarredMessageKind {
     Text,
     Photo,
@@ -21,6 +27,7 @@ internal enum class StarredMessageKind {
 }
 
 /** Filter chips shown above the starred messages list. */
+@Serializable
 internal enum class StarredFilter {
     All,
     Text,
@@ -35,6 +42,7 @@ internal enum class StarredFilter {
  * timestamp, media preview, and content kind.
  */
 @Immutable
+@Serializable
 internal data class StarredMessageUi(
     val messageId: String,
     val conversationId: String,
@@ -54,6 +62,7 @@ internal data class StarredMessageUi(
 )
 
 @Immutable
+@Serializable
 internal data class StarredMessagesUi(
     val items: ImmutableList<StarredMessageUi> = persistentListOf(),
     val totalCount: Int = items.size,
@@ -68,33 +77,46 @@ internal data class StarredMessagesUi(
         get() = query.isNotBlank() || filter != StarredFilter.All
 }
 
+@Serializable
 internal sealed interface StarredMessagesAction {
     /** The user reached the end of the list. */
+    @Serializable
     data object LoadMore : StarredMessagesAction
 
     /** Retries the page that failed, or the first page when nothing loaded yet. */
+    @Serializable
     data object Retry : StarredMessagesAction
 
     /** Opens or closes the in-screen search bar. */
+    @Serializable
     data object ToggleSearch : StarredMessagesAction
 
     /** Updates the in-screen search query. */
+    @Serializable
     data class QueryChanged(val query: String) : StarredMessagesAction
 
     /** Selects a category filter chip. */
+    @Serializable
     data class FilterSelected(val filter: StarredFilter) : StarredMessagesAction
 
     /** Clears both the search query and category filter. */
+    @Serializable
     data object ClearFilters : StarredMessagesAction
 
     /** Jumps to this starred message inside its conversation. */
+    @Serializable
     data class OpenMessage(val conversationId: String, val messageId: String) : StarredMessagesAction
 
     /** Removes the star from this message. */
+    @Serializable
     data class Unstar(val conversationId: String, val messageId: String) : StarredMessagesAction
 }
 
+@Serializable
 internal sealed interface StarredMessagesEffect {
+    @Serializable
     data class OpenConversation(val conversationId: String) : StarredMessagesEffect
+
+    @Serializable
     data object MessageUnstarred : StarredMessagesEffect
 }

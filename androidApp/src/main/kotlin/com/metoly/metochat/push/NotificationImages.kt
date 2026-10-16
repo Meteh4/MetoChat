@@ -82,8 +82,19 @@ internal object NotificationImages {
 
     /** Writes [bitmap] as PNG into the notification cache and returns the file. */
     fun write(context: Context, name: String, bitmap: Bitmap): File {
-        val file = File(directory(context), "$name.png")
-        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val dir = directory(context)
+        val file = File(dir, "$name.png")
+        val temp = File.createTempFile("$name.", ".tmp", dir)
+        try {
+            FileOutputStream(temp).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            if (!temp.renameTo(file)) {
+                temp.copyTo(file, overwrite = true)
+                temp.delete()
+            }
+        } catch (error: Throwable) {
+            temp.delete()
+            throw error
+        }
         return file
     }
 

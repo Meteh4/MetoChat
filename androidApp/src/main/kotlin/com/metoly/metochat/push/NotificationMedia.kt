@@ -40,11 +40,19 @@ internal class NotificationMedia(private val context: Context) {
     /** A round avatar from [url], or a lettered disc from [name] when there is none or it fails. */
     suspend fun avatar(name: String, url: String?): Bitmap {
         cachedAvatar(name, url)?.let { return it }
-        val photo = url?.let { fetch(it) }?.let { NotificationImages.decode(it, AVATAR_PX) }
-        val bitmap = photo?.let { NotificationImages.circle(it, AVATAR_PX) }
-            ?: NotificationImages.letterAvatar(name, AVATAR_PX)
-        NotificationImages.write(context, avatarName(name, url), bitmap)
-        return bitmap
+        val photo = url?.takeIf { it.isNotBlank() }
+            ?.let { fetch(it) }
+            ?.let { NotificationImages.decode(it, AVATAR_PX) }
+            ?.let { NotificationImages.circle(it, AVATAR_PX) }
+        if (photo != null) {
+            NotificationImages.write(context, avatarName(name, url), photo)
+            return photo
+        }
+        val fallback = NotificationImages.letterAvatar(name, AVATAR_PX)
+        if (url.isNullOrBlank()) {
+            NotificationImages.write(context, avatarName(name, url), fallback)
+        }
+        return fallback
     }
 
     /** A round group photo from the private bucket; `null` without one (the lettered disc applies). */

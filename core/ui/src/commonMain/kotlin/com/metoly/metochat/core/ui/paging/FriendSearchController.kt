@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 
 /** One page of a friend search, as the repository answers it. */
 public typealias FriendSearchResult = AppResult<SearchPage<UserProfile, FriendCursor>, FriendError>
@@ -29,6 +30,7 @@ public typealias FriendSearchResult = AppResult<SearchPage<UserProfile, FriendCu
  *   known and the UI shows placeholders instead of "no results".
  * @property status the "load the next page" state of this search ([LoadMoreStatus]).
  */
+@Serializable
 public data class FriendSearchState(
     val query: String = "",
     val friends: List<UserProfile> = emptyList(),

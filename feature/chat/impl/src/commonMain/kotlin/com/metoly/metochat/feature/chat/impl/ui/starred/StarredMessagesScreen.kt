@@ -247,6 +247,11 @@ private fun StarredTopBar(
             searchFieldState.clearText()
         }
     }
+    LaunchedEffect(state.query) {
+        if (state.query.isEmpty() && searchFieldState.text.isNotEmpty()) {
+            searchFieldState.clearText()
+        }
+    }
     LaunchedEffect(searchFieldState) {
         snapshotFlow { searchFieldState.text.toString() }
             .distinctUntilChanged()

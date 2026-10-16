@@ -5,6 +5,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateMapOf
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.StoredMediaFile
+import kotlinx.serialization.Serializable
 
 /**
  * Where the file of a message is for this device, as a bubble shows it: a file that is not here is
@@ -12,9 +13,11 @@ import com.metoly.metochat.core.model.media.StoredMediaFile
  * plays, opens and shows without a connection.
  */
 @Immutable
+@Serializable
 internal sealed interface MediaDownloadUi {
 
     /** Not on this device. The bubble offers a download instead of playing or showing the file. */
+    @Serializable
     data object NotDownloaded : MediaDownloadUi
 
     /**
@@ -23,12 +26,15 @@ internal sealed interface MediaDownloadUi {
      * @property progress the fraction received, 0..1, or `null` while the size is unknown — then
      *   the ring turns without claiming a percentage nobody knows.
      */
+    @Serializable
     data class Downloading(val progress: Float?) : MediaDownloadUi
 
     /** On this device at [localPath]: playback, opening and showing all work offline. */
+    @Serializable
     data class Downloaded(val localPath: String) : MediaDownloadUi
 
     /** A download was refused (no connection, the file is gone). The bubble offers it again. */
+    @Serializable
     data object Failed : MediaDownloadUi
 }
 
