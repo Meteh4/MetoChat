@@ -154,7 +154,7 @@ internal fun canvasToSource(
     if (rect.width <= 0f || rect.height <= 0f) return null
     val u = (position.x - rect.left) / rect.width
     val v = (position.y - rect.top) / rect.height
-    if (!clamp && (u < 0f || u > 1f || v < 0f || v > 1f)) return null
+    if (!clamp && (u !in 0f..1f || v !in 0f..1f)) return null
     val source = orientation.toSource(Offset(u.coerceIn(0f, 1f), v.coerceIn(0f, 1f)))
     return Offset(
         (source.x * sourceWidth).coerceIn(0f, (sourceWidth - 1).toFloat()),
