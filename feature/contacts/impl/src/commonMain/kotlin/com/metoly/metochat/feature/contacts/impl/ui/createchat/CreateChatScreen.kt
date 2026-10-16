@@ -1,61 +1,47 @@
 package com.metoly.metochat.feature.contacts.impl.ui.createchat
 
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoDisclosureRow
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
-import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
+import com.metoly.metochat.core.designsystem.component.MetoToastType
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.ui.effect.CollectWithLifecycle
 import com.metoly.metochat.core.ui.user.MetoUserSearch
+import com.metoly.metochat.core.ui.user.OnUserSearchQuery
 import com.metoly.metochat.feature.contacts.impl.resources.Res
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_action_add_friend
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_action_create_with
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_action_select_friend
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_add_friend_hint
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_search
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_search_clear
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_section_friends
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_section_results
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_subtitle
-import com.metoly.metochat.feature.contacts.impl.resources.create_chat_title
+import com.metoly.metochat.feature.contacts.impl.resources.contacts_add_friend_title
+import com.metoly.metochat.feature.contacts.impl.resources.contacts_clear_search
+import com.metoly.metochat.feature.contacts.impl.resources.contacts_create_chat_action
+import com.metoly.metochat.feature.contacts.impl.resources.contacts_create_chat_action_with
+import com.metoly.metochat.feature.contacts.impl.resources.contacts_create_chat_add_friend_supporting
+import com.metoly.metochat.feature.contacts.impl.resources.contacts_search_placeholder
+import com.metoly.metochat.feature.contacts.impl.resources.contacts_section_friends
 import com.metoly.metochat.feature.contacts.impl.ui.component.ContactsSectionHeader
 import com.metoly.metochat.feature.contacts.impl.ui.component.ContactsSheetLayout
-import com.metoly.metochat.feature.contacts.impl.ui.message.message
-import kotlinx.coroutines.FlowPreview
-import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
+import com.metoly.metochat.feature.contacts.impl.ui.error.messageRes
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -64,21 +50,23 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 internal fun CreateChatDestination(
     onChatCreated: (conversationId: String) -> Unit,
-    onAddFriend: () -> Unit,
+    onAddFriendClick: () -> Unit,
     viewModel: CreateChatViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val toastState = rememberMetoToastState()
-    val scope = rememberCoroutineScope()
 
-    ObserveAsEvents(viewModel.effects) { effect ->
+    CollectWithLifecycle(viewModel.effects) { effect ->
         when (effect) {
-            // Straight into the new (or existing) chat: what the user picked a friend for.
             is CreateChatEffect.ChatCreated -> onChatCreated(effect.conversationId)
-            is CreateChatEffect.ShowFriendsError ->
-                scope.launch { toastState.show(getString(effect.error.message()), MetoToastKind.Error) }
-            is CreateChatEffect.ShowCreateError ->
-                scope.launch { toastState.show(getString(effect.error.message()), MetoToastKind.Error) }
+            is CreateChatEffect.ShowFriendsError -> toastState.showToast(
+                message = getString(effect.error.messageRes()),
+                type = MetoToastType.Error,
+            )
+            is CreateChatEffect.ShowCreateError -> toastState.showToast(
+                message = getString(effect.error.messageRes()),
+                type = MetoToastType.Error,
+            )
         }
     }
 
@@ -86,146 +74,127 @@ internal fun CreateChatDestination(
         state = state,
         toastState = toastState,
         onAction = viewModel::onAction,
-        onAddFriend = onAddFriend,
+        onAddFriendClick = onAddFriendClick,
     )
 }
 
-/**
- * The sheet that starts a direct chat, in the group sheets' language: the search box, a tile that
- * leads to adding a friend, the caption with the count, the friends as radio tiles (the chosen one
- * lit) and the primary button at the bottom, which names the friend it will open the chat with.
- * Without any friends the sheet says so and the button leads to adding one instead.
- */
-@OptIn(FlowPreview::class)
 @Composable
 internal fun CreateChatScreen(
     state: CreateChatUiState,
     toastState: MetoToastState,
     onAction: (CreateChatAction) -> Unit,
-    onAddFriend: () -> Unit,
+    onAddFriendClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val searchState = rememberTextFieldState()
-    val selectedFriend = state.friends.firstOrNull { it.contact.id == state.selectedFriendId }
-    val hasNoFriends = !state.isLoading && !state.hasFriends
+    val searchFieldState = rememberTextFieldState()
     val listState = rememberLazyListState()
-    val keyboardController = LocalSoftwareKeyboardController.current
-
-    // The keystrokes stay in the text field (R-PERF-10): the ViewModel hears one query per pause,
-    // and that query is what the server searches for.
-    LaunchedEffect(searchState) {
-        snapshotFlow { searchState.text.toString() }
-            .map(MetoUserSearch::normalize)
-            .distinctUntilChanged()
-            .debounce(MetoUserSearch.DEBOUNCE_MILLIS)
-            .collect { query -> onAction(CreateChatAction.SearchQueryChanged(query)) }
+    OnUserSearchQuery(searchFieldState) { query ->
+        onAction(CreateChatAction.SearchQueryChanged(query))
     }
     LaunchedEffect(state.searchQuery) {
         listState.scrollToItem(0)
     }
 
     ContactsSheetLayout(
-        title = stringResource(Res.string.create_chat_title),
-        subtitle = stringResource(Res.string.create_chat_subtitle),
         toastState = toastState,
         modifier = modifier,
     ) {
-        // The device knowing friends is what keeps the search box: a search without matches must not
-        // take away the way to change or clear the query.
-        if (state.isLoading || state.hasFriends) {
-            CreateChatSearchField(state = searchState, onSearch = { keyboardController?.hide() })
-            CreateChatListHeader(state = state, onAddFriend = onAddFriend)
-        }
         CreateChatContent(
             state = state,
             listState = listState,
+            searchFieldState = searchFieldState,
             onAction = onAction,
-            onClearSearch = { searchState.clearText() },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            onAddFriendClick = onAddFriendClick,
+            modifier = Modifier.weight(1f),
         )
         CreateChatPrimaryButton(
             state = state,
-            selectedFriend = selectedFriend,
-            hasNoFriends = hasNoFriends,
-            onAction = onAction,
-            onAddFriend = onAddFriend,
+            onClick = { onAction(CreateChatAction.CreateClicked) },
         )
     }
 }
 
-/**
- * The one button at the bottom: it names the friend the chat will open with, asks for one while
- * none is chosen, and leads to adding a friend while there is nobody to choose from.
- */
 @Composable
-private fun CreateChatPrimaryButton(
+internal fun CreateChatPrimaryButton(
     state: CreateChatUiState,
-    selectedFriend: FriendOptionUi?,
-    hasNoFriends: Boolean,
-    onAction: (CreateChatAction) -> Unit,
-    onAddFriend: () -> Unit,
+    onClick: () -> Unit,
 ) {
-    val text = when {
-        hasNoFriends -> stringResource(Res.string.create_chat_action_add_friend)
-        selectedFriend == null -> stringResource(Res.string.create_chat_action_select_friend)
-        else -> stringResource(
-            Res.string.create_chat_action_create_with,
-            selectedFriend.contact.displayName.substringBefore(' '),
-        )
+    val selectedFriend = state.selectedFriend
+        ?: state.friends.firstOrNull { it.contact.id == state.selectedFriendId }
+    val actionText = if (selectedFriend != null) {
+        stringResource(Res.string.contacts_create_chat_action_with, selectedFriend.contact.displayName)
+    } else {
+        stringResource(Res.string.contacts_create_chat_action)
     }
-    val onClick: () -> Unit = if (hasNoFriends) onAddFriend else { { onAction(CreateChatAction.CreateClicked) } }
+
     MetoPrimaryButton(
-        text = text,
+        text = actionText,
         onClick = onClick,
-        enabled = hasNoFriends || state.canCreate,
+        enabled = state.canCreate,
         loading = state.isCreating,
         modifier = Modifier.padding(bottom = MetoSpacing.lg),
     )
 }
 
-/** Over the friends: the tile that leads to adding one, and the caption with how many are listed. */
 @Composable
-private fun CreateChatListHeader(state: CreateChatUiState, onAddFriend: () -> Unit) {
-    MetoDisclosureRow(
-        title = stringResource(Res.string.create_chat_action_add_friend),
-        onClick = onAddFriend,
-        icon = MetoIcons.PersonAdd,
-        tint = MetoSettingColors.Members,
-        supportingText = stringResource(Res.string.create_chat_add_friend_hint),
-        enabled = !state.isCreating,
-    )
-    ContactsSectionHeader(
-        title = stringResource(
-            if (state.searchQuery.isBlank()) Res.string.create_chat_section_friends
-            else Res.string.create_chat_section_results,
-        ),
-        count = state.friends.size.takeUnless { state.isLoading },
-    )
+internal fun CreateChatListHeader(
+    state: CreateChatUiState,
+    onAddFriendClick: () -> Unit,
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.md)) {
+        if (state.searchQuery.isBlank()) {
+            MetoDisclosureRow(
+                title = stringResource(Res.string.contacts_add_friend_title),
+                onClick = onAddFriendClick,
+                leadingIcon = MetoIcons.PersonAdd,
+                supportingText = stringResource(Res.string.contacts_create_chat_add_friend_supporting),
+                enabled = !state.isCreating,
+            )
+        }
+        ContactsSectionHeader(
+            title = stringResource(Res.string.contacts_section_friends),
+            count = state.friends.size.takeIf { !state.canLoadMore },
+        )
+    }
 }
 
 @Composable
-private fun CreateChatSearchField(state: TextFieldState, onSearch: () -> Unit) {
-    val hasText by remember(state) { derivedStateOf { state.text.isNotEmpty() } }
-    val motion = MaterialTheme.motionScheme
+internal fun CreateChatSearchField(
+    state: TextFieldState,
+    enabled: Boolean,
+) {
+    val keyboard = LocalSoftwareKeyboardController.current
+    val hasText = state.text.isNotEmpty()
     MetoTextField(
         state = state,
-        label = stringResource(Res.string.create_chat_search),
+        label = stringResource(Res.string.contacts_search_placeholder),
+        modifier = Modifier.fillMaxWidth(),
+        enabled = enabled,
         leadingIcon = MetoIcons.Search,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        onKeyboardAction = { onSearch() },
-        trailingIcon = {
-            AnimatedVisibility(
-                visible = hasText,
-                enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec()),
-                exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec()),
-            ) {
-                IconButton(onClick = { state.clearText() }) {
+        trailingIcon = if (hasText) {
+            {
+                IconButton(
+                    onClick = { state.setTextAndPlaceCursorAtEnd("") },
+                    enabled = enabled,
+                ) {
                     Icon(
-                        painter = painterResource(MetoIcons.Cancel),
-                        contentDescription = stringResource(Res.string.create_chat_search_clear),
+                        painter = painterResource(MetoIcons.Close),
+                        contentDescription = stringResource(Res.string.contacts_clear_search),
                     )
                 }
             }
+        } else {
+            null
         },
+        keyboardOptions = SearchKeyboardOptions,
+        onKeyboardAction = { keyboard?.hide() },
+        inputTransformation = MetoUserSearch.InputTransformation,
     )
 }
+
+private val SearchKeyboardOptions = KeyboardOptions(
+    capitalization = KeyboardCapitalization.None,
+    autoCorrectEnabled = false,
+    keyboardType = KeyboardType.Text,
+    imeAction = ImeAction.Search,
+)

@@ -247,7 +247,7 @@ internal class OfflineFirstFriendRepository(
 
         /** A search shows the first matches quickly; more of them come page by page. */
         const val SEARCH_PAGE_SIZE: Int = 30
-        const val MAX_STORED_FRIENDS: Int = 1_000
+        const val MAX_STORED_FRIENDS: Int = 5_000
         const val MAX_STORED_REQUESTS: Int = 500
     }
 }

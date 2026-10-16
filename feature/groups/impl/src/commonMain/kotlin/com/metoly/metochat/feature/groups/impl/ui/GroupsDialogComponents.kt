@@ -3,11 +3,14 @@ package com.metoly.metochat.feature.groups.impl.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -38,16 +41,19 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_group_name
 import com.metoly.metochat.feature.groups.impl.resources.groups_group_name_hint
 import org.jetbrains.compose.resources.stringResource
 
+private const val KEY_CREATE_HEADER = "create_group_header"
+private const val KEY_CREATE_IDENTITY = "create_group_identity"
+private const val KEY_CREATE_CONTROLS = "create_group_controls"
+private const val CONTENT_TYPE_HEADER = "create_group_header"
+private const val CONTENT_TYPE_IDENTITY = "create_group_identity"
+private const val CONTENT_TYPE_CONTROLS = "create_group_controls"
+
 /**
  * The sheet that makes a group: the photo over the name at the top, as the group's settings show
  * them (the photo is optional and waits on the device until the group exists), then the friends —
  * the ones already picked as a strip of avatars, a search box, and the list of check-box tiles —
- * and the primary button at the bottom. It cannot be swiped away while the group is being created.
- *
- * @param toastState The feedback of this sheet (a photo that cannot be read, a group that cannot
- * be created); it is drawn inside the sheet, where it can be seen.
- * @param onPickGroupPhoto Opens the device's photo picker; the result arrives as
- * [GroupsAction.GroupPhotoSelected].
+ * all inside one scrollable [LazyColumn] above the pinned primary button at the bottom so the
+ * header and identity scroll out of the way when browsing a large friend list.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -93,44 +99,71 @@ private fun CreateGroupContent(
     modifier: Modifier = Modifier,
 ) {
     val searchState = rememberTextFieldState()
+    val listState = rememberLazyListState()
     FriendQueryEffect(state = searchState, onAction = onAction)
     val canCreate = dialog.title.isNotBlank() && dialog.selectedFriendIds.isNotEmpty() && !dialog.isCreating
+    val emptyText = stringResource(Res.string.groups_friends_empty)
+
+    GroupFriendPickerEffects(
+        listState = listState,
+        friendsCount = dialog.friends.size,
+        isLoading = dialog.isFriendsLoading,
+        canLoadMore = dialog.canLoadMoreFriends,
+        loadMoreStatus = dialog.friendLoadMoreStatus,
+        onAction = onAction,
+    )
 
     Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
-        GroupSheetHeader(
-            title = stringResource(Res.string.groups_create_title),
-            subtitle = stringResource(Res.string.groups_create_subtitle),
-        )
-        CreateGroupIdentity(dialog = dialog, onAction = onAction, onPickGroupPhoto = onPickGroupPhoto)
-        Column {
-            FriendPickerHeader(
-                title = stringResource(Res.string.groups_choose_friends),
-                selectedCount = dialog.selectedFriendIds.size,
-            )
-            SelectedFriendsStrip(
-                friends = dialog.selectedFriends,
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            state = listState,
+            contentPadding = PaddingValues(bottom = MetoSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+        ) {
+            item(key = KEY_CREATE_HEADER, contentType = CONTENT_TYPE_HEADER) {
+                GroupSheetHeader(
+                    title = stringResource(Res.string.groups_create_title),
+                    subtitle = stringResource(Res.string.groups_create_subtitle),
+                )
+            }
+            item(key = KEY_CREATE_IDENTITY, contentType = CONTENT_TYPE_IDENTITY) {
+                CreateGroupIdentity(
+                    dialog = dialog,
+                    onAction = onAction,
+                    onPickGroupPhoto = onPickGroupPhoto,
+                )
+            }
+            item(key = KEY_CREATE_CONTROLS, contentType = CONTENT_TYPE_CONTROLS) {
+                Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+                    Column {
+                        FriendPickerHeader(
+                            title = stringResource(Res.string.groups_choose_friends),
+                            selectedCount = dialog.selectedFriendIds.size,
+                        )
+                        SelectedFriendsStrip(
+                            friends = dialog.selectedFriends,
+                            enabled = !dialog.isCreating,
+                            onRemove = { onAction(GroupsAction.ToggleCreateFriend(it)) },
+                        )
+                    }
+                    if (dialog.hasFriends || dialog.isFriendsLoading) {
+                        FriendSearchField(state = searchState, enabled = !dialog.isCreating)
+                    }
+                }
+            }
+            groupFriendPickerItems(
+                friends = dialog.friends,
+                selectedFriendIds = dialog.selectedFriendIds,
+                isLoading = dialog.isFriendsLoading,
                 enabled = !dialog.isCreating,
-                onRemove = { onAction(GroupsAction.ToggleCreateFriend(it)) },
+                query = dialog.friendQuery,
+                emptyText = emptyText,
+                canLoadMore = dialog.canLoadMoreFriends,
+                loadMoreStatus = dialog.friendLoadMoreStatus,
+                onToggle = { onAction(GroupsAction.ToggleCreateFriend(it)) },
+                onAction = onAction,
             )
         }
-        // The box stays put while a search runs: a query that matches nobody must not take away
-        // the very field that is being typed into.
-        if (dialog.hasFriends || dialog.isFriendsLoading) {
-            FriendSearchField(state = searchState, enabled = !dialog.isCreating)
-        }
-        GroupFriendPicker(
-            friends = dialog.friends,
-            selectedFriendIds = dialog.selectedFriendIds,
-            isLoading = dialog.isFriendsLoading,
-            enabled = !dialog.isCreating,
-            query = dialog.friendQuery,
-            emptyText = stringResource(Res.string.groups_friends_empty),
-            canLoadMore = dialog.canLoadMoreFriends,
-            loadMoreStatus = dialog.friendLoadMoreStatus,
-            onToggle = { onAction(GroupsAction.ToggleCreateFriend(it)) },
-            onAction = onAction,
-            modifier = Modifier.weight(1f),
-        )
         MetoPrimaryButton(
             text = stringResource(Res.string.groups_create_group),
             onClick = { onAction(GroupsAction.ConfirmCreate) },
@@ -154,7 +187,7 @@ private fun CreateGroupIdentity(
     Column(
         modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.xs),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(MetoSpacing.lg),
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.md),
     ) {
         MetoEditableAvatar(
             onEditClick = onPickGroupPhoto,

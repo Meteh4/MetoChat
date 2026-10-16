@@ -8,12 +8,14 @@ import com.metoly.metochat.core.domain.friend.usecase.LoadMoreFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SearchFriendsUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
+import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.paging.FriendSearchController
 import com.metoly.metochat.core.ui.paging.LoadMoreController
-import com.metoly.metochat.core.ui.user.MetoUserSearch
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.core.ui.user.matchesUserQuery
 import com.metoly.metochat.feature.contacts.impl.ui.model.toContactUi
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.channels.Channel
@@ -22,146 +24,181 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Lists friends (stored on the device, live, paged, with presence) and starts or reopens a direct
- * chat with the chosen one.
- *
- * The search box asks the **server** (`SearchFriendsUseCase`): the device only stores the pages it
- * has shown, so filtering what is stored would silently miss friends that were never loaded. While
- * the server cannot be reached, the stored friends are matched instead, so a search offline still
- * finds what the device knows.
+ * Starts a direct conversation with a picked friend (ADR 0024): combines the friend list and the
+ * online-user set into single-choice options and creates (or reuses) the conversation on confirm.
  */
 internal class CreateChatViewModel(
     observeFriends: ObserveFriendsUseCase,
-    observeOnlineUsers: ObserveOnlineUsersUseCase,
     loadMoreFriends: LoadMoreFriendsUseCase,
     searchFriends: SearchFriendsUseCase,
+    observeOnlineUsers: ObserveOnlineUsersUseCase,
     private val createDirectConversation: CreateDirectConversationUseCase,
 ) : ViewModel() {
 
-    private val _effects = Channel<CreateChatEffect>(Channel.BUFFERED)
-    val effects: Flow<CreateChatEffect> = _effects.receiveAsFlow()
+    private val selectedFriend = MutableStateFlow<FriendOptionUi?>(null)
+    private val isCreating = MutableStateFlow(false)
+    private val effectsChannel = Channel<CreateChatEffect>(Channel.BUFFERED)
+    val effects: Flow<CreateChatEffect> = effectsChannel.receiveAsFlow()
 
     private val loadMore = LoadMoreController(
         scope = viewModelScope,
-        load = { loadMoreFriends() },
-        onFailure = { error -> _effects.send(CreateChatEffect.ShowFriendsError(error)) },
+        loadMore = loadMoreFriends::invoke,
+        onError = ::sendFriendsError,
     )
 
     private val search = FriendSearchController(
         scope = viewModelScope,
-        search = { query, cursor -> searchFriends(query, cursor) },
-        onFailure = { error -> _effects.send(CreateChatEffect.ShowFriendsError(error)) },
+        search = searchFriends::invoke,
+        onError = ::sendFriendsError,
     )
 
-    private val selectedFriendId = MutableStateFlow<String?>(null)
-    private val isCreating = MutableStateFlow(false)
+    private val friendPage = MutableStateFlow(PagedList<UserProfile>())
 
-    /** Not loaded until the list is known; on a failed refresh the last good list is kept. */
-    private val friends: Flow<PagedList<UserProfile>> = flow {
-        emit(PagedList())
-        var lastLoaded: PagedList<UserProfile>? = null
-        observeFriends().collect { result ->
-            when (result) {
-                is AppResult.Success -> {
-                    lastLoaded = result.data
-                    emit(result.data)
-                }
-                is AppResult.Failure -> {
-                    _effects.send(CreateChatEffect.ShowFriendsError(result.error))
-                    emit(lastLoaded ?: PagedList(isLoaded = true))
-                }
-            }
-        }
-    }
-
-    /**
-     * What the sheet lists. A search replaces the stored friends with its matches; when nothing came
-     * back from the server yet but a search is running, the list is *not* known ([PagedList.isLoaded]
-     * stays `false`, so the sheet shows placeholders instead of "no results").
-     */
-    private val shownFriends: Flow<ShownFriends> = combine(friends, search.state) { page, searchState ->
-        ShownFriends(
-            friends = when {
-                !searchState.isActive -> page
-                searchState.friends.isNotEmpty() -> PagedList(searchState.friends, searchState.hasMore, true)
-                !searchState.isLoaded -> PagedList()
-                // Nothing from the server (and nothing on its way): the device's own matches.
-                else -> PagedList(MetoUserSearch.filter(page.items, searchState.query), isLoaded = true)
-            },
-            hasFriends = page.items.isNotEmpty(),
-            query = searchState.query,
-        )
-    }
-
-    /** The pager's status, unless a search is showing: then the search's own status applies. */
-    private val loadMoreStatus = combine(loadMore.status, search.state) { pagerStatus, searchState ->
-        if (searchState.isActive) searchState.status else pagerStatus
+    private val friendsWithOnline = combine(
+        friendPage,
+        observeOnlineUsers().distinctUntilChanged(),
+        search.state,
+    ) { page, onlineIds, searchState ->
+        Triple(page, onlineIds, searchState)
     }
 
     val state: StateFlow<CreateChatUiState> = combine(
-        shownFriends,
-        observeOnlineUsers(),
-        selectedFriendId,
+        friendsWithOnline,
+        selectedFriend,
         isCreating,
-        loadMoreStatus,
-    ) { shown, online, selectedId, creating, loadStatus ->
-        val options = shown.friends.items.map { FriendOptionUi(contact = it.toContactUi(), isOnline = it.id in online) }
-        CreateChatUiState(
-            isLoading = !shown.friends.isLoaded,
-            friends = options.toImmutableList(),
-            // A friend removed meanwhile can no longer be selected.
-            selectedFriendId = selectedId?.takeIf { id -> options.any { it.contact.id == id } },
-            isCreating = creating,
-            canLoadMore = shown.friends.hasMore,
-            loadMoreStatus = loadStatus,
-            hasFriends = shown.hasFriends,
-            searchQuery = shown.query,
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), CreateChatUiState())
+        loadMore.status,
+    ) { (page, onlineIds, searchState), pickedFriend, creating, loadMoreStatus ->
+        val profiles = when {
+            !searchState.isActive -> page.items
+            searchState.isFallbackToStored -> page.items.filter { it.matchesUserQuery(searchState.query) }
+            else -> searchState.items
+        }
+        val options = profiles.map { profile ->
+            FriendOptionUi(
+                contact = profile.toContactUi(),
+                isOnline = profile.id in onlineIds,
+            )
+        }.toImmutableList()
 
-    fun onAction(action: CreateChatAction) {
-        when (action) {
-            is CreateChatAction.FriendClicked -> selectedFriendId.update { current ->
-                if (current == action.friendId) null else action.friendId
-            }
-            is CreateChatAction.SearchQueryChanged -> search.search(action.query)
-            CreateChatAction.CreateClicked -> create()
-            CreateChatAction.LoadMore -> if (search.state.value.isActive) search.loadMore() else loadMore.loadMore()
-            CreateChatAction.RetryLoadMore -> if (search.state.value.isActive) search.retry() else loadMore.retry()
+        val resolvedFriend = resolveSelectedFriend(
+            picked = pickedFriend,
+            options = options,
+            page = page,
+            onlineIds = onlineIds,
+            isSearchActive = searchState.isActive,
+        )
+
+        CreateChatUiState(
+            isLoading = if (searchState.isActive) searchState.isSearching else !page.isLoaded,
+            friends = options,
+            selectedFriendId = resolvedFriend?.contact?.id,
+            selectedFriend = resolvedFriend,
+            isCreating = creating,
+            canLoadMore = if (searchState.isActive) searchState.canLoadMore else page.hasMore,
+            loadMoreStatus = if (searchState.isActive) searchState.loadMoreStatus else loadMoreStatus,
+            hasFriends = page.items.isNotEmpty() || (searchState.isActive && searchState.items.isNotEmpty()),
+            searchQuery = searchState.query,
+        )
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        initialValue = CreateChatUiState(),
+    )
+
+    init {
+        viewModelScope.launch {
+            observeFriends()
+                .onEach { result ->
+                    when (result) {
+                        is AppResult.Success -> {
+                            friendPage.value = result.data
+                            search.setHasStoredFriends(result.data.items.isNotEmpty())
+                        }
+                        is AppResult.Failure -> sendFriendsError(result.error)
+                    }
+                }
+                .collect {}
         }
     }
 
-    private fun create() {
+    fun onAction(action: CreateChatAction) {
+        when (action) {
+            is CreateChatAction.FriendClicked -> toggleSelection(action.friendId)
+            CreateChatAction.CreateClicked -> createConversation()
+            is CreateChatAction.SearchQueryChanged -> search.onQueryChanged(action.query)
+            CreateChatAction.LoadMore -> loadNextPage(retry = false)
+            CreateChatAction.RetryLoadMore -> loadNextPage(retry = true)
+        }
+    }
+
+    private fun toggleSelection(friendId: String) {
+        if (isCreating.value) return
+        val currentOptions = state.value.friends
+        selectedFriend.update { current ->
+            if (current?.contact?.id == friendId) {
+                null
+            } else {
+                currentOptions.firstOrNull { it.contact.id == friendId } ?: current
+            }
+        }
+    }
+
+    private fun resolveSelectedFriend(
+        picked: FriendOptionUi?,
+        options: List<FriendOptionUi>,
+        page: PagedList<UserProfile>,
+        onlineIds: Set<UserId>,
+        isSearchActive: Boolean,
+    ): FriendOptionUi? {
+        if (picked == null) return null
+        val id = picked.contact.id
+        options.firstOrNull { it.contact.id == id }?.let { return it }
+        page.items.firstOrNull { it.id.value == id }?.let { profile ->
+            return FriendOptionUi(contact = profile.toContactUi(), isOnline = profile.id in onlineIds)
+        }
+        // Preserve a friend picked from a later page or server search unless the entire friend
+        // list is loaded locally and no longer contains them (unfriended).
+        return if (isSearchActive || page.hasMore || !page.isLoaded) picked else null
+    }
+
+    private fun loadNextPage(retry: Boolean) {
         val current = state.value
-        val friendId = current.selectedFriendId ?: return
-        if (current.isCreating) return
-        isCreating.value = true
+        if (current.isLoading || !current.canLoadMore) return
+        if (search.state.value.isActive) {
+            if (retry) search.retryLoadMore() else search.loadMore()
+        } else {
+            if (retry) loadMore.retry() else loadMore.request()
+        }
+    }
+
+    private fun createConversation() {
+        val friendId = state.value.selectedFriendId ?: return
+        if (!isCreating.compareAndSet(expect = false, update = true)) return
 
         viewModelScope.launch {
             when (val result = createDirectConversation(UserId(friendId))) {
-                // Stays "creating" while the sheet closes, so the button cannot be tapped twice.
-                is AppResult.Success -> _effects.send(CreateChatEffect.ChatCreated(result.data.value))
+                is AppResult.Success -> {
+                    effectsChannel.send(CreateChatEffect.ChatCreated(result.data.id.value))
+                }
                 is AppResult.Failure -> {
                     isCreating.value = false
-                    _effects.send(CreateChatEffect.ShowCreateError(result.error))
+                    effectsChannel.send(CreateChatEffect.ShowCreateError(result.error))
                 }
             }
         }
     }
 
-    /** The list the sheet shows, and what is known about the friends behind it. */
-    private data class ShownFriends(
-        val friends: PagedList<UserProfile>,
-        val hasFriends: Boolean,
-        val query: String,
-    )
+    private suspend fun sendFriendsError(error: FriendError) {
+        effectsChannel.send(CreateChatEffect.ShowFriendsError(error))
+    }
 
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L

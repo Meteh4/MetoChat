@@ -114,6 +114,29 @@ class CreateChatViewModelTest {
     }
 
     @Test
+    fun friendPickedFromSearchRemainsSelectedWhenSearchClearsOnPagedList() = runTest(dispatcher) {
+        val distantFriend = profile("zeynep-id", username = "zeynep")
+        friends.friends.value = loaded(jane, bob, hasMore = true)
+        friends.searchResult = AppResult.Success(SearchPage(items = listOf(distantFriend)))
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(CreateChatAction.SearchQueryChanged("zeynep"))
+        advanceUntilIdle()
+        viewModel.onAction(CreateChatAction.FriendClicked("zeynep-id"))
+        advanceUntilIdle()
+        assertEquals("zeynep-id", viewModel.state.value.selectedFriendId)
+        assertEquals("@zeynep", viewModel.state.value.selectedFriend?.contact?.nickname)
+
+        viewModel.onAction(CreateChatAction.SearchQueryChanged(""))
+        advanceUntilIdle()
+
+        assertEquals("zeynep-id", viewModel.state.value.selectedFriendId)
+        assertEquals("@zeynep", viewModel.state.value.selectedFriend?.contact?.nickname)
+        assertTrue(viewModel.state.value.canCreate)
+    }
+
+    @Test
     fun creatingAChatReportsTheConversation() = runTest(dispatcher) {
         val (viewModel, effects) = createViewModel()
         advanceUntilIdle()

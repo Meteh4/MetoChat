@@ -19,6 +19,7 @@ internal data class CreateChatUiState(
     val isLoading: Boolean = true,
     val friends: ImmutableList<FriendOptionUi> = persistentListOf(),
     val selectedFriendId: String? = null,
+    val selectedFriend: FriendOptionUi? = null,
     val isCreating: Boolean = false,
     val canLoadMore: Boolean = false,
     val loadMoreStatus: LoadMoreStatus = LoadMoreStatus.Idle,

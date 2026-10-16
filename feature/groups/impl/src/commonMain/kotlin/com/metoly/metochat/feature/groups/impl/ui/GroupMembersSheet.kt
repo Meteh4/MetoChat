@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -182,55 +183,76 @@ private fun MembersPage(dialog: GroupDialogUi.Manage, onAction: (GroupsAction) -
 @Composable
 private fun AddMembersPage(dialog: GroupDialogUi.Manage, onAction: (GroupsAction) -> Unit) {
     val searchState = rememberTextFieldState()
+    val listState = rememberLazyListState()
     FriendQueryEffect(state = searchState, onAction = onAction)
     val selectedCount = dialog.selectedFriendIds.size
     val isSaving = dialog.isSavingMembers
+    val emptyText = stringResource(Res.string.groups_add_friends_empty)
+
+    GroupFriendPickerEffects(
+        listState = listState,
+        friendsCount = dialog.friends.size,
+        isLoading = dialog.isFriendsLoading,
+        canLoadMore = dialog.canLoadMoreFriends,
+        loadMoreStatus = dialog.friendLoadMoreStatus,
+        onAction = onAction,
+    )
 
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = MetoSpacing.lg),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {
-        Column {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
-            ) {
-                IconButton(onClick = { onAction(GroupsAction.ToggleAddMembers) }, enabled = !isSaving) {
-                    Icon(
-                        painter = painterResource(MetoIcons.ArrowBack),
-                        contentDescription = stringResource(Res.string.groups_action_back),
-                    )
+        LazyColumn(
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+            state = listState,
+            contentPadding = PaddingValues(bottom = MetoSpacing.sm),
+            verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+        ) {
+            item(key = "add_members_header", contentType = "add_members_header") {
+                Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+                    Column {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+                        ) {
+                            IconButton(onClick = { onAction(GroupsAction.ToggleAddMembers) }, enabled = !isSaving) {
+                                Icon(
+                                    painter = painterResource(MetoIcons.ArrowBack),
+                                    contentDescription = stringResource(Res.string.groups_action_back),
+                                )
+                            }
+                            GroupSheetHeader(
+                                title = stringResource(Res.string.groups_action_add_members),
+                                subtitle = stringResource(Res.string.groups_add_members_subtitle),
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                        SelectedFriendsStrip(
+                            friends = dialog.selectedFriends,
+                            enabled = !isSaving,
+                            onRemove = { onAction(GroupsAction.ToggleAddFriend(it)) },
+                        )
+                    }
+                    // The box stays put while a search runs: a query that matches nobody must not take away
+                    // the very field that is being typed into.
+                    if (dialog.hasFriends || dialog.isFriendsLoading) {
+                        FriendSearchField(state = searchState, enabled = !isSaving)
+                    }
                 }
-                GroupSheetHeader(
-                    title = stringResource(Res.string.groups_action_add_members),
-                    subtitle = stringResource(Res.string.groups_add_members_subtitle),
-                    modifier = Modifier.weight(1f),
-                )
             }
-            SelectedFriendsStrip(
-                friends = dialog.selectedFriends,
+            groupFriendPickerItems(
+                friends = dialog.friends,
+                selectedFriendIds = dialog.selectedFriendIds,
+                isLoading = dialog.isFriendsLoading,
                 enabled = !isSaving,
-                onRemove = { onAction(GroupsAction.ToggleAddFriend(it)) },
+                query = dialog.friendQuery,
+                emptyText = emptyText,
+                canLoadMore = dialog.canLoadMoreFriends,
+                loadMoreStatus = dialog.friendLoadMoreStatus,
+                onToggle = { onAction(GroupsAction.ToggleAddFriend(it)) },
+                onAction = onAction,
             )
         }
-        // The box stays put while a search runs: a query that matches nobody must not take away
-        // the very field that is being typed into.
-        if (dialog.hasFriends || dialog.isFriendsLoading) {
-            FriendSearchField(state = searchState, enabled = !isSaving)
-        }
-        GroupFriendPicker(
-            friends = dialog.friends,
-            selectedFriendIds = dialog.selectedFriendIds,
-            isLoading = dialog.isFriendsLoading,
-            enabled = !isSaving,
-            query = dialog.friendQuery,
-            emptyText = stringResource(Res.string.groups_add_friends_empty),
-            canLoadMore = dialog.canLoadMoreFriends,
-            loadMoreStatus = dialog.friendLoadMoreStatus,
-            onToggle = { onAction(GroupsAction.ToggleAddFriend(it)) },
-            onAction = onAction,
-            modifier = Modifier.weight(1f),
-        )
         MetoPrimaryButton(
             text = if (selectedCount == 0) {
                 stringResource(Res.string.groups_action_add_selected)
