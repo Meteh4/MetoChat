@@ -56,4 +56,7 @@ android {
     buildFeatures {
         compose = true
     }
+    lint {
+        disable += "ObsoleteSdkInt"
+    }
 }
