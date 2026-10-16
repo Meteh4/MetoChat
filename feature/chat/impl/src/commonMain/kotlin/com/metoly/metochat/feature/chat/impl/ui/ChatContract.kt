@@ -56,7 +56,30 @@ internal data class StickerEditorUi(
     val isSaving: Boolean = false,
     val isCuttingOut: Boolean = false,
     @Transient val cutout: StickerCutoutUi? = null,
-)
+) {
+    override fun equals(other: Any?): Boolean =
+        other is StickerEditorUi &&
+            packId == other.packId &&
+            name == other.name &&
+            sourceBytes contentEquals other.sourceBytes &&
+            sourceFile == other.sourceFile &&
+            canAutoCutout == other.canAutoCutout &&
+            isSaving == other.isSaving &&
+            isCuttingOut == other.isCuttingOut &&
+            cutout == other.cutout
+
+    override fun hashCode(): Int {
+        var result = packId.hashCode()
+        result = 31 * result + name.hashCode()
+        result = 31 * result + sourceBytes.contentHashCode()
+        result = 31 * result + (sourceFile?.hashCode() ?: 0)
+        result = 31 * result + canAutoCutout.hashCode()
+        result = 31 * result + isSaving.hashCode()
+        result = 31 * result + isCuttingOut.hashCode()
+        result = 31 * result + (cutout?.hashCode() ?: 0)
+        return result
+    }
+}
 
 /**
  * One result of the automatic cut-out: the subject on a transparent background, applied by the
@@ -264,7 +287,20 @@ internal sealed interface ChatAction {
 
     /** Saves the image produced by the sticker editor into its selected local pack. */
     @Serializable
-    data class SaveStickerEdits(val packId: String, val name: String, val pngBytes: ByteArray) : ChatAction
+    data class SaveStickerEdits(val packId: String, val name: String, val pngBytes: ByteArray) : ChatAction {
+        override fun equals(other: Any?): Boolean =
+            other is SaveStickerEdits &&
+                packId == other.packId &&
+                name == other.name &&
+                pngBytes.contentEquals(other.pngBytes)
+
+        override fun hashCode(): Int {
+            var result = packId.hashCode()
+            result = 31 * result + name.hashCode()
+            result = 31 * result + pngBytes.contentHashCode()
+            return result
+        }
+    }
 
     @Serializable
     data object CancelStickerEditor : ChatAction

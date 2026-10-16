@@ -14,7 +14,12 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /** A sticker file as it is kept: the bytes to store and the type they are. */
-internal data class NormalizedSticker(val bytes: ByteArray, val mimeType: String)
+internal data class NormalizedSticker(val bytes: ByteArray, val mimeType: String) {
+    override fun equals(other: Any?): Boolean =
+        other is NormalizedSticker && mimeType == other.mimeType && bytes.contentEquals(other.bytes)
+
+    override fun hashCode(): Int = 31 * bytes.contentHashCode() + mimeType.hashCode()
+}
 
 /**
  * Brings an imported sticker within the sticker budget ([StickerFormats]) so that every sticker in
