@@ -23,7 +23,7 @@ internal class FakeStickerLibraryRepository : StickerLibraryRepository {
 
     override suspend fun createPack(name: String): AppResult<StickerPack, StickerLibraryError> {
         val pack = StickerPack(id = "pack-${nextId++}", name = name.trim(), createdAtMillis = nextId.toLong())
-        packs.value = packs.value + pack
+        packs.value += pack
         return AppResult.Success(pack)
     }
 

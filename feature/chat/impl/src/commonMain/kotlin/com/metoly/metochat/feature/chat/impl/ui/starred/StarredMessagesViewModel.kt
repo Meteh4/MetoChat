@@ -101,7 +101,7 @@ internal class StarredMessagesViewModel(
                     is AppResult.Success -> {
                         val existingIds = rawMessages.value.mapTo(HashSet()) { it.id.value }
                         val added = result.data.filterNot { it.id.value in existingIds }
-                        rawMessages.value = rawMessages.value + added
+                        rawMessages.value += added
                         _state.update { it.copy(canLoadMore = added.isNotEmpty()) }
                         rebuildItems()
                     }
