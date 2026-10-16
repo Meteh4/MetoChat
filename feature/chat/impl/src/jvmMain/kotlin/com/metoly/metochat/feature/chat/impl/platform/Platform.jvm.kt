@@ -5,6 +5,7 @@ import io.github.vinceglb.filekit.PlatformFile
 import java.io.File
 
 @Composable
+@Suppress("SameReturnValue") // Desktop has no camera picker UI; expect/actual contract is nullable.
 internal actual fun rememberCameraLauncher(onResult: (PlatformFile?) -> Unit): (() -> Unit)? = null
 
 internal actual fun playableUri(uri: String): String =

@@ -7,7 +7,3 @@ internal fun interface AudioInspector {
     suspend fun durationMillis(uri: String): Long?
 }
 
-/** Platforms without an audio toolkit: the file is still sent, without a length. */
-internal object NoAudioInspector : AudioInspector {
-    override suspend fun durationMillis(uri: String): Long? = null
-}
