@@ -53,19 +53,20 @@ class KmpComposeConventionPlugin : Plugin<Project> {
                 dependencies.addLater(libs.library("compose-uiTooling"))
             }
 
-            // Compose Resource Generator (KotlinPoet) wraps `impl` in backticks in package headers;
-            // strip redundant backticks from generated accessors/collectors so IDE inspections stay clean.
+            // Compose Resource Generator (KotlinPoet) wraps `impl` in backticks in package headers
+            // and emits `map.put(...)` calls in resource collectors; strip redundant backticks and
+            // prepend file-level suppressions so IDE inspections stay clean.
             tasks.matching {
                 it.name == "generateResClass" ||
                     it.name.startsWith("generateResourceAccessorsFor") ||
                     it.name.startsWith("generateExpectResourceCollectorsFor") ||
                     it.name.startsWith("generateActualResourceCollectorsFor")
             }.configureEach {
-                inputs.property("suppressGeneratedIdeWarnings", 2)
+                inputs.property("suppressGeneratedIdeWarnings", 3)
                 val composeGeneratedRoot = layout.buildDirectory.dir("generated/compose/resourceGenerator/kotlin")
                 doLast {
                     val suppression =
-                        "@file:Suppress(\"RemoveRedundantBackticks\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\")\n"
+                        "@file:Suppress(\"RemoveRedundantBackticks\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"MayBeConstant\")\n"
                     val roots = outputs.files.files + listOfNotNull(composeGeneratedRoot.orNull?.asFile)
                     roots.filter { it.exists() }.forEach { outputRoot ->
                         outputRoot.walkTopDown()
