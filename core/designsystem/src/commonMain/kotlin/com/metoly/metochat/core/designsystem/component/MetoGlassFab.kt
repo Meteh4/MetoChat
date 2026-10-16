@@ -79,7 +79,7 @@ public fun MetoGlassFab(
     val isPressed by interactionSource.collectIsPressedAsState()
     val glowStrength by animateFloatAsState(
         targetValue = if (isPressed) LIGHT_PRESSED_INTENSITY else LIGHT_IDLE_INTENSITY,
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>(),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "metoGlassFabGlow",
     )
     val fill = glassFill(

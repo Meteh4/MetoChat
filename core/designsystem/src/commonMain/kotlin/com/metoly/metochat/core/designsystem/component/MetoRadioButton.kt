@@ -82,13 +82,13 @@ public fun MetoRadioButton(
     val haptics = rememberMetoHaptics()
     val progress by animateFloatAsState(
         targetValue = if (selected) 1f else 0f,
-        animationSpec = motion.fastSpatialSpec<Float>(),
+        animationSpec = motion.fastSpatialSpec(),
         label = "metoRadioButtonProgress",
     )
     val isPressed by source.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed && onClick != null) PRESSED_SCALE else 1f,
-        animationSpec = motion.fastSpatialSpec<Float>(),
+        animationSpec = motion.fastSpatialSpec(),
         label = "metoRadioButtonPress",
     )
     // One-shot pop on activation (grow past size, then settle), started from the click itself,
@@ -98,7 +98,7 @@ public fun MetoRadioButton(
     // The circular wash inside the ring while pressed: the custom replacement for a ripple.
     val pressedWash by animateFloatAsState(
         targetValue = if (isPressed && onClick != null) 1f else 0f,
-        animationSpec = motion.fastEffectsSpec<Float>(),
+        animationSpec = motion.fastEffectsSpec(),
         label = "metoRadioButtonPressedWash",
     )
     Box(
@@ -117,8 +117,8 @@ public fun MetoRadioButton(
                             if (!selected) {
                                 haptics.selectionChanged()
                                 clickScope.launch {
-                                    clickPop.animateTo(CLICK_POP_SCALE, motion.fastSpatialSpec<Float>())
-                                    clickPop.animateTo(1f, motion.fastSpatialSpec<Float>())
+                                    clickPop.animateTo(CLICK_POP_SCALE, motion.fastSpatialSpec())
+                                    clickPop.animateTo(1f, motion.fastSpatialSpec())
                                 }
                             }
                             onClick()

@@ -144,7 +144,7 @@ private fun StickerCell(
     val haptics = rememberMetoHaptics()
     val scale by animateFloatAsState(
         targetValue = if (isPressed) PRESSED_SCALE else 1f,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>(),
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "stickerCellPress",
     )
     Box(

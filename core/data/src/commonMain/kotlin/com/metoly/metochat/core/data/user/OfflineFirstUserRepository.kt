@@ -43,7 +43,7 @@ internal class OfflineFirstUserRepository(
             if (userId == null) {
                 flowOf<UserProfile?>(null)
             } else {
-                channelFlow<UserProfile?> {
+                channelFlow {
                     launch {
                         network.isOnline.collectLatest { online -> if (online) refreshProfile(userId) }
                     }

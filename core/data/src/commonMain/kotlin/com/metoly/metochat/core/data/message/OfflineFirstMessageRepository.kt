@@ -452,7 +452,7 @@ internal class OfflineFirstMessageRepository(
     }
 
     private fun watch(store: ConversationStore): Flow<AppResult<MessageTimeline, MessageError>> =
-        channelFlow<AppResult<MessageTimeline, MessageError>> {
+        channelFlow {
             val stored = MutableStateFlow<PagedList<Message>?>(null)
             launch {
                 combine(stored.filterNotNull(), store.outgoing) { list, outgoing -> timelineOf(store.userId, list, outgoing) }

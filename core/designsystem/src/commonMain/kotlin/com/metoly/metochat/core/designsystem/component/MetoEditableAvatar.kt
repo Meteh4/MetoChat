@@ -96,8 +96,8 @@ public fun MetoEditableAvatar(
                 AnimatedContent(
                     targetState = isBusy,
                     transitionSpec = {
-                        val enter = fadeIn(motion.fastEffectsSpec<Float>()) + scaleIn(motion.fastSpatialSpec<Float>())
-                        val exit = fadeOut(motion.fastEffectsSpec<Float>()) + scaleOut(motion.fastSpatialSpec<Float>())
+                        val enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec())
+                        val exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec())
                         enter togetherWith exit
                     },
                     label = "metoEditableAvatarBadge",

@@ -83,13 +83,13 @@ public fun MetoCheckbox(
     val haptics = rememberMetoHaptics()
     val progress by animateFloatAsState(
         targetValue = if (checked) 1f else 0f,
-        animationSpec = motion.fastSpatialSpec<Float>(),
+        animationSpec = motion.fastSpatialSpec(),
         label = "metoCheckboxProgress",
     )
     val isPressed by source.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed && onCheckedChange != null) PRESSED_SCALE else 1f,
-        animationSpec = motion.fastSpatialSpec<Float>(),
+        animationSpec = motion.fastSpatialSpec(),
         label = "metoCheckboxPress",
     )
     // One-shot pop on activation (grow past size, then settle), started from the click itself,
@@ -99,7 +99,7 @@ public fun MetoCheckbox(
     // The circular wash inside the ring while pressed: the custom replacement for a ripple.
     val pressedWash by animateFloatAsState(
         targetValue = if (isPressed && onCheckedChange != null) 1f else 0f,
-        animationSpec = motion.fastEffectsSpec<Float>(),
+        animationSpec = motion.fastEffectsSpec(),
         label = "metoCheckboxPressedWash",
     )
     Box(
@@ -117,8 +117,8 @@ public fun MetoCheckbox(
                         onValueChange = { newValue ->
                             haptics.toggled(newValue)
                             clickScope.launch {
-                                clickPop.animateTo(CLICK_POP_SCALE, motion.fastSpatialSpec<Float>())
-                                clickPop.animateTo(1f, motion.fastSpatialSpec<Float>())
+                                clickPop.animateTo(CLICK_POP_SCALE, motion.fastSpatialSpec())
+                                clickPop.animateTo(1f, motion.fastSpatialSpec())
                             }
                             onCheckedChange(newValue)
                         },

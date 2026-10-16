@@ -83,7 +83,7 @@ class PersistentMediaFileRepositoryTest {
         store.ensureDownloaded(VOICE, "voice.m4a", MediaFileKind.Audio, sizeBytes = null) { progress += it }
 
         // Nothing is invented: the UI waits indeterminately instead of showing a made-up fraction.
-        assertEquals(listOf<Float?>(null, null, 1f), progress)
+        assertEquals(listOf(null, null, 1f), progress)
     }
 
     @Test

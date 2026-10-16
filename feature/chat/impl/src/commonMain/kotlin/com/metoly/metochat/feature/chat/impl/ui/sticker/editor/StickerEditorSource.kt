@@ -62,7 +62,7 @@ private fun KiteBitmap.needsTurn(source: StickerDecodeState.Ready): Boolean {
 /** Decodes the picked photo once, at the editor's working size, with its EXIF turn applied. */
 @Composable
 internal fun rememberDecodedStickerSource(sourceBytes: ByteArray?): State<StickerDecodeState> =
-    produceState<StickerDecodeState>(
+    produceState(
         initialValue = if (sourceBytes == null) StickerDecodeState.Failed else StickerDecodeState.Loading,
         key1 = sourceBytes,
     ) {

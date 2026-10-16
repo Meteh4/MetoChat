@@ -9,7 +9,6 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
-import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageUi
@@ -42,7 +41,7 @@ internal fun previewMessage(
 )
 
 // Newest first, like the real list.
-internal val PreviewItems = persistentListOf<ChatItemUi>(
+internal val PreviewItems = persistentListOf(
     previewMessage(7, "This one did not go through", isMine = true, status = MessageStatusUi.Failed),
     previewMessage(6, "On my way 🚀", isMine = true, status = MessageStatusUi.Sending, isFirstInGroup = false),
     previewMessage(5, "Perfect, see you there!", isMine = true, status = MessageStatusUi.Seen, isLastInGroup = false).copy(

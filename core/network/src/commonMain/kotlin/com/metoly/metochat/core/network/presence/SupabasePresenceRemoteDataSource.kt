@@ -26,7 +26,7 @@ internal class SupabasePresenceRemoteDataSource(
     private val realtime: RealtimeChannelSupervisor,
 ) : PresenceRemoteDataSource {
 
-    override fun onlineUserIds(userId: String): Flow<Set<String>> = channelFlow<Set<String>> {
+    override fun onlineUserIds(userId: String): Flow<Set<String>> = channelFlow {
         val presenceKey = Uuid.random().toString()
         // presence key -> user id; guarded because two collectors update it.
         val present = mutableMapOf<String, String>()

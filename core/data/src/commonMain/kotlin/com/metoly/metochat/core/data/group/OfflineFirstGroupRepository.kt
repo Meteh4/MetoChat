@@ -111,7 +111,7 @@ internal class OfflineFirstGroupRepository(
     override fun observeGroups(): Flow<AppResult<PagedList<ConversationPreview>, GroupError>> =
         owner.userId.flatMapLatest { userId ->
             if (userId == null) {
-                emptyFlow<AppResult<PagedList<ConversationPreview>, GroupError>>()
+                emptyFlow()
             } else {
                 pagers[userId]
                     .observe(

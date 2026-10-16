@@ -38,17 +38,20 @@ dependencies {
 // Room's KSP codegen emits explicit `public`/`protected` modifiers inside `internal` `_Impl`
 // classes and fully-qualified type names, which IntelliJ inspections flag when scanning `build/`.
 tasks.matching { it.name.startsWith("ksp") }.configureEach {
-    inputs.property("suppressGeneratedIdeWarnings", 1)
+    inputs.property("suppressGeneratedIdeWarnings", 2)
     doLast {
         val suppression =
-            "@file:Suppress(\"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\")\n"
+            "@file:Suppress(\"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\")\n"
         outputs.files.files.forEach { outputRoot ->
             outputRoot.walkTopDown()
                 .filter { it.isFile && it.extension == "kt" }
                 .forEach { ktFile ->
                     val content = ktFile.readText()
                     if (!content.startsWith(suppression)) {
-                        ktFile.writeText(suppression + content)
+                        val cleaned = content.removePrefix(
+                            "@file:Suppress(\"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\")\n",
+                        )
+                        ktFile.writeText(suppression + cleaned)
                     }
                 }
         }

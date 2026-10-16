@@ -81,17 +81,17 @@ public fun MetoLabeledIconButton(
     val isSelected = selected == true
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed && enabled) PRESSED_SCALE else 1f,
-        animationSpec = motion.fastSpatialSpec<Float>(),
+        animationSpec = motion.fastSpatialSpec(),
         label = "metoLabeledIconButtonPress",
     )
     val lightIntensity by animateFloatAsState(
         targetValue = if ((isPressed && enabled) || isSelected) LIGHT_PRESSED_INTENSITY else LIGHT_IDLE_INTENSITY,
-        animationSpec = motion.fastEffectsSpec<Float>(),
+        animationSpec = motion.fastEffectsSpec(),
         label = "metoLabeledIconButtonLight",
     )
     val ringColor by animateColorAsState(
         targetValue = if (isSelected) tint.copy(alpha = SELECTED_RING_ALPHA) else MetoBorder.color,
-        animationSpec = motion.fastEffectsSpec<Color>(),
+        animationSpec = motion.fastEffectsSpec(),
         label = "metoLabeledIconButtonRing",
     )
     // One-shot pop on activation (grow past size, then settle), started from the click itself, so
@@ -109,8 +109,8 @@ public fun MetoLabeledIconButton(
                 role = Role.Button,
                 onClick = {
                     clickScope.launch {
-                        clickPop.animateTo(CLICK_POP_SCALE, motion.fastSpatialSpec<Float>())
-                        clickPop.animateTo(1f, motion.fastSpatialSpec<Float>())
+                        clickPop.animateTo(CLICK_POP_SCALE, motion.fastSpatialSpec())
+                        clickPop.animateTo(1f, motion.fastSpatialSpec())
                     }
                     onClick()
                 },

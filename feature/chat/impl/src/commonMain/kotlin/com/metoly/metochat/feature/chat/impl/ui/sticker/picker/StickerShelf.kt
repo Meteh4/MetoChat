@@ -131,18 +131,18 @@ private fun PackCover(pack: StickerPackUi, isSelected: Boolean, onClick: () -> U
     val isPressed by source.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed) PRESSED_SCALE else 1f,
-        animationSpec = motion.fastSpatialSpec<Float>(),
+        animationSpec = motion.fastSpatialSpec(),
         label = "stickerPackCoverPress",
     )
     val tint = MetoAttachmentColors.Gallery
     val ringColor by animateColorAsState(
         targetValue = if (isSelected) tint.copy(alpha = SELECTED_RING_ALPHA) else MetoBorder.color,
-        animationSpec = motion.fastEffectsSpec<Color>(),
+        animationSpec = motion.fastEffectsSpec(),
         label = "stickerPackCoverRing",
     )
     val fill by animateColorAsState(
         targetValue = if (isSelected) tint.copy(alpha = SELECTED_FILL_ALPHA) else Color.Transparent,
-        animationSpec = motion.fastEffectsSpec<Color>(),
+        animationSpec = motion.fastEffectsSpec(),
         label = "stickerPackCoverFill",
     )
     Column(

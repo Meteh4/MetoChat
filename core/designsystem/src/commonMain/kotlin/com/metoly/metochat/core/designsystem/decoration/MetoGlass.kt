@@ -254,7 +254,7 @@ internal fun glassPressScale(interactionSource: InteractionSource, pressedScale:
     val isPressed by interactionSource.collectIsPressedAsState()
     return animateFloatAsState(
         targetValue = if (isPressed) pressedScale else 1f,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>(),
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "glassPress",
     )
 }

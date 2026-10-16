@@ -87,7 +87,7 @@ internal fun PollOptionRow(
     val isPressed by interactionSource.collectIsPressedAsState()
     val pressScale = animateFloatAsState(
         targetValue = if (isPressed && enabled) PRESSED_SCALE else 1f,
-        animationSpec = motion.fastSpatialSpec<Float>(),
+        animationSpec = motion.fastSpatialSpec(),
         label = "pollOptionPress",
     )
 

@@ -80,17 +80,17 @@ public fun MetoSettingTile(
     val isPressed by interactionSource.collectIsPressedAsState()
     val selection by animateFloatAsState(
         targetValue = if (selected == true) 1f else 0f,
-        animationSpec = motion.fastEffectsSpec<Float>(),
+        animationSpec = motion.fastEffectsSpec(),
         label = "metoSettingTileSelection",
     )
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed && enabled) PRESSED_SCALE else 1f,
-        animationSpec = motion.fastSpatialSpec<Float>(),
+        animationSpec = motion.fastSpatialSpec(),
         label = "metoSettingTilePress",
     )
     val lightIntensity by animateFloatAsState(
         targetValue = if (isPressed && enabled) MetoIconDiscDefaults.PressedLight else MetoIconDiscDefaults.IdleLight,
-        animationSpec = motion.fastEffectsSpec<Float>(),
+        animationSpec = motion.fastEffectsSpec(),
         label = "metoSettingTileLight",
     )
 

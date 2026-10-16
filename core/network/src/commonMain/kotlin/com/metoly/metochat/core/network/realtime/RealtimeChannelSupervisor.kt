@@ -153,7 +153,7 @@ internal class RealtimeChannelSupervisor(
                     restarts.first { it != restartsSeen }
                     Outcome.Restarted
                 }
-                select<Outcome> {
+                select {
                     lost.onAwait { it }
                     restarted.onAwait { it }
                 }.also { coroutineContext.cancelChildren() }
