@@ -31,10 +31,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.toChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
-import kotlinx.collections.immutable.PersistentMap
 import kotlinx.collections.immutable.persistentListOf
-import kotlinx.collections.immutable.persistentMapOf
-import kotlinx.collections.immutable.putting
 import kotlinx.collections.immutable.toImmutableList
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -99,7 +96,7 @@ internal class MediaViewerViewModel(
     /** The Storage paths this device already saved to its gallery, per the store's records. */
     private val savedPaths = MutableStateFlow<Set<String>>(emptySet())
     private val conversationNames = MutableStateFlow(ConversationNames())
-    private val playbacks = MutableStateFlow<PersistentMap<String, ResolvedPlayback>>(persistentMapOf())
+    private val playbacks = MutableStateFlow<Map<String, ResolvedPlayback>>(emptyMap())
     private val local = MutableStateFlow(LocalState())
 
     /** Index of the opened item, fixed once found: the pager starts there. */
@@ -285,7 +282,7 @@ internal class MediaViewerViewModel(
                 is AppResult.Success -> ResolvedPlayback(uri = result.data)
                 is AppResult.Failure -> ResolvedPlayback(uri = null)
             }
-            playbacks.update { it.putting(key, resolved) }
+            playbacks.update { it + (key to resolved) }
         }
     }
 
