@@ -8,6 +8,7 @@ import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -15,10 +16,13 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.tooling.preview.Preview
+import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
@@ -105,25 +109,44 @@ private fun PreviewFilmstrip(
     }
 }
 
-/** One frozen moment of the cycle, drawn by the same helper the live indicator draws with. */
+/** One frozen moment of the cycle inside its glass lens, drawn by the same helpers the live indicator uses. */
 @Composable
 private fun MetoMorphMoment(progress: Float, modifier: Modifier = Modifier) {
     val colors = MetoLoadingIndicatorDefaults.colors()
+    val borderColor = MetoBorder.color
     val path = remember { Path() }
+    val size = MetoSpacing.xxxl
     Box(
         modifier = modifier
-            .size(MetoSpacing.xxxl)
-            .graphicsLayer { rotationZ = morphTurnAt(progress) }
-            .drawBehind {
-                drawMorphShape(
-                    path = path,
-                    frame = morphFrameAt(progress),
-                    color = colors.indicatorColor,
+            .size(size)
+            .clip(CircleShape)
+            .drawWithContent {
+                drawContent()
+                drawGlassLensOverlay(
+                    indicatorColor = colors.indicatorColor,
+                    borderColor = borderColor,
                     intensity = LIGHT_PRESSED_INTENSITY,
                 )
             },
-    )
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(size * PREVIEW_INNER_SHAPE_FRACTION)
+                .graphicsLayer { rotationZ = morphTurnAt(progress) }
+                .drawBehind {
+                    drawMorphShape(
+                        path = path,
+                        frame = morphFrameAt(progress),
+                        color = colors.indicatorColor,
+                        intensity = LIGHT_PRESSED_INTENSITY,
+                    )
+                },
+        )
+    }
 }
+
+private const val PREVIEW_INNER_SHAPE_FRACTION = 0.74f
 
 /** How many stills of the loop the filmstrip shows. */
 private const val MORPH_MOMENTS = 8
