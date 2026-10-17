@@ -7,8 +7,6 @@ import org.gradle.api.Action
 import org.gradle.api.Plugin
 import org.gradle.api.Project
 import org.gradle.api.Task
-import org.gradle.api.file.Directory
-import org.gradle.api.provider.Provider
 import org.gradle.kotlin.dsl.configure
 import org.jetbrains.kotlin.compose.compiler.gradle.ComposeCompilerGradlePluginExtension
 
@@ -61,7 +59,6 @@ class KmpComposeConventionPlugin : Plugin<Project> {
             // Compose Resource Generator (KotlinPoet) wraps `impl` in backticks in package headers
             // and emits `map.put(...)` calls in resource collectors; rewrite those patterns in the
             // generated sources and add file-level suppressions for remaining generator artifacts.
-            val composeGeneratedRoot = layout.buildDirectory.dir("generated/compose/resourceGenerator/kotlin")
             tasks.matching {
                 it.name == "generateResClass" ||
                     it.name == "generateComposeResClass" ||
@@ -69,37 +66,41 @@ class KmpComposeConventionPlugin : Plugin<Project> {
                     it.name.startsWith("generateExpectResourceCollectorsFor") ||
                     it.name.startsWith("generateActualResourceCollectorsFor")
             }.configureEach {
-                inputs.property("suppressGeneratedIdeWarnings", 11)
-                doLast(PostProcessComposeResourcesAction(composeGeneratedRoot))
+                inputs.property("suppressGeneratedIdeWarnings", 12)
+                doLast(PostProcessComposeResourcesAction())
             }
         }
     }
 }
 
 /**
- * Post-processes Compose Multiplatform resource generator outputs with a standalone [Action] class
- * so Gradle's configuration cache never serializes a plugin or script receiver.
+ * Post-processes each Compose Multiplatform resource generator task's own output directory with a
+ * standalone [Action] class so Gradle's configuration cache never serializes a plugin or script
+ * receiver and parallel resource tasks never touch each other's files.
  */
-private class PostProcessComposeResourcesAction(
-    private val composeGeneratedRoot: Provider<Directory>,
-) : Action<Task> {
+private class PostProcessComposeResourcesAction : Action<Task> {
     override fun execute(task: Task) {
         val putCallRegex = Regex("""^(\s+)([A-Za-z0-9_]+)\.put\(([^,\n]+),\s*([^)\n]+)\)$""", RegexOption.MULTILINE)
         val existingSuppressRegex = Regex("""@file:Suppress\([\s\S]*?\)[ \t]*\r?\n*""")
         val suppression =
             "@file:Suppress(\"unused\", \"UnusedSymbol\", \"CanBeVal\", \"BooleanLiteralArgument\", \"RemoveRedundantBackticks\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"ReplaceCallWithBinaryOperator\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"RedundantSamConstructor\", \"RedundantLambdaArrow\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"ConstPropertyName\", \"PrivatePropertyName\", \"MayBeConstant\", \"ArrayInDataClass\", \"UnusedReceiverParameter\")\n"
 
-        val roots = task.outputs.files.files + listOfNotNull(composeGeneratedRoot.orNull?.asFile)
-        roots.filter { it.exists() }.forEach { outputRoot ->
-            outputRoot.walkTopDown()
-                .filter { it.isFile && it.extension == "kt" }
-                .forEach { ktFile ->
-                    val transformed = ktFile.readText()
-                        .replace(".`impl`.", ".impl.")
-                        .let { putCallRegex.replace(it, "$1$2[$3] = $4") }
-                    val cleaned = existingSuppressRegex.replace(transformed, "").trimStart('\r', '\n')
-                    ktFile.writeText(suppression + cleaned)
-                }
-        }
+        task.outputs.files.files
+            .filter { it.exists() }
+            .forEach { outputRoot ->
+                outputRoot.walkTopDown()
+                    .filter { it.isFile && it.extension == "kt" }
+                    .forEach { ktFile ->
+                        val original = ktFile.readText()
+                        val transformed = original
+                            .replace(".`impl`.", ".impl.")
+                            .let { putCallRegex.replace(it, "$1$2[$3] = $4") }
+                        val cleaned = existingSuppressRegex.replace(transformed, "").trimStart('\r', '\n')
+                        val updated = suppression + cleaned
+                        if (updated != original) {
+                            ktFile.writeText(updated)
+                        }
+                    }
+            }
     }
 }
