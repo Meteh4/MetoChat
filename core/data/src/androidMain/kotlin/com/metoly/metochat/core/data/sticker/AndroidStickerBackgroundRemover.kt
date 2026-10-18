@@ -5,6 +5,8 @@ package com.metoly.metochat.core.data.sticker
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import co.touchlab.kermit.Logger
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
@@ -84,7 +86,7 @@ internal class AndroidStickerBackgroundRemover : StickerBackgroundRemover {
             }
         }
         if (foregroundPixels < MIN_FOREGROUND_PIXELS) return null
-        return Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888).apply {
+        return createBitmap(bitmap.width, bitmap.height).apply {
             setPixels(source, 0, width, 0, 0, width, height)
         }
     }
@@ -113,7 +115,7 @@ internal class AndroidStickerBackgroundRemover : StickerBackgroundRemover {
         val ratio = MAX_DIMENSION.toFloat() / longestSide
         val targetWidth = (width * ratio).toInt().coerceAtLeast(1)
         val targetHeight = (height * ratio).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(this, targetWidth, targetHeight, true)
+        return scale(targetWidth, targetHeight)
     }
 
     private suspend fun Task<SegmentationMask>.await(): SegmentationMask = suspendCancellableCoroutine { continuation ->

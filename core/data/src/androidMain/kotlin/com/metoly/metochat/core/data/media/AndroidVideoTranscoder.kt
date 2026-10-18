@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -77,7 +78,7 @@ internal class AndroidVideoTranscoder(private val context: Context) : VideoTrans
 
     private fun composition(uri: String, edits: VideoEdits, reencode: Boolean): Composition {
         val item = MediaItem.Builder()
-            .setUri(if (uri.startsWith("/")) Uri.fromFile(File(uri)) else Uri.parse(uri))
+            .setUri(if (uri.startsWith("/")) Uri.fromFile(File(uri)) else uri.toUri())
             .apply { if (edits.isTrimmed) setClippingConfiguration(clipping(edits)) }
             .build()
         val effects = if (reencode) {
