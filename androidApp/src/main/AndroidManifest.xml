@@ -111,6 +111,7 @@
         -->
         <provider
             android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
             tools:node="remove" />
 
         <meta-data
