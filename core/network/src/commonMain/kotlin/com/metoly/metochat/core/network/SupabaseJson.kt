@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.network
 
 import kotlinx.serialization.json.Json

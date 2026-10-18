@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.media
 
 /** Reads the length of a picked audio file before it is uploaded. Platform specific. */

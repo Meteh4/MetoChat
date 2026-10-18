@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0008: A conversation-wide media viewer
 
 - **Status:** Accepted

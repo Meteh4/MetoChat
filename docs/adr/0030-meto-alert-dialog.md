@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0030: `MetoAlertDialog` — the app's dialog
 
 - **Status:** Accepted

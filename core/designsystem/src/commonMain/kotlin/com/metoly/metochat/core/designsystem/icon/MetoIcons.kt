@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.icon
 
 import com.metoly.metochat.core.designsystem.resources.Res

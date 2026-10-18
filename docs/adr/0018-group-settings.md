@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0018: Group settings — one overview sheet, pages for each change
 
 - **Status:** Accepted

@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0003: Media messages (photos, videos, voice, documents, locations)
 
 - **Status:** Accepted

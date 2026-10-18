@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 /**
  * The messages a chat preview shows: every kind of body, in the order a real list has them
  * (newest first). Kept apart from the previews themselves so both files stay readable.
@@ -144,12 +146,12 @@ internal val PreviewItems = persistentListOf(
         body = MessageBodyUi.AudioFile(
             source = MediaSource.Remote("preview/song.mp3"),
             file = MediaFileUi(
-                fileName = "Karadeniz Akşamları.mp3",
+                fileName = "Midnight Jazz.mp3",
                 kind = MediaFileKind.Audio,
                 mimeType = "audio/mpeg",
                 sizeBytes = 4_928_331,
             ),
-            fileName = "Karadeniz Akşamları.mp3",
+            fileName = "Midnight Jazz.mp3",
             durationMillis = 213_000,
             details = "MP3 · 4.9 MB",
             caption = "Our song 🎶",

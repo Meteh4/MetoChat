@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.user
 
 import com.metoly.metochat.core.database.entity.ProfileEntity

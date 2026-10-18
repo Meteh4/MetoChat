@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0016: The tab bar's lens as press feedback for selection controls
 
 - **Status:** Accepted

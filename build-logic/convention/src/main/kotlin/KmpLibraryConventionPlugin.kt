@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 import com.metoly.metochat.buildlogic.applyPlugin
 import com.metoly.metochat.buildlogic.configureKotlinMultiplatform
 import java.io.File
@@ -18,12 +20,19 @@ class KmpLibraryConventionPlugin : Plugin<Project> {
             applyPlugin("androidMultiplatformLibrary")
             configureKotlinMultiplatform()
 
-            // Immediately normalize any pre-existing KSP sources on disk during Gradle Sync
-            // so IDE inspections see updated files even before `ksp*` tasks re-run.
-            postProcessKspFiles(listOf(layout.buildDirectory.get().asFile.resolve("generated/ksp")))
+            // Immediately normalize any pre-existing KSP and BuildKonfig sources on disk during
+            // Gradle Sync so IDE inspections see updated files even before generator tasks re-run.
+            postProcessKspFiles(
+                listOf(
+                    layout.buildDirectory.get().asFile.resolve("generated/ksp"),
+                    layout.buildDirectory.get().asFile.resolve("generated/source/buildConfig"),
+                ),
+            )
 
-            tasks.matching { it.name.startsWith("ksp") }.configureEach {
-                inputs.property("suppressGeneratedIdeWarnings", 14)
+            tasks.matching {
+                it.name.startsWith("ksp") || it.name.startsWith("generateBuildKonfig")
+            }.configureEach {
+                inputs.property("suppressGeneratedIdeWarnings", 15)
                 doLast(PostProcessKspGeneratedSourcesAction())
             }
         }
@@ -56,7 +65,7 @@ private fun postProcessKspFiles(roots: Iterable<File>) {
     val stmtBlockRegex = Regex("""var _index: Int = 1\b[\s\S]*?_stmt\.close\(\)""")
     val existingSuppressRegex = Regex("""@file:Suppress\([\s\S]*?\)[ \t]*\r?\n*""")
     val suppression =
-        "@file:Suppress(\"unused\", \"UnusedSymbol\", \"CanBeVal\", \"BooleanLiteralArgument\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"ReplaceCallWithBinaryOperator\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"RedundantSamConstructor\", \"RedundantLambdaArrow\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"ConstPropertyName\", \"PrivatePropertyName\", \"MayBeConstant\", \"ArrayInDataClass\", \"UnusedReceiverParameter\")\n"
+        "@file:Suppress(\"RedundantSuppression\", \"SpellCheckingInspection\", \"unused\", \"UnusedSymbol\", \"CanBeVal\", \"BooleanLiteralArgument\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"ReplaceCallWithBinaryOperator\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"RedundantSamConstructor\", \"RedundantLambdaArrow\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"ConstPropertyName\", \"PrivatePropertyName\", \"MayBeConstant\", \"ArrayInDataClass\", \"UnusedReceiverParameter\")\n"
 
     roots
         .filter { it.exists() }

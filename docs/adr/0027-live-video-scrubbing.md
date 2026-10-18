@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0027: Live video scrubbing — the seek bar is the app's, and the video follows the finger
 
 - **Status:** Accepted

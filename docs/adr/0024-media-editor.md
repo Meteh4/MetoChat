@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0024: The media editor — previewing, ordering, editing and captioning photos before they are sent
 
 - **Status:** Accepted (the recent-strip entry point described below — the numbered multi-select

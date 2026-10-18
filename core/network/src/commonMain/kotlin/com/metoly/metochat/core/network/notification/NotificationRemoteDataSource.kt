@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.network.notification
 
 import com.metoly.metochat.core.network.notification.dto.NotificationPreferencesDto

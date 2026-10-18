@@ -1,3 +1,4 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
 @file:UseSerializers(ImmutableListSerializer::class)
 
 package com.metoly.metochat.feature.chat.impl.ui

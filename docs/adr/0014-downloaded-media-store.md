@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0014: Downloaded media — an offline store for message files
 
 - **Status:** Accepted

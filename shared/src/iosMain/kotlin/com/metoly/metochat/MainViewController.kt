@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat
 
 import androidx.compose.ui.window.ComposeUIViewController

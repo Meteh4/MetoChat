@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.network.media
 
 /** Storage bucket names; each bucket is provisioned by its feature's Supabase migration. */

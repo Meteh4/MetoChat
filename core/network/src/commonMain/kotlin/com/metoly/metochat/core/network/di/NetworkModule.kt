@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.network.di
 
 import com.metoly.metochat.core.network.FirebaseAndroidConfig

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.network.message.dto
 
 import com.metoly.metochat.core.common.serialization.InstantIso8601Serializer

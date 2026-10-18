@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0022: Stickers — GIFs, a full-screen editor, and a picker in the house style
 
 - **Status:** Accepted

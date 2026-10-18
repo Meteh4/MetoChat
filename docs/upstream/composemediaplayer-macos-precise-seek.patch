@@ -1,4 +1,4 @@
-Precise seeking in ComposeMediaPlayer's macOS desktop player.
+Precise seeking in ComposeMediaPlayer's macOS desktop player (Copyright MetoChat contributors).
 
 Against: kdroidfilter/ComposeMediaPlayer v0.11.4 (master is identical in this method).
 Apply:   git apply docs/upstream/composemediaplayer-macos-precise-seek.patch   (in the library checkout)

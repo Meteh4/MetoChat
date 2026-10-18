@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0028: Video tools — trimming, muting and compressing videos before they are sent
 
 - **Status:** Accepted

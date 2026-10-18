@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0005: Message actions (reply, edit, delete, react) and deleting a chat
 
 - **Status:** Accepted

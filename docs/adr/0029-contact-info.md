@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0029: Contact info — a user's profile screen, blocking, reporting and unfriending
 
 - **Status:** Accepted

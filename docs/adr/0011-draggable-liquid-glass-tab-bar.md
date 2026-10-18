@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0011: Draggable liquid-glass tab bar
 
 - **Status:** Accepted

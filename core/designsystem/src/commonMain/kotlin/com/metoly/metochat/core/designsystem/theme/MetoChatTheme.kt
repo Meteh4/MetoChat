@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme

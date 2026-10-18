@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # Supabase backend
 
 MetoChat uses Supabase for its whole backend: authentication, database, RPCs and Realtime. Everything here is versioned;

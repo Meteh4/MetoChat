@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0010: Material 3 liquid glass
 
 - **Status:** Accepted

@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0015: A component's own light under its glass
 
 - **Status:** Accepted

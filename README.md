@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # MetoChat
 
 A Kotlin Multiplatform chat app for **Android, iOS and Desktop (JVM)**, built with Compose Multiplatform,

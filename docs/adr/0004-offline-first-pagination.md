@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0004: Pagination of every growing list, offline first
 
 - **Status:** Accepted

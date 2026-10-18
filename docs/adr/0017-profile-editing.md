@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0017: Profile editing — photo, names, username and bio
 
 - **Status:** Accepted

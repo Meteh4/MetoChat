@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0013: Notifications (push and in-app)
 
 - **Status:** Accepted

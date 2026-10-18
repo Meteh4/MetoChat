@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.conversation
 
 import com.metoly.metochat.core.data.local.instantOfEpochMicros

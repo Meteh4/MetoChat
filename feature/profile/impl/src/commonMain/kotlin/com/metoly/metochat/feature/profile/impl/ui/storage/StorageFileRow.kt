@@ -77,7 +77,7 @@ internal fun StorageFileRow(
                 text = file.fileName,
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 1,
-                // Keeps the extension visible: "Karadeniz Akşa…mları.mp3".
+                // Keeps the extension visible: "Midnight Jazz…Session.mp3".
                 overflow = TextOverflow.MiddleEllipsis,
             )
             Text(

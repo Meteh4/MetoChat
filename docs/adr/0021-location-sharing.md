@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0021: Location sharing — the map as a backdrop, a pin that drops, and a quiet attribution
 
 - **Status:** Accepted

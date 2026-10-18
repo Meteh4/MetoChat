@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0020: Polls — voting that answers at once, and a poll composer in the sheet language
 
 - **Status:** Accepted

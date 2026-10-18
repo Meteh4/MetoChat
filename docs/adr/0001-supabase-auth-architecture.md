@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0001: Supabase authentication architecture
 
 - **Status:** Accepted

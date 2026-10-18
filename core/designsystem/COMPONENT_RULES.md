@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # MetoChat — Component Authoring Rules
 
 > Binding rules for creating, changing and reviewing reusable Compose components.

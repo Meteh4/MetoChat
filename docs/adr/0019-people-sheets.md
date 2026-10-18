@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0019: People sheets — create group, new chat and add friend in the tile language
 
 - **Status:** Accepted

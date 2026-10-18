@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.conversations.impl.ui
 
 import androidx.compose.runtime.Composable
@@ -23,8 +25,8 @@ private val PreviewConversations = persistentListOf(
     ),
     ConversationItemUi(
         id = "2",
-        nickname = "@mehmet",
-        fullName = "Mehmet Yılmaz",
+        nickname = "@marcus",
+        fullName = "Marcus Vance",
         avatarUrl = null,
         isOnline = false,
         lastMessage = LastMessageUi(kind = MessageKind.Audio, text = "", detail = "0:07"),
@@ -42,8 +44,8 @@ private val PreviewConversations = persistentListOf(
     ),
     ConversationItemUi(
         id = "4",
-        nickname = "@zeynep",
-        fullName = "Zeynep Kaya",
+        nickname = "@claire",
+        fullName = "Claire Bennett",
         avatarUrl = null,
         isOnline = false,
         lastMessage = LastMessageUi(kind = MessageKind.Document, text = "", detail = "Invoice-October.pdf"),

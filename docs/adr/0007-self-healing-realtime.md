@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0007: Self-healing Realtime channels
 
 - **Status:** Accepted

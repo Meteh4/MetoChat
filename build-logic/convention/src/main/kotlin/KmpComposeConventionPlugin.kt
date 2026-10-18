@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 import com.metoly.metochat.buildlogic.applyPlugin
 import com.metoly.metochat.buildlogic.androidLibrary
 import com.metoly.metochat.buildlogic.kotlinMultiplatform
@@ -57,6 +59,10 @@ class KmpComposeConventionPlugin : Plugin<Project> {
                 dependencies.addLater(libs.library("compose-uiTooling"))
             }
 
+            // Remove stale intermediate `.cvr` resource bundles on disk during Gradle Sync so IDE
+            // plain-text inspections do not scan base64-encoded Compose value resource payloads.
+            layout.buildDirectory.get().asFile.resolve("kotlin-multiplatform-resources").deleteRecursively()
+
             // Compose Resource Generator (KotlinPoet) wraps `impl` in backticks in package headers
             // and emits `map.put(...)` calls in resource collectors; rewrite those patterns in the
             // generated sources and add file-level suppressions for remaining generator artifacts.
@@ -71,7 +77,7 @@ class KmpComposeConventionPlugin : Plugin<Project> {
                     it.name.startsWith("generateExpectResourceCollectorsFor") ||
                     it.name.startsWith("generateActualResourceCollectorsFor")
             }.configureEach {
-                inputs.property("suppressGeneratedIdeWarnings", 13)
+                inputs.property("suppressGeneratedIdeWarnings", 15)
                 doLast(PostProcessComposeResourcesAction())
             }
         }
@@ -93,7 +99,7 @@ private fun postProcessComposeResourceFiles(roots: Iterable<File>) {
     val putCallRegex = Regex("""^(\s+)([A-Za-z0-9_]+)\.put\(([^,\n]+),\s*([^)\n]+)\)$""", RegexOption.MULTILINE)
     val existingSuppressRegex = Regex("""@file:Suppress\([\s\S]*?\)[ \t]*\r?\n*""")
     val suppression =
-        "@file:Suppress(\"unused\", \"UnusedSymbol\", \"CanBeVal\", \"BooleanLiteralArgument\", \"RemoveRedundantBackticks\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"ReplaceCallWithBinaryOperator\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"RedundantSamConstructor\", \"RedundantLambdaArrow\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"ConstPropertyName\", \"PrivatePropertyName\", \"MayBeConstant\", \"ArrayInDataClass\", \"UnusedReceiverParameter\")\n"
+        "@file:Suppress(\"RedundantSuppression\", \"SpellCheckingInspection\", \"unused\", \"UnusedSymbol\", \"CanBeVal\", \"BooleanLiteralArgument\", \"RemoveRedundantBackticks\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"ReplaceCallWithBinaryOperator\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"RedundantSamConstructor\", \"RedundantLambdaArrow\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"ConstPropertyName\", \"PrivatePropertyName\", \"MayBeConstant\", \"ArrayInDataClass\", \"UnusedReceiverParameter\")\n"
 
     roots
         .filter { it.exists() }

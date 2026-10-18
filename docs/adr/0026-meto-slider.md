@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0026: The slider — a lit glass track with a thumb that turns into the lens
 
 - **Status:** Accepted

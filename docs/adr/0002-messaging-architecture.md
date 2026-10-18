@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0002: Messaging architecture
 
 - **Status:** Accepted

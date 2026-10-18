@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.media
 
 import com.metoly.metochat.core.model.media.MediaSource
@@ -68,12 +70,12 @@ class MediaFileNamesTest {
     @Test
     fun anAudioFileKeepsTheNameItWasSentWith() {
         val source = MediaSource.Remote("c/u/1/0.mp3")
-        val song = item(MediaFile.Audio(AudioFileAttachment(source, fileName = "Karadeniz Akşamları.mp3")))
+        val song = item(MediaFile.Audio(AudioFileAttachment(source, fileName = "Midnight Jazz.mp3")))
 
-        assertEquals("Karadeniz Akşamları.mp3", song.localFileName(TimeZone.UTC))
+        assertEquals("Midnight Jazz.mp3", song.localFileName(TimeZone.UTC))
         assertEquals(
             song.localFileName(TimeZone.UTC),
-            mediaCopyName(source, SentAt, TimeZone.UTC, sentName = "Karadeniz Akşamları.mp3"),
+            mediaCopyName(source, SentAt, TimeZone.UTC, sentName = "Midnight Jazz.mp3"),
         )
     }
 

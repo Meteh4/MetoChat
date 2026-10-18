@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0009: Audio file messages and sound in the media viewer
 
 - **Status:** Accepted

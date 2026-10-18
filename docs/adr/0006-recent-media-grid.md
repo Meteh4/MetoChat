@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0006: Recent photos in the attachment panel
 
 - **Status:** Superseded by [ADR 0025](0025-remove-recent-media-grid.md) — the grid, the

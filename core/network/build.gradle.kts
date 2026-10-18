@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 import com.codingfeline.buildkonfig.compiler.FieldSpec.Type.STRING
 import java.util.Base64
 import java.util.Properties

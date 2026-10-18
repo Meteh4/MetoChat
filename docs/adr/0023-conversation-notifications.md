@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0023: Conversation notifications — reply, mark as read, pictures, and a panel that follows the app
 
 - **Status:** Accepted

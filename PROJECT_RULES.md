@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # MetoChat — Project Rules & Engineering Standards
 
 > This document defines the **binding** engineering rules of MetoChat.

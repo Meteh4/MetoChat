@@ -1,4 +1,5 @@
 // !$*UTF8*$!
+/* Copyright MetoChat contributors. */
 {
 	archiveVersion = 1;
 	classes = {

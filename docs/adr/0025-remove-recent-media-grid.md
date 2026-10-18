@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0025: Removing the recent photos grid — the attachment menu alone, no photo-library permission
 
 - **Status:** Accepted (supersedes [ADR 0006](0006-recent-media-grid.md))

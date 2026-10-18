@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.media
 
 /** File type helpers for uploads. The server takes the stored type from Storage, not from us. */

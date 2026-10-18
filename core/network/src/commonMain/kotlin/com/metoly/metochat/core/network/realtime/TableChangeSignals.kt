@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.network.realtime
 
 import io.github.jan.supabase.postgrest.query.filter.FilterOperator
