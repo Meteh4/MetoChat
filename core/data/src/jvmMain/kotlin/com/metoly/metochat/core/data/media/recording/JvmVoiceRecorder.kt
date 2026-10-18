@@ -13,6 +13,8 @@ import javax.sound.sampled.TargetDataLine
 import kotlin.concurrent.thread
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * Desktop recording with Java Sound: 16 kHz mono PCM, saved as WAV (no AAC encoder in the JDK).
@@ -41,7 +43,7 @@ internal class JvmVoiceRecorder(
     // The operating system asks for microphone access itself when the line opens.
     override fun hasPermission(): Boolean = true
 
-    override suspend fun startRecorder(path: String) {
+    override suspend fun startRecorder(path: String): Unit = withContext(Dispatchers.IO) {
         val target = File(path)
         val rawFile = File(target.parentFile, "${target.name}.pcm")
         val line = AudioSystem.getLine(lineInfo) as TargetDataLine
@@ -70,7 +72,7 @@ internal class JvmVoiceRecorder(
         return sqrt(level)
     }
 
-    override suspend fun stopRecorder() {
+    override suspend fun stopRecorder(): Unit = withContext(Dispatchers.IO) {
         val current = capture ?: error("Not recording")
         capture = null
         finish(current)
@@ -85,8 +87,8 @@ internal class JvmVoiceRecorder(
         }
     }
 
-    override suspend fun abortRecorder() {
-        val current = capture ?: return
+    override suspend fun abortRecorder(): Unit = withContext(Dispatchers.IO) {
+        val current = capture ?: return@withContext
         capture = null
         runCatching { finish(current) }
         current.rawFile.delete()
