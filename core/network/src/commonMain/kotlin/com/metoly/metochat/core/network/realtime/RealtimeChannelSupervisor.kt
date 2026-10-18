@@ -33,11 +33,11 @@ import kotlin.time.TimeSource
  * Keeps Realtime channels joined for as long as they are held, whatever happens to them.
  *
  * supabase-kt (3.8) brings a channel back only while the channel stays registered and the socket
- * reconnects. It drops a channel for good, without telling anyone, when:
- * - the server closes it (`phx_close`): the channel is unregistered and receives nothing more;
- * - a late `phx_close` of a channel left earlier arrives: it is routed by topic, so it closes the
- *   *new* channel of the same topic (the "updates stop until I reopen the chat" bug);
- * - an error arrives: with `maxAttempts = 1` (see `SupabaseClientFactory` and ADR 0007) the channel
+ * reconnects. It drops a channel for good, without telling anyone, in three cases.
+ * - The server closes it (`phx_close`): the channel is unregistered and receives nothing more.
+ * - A late `phx_close` of a channel left earlier arrives: it is routed by topic, so it closes the
+ *   *new* channel of the same topic (the "updates stop until I reopen the chat" bug).
+ * - An error arrives: with `maxAttempts = 1` (see `SupabaseClientFactory` and ADR 0007) the channel
  *   just becomes unsubscribed, instead of supabase-kt rejoining it inside its message loop.
  *
  * So a held channel is watched, and replaced by a fresh one whenever it is no longer joined and
@@ -80,12 +80,12 @@ internal class RealtimeChannelSupervisor(
     }
 
     /**
-     * Holds the channel [channelId] until cancelled; never returns normally.
+     * Holds the channel [channelId] until canceled; never returns normally.
      *
      * @param configure configures every new channel (privacy, presence key, ...).
      * @param attach runs for every new channel before it joins and must not suspend: it launches
      *   the channel's collectors (and registers Postgres Changes filters) in the given scope, which
-     *   is cancelled when the channel is replaced.
+     *   is canceled when the channel is replaced.
      * @param onJoined runs every time the current channel (re)joins.
      */
     suspend fun hold(

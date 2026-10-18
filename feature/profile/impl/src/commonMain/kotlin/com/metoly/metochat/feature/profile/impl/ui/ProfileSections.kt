@@ -82,11 +82,11 @@ internal fun ProfileHeader(state: ProfileUiState, onAction: (ProfileAction) -> U
 }
 
 /**
- * The settings of the profile as the app's tiles (R-COMP-47), each lit in its subject's colour, in
- * two groups: the account — the profile information and the bio, sheets that edit them — and the
- * settings — the notifications (a sheet with the switches) and the storage (a screen of its own,
- * ADR 0014). The bio tile shows the bio itself, so the profile reads at a glance; without one it
- * invites the user to write it.
+ * The settings of the profile as the app's tiles (R-COMP-47), each lit in its subject's color, in
+ * two groups. The account group holds the profile information and the bio (sheets that edit them),
+ * and the settings group holds the notifications (a sheet with the switches) and the storage (a
+ * screen of its own, ADR 0014). The bio tile shows the bio itself, so the profile reads at a
+ * glance; without one it invites the user to write it.
  */
 @Composable
 internal fun ProfileSettingsGroup(
@@ -133,7 +133,7 @@ internal fun ProfileSettingsGroup(
     }
 }
 
-/** The quiet label over a group of tiles, as the notification settings were labelled before. */
+/** The quiet label over a group of tiles, as the notification settings were labeled before. */
 @Composable
 private fun ProfileGroupCaption(text: String) {
     Text(
@@ -159,7 +159,7 @@ internal fun ProfileSheetHeader(title: String, subtitle: String, modifier: Modif
 
 @Composable
 internal fun SignOutConfirmationDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    // Logging out is the page's primary-coloured action; its confirmation answers in the same colour.
+    // Logging out is the page's primary-colored action; its confirmation answers in the same color.
     MetoAlertDialog(
         onDismissRequest = onDismiss,
         title = stringResource(Res.string.profile_sign_out_title),

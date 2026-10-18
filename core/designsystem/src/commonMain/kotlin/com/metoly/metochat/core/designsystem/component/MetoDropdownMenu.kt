@@ -172,7 +172,7 @@ public fun MetoDropdownMenu(
 public class MetoDropdownMenuScope internal constructor() {
     internal val items: MutableList<MenuItem> = mutableListOf()
 
-    /** An item labelled with a string resource. */
+    /** An item labeled with a string resource. */
     public fun item(
         label: StringResource,
         icon: DrawableResource? = null,
@@ -183,7 +183,7 @@ public class MetoDropdownMenuScope internal constructor() {
         items += MenuItem(labelRes = label, labelText = null, icon, isDestructive, enabled, onClick)
     }
 
-    /** An item labelled with a ready string, e.g. one carrying a name. */
+    /** An item labeled with a ready string, e.g. one carrying a name. */
     public fun item(
         label: String,
         icon: DrawableResource? = null,

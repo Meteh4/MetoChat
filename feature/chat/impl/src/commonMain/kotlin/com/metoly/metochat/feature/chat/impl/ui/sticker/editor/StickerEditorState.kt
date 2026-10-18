@@ -46,7 +46,7 @@ internal class StickerEditorState(val source: KiteBitmap) {
     var viewport: StickerViewport by mutableStateOf(StickerViewport())
         private set
 
-    /** The canvas' last laid-out size, so the zoom buttons can zoom around its centre. */
+    /** The canvas' last laid-out size, so the zoom buttons can zoom around its center. */
     var canvasSize: Size by mutableStateOf(Size.Zero)
 
     /** Brush diameter in dp on screen; a zoomed-in brush paints finer source pixels. */
@@ -130,7 +130,7 @@ internal class StickerEditorState(val source: KiteBitmap) {
         viewport = viewport.pannedBy(delta, canvas, width, height)
     }
 
-    /** One tap of a zoom button: scales around the canvas centre. */
+    /** One tap of a zoom button: scales around the canvas center. */
     fun zoomStep(factor: Float) {
         if (canvasSize.width <= 0f || canvasSize.height <= 0f) return
         zoomBy(factor, Offset(canvasSize.width / 2f, canvasSize.height / 2f), canvasSize)

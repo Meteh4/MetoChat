@@ -95,7 +95,7 @@ internal fun StickerOrientation.sourceRotationDelta(shownDelta: Float): Float =
 /** The shorter side of a footprint, which widths and font sizes are fractions of. */
 internal val Rect.shorterSide: Float get() = min(width, height)
 
-/** The largest rectangle of [aspect] (width / height) centred in [bounds]; the whole of [bounds] when `null`. */
+/** The largest rectangle of [aspect] (width / height) centered in [bounds]; the whole of [bounds] when `null`. */
 internal fun EditRectUi.centredWithAspect(aspect: Float?, shownSize: IntSize): EditRectUi {
     if (aspect == null || aspect <= 0f || shownSize.width <= 0 || shownSize.height <= 0) return this
     val boundsWidth = width * shownSize.width

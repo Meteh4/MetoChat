@@ -63,10 +63,10 @@ internal val GroupNameKeyboardOptions: KeyboardOptions = KeyboardOptions(
 )
 
 /**
- * A sheet's feedback, inside the sheet. A modal sheet covers the screen's toast host, so an error
- * while a sheet is open (a photo that cannot be uploaded, a name that cannot be saved) is drawn over
- * the bottom edge of the sheet it belongs to. Only the sheet on top hosts [state], so the haptic
- * tick of a toast plays once.
+ * A sheet's feedback, inside the sheet. A modal sheet covers the screen's toast host. An error
+ * while a sheet is open (a photo that cannot be uploaded, a name that cannot be saved) is
+ * therefore drawn over the bottom edge of the sheet it belongs to. Only the sheet on top hosts
+ * [state], so the haptic tick of a toast plays once.
  */
 @Composable
 internal fun BoxScope.GroupSheetToast(state: MetoToastState) {

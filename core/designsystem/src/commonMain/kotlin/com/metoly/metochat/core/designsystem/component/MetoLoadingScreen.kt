@@ -10,16 +10,16 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 
 /**
- * A wait that owns the whole screen: the morphing [MetoLoadingIndicator] centred on
+ * A wait that owns the whole screen: the morphing [MetoLoadingIndicator] centered on
  * [MetoLoadingIndicatorColors.containerColor] — restoring the session at start-up, or opening a
  * screen whose content is not there yet.
  *
  * The indicator sits directly on a surface, so it wears no container of its own: Material 3 asks
  * for one only when an indicator is placed over other content. For a wait that veils content
- * instead of replacing it, pass a translucent container colour.
+ * instead of replacing it, pass a translucent container color.
  *
  * @param label An optional line under the shape, saying what is loading.
- * @param colors The colour set; override only through [MetoLoadingIndicatorDefaults.colors].
+ * @param colors The color set; override only through [MetoLoadingIndicatorDefaults.colors].
  */
 @Composable
 public fun MetoLoadingScreen(

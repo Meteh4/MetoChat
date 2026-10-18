@@ -125,10 +125,10 @@ internal fun settleTarget(travel: Float, velocity: Float, flingThreshold: Float)
     if (abs(velocity) >= flingThreshold) velocity > 0f else travel >= TOGGLE_MIDPOINT
 
 /**
- * The track of a [MetoGlassToggle] as a drag sees it, in pixels: its size, from which the distance
- * the indicator's centre moves between its rests follows ([indicatorTravelRange], so the indicator
- * moves 1:1 with the finger), the release speed from which a drag is a flick, and whether the track
- * reads right to left, so the finger moves left to carry the indicator towards the end.
+ * The track of a [MetoGlassToggle] as a drag sees it, in pixels. It holds the track size (from
+ * which the distance the indicator's center moves between its rests follows via
+ * [indicatorTravelRange] so the indicator moves 1:1 with the finger), the release speed from which
+ * a drag is a flick, and whether the track reads right to left.
  */
 @Immutable
 internal class ToggleTrackGeometry(
@@ -160,7 +160,7 @@ internal fun rememberToggleTrackGeometry(): ToggleTrackGeometry {
 
 /**
  * A drag of the indicator along the track, the second way to change the state after the tap of
- * `toggleable`: the indicator follows the finger — and lights up or goes out with it — and on
+ * `toggleable`. The indicator follows the finger — and lights up or goes out with it — and on
  * release springs onto the end it was let go towards, which [MetoToggleTravel.release] reports as
  * the new state. The glass is pressed for the length of the drag, so it swells and lights under the
  * finger as it does for a tap (R-COMP-17). A drag that passes the midpoint, where letting go acts,
@@ -196,7 +196,7 @@ internal fun Modifier.metoToggleDrag(
     try {
         detectHorizontalDragGestures(
             onDragStart = { position ->
-                // The glass is the track, centred in this box: press it where the finger is.
+                // The glass is the track, centered in this box: press it where the finger is.
                 val origin = Offset(
                     (size.width - geometry.trackWidthPx) / 2f,
                     (size.height - geometry.trackHeightPx) / 2f,

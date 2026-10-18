@@ -77,11 +77,11 @@ internal class GlassFill(val modifier: Modifier, val kind: GlassKind)
  * @param withRim Keeps Glass's lit rim (a specular line over a dark edge). Only the bottom bar
  *   has one; frosted and opaque glass draw no rim either way.
  * @param litContent The glass covers a light its component draws itself and nothing else (the
- *   toggle's indicator, R-COMP-44), and must let it through as a light: Regular's deep blur would
+ *   toggle's indicator, R-COMP-44), and must let it through as a light. Regular's deep blur would
  *   spread it into a dim smear, so the optics keep a shallow one ([LitContentOptics]) that softens
- *   the light without taking its body, and bend it only near the rim; Regular's white point, which
+ *   the light without taking its body and bends it only near the rim. Regular's white point, which
  *   lifts a light theme's glass towards white and dims a dark theme's, is set to zero so the light
- *   keeps its colour; frosted glass wears its thinnest tint for the same reason. [fullyBlurred]
+ *   keeps its color, and frosted glass wears its thinnest tint for the same reason. [fullyBlurred]
  *   wins over it, and the press response is unchanged.
  */
 @OptIn(ExperimentalHazeApi::class)
@@ -131,7 +131,7 @@ internal fun glassFill(
                     // A light behind the glass keeps its body: a shallow blur, bent at the rim only.
                     litContent -> optics(LitContentOptics)
                 }
-                // A light behind the glass keeps its colour: Regular's white point would lift it
+                // A light behind the glass keeps its color: Regular's white point would lift it
                 // towards white in a light theme and dim it in a dark one.
                 if (litContent) whitePoint(LIT_CONTENT_WHITE_POINT)
                 if (isInteractive) {
@@ -160,7 +160,7 @@ internal fun glassFill(
  * Android below 13); the caller then draws a plain translucent lens.
  *
  * The same lens comes up over a small control while it is pressed (`MetoPressLens`, R-COMP-45);
- * there it wears a [tint] — a colour laid behind what it refracts — because a 24dp control gives
+ * there it wears a [tint] — a color laid behind what it refracts — because a 24dp control gives
  * it little to refract and the lens needs a body of its own to be seen swelling.
  */
 @OptIn(ExperimentalHazeApi::class)
@@ -189,11 +189,11 @@ internal fun glassLens(
 @OptIn(ExperimentalHazeApi::class)
 private val TabLensStyle: GlassStyle = GlassStyle.clear then GlassStyle {
     shape(CircleShape)
-    // No rim artefacts: the lens' outer ring is drawn by the glass rim and its edge shadow, so both
+    // No rim artifacts: the lens' outer ring is drawn by the glass rim and its edge shadow, so both
     // are off. The refraction itself stays.
     specularIntensity(0f)
     edgeShadow(Color.Transparent)
-    // Depth 0 removes the diffusion layer that Clear applies everywhere, so the centre stays sharp.
+    // Depth 0 removes the diffusion layer that Clear applies everywhere, so the center stays sharp.
     // The surface profile refracts near the rim only; the fold below inverts it there.
     optics(
         refractionStrength = 0.75f,
@@ -267,5 +267,5 @@ private const val PRESSED_REFRACTION = 1.08f
 private const val PRESSED_WHITE_POINT_DELTA = 0.04f
 private const val PRESSED_SCALE = 1.06f
 
-/** No white-point shift over a component's own light (`litContent`): the light's colour is the point. */
+/** No white-point shift over a component's own light (`litContent`): the light's color is the point. */
 private const val LIT_CONTENT_WHITE_POINT = 0f

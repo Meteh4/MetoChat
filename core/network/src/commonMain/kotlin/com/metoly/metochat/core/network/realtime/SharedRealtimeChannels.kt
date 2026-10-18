@@ -40,9 +40,9 @@ import kotlin.time.Duration.Companion.seconds
  * supabase-kt keeps one channel per topic, so independent users of a topic (the messages and the
  * typing indicator of a chat) share one channel here. A topic is held through
  * [RealtimeChannelSupervisor], which replaces the channel whenever it stops being joined, while at
- * least one flow of the pool is collected, and for [linger] after the last one stops: leaving a
- * chat and opening it again (or a screen that pauses its flows for a moment) reuses the joined
- * channel instead of leaving and joining again.
+ * least one flow of the pool is collected, and for [linger] after the last one stops. Leaving a
+ * chat and opening it again (or a screen that pauses its flows for a moment) therefore reuses the
+ * joined channel instead of leaving and joining again.
  *
  * Users never see the channels themselves: events are relayed from whichever channel is current,
  * so a replacement is invisible to them, apart from the signal [signals] emits on every join.
@@ -146,7 +146,7 @@ internal class SharedRealtimeChannels(
         entry.stopping = scope.launch {
             delay(linger)
             lock.withLock {
-                // Acquired again meanwhile (and this job was cancelled too late).
+                // Acquired again meanwhile (and this job was canceled too late).
                 if (entry.users > 0) return@withLock
                 entries.remove(entry.topic.name)
                 // Leaving runs in the holder; a new holder of the topic waits for it to finish.

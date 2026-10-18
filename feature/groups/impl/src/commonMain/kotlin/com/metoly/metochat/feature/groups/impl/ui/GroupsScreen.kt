@@ -147,7 +147,7 @@ internal fun GroupsScreen(
                 )
             }
             // Glass blurs what is drawn behind it, so the button sits here beside the list, as
-            // ChatScreen draws its glass, instead of in the Scaffold's FAB slot: that slot is a
+            // ChatScreen draws its glass, instead of in the Scaffold's FAB slot. That slot is a
             // separate subcomposition outside the backdrop source's subtree.
             CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
                 MetoGlassFab(
@@ -158,7 +158,7 @@ internal fun GroupsScreen(
                     shape = CircleShape,
                     size = MetoSpacing.floatingActionButtonSize,
                     // MetoGlassFab's glass is the message field's by default; only the icon
-                    // colour is the brand accent here.
+                    // color is the brand accent here.
                     contentColor = MaterialTheme.colorScheme.primary,
                 ) {
                     Icon(

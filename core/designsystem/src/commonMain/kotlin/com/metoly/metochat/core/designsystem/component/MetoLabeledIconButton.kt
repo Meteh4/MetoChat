@@ -40,15 +40,15 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 
 /**
- * A labelled icon action: an icon in a circular disc lit from the centre outward, with a neutral
- * caption under it. One colour serves the whole button — [tint] paints the icon and lights the
+ * A labeled icon action: an icon in a circular disc lit from the center outward, with a neutral
+ * caption under it. One color serves the whole button — [tint] paints the icon and lights the
  * disc — while the ring and the caption stay neutral, so a row of these reads as one family with a
- * colour per action (the composer's attach menu is such a row).
+ * color per action (the composer's attach menu is such a row).
  *
  * The light is the shared radial falloff (`MetoAmbientGlow.kt`, the same one the glass floating
  * action button wears), clipped to the disc, so it never spills onto the content around it
  * (R-COMP-21); it brightens under the finger. The ring is the shared [MetoBorder]: the same faint
- * 2dp grey as the glass FAB and the selection controls.
+ * 2dp gray as the glass FAB and the selection controls.
  *
  * There is deliberately no Material ripple: a rectangular ripple around a circular disc reads as a
  * different shape than the control has. Pressing shrinks the disc and releasing pops it back past
@@ -57,12 +57,12 @@ import org.jetbrains.compose.resources.painterResource
  *
  * @param icon The action's icon, drawn in [tint]; decorative, because [label] names the button.
  * @param label The caption under the disc, and the button's accessibility label.
- * @param tint The icon colour and the colour the disc is lit in, e.g. one of `MetoAttachmentColors`.
+ * @param tint The icon color and the color the disc is lit in, e.g. one of `MetoAttachmentColors`.
  * @param enabled A disabled button does not respond and is drawn muted.
  * @param selected `null` for a plain action. A boolean makes the button one of a set of tools or
  *   modes (an editor's tool row): the selected one keeps its disc fully lit, wears a ring in its
- *   own colour instead of the neutral one and names itself in that colour, so the active tool is
- *   found at a glance; accessibility reads it as selected.
+ *   own color instead of the neutral one, and names itself in that color. Accessibility reads it as
+ *   selected.
  * @param interactionSource Hoist this to observe or drive the press state from outside; a private
  *   one is created when omitted.
  */
@@ -134,7 +134,7 @@ public fun MetoLabeledIconButton(
                 }
                 .clip(CircleShape)
                 // The falloff reaches exactly the ring, so the light dies out at the edge instead
-                // of being cut off there by the clip: centre outward, as the disc is lit.
+                // of being cut off there by the clip: center outward, as the disc is lit.
                 .drawBehind {
                     drawRadialLight(color = tint, radius = size.minDimension / 2f, intensity = lightIntensity)
                 }
@@ -147,7 +147,7 @@ public fun MetoLabeledIconButton(
             text = label,
             style = MaterialTheme.typography.labelMedium,
             // The disc dims in its own layer; the caption dims here, so a disabled button is muted
-            // as a whole and still legible (R-COMP-20). The selected tool is named in its colour.
+            // as a whole and still legible (R-COMP-20). The selected tool is named in its color.
             color = (if (isSelected) tint else MaterialTheme.colorScheme.onSurfaceVariant).let {
                 if (enabled) it else it.copy(alpha = DISABLED_ALPHA)
             },
@@ -170,5 +170,5 @@ private const val CLICK_POP_SCALE = 1.12f
 private const val DISABLED_ALPHA = 0.38f
 private const val LABEL_MAX_LINES = 2
 
-/** The selected tool's ring: its own colour, softened so it reads as a ring and not a fill. */
+/** The selected tool's ring: its own color, softened so it reads as a ring and not a fill. */
 private const val SELECTED_RING_ALPHA = 0.7f

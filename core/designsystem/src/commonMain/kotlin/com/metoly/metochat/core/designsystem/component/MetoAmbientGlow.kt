@@ -11,8 +11,8 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
  * The light shared by the circular selection controls ([MetoCheckbox],
  * [MetoRadioButton]) and the glass floating action button (`MetoGlassFab`).
  *
- * The light almost never leaves the component, and then only just barely: a selection
- * control fills with [drawLitDisc] — solid, lit colour inside its ring — and casts a
+ * The light almost never leaves the component, and then only just barely. A selection
+ * control fills with [drawLitDisc] — solid, lit color inside its ring — and casts a
  * short reflection onto the surface immediately around its ring ([drawLightReflection],
  * reaching only half a radius out, where the wide halo would have gone several times
  * further). The glass FAB has no reflection at all: it wears the same radial falloff as
@@ -67,7 +67,7 @@ internal fun DrawScope.drawRadialLight(color: Color, radius: Float, intensity: F
     )
 }
 
-/** The lit disc itself: a flat, opaque fill. No gradient, no highlight — just lit colour. */
+/** The lit disc itself: a flat, opaque fill. No gradient, no highlight — just lit color. */
 internal fun DrawScope.drawLitDisc(color: Color, radius: Float, progress: Float) {
     drawCircle(
         color = color,
@@ -82,7 +82,7 @@ private const val REFLECTION_RADIUS_FRACTION = 1.5f
 
 /**
  * Strength of the shared radial wash ([drawRadialLight]) at rest and under the finger. Worn by
- * every surface the wash lights — the glass floating action button and the labelled icon button —
+ * every surface the wash lights — the glass floating action button and the labeled icon button —
  * so a press brightens the light by the same amount everywhere.
  */
 internal const val LIGHT_IDLE_INTENSITY = 0.55f

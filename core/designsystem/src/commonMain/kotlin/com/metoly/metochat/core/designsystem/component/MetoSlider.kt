@@ -50,21 +50,20 @@ import kotlin.math.roundToInt
  * (R-COMP-51, ADR 0026). The track is the toggle's pill at a slider's length — the tab bar's glass
  * family (`glassFill`, untinted theme surface, no rim of its own) ringed by the shared [MetoBorder],
  * at Material's track height. Behind the glass, the part of the track the thumb has covered is a
- * **light** the slider draws itself and refracts through its own glass (R-COMP-44's construction):
- * a beam from the track's start to the thumb, hottest at the thumb and fading towards the glow
- * colour behind it, so progress reads as lit rather than painted.
+ * **light** the slider draws itself and refracts through its own glass (R-COMP-44's construction).
+ * It forms a beam from the track's start to the thumb, hottest at the thumb and fading towards the
+ * glow color behind it, so progress reads as lit rather than painted.
  *
  * The **thumb** is a solid pill inside the track — the toggle's unlit disc, lying along the track
- * and filling its whole height, edged outside by the ring — drawn over the glass as its content. When a finger touches
- * the track the thumb becomes glass: the tab bar's lens grows out of the pill, in the pill's own
- * proportions, to past the track while the pill dissolves into it ([SliderThumbLens], R-COMP-45),
- * stays as long as the finger does, and shrinks back into the pill when it lifts; a quick tap
- * still sees the whole motion. Meanwhile, the thumb goes where the finger is: a tap sends it
- * gliding there on the motion scheme's spatial spring, a drag — or a finger that rests on the
- * track for a long press — takes it to the finger the same way and then carries it 1:1, and a
- * value set from outside — a player's position, a reset — sends it there on the same spring,
- * which smooths a value that ticks into one continuous glide ([MetoSliderMotion]). The thumb
- * never jumps and never steps.
+ * and filling its whole height, edged outside by the ring — drawn over the glass as its content.
+ * When a finger touches the track the thumb becomes glass: the tab bar's lens grows out of the pill,
+ * in the pill's own proportions, past the track while the pill dissolves into it ([SliderThumbLens],
+ * R-COMP-45). It stays as long as the finger does and shrinks back into the pill when it lifts; a
+ * quick tap still sees the whole motion. Meanwhile, the thumb goes where the finger is: a tap sends
+ * it gliding there on the motion scheme's spatial spring, and a drag or a long press takes it to
+ * the finger the same way and then carries it 1:1. A value set from outside — a player's position
+ * or a reset — sends it there on the same spring, which smooths a ticking value into one continuous
+ * glide ([MetoSliderMotion]). The thumb never jumps and never steps.
  *
  * The value is the caller's (R-COMP-15): [onValueChange] reports every value the finger or a key
  * chooses, [onValueChangeFinished] follows the last of a touch or a key press, and the thumb
@@ -82,7 +81,7 @@ import kotlin.math.roundToInt
  * @param valueRange The values the ends of the track stand for.
  * @param onValueChangeFinished Called once a touch or a key press that changed the value is over;
  *   where a change is expensive (a seek), act here rather than on every [onValueChange].
- * @param colors The light's, glow's and thumb's colours; see [MetoSliderDefaults.colors].
+ * @param colors The light's, glow's and thumb's colors; see [MetoSliderDefaults.colors].
  * @param interactionSource Pass one to observe or drive the slider's presses (R-COMP-17).
  */
 @Composable
@@ -153,7 +152,7 @@ private fun SliderTrack(
         shape = TrackShape,
         opaqueColor = MaterialTheme.colorScheme.surfaceContainerLow,
         containerColor = MaterialTheme.colorScheme.surface,
-        // No glass rim: the shared light-grey border below is the track's only outline.
+        // No glass rim: the shared light-gray border below is the track's only outline.
         withRim = false,
         litContent = true,
     )
@@ -208,11 +207,11 @@ private fun SliderTrack(
 
 /**
  * The thumb's lens: the press lens of the selection controls ([MetoPressLens]'s swell and glass,
- * R-COMP-45) laid out over the thumb's place rather than over a control's centre, in the thumb's
+ * R-COMP-45) laid out over the thumb's place rather than over a control's center, in the thumb's
  * pill shape. It grows out of the resting pill's size to [LENS_HEIGHT_FRACTION] of the track's
  * height, keeping the pill's proportions, while the pill under it dissolves, so the thumb turns
- * into glass rather than being covered by it; it refracts the track alone, through [backdrop], and
- * is laid out at its size, not scaled, so what it bends is not shown twice. Nothing of it is
+ * into glass rather than being covered by it. It refracts the track alone, through [backdrop], and
+ * is laid out at its size rather than scaled, so what it bends is not shown twice. Nothing of it is
  * composed while the swell is 0, so a resting slider composes one glass.
  */
 @Composable
@@ -237,7 +236,7 @@ private fun BoxScope.SliderThumbLens(
 
 /**
  * Lays the lens out as a pill at the thumb's place — [THUMB_ASPECT] times as wide as it is tall,
- * the resting thumb's height at a swell of 0 and the lens' at 1 — centred on the track's middle
+ * the resting thumb's height at a swell of 0 and the lens' at 1 — centered on the track's middle
  * line. Place and swell are read here, in the layout phase (R-COMP-26); the reported size is the
  * slider's, so the parent is never measured again.
  */

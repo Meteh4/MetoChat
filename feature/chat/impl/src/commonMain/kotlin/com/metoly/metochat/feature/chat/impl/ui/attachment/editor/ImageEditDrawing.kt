@@ -181,7 +181,7 @@ internal fun DrawScope.drawTextOverlay(
     }
 }
 
-/** Black or white, whichever reads on this colour. */
+/** Black or white, whichever reads on this color. */
 internal fun Color.contrast(): Color = if (luminance() > LIGHT_LUMINANCE) Color.Black else Color.White
 
 private const val LINE_HEIGHT = 1.15f

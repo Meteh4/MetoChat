@@ -8,9 +8,9 @@
 
 After the profile tab ([ADR 0017](0017-profile-editing.md)) and the group settings
 ([ADR 0018](0018-group-settings.md)) had settled the app's settings language — captioned groups of
-`MetoSettingTile`s, glass sheets with a title and a quieter subtitle, one primary button at the
-bottom — three sheets still spoke the older one: *Create a group* (Groups tab), *New chat* and *Add
-friend* (both from the conversations list, `feature:contacts`). They listed people as plain
+`MetoSettingTile`s, glass sheets with a title and a quieter subtitle, and one primary button at the
+bottom — three sheets still spoke the older one. Those were *Create a group* (Groups tab), *New chat*,
+and *Add friend* (both from the conversations list, `feature:contacts`). They listed people as plain
 `UserListItem` rows in Material surfaces, confirmed a choice with a second summary card, and each
 framed itself differently (80 % height here, 88 % there; `Spacer`s instead of a spaced column).
 
@@ -21,7 +21,7 @@ framed itself differently (80 % height here, 88 % there; `Spacer`s instead of a 
 `core:ui` gains `UserTile`: `MetoSettingTile` with a `MetoAvatar` in the `leading` slot, titled with
 the person's display name (the handle when there is none) and the handle underneath. Every list of
 people in the three sheets — friends to pick, members, the user a search found, incoming requests,
-the signed-in user's own row — is this tile, so people and settings read as one list; the shimmer
+and the signed-in user's own row — is this tile, so people and settings read as one list. The shimmer
 stand-in is `UserTilePlaceholder` (the same tile with nobody in it).
 
 ### 2. A choice is the tile itself
@@ -49,7 +49,7 @@ the group, then uploads the photo with the existing `UpdateGroupPhotoUseCase`; a
 reported (`ShowGroupError`) and the chat opens all the same — the photo can be set again from the
 group's settings. No new RPC, no new migration. The sheet shows the photo in the same
 `MetoEditableAvatar`, at the same size, as the profile and the group's settings, with the name
-field under it: a compact variant beside the name was tried first and dropped — a 32dp glass
+field under it. A compact variant beside the name was tried first and dropped because a 32dp glass
 button on a 72dp photo read as a different control, and its 48dp touch target had nowhere to go.
 
 ### 5. Add friend starts with your own username

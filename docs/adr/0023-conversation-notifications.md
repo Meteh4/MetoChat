@@ -21,18 +21,18 @@ newer message replaced, and a tap that opened the chat. Next to WhatsApp that is
   too.
 
 The user's brief: notifications like WhatsApp's — a Reply button, a Mark-as-read button, the media
-itself when media was sent — and whatever else a professional messenger does there, without bending
+itself when media was sent — and whatever else a professional messenger does there. This must be done without bending
 the architecture of ADR 0013: the server decides, the client sends nothing, Android stays data-only,
-iOS stays an alert push, no secret ever reaches the app.
+iOS stays an alert push, and no secret ever reaches the app.
 
 ## Decisions
 
 ### 1. The push carries the *parts*, and the app composes them
 
 `send-push` keeps sending `title` and `body` (older builds read nothing else) and adds, for a
-message, the parts a client needs to draw a conversation: `sender_name`, `sender_avatar_url`,
+message, the parts a client needs to draw a conversation. These include `sender_name`, `sender_avatar_url`,
 `conversation_kind`, `conversation_title`, `conversation_photo_path`, `message_kind`, `preview`,
-`sent_at` (epoch milliseconds — the app shell has no `java.time` below API 26), and the picture:
+and `sent_at` (epoch milliseconds — the app shell has no `java.time` below API 26). For the picture, it sends
 `attachment_path` + `attachment_mime` for the first file of a photo, album, video (its poster) or
 uploaded sticker, or `sticker_id` for a sticker shipped with the app. The wording stays in
 `content.ts` (`messagePreview`; a bundled sticker now reads "Sticker", not its id). **Previews
@@ -47,11 +47,11 @@ exactly as before.
 
 The notification of a chat is a `MessagingStyle` conversation: the sender as a `Person` with a
 round avatar (a lettered disc until the photo is on disk), the last ten messages of the chat as a
-thread, the group's name as the conversation title, the picture of a message in place of its
+thread, and the group's name as the conversation title. It also carries the picture of a message in place of its
 caption (`Message.setData`, served from the app's cache through `NotificationFileProvider`), the
 time the message was sent, and two actions:
 
-- **Reply** — a `RemoteInput` field. The text goes through `SendMessageUseCase`, i.e. the same
+- **Reply** — a `RemoteInput` field. The text goes through `SendMessageUseCase`, i.e., the same
   outbox as the chat screen: it is on disk before it is on the wire, so a reply typed with the
   radio off leaves when the connection returns, even after a restart. The thread then shows the
   reply as "You" and the chat is marked read (replying is reading).
@@ -66,12 +66,12 @@ and the repositories refuse work until the device database belongs to the user
 That wait only ends well because **the session stays alive in the background**. supabase-kt's
 Android lifecycle callbacks stop the token refresh and put the session status back to
 `Initializing` the moment the app leaves the screen, loading it again only when an activity comes
-back — and `Initializing` reads as *loading* to the app and as *no database* to `LocalDataOwner`,
-so a backgrounded app would answer every push, reply and read receipt with "not ready". They are
+back. Because `Initializing` reads as *loading* to the app and as *no database* to `LocalDataOwner`,
+a backgrounded app would answer every push, reply and read receipt with "not ready". They are
 off (`enableLifecycleCallbacks = false`, `AuthConfig.android.kt`): the session keeps refreshing
 itself while the process lives, one request an hour, and a fresh process restores it on start as
 before. Two companions: a process that slept past its token's end (Android freezes cached apps)
-waits for the refresh already under way before its first request (`awaitUsableToken`), and the
+waits for the refresh already under way before its first request (`awaitUsableToken`). Meanwhile, the
 "no session" supabase-kt reports at the end of a start-up whose first refresh failed on the network
 is dropped while the retry runs (`SupabaseAuthRepository`), because signing out erases the device
 database.
@@ -117,7 +117,7 @@ a request already answered elsewhere just disappears).
 The system still draws iOS notifications (ADR 0013, decision 4); this ADR adds the silent read
 receipt above and the removal on open. Inline reply, mark-as-read and the picture need a
 Notification Service Extension and a Notification Content Extension — a second app target with its
-own entitlements, signing and App Group — and are deferred: the Kotlin side is ready for them (the
+own entitlements, signing and App Group. Those are deferred: the Kotlin side is ready for them (the
 payload carries the parts), and nothing here closes the door.
 
 ### 5. What is *not* done, on purpose
@@ -134,7 +134,7 @@ payload carries the parts), and nothing here closes the door.
 ## Alternatives considered
 
 - **Keeping history in the app** (a store of recent messages per chat for the notification) —
-  rejected: the process does not survive between pushes, and the panel already holds exactly what
+  rejected: the process does not survive between pushes, and the panel already holds what
   the user sees. Reading it back costs one `getActiveNotifications`.
 - **Downloading the picture before the first post** — rejected: a notification that arrives three
   seconds late because a photo is slow is worse than a caption that turns into the photo.
@@ -152,7 +152,7 @@ payload carries the parts), and nothing here closes the door.
   `title`/`body` from a new function and ignores `conversation_read` (unknown type → nothing shown,
   the type is logged); a new app falls back to `title`/`body` from an old function.
 - **A reply from the panel is a message like any other**: it appears in the chat as sent by the
-  user, with the usual sending state and retry; a failure that the outbox cannot resolve is shown
+  user, with the usual sending state and retry. A failure that the outbox cannot resolve is shown
   in the chat screen, not in the panel (the panel only toasts the immediate refusals).
 - **Pictures are fetched with the user's session**, through the app's media repository
   (`LoadImageBytesUseCase`), never with a service key; profile photos are the public URLs the app
@@ -161,7 +161,7 @@ payload carries the parts), and nothing here closes the door.
   five-minute-TTL message; FCM and APNs treat it as the cheapest kind, and it goes only to accounts
   with a registered phone.
 - **The Android shell grew, within the dependency rules** (`PROJECT_RULES` §3.2: the app shells see
-  `:shared` and `:core:data`). The `push/` package is now a dozen small files, all platform glue —
-  `NotificationCompat`, `RemoteInput`, `ShortcutManagerCompat` — with no business rule in them: every
+  `:shared` and `:core:data`). The `push/` package is now a dozen small files, all platform glue
+  (`NotificationCompat`, `RemoteInput`, `ShortcutManagerCompat`) with no business rule in them. Every
   decision goes through a use case, and the one piece of session knowledge (`AndroidPushSession`)
   lives in `core:data`, next to `AndroidPushTargets`.

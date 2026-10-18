@@ -62,9 +62,9 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * The photo editor of the media editor (ADR 0024): one staged photo over a black backdrop with
- * the glass chrome of the sticker editor — cancel, title and history at the top, the tool card
- * at the bottom. Edits are kept as [ImageEditsUi] and rendered into a new file on Done; a photo
- * whose edits are all undone goes back to its original through [onClear]. Back asks before
+ * the glass chrome of the sticker editor. Cancel, title and history sit at the top, and the tool
+ * card sits at the bottom. Edits are kept as [ImageEditsUi] and rendered into a new file on Done;
+ * a photo whose edits are all undone goes back to its original through [onClear]. Back asks before
  * changes are thrown away.
  */
 @Composable
@@ -168,7 +168,7 @@ private fun ImageEditContent(
 
 /**
  * Done for a photo that has edits: renders them into a new file off the main thread, then hands
- * both to [onApply]; a failure is told in a toast and the editor stays open with the edits.
+ * both to [onApply]. A failure is told in a toast and the editor stays open with the edits.
  */
 @Composable
 private fun rememberRenderAction(
@@ -191,7 +191,7 @@ private fun rememberRenderAction(
     }
 }
 
-/** The text entry for a new text or [entry]'s existing one, in that text's colour and style. */
+/** The text entry for a new text or [entry]'s existing one, in that text's color and style. */
 @Composable
 private fun TextEntryHost(entry: TextEntry, state: ImageEditState, onDismiss: () -> Unit) {
     val haptics = rememberMetoHaptics()

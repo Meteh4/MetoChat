@@ -239,7 +239,7 @@ internal fun rememberImageEditState(
     initialTool: ImageEditTool,
 ): ImageEditState = remember(key, source) { ImageEditState(initial, source, initialTool) }
 
-/** [alpha] replaces the colour's own alpha (0..255). */
+/** [alpha] replaces the color's own alpha (0..255). */
 internal fun Int.withAlpha(alpha: Int): Int = (this and 0x00FFFFFF) or (alpha shl 24)
 
 private fun StrokeUi.passesNear(points: List<Offset>, radius: Float): Boolean {

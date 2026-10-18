@@ -5,10 +5,10 @@ package com.metoly.metochat.core.designsystem.theme
 import androidx.compose.ui.graphics.Color
 
 /**
- * The colour each settings subject is lit in — the disc of a `MetoSettingTile` — the way
- * [MetoAttachmentColors] colours the attachment menu: one vivid colour per subject, the same in both
- * themes, so a subject keeps its colour wherever the app names it (the profile tab, a group's
- * settings, a sheet's header).
+ * The color each settings subject is lit in — the disc of a `MetoSettingTile` — the way
+ * [MetoAttachmentColors] colors the attachment menu. Each subject has one vivid color, the same in
+ * both themes, so a subject keeps its color wherever the app names it (the profile tab, a group's
+ * settings, or a sheet's header).
  */
 public object MetoSettingColors {
     /** An identity: who the user is (names, username), or what a group is called. */

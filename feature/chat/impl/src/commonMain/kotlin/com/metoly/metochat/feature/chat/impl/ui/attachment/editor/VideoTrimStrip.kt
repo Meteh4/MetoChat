@@ -63,7 +63,7 @@ internal class TrimStripCallbacks(
 
 /**
  * The trim strip (ADR 0028), built on [MetoRangeSlider]: a filmstrip of frames across the whole
- * video framed inside the app's lit liquid-glass range bracket, with press-lens handles,
+ * video framed inside the app's lit liquid-glass range bracket. It features press-lens handles,
  * spring-driven handle and playhead motion, long-press window panning, a shimmer placeholder while
  * frames load, and a floating glass timestamp loupe above the active grip.
  */

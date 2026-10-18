@@ -24,18 +24,18 @@ team and added without breaking what exists.
 (`feature:chat:impl`, `ui/contact/`). It belongs with the chat: it reuses the chat's mute and
 delete dialogs, its media viewer and starred list, and its navigation. The chat's header pill is
 the entry point (a button for direct chats, shrinking under the finger like the app's other glass
-controls); any future entry point (a friend list, a group's members) needs only the user id — the
+controls). Any future entry point (a friend list, a group's members) needs only the user id — the
 screen then looks for the direct chat with the user among the stored conversations, and offers
 "Message" (which starts the chat through `create_direct_conversation`) when the two are friends.
 
-The screen is the Profile tab's language: a `Scaffold` with the app's top bar, the user large at
-the top (the 144 dp avatar of the Profile header; a tap opens the photo full screen, zoomable),
-name, handle, "Online" while they are, bio; a row of lit discs for what people reach for first
-(message, search the chat, mute); then the app's tiles in captioned groups — *Shared* (media
+The screen uses the Profile tab's language: a `Scaffold` with the app's top bar, and the user large at
+the top (the 144 dp avatar of the Profile header; a tap opens the photo full screen, zoomable) with
+name, handle, "Online" while they are, and bio. Below that sits a row of lit discs for what people reach for first
+(message, search the chat, mute), followed by the app's tiles in captioned groups: *Shared* (media
 with a strip of the newest thumbnails and the gallery behind it; starred messages),
 *Notifications* (the switch with until-when), *Groups in common*, *Friendship* (add, accept or
 decline, or part ways) and *Privacy* (block or unblock, report, delete chat — destructive tiles
-in the error colour). Each destructive action asks first; the report is a glass sheet with one
+in the error color). Each destructive action asks first; the report is a glass sheet with one
 choice of a list and optional details.
 
 ### 2. Relationships live on the server; the device reads them live
@@ -60,8 +60,8 @@ made; an accepted friendship stays, so unblocking brings the two back to where t
 messages are not affected.
 
 A refused message surfaces as `MessageError.Blocked` on the sender's bubble ("You can't message
-this user right now") — honest rather than the single grey tick some messengers show, at the cost
-of hinting at the block; the chat of a user who blocked the peer replaces its composer with the
+this user right now") — honest rather than the single gray tick some messengers show, at the cost
+of hinting at the block. Meanwhile, the chat of a user who blocked the peer replaces its composer with the
 blocked bar and its "Unblock" button.
 
 ### 4. Reports are written, never read, by clients
@@ -118,12 +118,12 @@ sheet as on the screen, opens their contact info (`GroupsEffect.OpenContact`).
 - Migration `20261025120000_user_relationships.sql` must be applied (`supabase db push`): the
   `user_blocks` and `user_reports` tables, the RPCs, the triggers, the Realtime publication.
 - `core:model` gains `UserRelationship`, `FriendshipState`, `ReportReason`, and `Blocked` in
-  `FriendError`, `MessageError`, `ConversationError` (`MC017`); `core:network` the relationship
-  RPCs and the `user_blocks` change signal; `core:data` `FriendRelationships`;
-  `core:domain` `observeRelationship`, `removeFriend`, `blockUser`, `unblockUser`, `reportUser`,
+  `FriendError`, `MessageError`, and `ConversationError` (`MC017`). `core:network` adds the relationship
+  RPCs and the `user_blocks` change signal; `core:data` adds `FriendRelationships`; and
+  `core:domain` adds `observeRelationship`, `removeFriend`, `blockUser`, `unblockUser`, `reportUser`,
   `getProfile` and their use cases.
 - `feature:chat` gains `ContactInfoRoute`, `ConversationMediaRoute`, the `ui/contact/` screen,
   the gallery, `ChatOpenIntents`, the blocked bar, `ChatPeerUseCases`, `ChatPeerUi.userId` and
-  the tappable header pill (the contact info for a direct chat, the group info for a group);
+  the tappable header pill (the contact info for a direct chat, the group info for a group).
   `feature:groups` gains `GroupInfoRoute`, `GroupInfoScreen`, the pinned `GroupsViewModel`, the
   shared `rememberGroupPhotoPicker`, and member rows that open a contact's info.

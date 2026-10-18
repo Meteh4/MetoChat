@@ -55,7 +55,7 @@ internal fun RemoveMemberDialog(
 
 /**
  * The app's confirmation of a destructive step: the question as the title, what it means as the
- * body, the step itself in the error colour. While it runs the dialog stays and does not react.
+ * body, the step itself in the error color. While it runs the dialog stays and does not react.
  */
 @Composable
 private fun DestructiveConfirmationDialog(

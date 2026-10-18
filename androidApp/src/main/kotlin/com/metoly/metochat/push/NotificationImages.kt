@@ -47,7 +47,7 @@ internal object NotificationImages {
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 
-    /** The centre square of [bitmap] clipped to a circle, [size] pixels across. */
+    /** The center square of [bitmap] clipped to a circle, [size] pixels across. */
     fun circle(bitmap: Bitmap, size: Int): Bitmap {
         val output = createBitmap(size, size)
         val canvas = Canvas(output)
@@ -61,7 +61,7 @@ internal object NotificationImages {
         return output
     }
 
-    /** A disc in a colour drawn from [name] with its first letter, as the app's avatars fall back. */
+    /** A disc in a color drawn from [name] with its first letter, as the app's avatars fall back. */
     fun letterAvatar(name: String, size: Int): Bitmap {
         val output = createBitmap(size, size)
         val canvas = Canvas(output)

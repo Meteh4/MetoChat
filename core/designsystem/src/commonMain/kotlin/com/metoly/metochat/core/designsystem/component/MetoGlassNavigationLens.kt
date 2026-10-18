@@ -27,7 +27,7 @@ import kotlin.math.abs
  * Motion and geometry of the selection lens of a [MetoGlassNavigationBar].
  *
  * Positions are measured in tab cells: `0f` is the first tab, `1f` the second. The lens is
- * centred on `(position + 0.5) * cellWidth`. While the finger drags it, [position] follows the
+ * centered on `(position + 0.5) * cellWidth`. While the finger drags it, [position] follows the
  * finger; otherwise it is driven by the settle animation. Every value is read only in draw or
  * layer lambdas, so moving the lens never recomposes the bar (PROJECT_RULES R-MOT-4).
  */
@@ -55,7 +55,7 @@ internal class MetoLensState(
     private val pressedFlag = mutableStateOf(false)
     private val settling = mutableStateOf(false)
 
-    /** Counts settle animations, so a cancelled one cannot clear the flag of its successor. */
+    /** Counts settle animations, so a canceled one cannot clear the flag of its successor. */
     private var settleToken = 0
 
     /**
@@ -79,7 +79,7 @@ internal class MetoLensState(
     /** Width of the whole bar, in pixels. */
     val barWidthPx: Float get() = barWidth.floatValue
 
-    /** Horizontal centre of the lens along the bar, in pixels. */
+    /** Horizontal center of the lens along the bar, in pixels. */
     val centerXPx: Float get() = (position + 0.5f) * cellPx
 
     /** Stores the bar size measured in the layout phase. */
@@ -117,7 +117,7 @@ internal class MetoLensState(
     fun cancelSettle() {
         settleJob?.cancel()
         settleJob = null
-        // Invalidates the cancelled animation, so its end cannot clear whatever comes next.
+        // Invalidates the canceled animation, so its end cannot clear whatever comes next.
         settleToken++
         settling.value = false
         endTravel()
@@ -145,7 +145,7 @@ internal class MetoLensState(
         }
     }
 
-    /** Presses the lens at its centre, as a finger would hold it. */
+    /** Presses the lens at its center, as a finger would hold it. */
     private fun pressAtCentre() {
         val halfWidth = lensWidthPx / 2f
         val halfHeight = (barHeight.floatValue - 2f * insetYPx) / 2f

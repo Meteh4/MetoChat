@@ -30,7 +30,7 @@ Android it falls under the Google Play *Photo and Video Permissions* policy.
 ### 2. Previews go through Coil
 `AsyncImage(model = DeviceMediaThumbnail(id))` is served by `DeviceMediaThumbnailFetcher` in the
 app's image loader: it asks the library for a preview at the size Coil resolved, so previews are
-memory-cached, cancelled when a cell leaves the screen and never decoded at full size. (Coil's own
+memory-cached, canceled when a cell leaves the screen and never decoded at full size. (Coil's own
 `ContentUriFetcher` decodes MediaStore images at full size and does not handle videos.)
 
 ### 3. Access is asked for only when the user taps "Allow access"

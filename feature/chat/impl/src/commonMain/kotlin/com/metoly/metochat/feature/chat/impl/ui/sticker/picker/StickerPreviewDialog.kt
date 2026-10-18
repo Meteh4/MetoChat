@@ -104,5 +104,5 @@ private fun PreviewContent(tile: StickerTile, packName: String?) {
     }
 }
 
-/** Twice a grid cell: large enough to judge the cut-out, small enough for a dialog. */
+/** Twice a grid cell: large enough to judge the cutout, small enough for a dialog. */
 private val PreviewSize = 168.dp

@@ -10,7 +10,7 @@ import com.metoly.metochat.core.model.media.StoredMediaFile
 import kotlinx.serialization.Serializable
 
 /**
- * Where the file of a message is for this device, as a bubble shows it: a file that is not here is
+ * Where the file of a message is for this device, as a bubble shows it. A file that is not here is
  * offered as a download, a file that is arriving shows how far it is, and a file that is here
  * plays, opens and shows without a connection.
  */

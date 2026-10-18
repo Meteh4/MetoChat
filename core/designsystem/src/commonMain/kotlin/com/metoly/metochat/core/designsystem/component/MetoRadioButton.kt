@@ -33,8 +33,8 @@ import kotlinx.coroutines.launch
  * `COMPONENT_RULES.md`, R-COMP-*). The two share the ambient light, the press language and
  * the API shape; they differ only in what forms inside the ring.
  *
- * Unselected, it is an empty circle with a 2dp light-grey ring. When [selected], it
- * lights up like the checkbox: the disc fills with solid, lit colour inside the ring
+ * Unselected, it is an empty circle with a 2dp light-gray ring. When [selected], it
+ * lights up like the checkbox: the disc fills with solid, lit color inside the ring
  * and casts only a short reflection onto the surface hugging the ring (half a radius
  * out) — the rest of the light never leaves the component. Light, not glass (no blur,
  * no translucency, no specular highlight). A core dot grows into the middle of the lit
@@ -42,15 +42,15 @@ import kotlinx.coroutines.launch
  *
  * There is deliberately no Material ripple (no default Material 3 indication): the press
  * feedback is the circle itself. Under the finger the disc shrinks and a soft circular wash
- * fills the interior of the ring, while the tab bar's lens grows out of its centre — a disc of
- * clear glass, tinted with the selected colour, that rises past the ring and stays as long as the
- * finger holds the button ([MetoPressLens], R-COMP-45); on release the lens shrinks back in (a
- * quick tap still sees it grow all the way first), and an activation that changes the selection
+ * fills the interior of the ring, while the tab bar's lens grows out of its center. That lens is a
+ * disc of clear glass, tinted with the selected color, that rises past the ring and stays as long
+ * as the finger holds the button ([MetoPressLens], R-COMP-45). On release the lens shrinks back in
+ * (a quick tap still sees it grow all the way first), and an activation that changes the selection
  * springs back with a pop and is felt with `MetoHaptics.selectionChanged` (R-FB-2). Re-tapping
  * the already selected button does nothing perceivable beyond the press, as a radio selection
  * does not change.
  *
- * One animated progress value drives the glow, the ring colour and the dot, and it is read
+ * One animated progress value drives the glow, the ring color and the dot, and it is read
  * only in the draw / layer phases, so animating never recomposes (R-MOT-4, R-PERF-5). The
  * first composition never animates: a radio button that is already selected when it scrolls
  * into view is simply shown selected (R-MOT-3).
@@ -66,7 +66,7 @@ import kotlinx.coroutines.launch
  * @param onClick Called when the button is tapped, or `null` for a display-only indicator
  *   driven by a parent that owns the click and the semantics.
  * @param enabled Disabled radio buttons do not respond and are drawn muted.
- * @param colors The colour set; override only through [MetoRadioButtonDefaults.colors].
+ * @param colors The color set; override only through [MetoRadioButtonDefaults.colors].
  * @param interactionSource Hoist this to observe or drive the press state from outside;
  *   a private one is created when omitted.
  */
@@ -190,7 +190,7 @@ private fun DrawScope.drawMetoRadioButton(progress: Float, pressedProgress: Floa
             center = center,
         )
     }
-    // The 2dp ring: its colour follows the glow from light grey to the selected colour.
+    // The 2dp ring: its color follows the glow from light gray to the selected color.
     drawCircle(
         color = colors.borderColorFor(enabled = enabled, progress = settled),
         radius = radius - borderWidth / 2f,
@@ -200,7 +200,7 @@ private fun DrawScope.drawMetoRadioButton(progress: Float, pressedProgress: Floa
     drawRadioDot(progress = settled, color = colors.dotColorFor(enabled), radius = radius)
 }
 
-/** The core dot: a filled circle growing from the centre of the lit disc. */
+/** The core dot: a filled circle growing from the center of the lit disc. */
 private fun DrawScope.drawRadioDot(progress: Float, color: Color, radius: Float) {
     val grown = radioDotProgress(progress)
     if (grown <= 0f) return

@@ -44,40 +44,40 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
  * end to end when the state changes. Unchecked, the indicator is a small, solid pill in the theme's
  * neutral sitting **on** the track — a lamp that is out, with no glass effect at all. Checked, it is
  * a lamp **behind** the glass in the theme's primary: a torch held at the track's end and shone
- * along it, its source at the very rim of the pill, its beam fading into the primary's container
- * tone towards the middle, refracted and diffused by the glass over it. Between the two the disc
- * brightens, takes the lamp's colour and dissolves while the lamp comes on behind the glass — ahead
- * of the travel, so the light — and the glass effect with it — grows *as* the indicator travels,
- * not after it arrives. There are no captions: the lamp is the state.
+ * along it, with its source at the very rim of the pill. Its beam fades into the primary's
+ * container tone towards the middle, refracted and diffused by the glass over it. Between the two
+ * the disc brightens, takes the lamp's color, and dissolves while the lamp comes on behind the
+ * glass ahead of the travel. The light and the glass effect grow *as* the indicator travels, not
+ * after it arrives. There are no captions: the lamp is the state.
  *
  * The rest places are the conventional switch's: checked, the lamp shines from the **end** (the
  * right in left-to-right layouts); unchecked, the disc rests in the start's end cap. Both mirror in
  * right-to-left layouts.
  *
  * The lamp is what the glass refracts. It is painted first and captured as the backdrop of the
- * track's glass, and the glass — the tab bar's family (`glassFill`, untinted theme surface, no rim
- * of its own) ringed by the shared [MetoBorder] — is drawn over it as a sibling (R-COMP-42), so the
+ * track's glass. The glass — the tab bar's family (`glassFill`, untinted theme surface, no rim of
+ * its own) ringed by the shared [MetoBorder] — is drawn over it as a sibling (R-COMP-42), so the
  * light bends along the pill's ends and diffuses through the surface instead of being painted on it
  * or hidden under it. That backdrop is the toggle's own and holds nothing but the lamp: the track
  * never blurs the page, needs no backdrop from its screen, and looks the same in a list, in a sheet
  * and in a preview. The glass is lit-content glass (`glassFill(litContent = true)`, ADR 0015): a
  * shallow blur that softens the light without taking its body, refraction at the rim only, and no
- * white-point shift, so the light keeps its colour in both themes. The disc is the glass's content,
+ * white-point shift, so the light keeps its color in both themes. The disc is the glass's content,
  * drawn over it, so it stays crisp and an unchecked toggle shows no glass at work.
  *
  * A tap toggles; so does a drag. The indicator follows the finger along the track — lighting up or
  * going out with it — and springs onto the end it was let go towards, which becomes the new state
  * ([metoToggleDrag]). Either way **one** travel fraction ([MetoToggleTravel]) drives the whole
- * change — place, how lit the indicator is, the disc's colour and opacity, the beam's spread and
- * stretch (R-COMP-25) — on the motion scheme's spatial spring, the same one the navigation lens
- * settles with, so rapid taps retarget one animation instead of fighting several. On the move the
- * lamp gathers into a rounder light and stretches with its speed as the lens does; at rest a lit
- * one breathes. The indicator itself — its geometry and brushes — is [ToggleLight].
+ * change — place, how lit the indicator is, the disc's color and opacity, and the beam's spread
+ * and stretch (R-COMP-25). It runs on the motion scheme's spatial spring, the same one the
+ * navigation lens settles with, so rapid taps retarget one animation instead of fighting several.
+ * On the move the lamp gathers into a rounder light and stretches with its speed as the lens does;
+ * at rest a lit one breathes. The indicator itself — its geometry and brushes — is [ToggleLight].
  *
  * @param checked Whether the toggle is on; the parent owns the state.
  * @param onCheckedChange Called with the new state; the toggle never changes its own appearance.
  * @param enabled A disabled toggle does not respond and is drawn at the shared disabled alpha.
- * @param colors The colour set; override only through [MetoGlassToggleDefaults.colors].
+ * @param colors The color set; override only through [MetoGlassToggleDefaults.colors].
  * @param interactionSource Hoist this to observe or drive the press state from outside; a private
  *   one is created when omitted. A drag presses it for as long as it lasts.
  */
@@ -92,7 +92,7 @@ public fun MetoGlassToggle(
 ) {
     val source = interactionSource ?: remember { MutableInteractionSource() }
     // One choreography (R-COMP-25): a single travel fraction drives the indicator's place, how lit
-    // it is, the disc's colour and opacity and the beam's shape, so they can never disagree.
+    // it is, the disc's color and opacity and the beam's shape, so they can never disagree.
     val travel = rememberMetoToggleTravel(checked)
     LaunchedEffect(travel, checked) {
         // The state is the caller's: whenever it changes — after a tap, a drag, or from outside —
@@ -118,7 +118,7 @@ public fun MetoGlassToggle(
         opaqueColor = MaterialTheme.colorScheme.surfaceContainerLow,
         containerColor = MaterialTheme.colorScheme.surface,
         interactionSource = source,
-        // No glass rim: the shared light-grey border below is the track's only outline.
+        // No glass rim: the shared light-gray border below is the track's only outline.
         withRim = false,
         litContent = true,
     )
@@ -169,8 +169,8 @@ public fun MetoGlassToggle(
                     .metoBackdropSource(lightBackdrop)
                     .clip(TrackShape)
                     .drawWithCache {
-                        // The lamp's place, shape, light and colours follow the travel, so they are
-                        // resolved here and rebuilt only while it moves; the breath is read in the
+                        // The lamp's place, shape, light and colors follow the travel, so they are
+                        // resolved here and rebuilt only while it moves. The breath is read in the
                         // draw below, and only by a lit lamp, so a resting lamp redraws cached
                         // brushes and an unchecked toggle redraws nothing (R-COMP-26, R-COMP-31).
                         val light = toggleLight(travel, colors, enabled)

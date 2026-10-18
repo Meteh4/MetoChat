@@ -62,7 +62,7 @@ internal fun StickerBody(
     val isScrolling = listState.isScrollInProgress
     LaunchedEffect(message.key, uploaded?.image?.source, isScreenVisible) {
         if (!isScreenVisible || uploaded == null) return@LaunchedEffect
-        // Do not start sticker file reads while the list is moving; this effect is cancelled if
+        // Do not start sticker file reads while the list is moving; this effect is canceled if
         // virtualization removes the row before scrolling settles.
         snapshotFlow { listState.isScrollInProgress }.first { scrolling -> !scrolling }
         onLoadStickerAsset(message.key, uploaded.image.source)

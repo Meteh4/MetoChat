@@ -80,7 +80,7 @@ class OfflineFirstMessageRepositoryTest {
     /** A rejection that is not a network failure, so it is not retried. */
     private val rejected = IllegalStateException("Rejected by the server")
 
-    /** [scope] is the "application": cancelling it is like the app being killed. */
+    /** [scope] is the "application": canceling it is like the app being killed. */
     private fun TestScope.repository(
         scope: CoroutineScope = backgroundScope,
         imageCompressor: ImageCompressor = PassThroughImageCompressor,

@@ -108,7 +108,7 @@ public object MessageDraftValidator {
     }
 
     /**
-     * An audio file is recognised by its type or, as platforms report types inconsistently
+     * An audio file is recognized by its type or, as platforms report types inconsistently
      * (`application/ogg`, none at all), by its extension.
      */
     private fun validateAudioFile(file: LocalFile): MessageError? {

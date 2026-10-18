@@ -47,7 +47,7 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** One colour per tool, from the attachment palette, so the tool row reads like the attachment menu. */
+/** One color per tool, from the attachment palette, so the tool row reads like the attachment menu. */
 internal val ImageEditTool.tint: Color
     get() = when (this) {
         ImageEditTool.Crop -> MetoAttachmentColors.Audio
@@ -76,7 +76,7 @@ internal val ImageEditTool.hint: StringResource
         ImageEditTool.Text -> Res.string.chat_media_editor_hint_text
     }
 
-/** The colours a stroke or a text can take: the ones that read on any photo. */
+/** The colors a stroke or a text can take: the ones that read on any photo. */
 internal val EDIT_PALETTE: List<Int> = listOf(
     0xFFFFFFFF.toInt(),
     0xFF000000.toInt(),
@@ -124,7 +124,7 @@ private fun ChoicePill(text: String, selected: Boolean, enabled: Boolean, onClic
         label = "pillContainer",
     )
     val content = if (selected) colors.onSecondaryContainer else colors.onSurface
-    // The animated container colour is read in the draw phase only.
+    // The animated container color is read in the draw phase only.
     Box(
         modifier = Modifier
             .heightIn(min = PillHeight)
@@ -178,7 +178,7 @@ internal fun ColorPaletteRow(
     }
 }
 
-/** The brush diameter, with a dot in the brush's colour that shows the size as it changes. */
+/** The brush diameter, with a dot in the brush's color that shows the size as it changes. */
 @Composable
 internal fun BrushWidthSlider(
     value: Float,

@@ -8,14 +8,14 @@
 
 The Home bottom bar (`MetoGlassNavigationBar`) drew a clear glass lens behind the selected tab, but
 the lens could only be tapped to a new position. It did not follow the finger, had no stretch, and
-the selected colour switched at once instead of being revealed as the lens moved.
+the selected color switched at once instead of being revealed as the lens moved.
 
 The iOS 26 tab bar, which the bar is meant to match, behaves differently:
 
 - the selection lens is a clear glass pill that follows a drag and springs onto the nearest tab on
   release;
 - it lights up and swells under the finger, and stretches along its motion;
-- the selected tab's icon and label take the accent colour only where the lens covers them.
+- the selected tab's icon and label take the accent color only where the lens covers them.
 
 Haze 2.0.1 provides the building blocks: `GlassStyle.clear`, `hazeGlass(interactionSource = …)` with
 `pressed { }` responses, and `interactionLightRadiusFraction`. Its sample `GlassSlider` shows how a
@@ -26,7 +26,7 @@ draggable glass thumb is driven from pointer input.
 1. **One gesture owner.** The bar's root handles all touches (`Modifier.metoNavigationGestures`).
    The tab items have no pointer input and only describe themselves to accessibility services
    (`Role.Tab`, `selected`, `onClick`). Taps and drags therefore never compete.
-   The bar is `BAR_CELL_WIDTH` (84dp) times the item count wide and centred. Tabs are not stretched
+   The bar is `BAR_CELL_WIDTH` (84dp) times the item count wide and centered. Tabs are not stretched
    to the screen, so the space between icons is set by that one constant.
 2. **Lens geometry.** The lens sits one tab cell wide, inset by 6dp horizontally and not at all vertically, and is positioned in tab cells
    (`MetoLensState.position`). A grab offset keeps the point the finger holds under the lens
@@ -48,21 +48,21 @@ draggable glass thumb is driven from pointer input.
    in proportion to its velocity, read from the drag while the finger is down and from the settle
    animation afterward. The stretch is continuous through the release.
 7. **Edge-only glass.** The lens optics set `depth = 0` and `refractionProfile = Edge(16dp)`. The
-   boundary refracts and fades to zero 16dp inward, and the centre is not diffused. Clear's default
-   diffusion layer is removed, so the centre stays sharp.
+   boundary refracts and fades to zero 16dp inward, and the center is not diffused. Clear's default
+   diffusion layer is removed, so the center stays sharp.
 8. **Active and idle lens.** The lens is glass only while it is pressed, dragged or settling
    (`MetoLensState.isActive`). At rest, it is a tinted primary disc, so an idle bar does no blur work.
    The glass fades in and out with the motion scheme's effects spec, through Haze's style alpha
    (`GlassStyle.alpha`), which Haze applies to the whole glass. The fade is animated, so the bar
    recomposes once per frame while it runs. The glass is composed only while its opacity is above
    zero. Lens movement is still read in layer lambdas only.
-9. **Colour under the lens.** Tabs outside the lens keep the unselected colour: the unselected row is
-   clipped to the lens rectangle (`ClipOp.Difference`). Inside the lens, the selected colour is
-   shown by a lens window: a copy of the whole tab row, in the primary colour, laid out at the bar's
+9. **Color under the lens.** Tabs outside the lens keep the unselected color: the unselected row is
+   clipped to the lens rectangle (`ClipOp.Difference`). Inside the lens, the selected color is
+   shown by a lens window: a copy of the whole tab row, in the primary color, laid out at the bar's
    own tab positions (no translation, so no offset) and clipped to the lens oval, the same shape
    as the glass. While the lens is
    active, that window is the Haze source (`zIndex = 2`), and the glass refracts it. The lens
-   therefore refracts the primary-coloured tab, not the unselected one. The container samples only
+   therefore refracts the primary-colored tab, not the unselected one. The container samples only
    the page (`zIndex < 1`). The bar tint is a separate, unblurred source at `zIndex = 1`, so the lens
    refracts the sharp page under it. The container glass only blurs; it is not a lens source. The window has cleared semantics, so each tab is
    announced once.

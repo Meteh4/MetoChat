@@ -37,7 +37,7 @@ public fun rememberMetoBackdropState(): MetoBackdropState = remember { MetoBackd
 
 /**
  * Captures everything this element draws as the blur source of [state], so glass surfaces drawn
- * *above* it (siblings later in z-order, e.g. a floating navigation bar) can blur it.
+ * *above* it (siblings later in z-order, such as a floating navigation bar) can blur it.
  */
 public fun Modifier.metoBackdropSource(state: MetoBackdropState): Modifier = hazeSource(state.hazeState)
 
@@ -55,8 +55,8 @@ public val LocalMetoBackdropState: ProvidableCompositionLocal<MetoBackdropState?
  * an opaque color.
  *
  * It is a backdrop for glass drawn **outside** the captured screen only. Glass drawn *inside* it
- * (a toast or a bar within a screen of the graph) is part of what this source records, and the
- * blur engine excludes a source that encloses the effect — such glass draws nothing but its
+ * (a toast or a bar within a screen of the graph) is part of what this source records. Because the
+ * blur engine excludes a source that encloses the effect, such glass draws nothing but its
  * content. A layer inside the graph that wants glass over its content owns a backdrop for that
  * content (R-COMP-42): the content first as the source, the glass after it as a sibling.
  */

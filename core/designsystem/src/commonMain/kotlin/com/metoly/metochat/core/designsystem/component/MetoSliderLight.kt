@@ -14,16 +14,17 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 /**
  * One frame of a [MetoSlider]'s light and thumb, resolved from the thumb's place on a track
  * [trackWidth] by [trackHeight] px with a thumb [thumbHeight] px tall: where the thumb is, how
- * strongly the light is cast, the brushes of the beam and of its source, and the thumb's colour.
+ * strongly the light is cast, the brushes of the beam and of its source, and the thumb's color.
  * Built in `drawWithCache`, so the brushes are rebuilt only while the thumb moves (R-COMP-31).
  *
  * The light is the toggle's idea at a slider's length (R-COMP-44): a lamp at the thumb, shining
  * back along the track it has covered. Its **beam** is a pill from the track's start to the
- * **middle** of the thumb — its round nose reaches the thumb's centre and no further, so the lit
- * track stops exactly where the value is, as a slider's does, and nothing is lit past it — in a
- * gradient from the tail colour at the start to the core at the thumb; its **source** is a small
- * radial hot spot at the thumb's centre, drawn within the beam's own shape, which the glass softens
- * into a glow at the end of the beam. Both come on over the first stretch of travel ([beamAlpha]).
+ * **middle** of the thumb — its round nose reaches the thumb's center and no further, so the lit
+ * track stops exactly where the value is, as a slider's does, and nothing is lit past it. It uses
+ * a gradient from the tail color at the start to the core at the thumb, while its **source** is a
+ * small radial hot spot at the thumb's center drawn within the beam's own shape, which the glass
+ * softens into a glow at the end of the beam. Both come on over the first stretch of travel
+ * ([beamAlpha]).
  */
 @Immutable
 internal class SliderLight(
@@ -35,7 +36,7 @@ internal class SliderLight(
     colors: MetoSliderColors,
     enabled: Boolean,
 ) {
-    /** The thumb's centre, in track coordinates. */
+    /** The thumb's center, in track coordinates. */
     val center: Offset = Offset(
         x = thumbCenterX(fraction, trackWidth, thumbInset(trackHeight, thumbHeight), mirrored),
         y = trackHeight / 2f,
@@ -48,7 +49,7 @@ internal class SliderLight(
     val thumbSize: Size = thumbSizeFor(thumbHeight)
     val thumbColor: Color = colors.thumbColorFor(enabled)
 
-    /** The beam's pill: from the track's start edge to the thumb's centre, where its nose ends. */
+    /** The beam's pill: from the track's start edge to the thumb's center, where its nose ends. */
     val beamLeft: Float = if (mirrored) center.x else 0f
     val beamRight: Float = if (mirrored) trackWidth else center.x
     val beamBrush: Brush = Brush.horizontalGradient(
@@ -58,7 +59,7 @@ internal class SliderLight(
         endX = center.x,
     )
 
-    /** The source: a radial hot spot at the thumb's centre, fading out within [SOURCE_RADIUS_FRACTION] heights. */
+    /** The source: a radial hot spot at the thumb's center, fading out within [SOURCE_RADIUS_FRACTION] heights. */
     val sourceRadius: Float = trackHeight * SOURCE_RADIUS_FRACTION
     val sourceBrush: Brush = colors.hotColorFor(enabled).let { hot ->
         Brush.radialGradient(0f to hot, 1f to hot.copy(alpha = 0f), center = center, radius = sourceRadius)
@@ -80,7 +81,7 @@ internal fun DrawScope.drawSliderBeam(light: SliderLight) {
 }
 
 /**
- * The resting thumb over the glass — the glass's content, one flat colour to a crisp edge, a pill
+ * The resting thumb over the glass — the glass's content, one flat color to a crisp edge, a pill
  * lying along the track and filling its whole height, edged outside by the shared ring — at [alpha]:
  * 1 at rest, dissolving to 0 as the press lens grows out of it and takes its place.
  */

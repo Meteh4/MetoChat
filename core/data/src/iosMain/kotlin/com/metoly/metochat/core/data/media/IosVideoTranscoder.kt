@@ -124,14 +124,14 @@ internal class IosVideoTranscoder(private val ioDispatcher: CoroutineDispatcher)
         }
     }
 
-    /** Runs the export to its end; a cancelled caller cancels it. */
+    /** Runs the export to its end; a canceled caller cancels it. */
     private suspend fun AVAssetExportSession.export() = suspendCancellableCoroutine { continuation ->
         exportAsynchronouslyWithCompletionHandler {
             if (!continuation.isActive) return@exportAsynchronouslyWithCompletionHandler
             when (status) {
                 AVAssetExportSessionStatusCompleted -> continuation.resume(Unit)
                 AVAssetExportSessionStatusCancelled ->
-                    continuation.resumeWithException(CancellationException("Export cancelled"))
+                    continuation.resumeWithException(CancellationException("Export canceled"))
                 else -> continuation.resumeWithException(
                     IllegalStateException(error?.localizedDescription ?: "Exporting the video failed"),
                 )

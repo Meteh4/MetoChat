@@ -23,10 +23,10 @@ import com.metoly.metochat.feature.chat.impl.ui.sticker.editor.drawCropOverlay
 
 /**
  * The editor's work surface: the whole turned photo with its strokes and texts, zoomed and panned
- * by the viewport, the stroke in progress, and the crop frame — live with the crop tool, as a
- * quiet shade with the others. Transparent around the photo, so the screen's backdrop shows
- * through and the glass chrome has it to blur. Gestures are [imageEditGestures]; the stroke in
- * progress is read in the draw phase only.
+ * by the viewport, the stroke in progress, and the crop frame. The crop frame is live with the
+ * crop tool and a quiet shade with the others. Transparent around the photo, so the screen's
+ * backdrop shows through and the glass chrome has it to blur. Gestures are [imageEditGestures];
+ * the stroke in progress is read in the draw phase only.
  */
 @Composable
 internal fun ImageEditCanvas(

@@ -48,7 +48,7 @@ internal fun rememberSaveFileAs(onSaved: () -> Unit, onFailed: () -> Unit): (pat
     ) { destination ->
         val source = pendingPath
         pendingPath = null
-        // Cancelled by the user: nothing to report.
+        // Canceled by the user: nothing to report.
         if (destination == null || source == null) return@rememberFileSaverLauncher
         scope.launch {
             if (copyFile(source, destination)) currentOnSaved() else currentOnFailed()

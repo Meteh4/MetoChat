@@ -12,7 +12,7 @@ import androidx.compose.runtime.setValue
 
 /**
  * A thumbnail being dragged to a new place in the strip. The lifted tile follows the finger; when
- * its centre passes the centre of a neighbour, the list is asked to move it there ([onMove] with
+ * its center passes the center of a neighbor, the list is asked to move it there ([onMove] with
  * the index among the media, the leading "+" tile not counted). The tile's translation is
  * worked out against where the list currently lays it out, so a move needs no catching up.
  */

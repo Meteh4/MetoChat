@@ -155,7 +155,7 @@ internal class StickerFileImporter(
     private companion object {
         const val MAX_STICKER_NAME_LENGTH = 96
 
-        /** The largest file accepted for normalisation; an animation this big is still thinned to fit. */
+        /** The largest file accepted for normalization; an animation this big is still thinned to fit. */
         const val MAX_SOURCE_BYTES = 20 * 1024 * 1024
     }
 }

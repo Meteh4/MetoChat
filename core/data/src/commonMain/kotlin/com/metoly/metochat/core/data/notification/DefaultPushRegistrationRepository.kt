@@ -25,18 +25,18 @@ import kotlinx.coroutines.launch
 /**
  * Keeps this installation's row in `device_tokens` in line with reality.
  *
- * The server decides *what* it sends (participants, mutes, preferences, message age); this class only
- * keeps the *where* up to date:
+ * The server decides *what* it sends (participants, mutes, preferences, message age). This class
+ * only keeps the *where* up to date.
  *
- * - signed in, a platform with push support and the permission granted → register the target, and
- *   register it again whenever the platform hands over a new one (a reinstallation gets a new Firebase
- *   Installation ID, iOS may rotate the device token);
- * - the permission revoked, or a platform without push (desktop) → remove the target, so nothing is
- *   sent anywhere.
+ * - When signed in on a platform with push support and permission granted, it registers the target.
+ *   It registers again whenever the platform hands over a new one (a reinstallation gets a new
+ *   Firebase Installation ID, and iOS may rotate the device token).
+ * - When permission is revoked or on a platform without push (desktop), it removes the target so
+ *   nothing is sent anywhere.
  *
- * `sync()` runs at startup, when the app comes forward, when the connection returns and whenever one
- * of the inputs changes — registering twice is harmless (the RPC only bumps `updated_at`, which is
- * also what keeps the row fresh for the server's stale-device rule).
+ * `sync()` runs at startup, when the app comes forward, when the connection returns, and whenever
+ * one of the inputs changes. Registering twice is harmless because the RPC only bumps `updated_at`,
+ * which also keeps the row fresh for the server's stale-device rule.
  */
 internal class DefaultPushRegistrationRepository(
     private val messaging: PushMessaging,

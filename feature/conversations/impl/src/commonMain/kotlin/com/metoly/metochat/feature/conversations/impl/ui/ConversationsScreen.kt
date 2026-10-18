@@ -181,7 +181,7 @@ internal fun ConversationsScreen(
                 }
             }
             // Glass blurs what is drawn behind it, so the button and the toast sit here beside the
-            // list, as ChatScreen draws its glass, instead of in the Scaffold's FAB slot: that slot
+            // list, as ChatScreen draws its glass, instead of in the Scaffold's FAB slot. That slot
             // is a separate subcomposition outside the backdrop source's subtree. The list is the
             // toast's backdrop too (R-COMP-43): the graph's own capture is not one a toast drawn
             // inside the graph can blur.
@@ -194,7 +194,7 @@ internal fun ConversationsScreen(
                     shape = CircleShape,
                     size = MetoSpacing.floatingActionButtonSize,
                     // MetoGlassFab's glass is the message field's by default; only the icon
-                    // colour is the brand accent here.
+                    // color is the brand accent here.
                     contentColor = MaterialTheme.colorScheme.primary,
                 ) {
                     Icon(

@@ -65,7 +65,7 @@ public enum class MetoToastKind {
  * Short, non-interactive feedback message (toast) shown by [MetoToastHost].
  *
  * One state may be hosted on several layers at once — a screen and the modal sheet open over it
- * (see [LocalMetoToastState]) — and only the **topmost** host draws and plays its toasts: a toast
+ * (see [LocalMetoToastState]) — and only the **topmost** host draws and plays its toasts. A toast
  * is never hidden under a sheet, and its haptic plays once. The topmost host is the one on the
  * deepest layer ([LocalMetoToastLayer]); on one layer, the host composed last, which is drawn over
  * the others.

@@ -22,14 +22,14 @@ A `Dialog` window (so it is modal and above every layer, as the sheets are) hold
 `MetoGlassSurface` with the chrome tint, fully blurred, over the **overlay** backdrop — the capture
 of the whole graph that modal sheets and menus in their own windows read (R-COMP-42/43) — frosted
 where liquid glass cannot be drawn and opaque without a backdrop. The card is at most 360 dp wide
-(a question, not a form) and grows out of the centre on the motion scheme's spatial spring.
+(a question, not a form) and grows out of the center on the motion scheme's spatial spring.
 
-Inside, in one column: the subject's `MetoIconDisc` (R-COMP-49) — lit in the error colour for
-something taken away, in the subject's own colour otherwise — the question as the title, what it
-means as the body, whatever the dialog asks for (`content`: a field, tiles of choices), and the
+Inside, in one column, sits the subject's `MetoIconDisc` (R-COMP-49) — lit in the error color for
+something taken away, in the subject's own color otherwise — with the question as the title, what it
+means as the body, and whatever the dialog asks for (`content`: a field, tiles of choices). Below that sit the
 answers as full-width buttons **stacked in one order everywhere**: the confirmation filled (error when
 destructive, else the subject's tint), alternatives tonal, and the way out as a quiet text button
-last — so the safe exit is always the same button in the same place, and a destructive answer is
+last. That way the safe exit is always the same button in the same place, and a destructive answer is
 never beside it.
 
 ### 2. Actions are data
@@ -53,16 +53,16 @@ The fifteen dialogs of the chat, the media and sticker editors, the poll, the gr
 conversations, the profile and the storage screens now call `MetoAlertDialog`. Their words did
 not change; their icons did where a subject had none (leaving a group, removing a member). The
 sticker preview — a dialog with a picture and no title — gained the title "Sticker". Logging out
-keeps the primary colour its button on the page has; everything that deletes, discards, removes
-or blocks is in the error colour. Material's `AlertDialog` is no longer used by any feature.
+keeps the primary color its button on the page has; everything that deletes, discards, removes
+or blocks is in the error color. Material's `AlertDialog` is no longer used by any feature.
 
 ## Alternatives considered
 
-- **Styling Material's `AlertDialog` through its colours and shapes** — rejected: the row of text
+- **Styling Material's `AlertDialog` through its colors and shapes** — rejected: the row of text
   buttons, the lack of a disc and of a loading state, and the opaque container are the structure,
-  not the colours; it would still not be the app's.
+  not the colors; it would still not be the app's.
 - **A glass sheet instead of a dialog for confirmations** — rejected: a question that takes one
-  tap to answer belongs in the centre of the screen, where the eye already is; sheets are for
+  tap to answer belongs in the center of the screen, where the eye already is; sheets are for
   pages of content.
 - **Previewing the dialog through its window** — not possible: a dialog's window never renders in
   a preview, so the card is an internal composable (`MetoAlertDialogCard`) the previews show

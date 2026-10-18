@@ -41,7 +41,7 @@ internal fun rememberFocusGlowStrength(interactionSource: InteractionSource): St
  * [strength] is only read in the draw phase: animating it redraws without recomposing.
  *
  * @param topInset Space at the top of the modified element that is not part of the outlined
- *   container (e.g. the label cut-out padding of an outlined text field).
+ *   container (e.g., the label cutout padding of an outlined text field).
  */
 internal fun Modifier.neonGlow(
     shape: Shape,

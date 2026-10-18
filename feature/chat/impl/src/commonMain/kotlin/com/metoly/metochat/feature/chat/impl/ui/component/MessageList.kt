@@ -85,17 +85,17 @@ private fun MessageBodyUi.kindIndex(): Int = when (this) {
 }
 
 /**
- * Inserted, removed and moved rows animate their placement and fade out, but **do not fade in**:
- * a row that appears while the list scrolls to it (`animateScrollToItem(0)` after sending) can
+ * Inserted, removed and moved rows animate their placement and fade out, but **do not fade in**.
+ * A row that appears while the list scrolls to it (`animateScrollToItem(0)` after sending) can
  * keep the alpha of its fade-in at 0 and stay invisible, leaving an empty gap until it is
  * recomposed. New rows are introduced by the scroll that brings them into view instead.
  */
 private fun LazyItemScope.rowAnimation(): Modifier = Modifier.animateItem(fadeInSpec = null)
 
 /**
- * The newest message the list has already followed (or shown on opening). Saved with the screen
- * (hoisted out of [MessageList], which leaves composition while the chat loads), so coming back
- * to the chat (from the media viewer, another app, a configuration change) keeps the reading
+ * The newest message the list has already followed (or shown on opening). It is saved with the
+ * screen (hoisted out of [MessageList], which leaves composition while the chat loads), so coming
+ * back to the chat (from the media viewer, another app, a configuration change) keeps the reading
  * position instead of treating the newest message as a new one and jumping to it.
  *
  * Not snapshot state: it is read and written only by [AutoScrollToNewest]'s effect.
@@ -133,8 +133,8 @@ private class MessageListPadding(private val topInset: () -> Dp, private val bot
  * The conversation, newest at the bottom (`reverseLayout`, index 0 = newest). Rows are keyed, so
  * a new message composes one row and leaves the others untouched (PROJECT_RULES §12.3).
  *
- * @param topInset The height of what floats over the top of the list, e.g. the top bar.
- * @param bottomInset The height of what floats over the bottom of the list, e.g. the composer.
+ * @param topInset The height of what floats over the top of the list, e.g., the top bar.
+ * @param bottomInset The height of what floats over the bottom of the list, e.g., the composer.
  */
 @Composable
 internal fun MessageList(
@@ -211,7 +211,7 @@ internal fun MessageList(
  * reading older messages is never interrupted.
  *
  * Only a **change** of the newest message counts ([followState] remembers the last one, also
- * while the chat is out of composition): when the chat is opened, or shown again after the media
+ * while the chat is out of composition). When the chat is opened, or shown again after the media
  * viewer or another app, the list stays where the user left it.
  *
  * The list keeps its first visible row when a row is inserted below it, so "was at the bottom"

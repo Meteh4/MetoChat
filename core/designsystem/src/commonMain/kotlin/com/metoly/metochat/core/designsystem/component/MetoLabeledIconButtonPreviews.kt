@@ -32,7 +32,7 @@ private fun MetoLabeledIconButtonDarkPreview() {
     }
 }
 
-/** A row of choices lit in their own colour, as the composer's attach menu shows them. */
+/** A row of choices lit in their own color, as the composer's attach menu shows them. */
 @Composable
 private fun MetoLabeledIconButtonPreviewContent(modifier: Modifier = Modifier) {
     Surface(modifier = modifier) {

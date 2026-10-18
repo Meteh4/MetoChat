@@ -28,7 +28,7 @@ The repository now writes the vote before asking the server. `MessagePoll.withVo
 (`core:domain`, `PollVoting.kt`) is the poll as it will look once the user's choices are
 `optionIds`: earlier choices taken back, new ones counted, every option moving by at most one —
 the same thing `vote_poll` does with the user's rows. `voteOnPoll` stores that copy, calls the RPC,
-then pulls the change so the server's real counts replace the preview; if the RPC is refused the
+and then pulls the change so the server's real counts replace the preview. If the RPC is refused, the
 earlier copy is put back, **unless something newer was stored meanwhile** (a realtime change from
 another voter), and the failure is reported as before. A failed pull after a successful vote is
 only logged — the next sync catches up. The flow is the one every other message action uses
@@ -48,9 +48,9 @@ state). Tests: `ChatViewModelTest` (`aChoiceMadeWhileTheEarlierVoteIsOnItsWay…
 ### 3. The bubble moves, and tells when the server is slow
 
 `PollBody` / `PollOptionRow` / `PollOptionParts` (`feature:chat`): the share bar is drawn in
-`drawBehind` from an `animateFloatAsState` (slow spatial spec), the option's outline, fill and bar
-colours animate with the effects spec, percentages and vote counts slide up or down as they change
-(`PollCount`, the reaction chips' idiom), results appear with `AnimatedVisibility` and the card
+`drawBehind` from an `animateFloatAsState` (slow spatial spec), and the option's outline, fill and bar
+colors animate with the effects spec. Percentages and vote counts slide up or down as they change
+(`PollCount`, the reaction chips' idiom), results appear with `AnimatedVisibility`, and the card
 resizes with `animateContentSize` — all read in the draw / layer phases (R-MOT-4). The option with
 the most votes carries a stronger bar. A press shrinks the row like a tile; a vote plays
 `MetoHaptics.toggled(isOn)`.
@@ -89,16 +89,17 @@ the attachment panel and marks the bubble's badge and the question field.
 
 ## Consequences
 
-- The vote path is now `UI → ViewModel (serialised per poll) → Repository (optimistic row → RPC →
+- The vote path is now `UI → ViewModel (serialized per poll) → Repository (optimistic row → RPC →
   sync, restore on refusal) → Room → timeline`. Other participants see the change when the server
   pushes it, as before, but their bubbles animate too.
 - `MessageCallbacks` gains `isVotingOnPoll(messageId)`, read in the bubble like the sticker
   callbacks, so only poll rows recompose when a vote starts or ends.
-- Not done, proposed for later (each needs schema or RPC work): **who voted** (the votes table
-  already carries `user_id` and is readable by participants — a `get_poll_voters` RPC and a sheet
-  of `UserTile`s), **closing a poll** (`closed_at` on `message_polls`, enforced in `vote_poll`),
-  **anonymous polls** (a flag on `message_polls` and a voters read that respects it), and a
-  **Vote button** for multiple-choice polls instead of sending every toggle (a product choice;
-  the current WhatsApp-style per-tap vote stays).
+- Not done, proposed for later (each needs schema or RPC work):
+  - **Who voted** (the votes table already carries `user_id` and is readable by participants — a
+    `get_poll_voters` RPC and a sheet of `UserTile`s).
+  - **Closing a poll** (`closed_at` on `message_polls`, enforced in `vote_poll`).
+  - **Anonymous polls** (a flag on `message_polls` and a voters read that respects it).
+  - **Vote button** for multiple-choice polls instead of sending every toggle (a product choice;
+    the current WhatsApp-style per-tap vote stays).
 - The three feature-local captions (`GroupSectionCaption`, `ContactsSectionHeader`, the profile
   tab's) can move to `MetoSectionCaption` when their files are next touched.

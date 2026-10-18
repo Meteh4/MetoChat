@@ -39,7 +39,7 @@ internal enum class ProfilePhotoPickFailure {
 
 /**
  * The platform's image picker for the profile photo. The picked image is copied into the app's
- * cache first (a picker's URI may stop being readable once the picker is gone), the copy is
+ * cache first because a picker's URI may stop being readable once the picker is gone. The copy is
  * handed to [onPicked] as a [LocalFile] the repository deletes once it is done with it, and a
  * file that is too large or cannot be read is reported to [onFailed] without leaving a copy
  * behind. Returns the launcher.

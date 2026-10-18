@@ -286,7 +286,7 @@
     <string name="chat_sticker_editor_zoom_level">%1$d%</string>
     <string name="chat_sticker_editor_brush_size">Brush size</string>
     <string name="chat_sticker_editor_outline">White outline</string>
-    <string name="chat_sticker_editor_outline_description">The classic sticker border around the cut-out.</string>
+    <string name="chat_sticker_editor_outline_description">The classic sticker border around the cutout.</string>
     <string name="chat_sticker_editor_clear_crop">Clear crop</string>
     <string name="chat_sticker_editor_name">Sticker name</string>
     <string name="chat_sticker_editor_cancel">Cancel</string>
@@ -300,7 +300,7 @@
     <string name="chat_sticker_editor_load_failed">This image could not be opened. Try another photo.</string>
     <string name="chat_sticker_editor_save_failed">The edited sticker could not be prepared. Please try again.</string>
     <string name="chat_sticker_editor_discard_title">Discard this sticker?</string>
-    <string name="chat_sticker_editor_discard_body">Your crop, cut-out and brush strokes will be lost.</string>
+    <string name="chat_sticker_editor_discard_body">Your crop, cutout and brush strokes will be lost.</string>
     <string name="chat_sticker_editor_discard_confirm">Discard</string>
     <string name="chat_sticker_editor_discard_keep">Keep editing</string>
     <string name="chat_sticker_editor_preview">Preview of the finished sticker</string>
@@ -421,7 +421,7 @@
     <string name="chat_media_editor_brush_marker">Marker</string>
     <string name="chat_media_editor_brush_eraser">Eraser</string>
     <string name="chat_media_editor_brush_size">Size</string>
-    <string name="chat_media_editor_color_option">Colour %1$d of %2$d</string>
+    <string name="chat_media_editor_color_option">Color %1$d of %2$d</string>
     <string name="chat_media_editor_add_text">Add text</string>
     <string name="chat_media_editor_remove_text">Remove</string>
     <string name="chat_media_editor_text_style_plain">Plain</string>

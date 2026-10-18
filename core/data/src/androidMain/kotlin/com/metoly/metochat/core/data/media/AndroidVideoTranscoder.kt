@@ -42,7 +42,7 @@ import kotlin.time.Duration.Companion.milliseconds
  * audio track out, and — when re-encoding — scaled to the level's short side ([Presentation])
  * at its bit rate, H.264 and AAC, HDR tone-mapped to SDR. A video that needs none of the
  * picture changes and is already H.264 is transmuxed, not re-encoded. The Transformer lives on
- * the main looper: it is built, started, polled and cancelled there.
+ * the main looper: it is built, started, polled and canceled there.
  */
 @OptIn(UnstableApi::class)
 internal class AndroidVideoTranscoder(private val context: Context) : VideoTranscoder {
@@ -109,7 +109,7 @@ internal class AndroidVideoTranscoder(private val context: Context) : VideoTrans
         )
         .build()
 
-    /** Runs the export to its end; a cancelled caller cancels it (on the looper, as it must be). */
+    /** Runs the export to its end; a canceled caller cancels it (on the looper, as it must be). */
     private suspend fun Transformer.export(composition: Composition, outputPath: String) =
         suspendCancellableCoroutine { continuation ->
             addListener(

@@ -12,9 +12,9 @@ import kotlinx.serialization.UseSerializers
 
 /**
  * What the user did to a staged photo in the media editor (ADR 0024). Everything is kept in the
- * photo's own frame — normalized to the picked photo as it was decoded, `0..1` on both axes — so
- * the same edits draw the same on a thumbnail, the editor's canvas and the rendered copy, and
- * turning the photo never has to rewrite them.
+ * photo's own frame, normalized to the picked photo as it was decoded (`0..1` on both axes). The
+ * same edits therefore draw the same on a thumbnail, the editor's canvas and the rendered copy,
+ * and turning the photo never has to rewrite them.
  *
  * @property quarterTurns clockwise quarter turns, then a horizontal mirror when [mirrored]
  *   (the sticker editor's orientation rules).
@@ -72,7 +72,7 @@ internal enum class DrawToolUi {
 internal enum class TextStyleUi {
     Plain,
 
-    /** On a rounded strip of the contrasting colour, like a caption. */
+    /** On a rounded strip of the contrasting color, like a caption. */
     Pill,
 
     /** With a thin contrasting outline, so it reads on any photo. */
@@ -110,8 +110,8 @@ internal class StrokeUi(
  * One placed text.
  *
  * @property color ARGB.
- * @property x the centre, in the photo's frame.
- * @property y the centre, in the photo's frame.
+ * @property x the center, in the photo's frame.
+ * @property y the center, in the photo's frame.
  * @property scale the font size as a fraction of the photo's shorter side.
  * @property rotation clockwise degrees in the photo's frame (before the photo's own turns).
  */

@@ -63,11 +63,11 @@ private sealed interface EditTarget {
 
 /**
  * The media editor (ADR 0024, ADR 0028): the full screen the staged photos and videos open in,
- * to be looked at large, put in order, edited and captioned before they are sent. It is the
- * preview ([MediaEditorPreview]) until a photo's tool is tapped, then that photo's editor
- * ([ImageEditScreen]) until Done or Cancel — or a video's trim is tapped, then its
- * [VideoTrimScreen]. Back from the preview closes the editor; the files stay staged above the
- * composer. The editor's own toasts show over it, as it covers the chat.
+ * to be looked at large, put in order, edited and captioned before they are sent. It shows the
+ * preview ([MediaEditorPreview]) until a photo's tool is tapped (opening [ImageEditScreen] until
+ * Done or Cancel) or a video's trim is tapped (opening [VideoTrimScreen]). Back from the preview
+ * closes the editor; the files stay staged above the composer. The editor's own toasts show over
+ * it, as it covers the chat.
  */
 @Composable
 internal fun MediaEditorScreen(

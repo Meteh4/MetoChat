@@ -6,7 +6,7 @@
 
 ## Context
 
-`MetoGlassToggle` (R-COMP-44) is a glass pill with a travelling light for a thumb. The light was
+`MetoGlassToggle` (R-COMP-44) is a glass pill with a traveling light for a thumb. The light was
 drawn with `drawBehind` under the track's `glassFill` and the KDoc promised it would "show through"
 the glass. It did not:
 
@@ -15,16 +15,16 @@ the glass. It did not:
   it wherever liquid glass was drawn.
 - Neither production call site (`NotificationSettingsSection`, `CreatePollSheet`) provides a
   `LocalMetoBackdropState`, so the toggle always fell back to its **opaque** fill, where the light
-  was painted *on top of* a flat colour — light on glass, not light through it.
+  was painted *on top of* a flat color — light on glass, not light through it.
 - The rest places were the reference's (checked = light on the left), the opposite of a switch.
 
 The intended look (a reference the toggle reproduces frame by frame) is a hot, long body of light
 inset into one end of a dark glass pill, its glow leaning towards the middle, bent by the glass at the
-pill's end. Review of the first versions added four requirements: an unchecked toggle should not
+pill's end. Review of the first versions added four requirements. An unchecked toggle should not
 shine at all — a lamp that is off is a solid disc — and should show no glass effect either, with the
-glass effect growing as the toggle comes on; the indicator should follow a finger that drags it,
-lighting up on the way; the lit light's source is not the centre of a thumb but the very edge of the
-track — a torch held at the end and shone along it; and there are no ON / OFF captions.
+glass effect growing as the toggle comes on. The indicator should follow a finger that drags it,
+lighting up on the way. The lit light's source is not the center of a thumb but the very edge of the
+track — a torch held at the end and shone along it — and there are no ON / OFF captions.
 
 ## Decisions
 
@@ -36,7 +36,7 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
    never leaks its light into a sheet's or bar's glass, and looks the same in a list, a sheet and a
    preview. R-COMP-42 is amended to name this one exception: a component owns a backdrop only for a
    light it draws itself.
-2. **`glassFill(litContent = true)`.** Regular's optics and colour grading are calibrated for page
+2. **`glassFill(litContent = true)`.** Regular's optics and color grading are calibrated for page
    content, not for a lamp:
    - Regular blurs a 36dp surface 65% deep at 20dp, which spreads a light the size of the
      indicator into a dim smear (and `fullyBlurred`, which the toggle used, erases it entirely).
@@ -45,7 +45,7 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
      these values; the refraction and lighting passes are not simulated and need a device check.
    - Refraction decays over 12dp from the rim — a third of the track height, the proportion the tab
      bar's lens uses — so the light bends along the pill's ends and is left alone in the middle.
-   - Regular's white point (+0.55 light, −0.22 dark) is set to 0 so the light keeps its colour in
+   - Regular's white point (+0.55 light, −0.22 dark) is set to 0 so the light keeps its color in
      both themes. The press response (light under the finger, +0.04 white point) is unchanged.
    - Frosted glass (Android below 13) wears `HazeMaterials.ultraThin` instead of `thin`, so the
      light reads through the tint. The unlit disc is drawn over the glass in both cases and stays
@@ -56,33 +56,32 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
    start, and at the start when unchecked with OFF captioning the end, mirrored in right-to-left
    layouts. `MetoGlassToggleColors` lerps from the off pair to the on pair accordingly.
 4. **A torch at the rim.** The lamp's three layers (shared ambient wash, halo, beam) are soft
-   ovals, longer than they are tall. At the checked rest the beam's source — the hot centre of its
+   ovals, longer than they are tall. At the checked rest the beam's source — the hot center of its
    radial gradient — sits 0.3 track heights in from the end, inside the track's end cap but past
-   its centre, and the beam lies 2× as wide as it is tall, so the track's rounded end cuts its
-   outer half and the beam appears to be shone from the edge of the track along it, fading from
-   the hot source through the core colour into the glow colour towards the middle; the wash and
-   halo are carried the same way (40% and 20% of the distance to the middle). A pill-shaped beam
+   its center, and the beam lies 2× as wide as it is tall. The track's rounded end cuts its outer
+   half and the beam appears to be shone from the edge of the track along it, fading from the hot
+   source through the core color into the glow color towards the middle. The wash and halo are
+   carried the same way (40% and 20% of the distance to the middle). A pill-shaped beam
    (a stadium filled edge to edge with a gradient along the track) and a soft light held in a pill
    were both tried in review and rejected: the lit state is a light, and a light has no edge. On
    the move the light gathers into a short oval of the disc's aspect (`travelSpread`) and
    stretches with its speed as the lens does (`velocityStretch`, whether a spring or a finger
-   moves it). Brushes are centred on the origin and translated to the source, so `drawWithCache`
+   moves it). Brushes are centered on the origin and translated to the source, so `drawWithCache`
    rebuilds them only while the indicator moves and the resting breath redraws cached brushes.
 5. **A disc over the glass when unchecked, dissolving into the lamp.** How lit the indicator is
    follows the travel fraction — ahead of it: a quadratic ease-out (`litAt`), so a toggle dragged
    half way is three quarters lit and the change reads as light early instead of a warm disc that
    only lights up on arrival; the indicator's *place* still follows the travel exactly. The
-   indicator is two layers that cross-fade along that light. The disc — a small, solid, crisp
+   indicator is two layers that cross-fade along that light. The disc is a small, solid, crisp
    **pill** 1.45× as wide as it is tall and 0.58 track heights tall (the track's own shape in
    small, lying along it, and smaller than the lit beam, as a switch's thumb is smaller off than
-   on; a plain ellipse was tried and read as a wrong shape against the pill track; the gathered
-   beam has the same aspect, so the disc dissolves into a light of its own proportions), in the
-   theme's `outline` (Material's colour for an unchecked switch's thumb), its end cap concentric
-   with the start's so the margin runs evenly round it like a thumb's —
-   is drawn **over** the glass as its content at opacity `1 − lit`, so an unchecked toggle shows no
-   glass effect at all (the glass over an empty backdrop is a flat surface). The lamp is drawn
+   on). A plain ellipse was tried and read as a wrong shape against the pill track, while the
+   gathered beam has the same aspect so the disc dissolves into a light of its own proportions.
+   Drawn in the theme's `outline` (Material's color for an unchecked switch's thumb) with its end
+   cap concentric with the start's, it sits **over** the glass as its content at opacity `1 − lit`,
+   so an unchecked toggle shows no glass effect at all. The lamp is drawn
    **behind** the glass at opacity `lit`. As the light grows the disc brightens and then takes the
-   lamp's colour (two Oklab `lerp`s: a straight grey-to-hue lerp dulls halfway on a light theme's
+   lamp's color (two Oklab `lerp`s: a straight gray-to-hue lerp dulls halfway on a light theme's
    dark disc) while it fades, and the refracted, diffused lamp takes over beneath it: the glass
    effect grows with the light. Haze's Glass style is immutable and replaced only through
    recomposition, so the optics themselves cannot follow the travel per frame (R-MOT-4); the
@@ -92,9 +91,9 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
    `MetoGlassToggleColors` is now `core`, `glow`, `thumb` and their disabled counterparts. The
    disc's rest (0.63 heights from the start) and the lamp's (0.3 from the end) make the travel
    asymmetric; a drag still moves the indicator 1:1 over that range.
-6. **The lamp is the theme's primary.** The first versions lit an amber signal colour, independent
-   of the theme; review asked for the primary instead, so "on" is the same colour as every other
-   "on" in the app. The beam's source is `primary` (whitened a little at its very centre) and it
+6. **The lamp is the theme's primary.** The first versions lit an amber signal color, independent
+   of the theme; review asked for the primary instead, so "on" is the same color as every other
+   "on" in the app. The beam's source is `primary` (whitened a little at its very center) and it
    fades into `primaryContainer` — the deeper tone of the same hue on a dark theme, so the light
    falls off like a lamp's, and the paler one on a light theme, where it reads as the light's spill
    on a pale surface. Both come from `MaterialTheme.colorScheme` through
@@ -104,8 +103,8 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
 7. **Drag to toggle.** `toggleable` keeps taps, keyboard and the `Switch` semantics; a horizontal
    drag detector after it in the chain takes the gesture over once the touch slop is crossed, which
    cancels the tap. The indicator follows the finger 1:1 along its travel range, so the light comes
-   on under the finger; the glass is pressed for the length of the drag (a `PressInteraction` at
-   the finger, in the glass's coordinates) so it swells and lights as for a tap; crossing the
+   on under the finger, and the glass is pressed for the length of the drag (a `PressInteraction` at
+   the finger, in the glass's coordinates) so it swells and lights as for a tap. Crossing the
    midpoint plays `thresholdReached()` once, the vocabulary's haptic for a drag that passed the
    point where letting go acts (R-FB-2). On release a flick of 125 dp/s or more (Material's switch
    threshold) goes the way it was thrown, a slower release settles on the nearer rest; the chosen
@@ -134,7 +133,7 @@ track — a torch held at the end and shone along it; and there are no ON / OFF 
   needs a hand on hardware, including a drag inside the scrolling settings list.
 - The selection controls do **not** join. Two attempts to give `MetoCheckbox` and `MetoRadioButton`
   the same lamp under clear glass — first a lamp filling the disc under a transparent-container
-  glass, then a centre light fading out before the ring — were reverted after review: on a 24dp
+  glass, then a center light fading out before the ring — were reverted after review: on a 24dp
   disc the glass has nothing to show and the controls lose the crisp solid fill of R-COMP-22. They
   keep their solid light and share the glass language another way, as press feedback: the tab bar's
   lens over the pressed control (ADR 0016, R-COMP-45).

@@ -61,8 +61,8 @@ private const val TRACK_ALPHA = 0.2f
 private const val PRESSED_SCALE = 0.98f
 
 /**
- * One answer of a poll: its mark, text and — once anybody voted — its share, which grows and
- * shrinks with the counts (R-MOT-1), with the option's colours following its selection. A press
+ * One answer of a poll: its mark, text and, once anybody voted, its share, which grows and
+ * shrinks with the counts (R-MOT-1), with the option's colors following its selection. A press
  * shrinks the row like a tile; the choice itself is reported by [onClick] (the caller decides what
  * the tap means for a single- or multiple-choice poll).
  *
@@ -148,7 +148,7 @@ internal fun PollOptionRow(
     }
 }
 
-/** The colours of one option as they animate towards its selection and lead (R-MOT-2). */
+/** The colors of one option as they animate towards its selection and lead (R-MOT-2). */
 @Immutable
 private class PollOptionColors(val outline: State<Color>, val fill: State<Color>, val bar: State<Color>)
 
@@ -183,7 +183,7 @@ private fun animatePollOptionColors(selected: Boolean, isLeading: Boolean): Poll
 }
 
 /**
- * The rounded surface of an option with its fill and hairline outline; the animated colours and
+ * The rounded surface of an option with its fill and hairline outline; the animated colors and
  * the press scale are read in the draw / layer phases only (R-MOT-4).
  */
 private fun pollOptionSurface(palette: PollOptionColors, pressScale: State<Float>): Modifier = Modifier

@@ -41,7 +41,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
  * lobed star shape keeps morphing and turning on its own axis, lit from within.
  *
  * The outer orb blurs the nearest [LocalMetoBackdropState] (or [LocalMetoOverlayBackdropState])
- * with [MetoGlassDefaults.chromeTint] and wears a top-lit specular glass sheen and rim; inside
+ * with [MetoGlassDefaults.chromeTint] and wears a top-lit specular glass sheen and rim. Inside
  * that glass orb, the outline cycles through the brand's lobed star family (`MetoLoadingMorph.kt`)
  * — a circle into eight-, four-, six- and three-lobed forms and back — whipping round with an
  * underdamped spring bounce on every morph step while its inner light breathes.
@@ -52,7 +52,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
  * @param size The diameter of the outer liquid-glass lens; the morphing shape moves inside it.
  * @param label An optional line under the glass lens, saying what is loading. Merged into the
  *   indicator's announcement.
- * @param colors The colour set; override only through [MetoLoadingIndicatorDefaults.colors].
+ * @param colors The color set; override only through [MetoLoadingIndicatorDefaults.colors].
  */
 @Composable
 public fun MetoLoadingIndicator(

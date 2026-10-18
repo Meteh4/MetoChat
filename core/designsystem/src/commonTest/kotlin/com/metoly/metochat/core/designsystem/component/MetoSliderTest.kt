@@ -80,10 +80,10 @@ class MetoSliderTest {
         val inset = thumbInset(trackHeight = height, thumbHeight = thumb.height)
         val center = thumbCenterX(0f, width = 300f, inset = inset, mirrored = false)
         assertEquals(height / 2f, center - (thumb.width - thumb.height) / 2f, 0.001f)
-        // The margin round the thumb's end is the one above and below it: none, the thumb is as tall
+        // The margin around the thumb's end is the one above and below it: none, the thumb is as tall
         // as the track, so its end lies on the track's end.
         assertEquals(0f, center - thumb.width / 2f, 0.001f)
-        // A shorter thumb keeps the ring's width round its end too.
+        // A shorter thumb keeps the ring's width around its end too.
         val short = thumbInset(trackHeight = height, thumbHeight = 12f)
         val shortCenter = thumbCenterX(0f, width = 300f, inset = short, mirrored = false)
         assertEquals(2f, shortCenter - 12f * THUMB_ASPECT / 2f, 0.001f)

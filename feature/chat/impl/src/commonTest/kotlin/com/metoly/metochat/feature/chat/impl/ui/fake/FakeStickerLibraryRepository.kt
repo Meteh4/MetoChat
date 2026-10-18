@@ -79,7 +79,7 @@ internal class FakeStickerLibraryRepository : StickerLibraryRepository {
     override suspend fun loadPhoto(file: LocalFile): AppResult<ByteArray, StickerLibraryError> =
         AppResult.Success(byteArrayOf(1, 2, 3))
 
-    /** What the next automatic cut-out returns; the device has none by default. */
+    /** What the next automatic cutout returns; the device has none by default. */
     var cutoutResult: AppResult<ByteArray, StickerLibraryError> = AppResult.Failure(StickerLibraryError.ProcessingFailed)
 
     override suspend fun removeBackground(file: LocalFile): AppResult<ByteArray, StickerLibraryError> = cutoutResult

@@ -23,11 +23,11 @@ profile photo follows — in the group photos migration (`20261015120800`).
 
 `UserRepository` is implemented by every fake that reads profiles (contacts, groups, chat). Adding
 five write operations to it would have touched all of them for a feature only the profile screen
-uses. `ProfileRepository` (core:domain) holds exactly the writes of the signed-in user's own row —
-`updateDetails`, `updateBio`, `updateAvatar`, `removeAvatar` — and `checkUsernameAvailability`;
+uses. `ProfileRepository` (core:domain) holds the writes of the signed-in user's own row —
+`updateDetails`, `updateBio`, `updateAvatar`, `removeAvatar` — and `checkUsernameAvailability`.
 `OfflineFirstProfileRepository` (core:data) implements it: every write goes to PostgREST with
-`select` so the **returned row** is upserted into Room, and the screen, which observes Room through
-`ObserveCurrentUserProfileUseCase`, shows a change only once the server confirmed it. Nothing is
+`select` so the **returned row** is upserted into Room, and the screen (which observes Room through
+`ObserveCurrentUserProfileUseCase`) shows a change only once the server confirmed it. Nothing is
 written optimistically: a refused edit leaves the screen as it was and says why.
 
 Validation is decided on the device, in the use cases, before anything is sent (`PersonNameValidator`,
@@ -39,8 +39,8 @@ the unique constraint (`23505`), mapped in `ProfileErrorMapper`.
 
 Every RPC (`p.display_name`), every list item and every notification reads `display_name`. The new
 `first_name` / `last_name` columns do not replace it: a trigger (`profiles_sync_display_name`) keeps
-`display_name = first_name ‖ ' ' ‖ last_name` once a first name exists, and accounts from before this
-migration keep their sign-up name until they edit it — the details sheet then starts from that name
+`display_name = first_name ‖ ' ' ‖ last_name` once a first name exists. Accounts from before this
+migration keep their sign-up name until they edit it; the details sheet then starts from that name
 split at its last space, a suggestion the user corrects once. `display_name`'s check grows from 32 to
 65 characters (32 + space + 32) for that reason. The client sends `display_name` with the names as
 well, so a project whose trigger is missing still shows the right name.
@@ -50,7 +50,7 @@ well, so a project whose trigger is missing still shows the right name.
 Profile photos are shown wherever a user appears — lists, bubbles, group members — and OAuth avatars
 are public URLs already, so the bucket is **public**: no signed URLs, no per-image auth headers, plain
 `avatar_url`. A photo is re-encoded as JPEG (512 px, quality 86, the group photo compressor at a
-smaller edge) and uploaded to `<user_id>/<uuid>.jpg` — never overwritten — then `avatar_url` is
+smaller edge) and uploaded to `<user_id>/<uuid>.jpg` — never overwritten. Then `avatar_url` is
 updated and the previous object deleted (only if its URL is in this bucket; an OAuth URL is left
 alone). A fresh path per change means every avatar URL is immutable and can be cached forever, and a
 failed `avatar_url` update deletes its own upload so nothing is orphaned. RLS lets a user write only
@@ -64,8 +64,8 @@ do — never by stopping the page at the bar's edge.
 
 Each editable part opens a glass bottom sheet (`MetoGlassModalBottomSheet`) over the profile: photo
 (choose / remove), profile information (first name, last name, username), bio, notifications. The
-screen is one `ProfileUiState` with `sheet: ProfileSheet?`; each sheet holds its own `TextFieldState`
-(UDF: the text is transient UI state) while the view model holds what it decided — per-field errors
+screen is one `ProfileUiState` with `sheet: ProfileSheet?`, and each sheet holds its own `TextFieldState`
+(UDF: the text is transient UI state). Meanwhile, the view model holds what it decided: per-field errors
 cleared on the next edit, `isSaving` that also blocks dismissal, and the username's availability,
 looked up 500 ms after typing pauses (`collectLatest`, so a newer keystroke cancels the request) and
 never for the user's own handle or a malformed one. Save is offered only once something changed.
@@ -79,11 +79,11 @@ characters, then `maxLength(20)`.
 `MetoEditableAvatar` is the photo (a content slot, so Coil stays in core:ui) with a round glass
 `MetoGlassIconButton` over its bottom-end rim; the photo is captured as a backdrop the component owns
 (R-COMP-42) so the glass refracts the photo alone, and the pencil becomes a progress ring while a
-change is in flight (R-COMP-46). `MetoDisclosureRow` is the settings tile — its own rounded surface,
-the subject's icon in a disc lit in the subject's colour (`MetoSettingColors`, the attachment menu's
-disc), title, quieter second line, mirrored chevron — stacked `sm` apart like every list of the app,
-shrinking under the finger instead of rippling (R-COMP-47); a card of rows divided by lines was
-tried first and dropped because no list of the app reads that way. `MetoTextField`
+change is in flight (R-COMP-46). `MetoDisclosureRow` is the settings tile: its own rounded surface,
+the subject's icon in a disc lit in the subject's color (`MetoSettingColors`, the attachment menu's
+disc), title, quieter second line, and mirrored chevron. Tiles are stacked `sm` apart like every list
+of the app, shrinking under the finger instead of rippling (R-COMP-47); a card of rows divided by
+lines was tried first and dropped because no list of the app reads that way. `MetoTextField`
 gains `lineLimits` for the bio, `MetoGlassIconButton` a `size` with the touch target kept at 48 dp,
 and `MetoPrimaryButton` an `icon`, so logging out can be the primary button it should be.
 

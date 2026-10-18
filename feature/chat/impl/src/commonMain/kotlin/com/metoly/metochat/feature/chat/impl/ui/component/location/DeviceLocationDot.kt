@@ -31,7 +31,7 @@ private val RingColor = Color.White
 
 /**
  * Where the device is: the blue dot of every maps app, a white ring around it and a faint halo.
- * It is drawn with its centre at the centre of its box, for an `OsmMapMarker`. On arrival the
+ * It is drawn with its center at the center of its box, for an `OsmMapMarker`. On arrival the
  * halo swells out from the dot once (R-MOT-1), then holds still — no pulsing loop on a map that
  * may stay open for a while.
  */

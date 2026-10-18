@@ -15,14 +15,15 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 
 /**
- * A person as one tile of a list (R-COMP-47): the app's settings tile with the avatar where the
- * lit icon disc would be, so friends to pick, members of a group and found users read as the same
- * list as the settings around them. The [title] is the name the app shows for people (the display
- * name, else the handle) and [supportingText] the quieter second line (the handle, say).
+ * A person as one tile of a list (R-COMP-47). It uses the app's settings tile with the avatar
+ * where the lit icon disc would be, so friends to pick, members of a group, and found users read
+ * as the same list as the settings around them. The [title] is the name the app shows for people
+ * (the display name, else the handle) and [supportingText] the quieter second line (the handle,
+ * say).
  *
- * A tile with an [onClick] is a button; one that is a choice ([selected] not `null`) is a radio
- * button or a checkbox by [role], and the chosen one is lit faintly — put the matching control in
- * [trailing] with no click of its own, the tile answers the tap.
+ * A tile with an [onClick] is a button. One that is a choice ([selected] not `null`) is a radio
+ * button or a checkbox by [role], and the chosen one is lit faintly; put the matching control in
+ * [trailing] with no click of its own so the tile answers the tap.
  *
  * @param isOnline Shows the presence dot on the avatar; `null` hides it.
  * @param avatarSource Where the avatar comes from when it is not a plain URL (a local file).

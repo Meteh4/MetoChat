@@ -44,7 +44,7 @@ app versions keep working.
 
 ### 2. Room 3 as the device database (`core:database`)
 - **Room 3** (`androidx.room3`), stable and multiplatform, runs on the **bundled SQLite driver**.
-  Every platform therefore gets the same SQLite version and the same behaviour.
+  Every platform therefore gets the same SQLite version and the same behavior.
   - Rejected: SQLDelight (SQL-first, more boilerplate for observing queries) and a hand-made file
     cache (no queries, no transactions).
 - **Tables:** `conversations`, `messages`, `outbox`, `friends`, `friend_requests`, `profiles`,

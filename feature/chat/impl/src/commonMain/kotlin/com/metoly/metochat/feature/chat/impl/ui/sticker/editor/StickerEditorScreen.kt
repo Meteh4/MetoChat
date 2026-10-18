@@ -46,13 +46,13 @@ import com.metoly.metochat.feature.chat.impl.ui.component.FloatingTopBar
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The sticker editor: a full screen over the chat, in the language of the map screens — the
+ * The sticker editor: a full screen over the chat, in the language of the map screens. The
  * photo on a checkerboard is the backdrop, and everything else is glass floating over it. The
- * top row has the back button, the title and undo/redo; the zoom buttons sit at the right edge
+ * top row has the back button, the title and undo/redo. The zoom buttons sit at the right edge
  * above the bottom card, which holds the tool hint, the brush size, the tool row and the button
  * that leads to the save sheet. Back asks before edits are thrown away.
  *
- * The photo is decoded here, once, at the editor's working size; the automatic cut-out arrives
+ * The photo is decoded here, once, at the editor's working size. The automatic cutout arrives
  * through [StickerEditorUi.cutout] and is applied as a mask, so it can be undone and refined
  * with the brushes like any other edit.
  */

@@ -80,10 +80,10 @@ private const val CountCap = 99
 private const val SearchDebounceMillis = MetoUserSearch.DEBOUNCE_MILLIS
 
 /**
- * The search bar that takes the place of the top bar while this chat is being searched: a round
- * glass X to close it and a glass field carrying the search icon, the term, a clear button and the
- * number of matches. Like the top bar it is tinted glass ([MetoGlassDefaults.chromeTint]) over the
- * messages scrolling underneath (the nearest `LocalMetoBackdropState`).
+ * The search bar that takes the place of the top bar while this chat is being searched. It has a
+ * round glass X to close it and a glass field carrying the search icon, the term, a clear button
+ * and the number of matches. Like the top bar it is tinted glass ([MetoGlassDefaults.chromeTint])
+ * over the messages scrolling underneath (the nearest `LocalMetoBackdropState`).
  *
  * @param resultCount the matches found so far, `null` while they are not known (the field is then
  *   empty after the term).

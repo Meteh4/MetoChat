@@ -61,7 +61,7 @@ down each other's subscription. `SharedRealtimeChannels` (core:network) referenc
 Broadcast channels:
 - The first collector holds the topic; it is left 15 s after the last one stops.
 - Holding, joining and replacing lost channels belong to `RealtimeChannelSupervisor`, so
-  cancelling one collector never interrupts a join that another collector is waiting for
+  canceling one collector never interrupts a join that another collector is waiting for
   (superseded in detail by [ADR 0007](0007-self-healing-realtime.md)).
 - `broadcastIfJoined` only sends while the channel is `SUBSCRIBED`. Otherwise, supabase-kt would fall
   back to a REST call for every typing event.

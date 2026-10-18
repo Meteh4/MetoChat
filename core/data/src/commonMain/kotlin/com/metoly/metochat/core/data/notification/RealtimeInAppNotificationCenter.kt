@@ -36,8 +36,8 @@ import kotlinx.coroutines.launch
  * Announces new messages inside the running app.
  *
  * It follows the **same inbox signal** the chat list does — the database tells the client that a
- * conversation changed — and refetches the newest conversations whenever it rings, so an
- * announcement never needs a second realtime channel and can never disagree with the list the user
+ * conversation changed — and refetches the newest conversations whenever it rings. An announcement
+ * therefore never needs a second realtime channel and can never disagree with the list the user
  * sees behind the banner. Nothing is fetched while the app is in the background (the OS push covers
  * that) or while the device is offline.
  *

@@ -16,7 +16,7 @@ first, privately backed up — and rough on top:
   to find a sticker sent yesterday, no way to rename a pack, and no way to keep a sticker a
   friend had sent.
 - **The editor was a sheet with a fixed canvas.** Brushes at one scale, no zoom, no way to turn
-  a photo that arrived sideways, no undo, and the automatic cut-out replaced the picture instead
+  a photo that arrived sideways, no undo, and the automatic cutout replaced the picture instead
   of becoming an edit.
 - **GIFs were refused.** The server allowed `image/png` and `image/webp` only, in the backup
   rows, the bucket and `send_message`; the client agreed. Animated WebP worked, but no device
@@ -38,7 +38,7 @@ and refused in the next. The database mirrors it: `20261022120000_gif_stickers.s
 `sticker_pack_items` type and path constraints, the `sticker-library` bucket and `send_message`
 to `image/gif`, and nothing else — a GIF travels as itself, end to end.
 
-### 2. Animations are normalised on the way in, never on the way out
+### 2. Animations are normalized on the way in, never on the way out
 
 `StickerAnimationNormalizer` (`core:data`, ImageKodec) sees every file that enters a pack —
 picked from the device or saved from the editor — through `StickerFileImporter`. A still, or an
@@ -56,7 +56,7 @@ and cache are sized to the same numbers.
 `sticker_recent_uses` (Room 11, `MIGRATION_10_11`) keeps the last 24 stickers sent from this
 device, newest first, as `StickerRef`s — a pack sticker by pack and sticker id, a bundled one by
 its id. `SendSticker` carries the ref it was picked from and the view model records the use after
-sending; the picker's Recent section is `observeRecentStickers()` filtered against the live
+sending. The picker's Recent section is `observeRecentStickers()` filtered against the live
 packs, so a sticker whose pack is gone leaves the list with it. The list is deliberately not
 backed up: it is a convenience of the hand that sent them, not part of the library.
 
@@ -65,8 +65,8 @@ backed up: it is a convenience of the hand that sent them, not part of the libra
 `StickerEditorScreen` replaces the editor sheet. The photo on an edge-to-edge checkerboard is the
 backdrop (`metoBackdropSource`), and everything over it is the chat's floating glass chrome
 (`FloatingTopBar`, `FloatingTitlePill`, `FloatingCard` — the map screens' chrome of ADR 0021,
-generalised in `ui/component/FloatingChrome.kt`): back, title and undo/redo on top; round zoom
-buttons with a level readout at the right edge; the bottom card with the tool hint, the brush
+generalized in `ui/component/FloatingChrome.kt`). That chrome provides back, title and undo/redo on top; round zoom
+buttons with a level readout at the right edge; and the bottom card with the tool hint, the brush
 size, the tool row and the button that leads to saving. Back asks before edits are thrown away.
 
 Inside:
@@ -76,13 +76,13 @@ Inside:
   1.5×, a Move tool pans with one finger and a drag outside the image always pans. The brushes
   paint in source pixels, so zoomed in they paint finer — the fine control the brief asked for.
 - **Edits as a mask.** Erase and Restore paint a mask multiplied into the source alpha at draw
-  time; Crop drags a frame with a 5 % minimum; the automatic cut-out (`RemoveStickerBackground`,
+  time; Crop drags a frame with a 5 % minimum. The automatic cutout (`RemoveStickerBackground`,
   the device segmenter) arrives as `StickerEditorUi.cutout` and is applied as a mask stroke like
   any other edit, so it can be undone and refined instead of replacing the picture. The segmenter
   works on stored pixels, so its result is turned the way the photo was decoded. Undo and redo
   keep 24 steps.
 - **Tools are a tool row.** `MetoLabeledIconButton` gained `selected` (R-COMP-50): the active
-  tool keeps its disc lit, wears its own colour and is announced; rotate, flip and the automatic
+  tool keeps its disc lit, wears its own color and is announced; rotate, flip and the automatic
   step stay plain actions in the same row.
 - **Saving is a sheet.** `StickerSaveSheet` renders the finished 512² sticker with the very code
   that exports it (`renderEditedSticker`), offers the white outline as a toggle and takes the
@@ -97,7 +97,7 @@ and under it:
 
 - **The shelf** (`StickerShelf`): Recent, Included (the app's own stickers), the user's packs with
   their first sticker as the cover, and New pack — each the attachment panel's lit disc with a caption
-  (`MetoLabeledIconButton`, or `PackCover` drawn to match), the open one ringed in its colour.
+  (`MetoLabeledIconButton`, or `PackCover` drawn to match), the open one ringed in its color.
 - **The section** (`StickerSectionPage`): a `MetoSectionCaption` with the count and, for a pack,
   the `MoreVert` menu (`MetoDropdownMenu`: Rename, Delete), over an adaptive grid of 84 dp cells
   (`StickerGrid`). A pack's first two cells are its actions — From photo, Import files — as lit
@@ -123,8 +123,8 @@ Tapping a sticker bubble (`StickerBody.onOpen`, enabled like the media bodies) o
 GIF plays — and the user's packs as `MetoSettingTile`s to keep it in, plus a tile that starts a
 new pack. `SaveStickerToPack` takes the message's bytes (the bounded sticker cache first, else
 `LoadImageBytesUseCase`), sniffs their type from the header (`stickerMimeTypeOf`, ImageKodec —
-the message's declared type is not trusted for what is written into the library) and saves them
-through the importer under that type, so a GIF stays a GIF. The app's own stickers only say
+the message's declared type is not trusted for what is written into the library), and saves them
+through the importer under that type so a GIF stays a GIF. The app's own stickers only say
 where they already live.
 
 ## Consequences
@@ -140,12 +140,14 @@ where they already live.
 - The picker's cells read their files once the grid rests and play animations in place; a pack of
   many GIFs costs decoded frames while it is open, bounded by the per-sticker budget and the
   shared decode cache.
-- GIF export is 1-bit alpha: an animation the normaliser re-encodes loses soft edges (pixels under
+- GIF export is 1-bit alpha: an animation the normalizer re-encodes loses soft edges (pixels under
   50 % alpha become transparent, the rest opaque). Stills are never re-encoded, so a PNG or WebP
   sticker keeps its anti-aliased edge.
-- Not done, proposed for later: **sticker search** (names are stored; a search field over the
-  open pack is a small addition), **reordering** within a pack (positions exist, drag-to-reorder
-  does not), **sharing a pack** between accounts (the backup is private by design — a share would
-  be a new public path with its own policy), **a sticker suggestion row** above the keyboard from
-  the recent list when the composer holds an emoji, and **animated WebP export** from the editor
-  (the codec writes only still WebP today).
+- Not done, proposed for later:
+  - **Sticker search** (names are stored; a search field over the open pack is a small addition).
+  - **Reordering** within a pack (positions exist, drag-to-reorder does not).
+  - **Sharing a pack** between accounts (the backup is private by design — a share would be a new
+    public path with its own policy).
+  - **A sticker suggestion row** above the keyboard from the recent list when the composer holds an
+    emoji.
+  - **Animated WebP export** from the editor (the codec writes only still WebP today).

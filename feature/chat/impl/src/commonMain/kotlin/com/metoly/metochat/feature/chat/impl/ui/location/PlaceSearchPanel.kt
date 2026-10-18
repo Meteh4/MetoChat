@@ -44,10 +44,10 @@ private val PlaceholderTileHeight = 72.dp
 private val MessageDiscSize = 56.dp
 
 /**
- * What the picker shows instead of the map while a place is being searched: an opaque panel in
- * the surface colour under the search pill, with the results as the app's tiles — the place's
- * name, its address under it, the location disc — or a word about the state of the search: a
- * hint before the first search, placeholders while it runs, "no places" after an empty one. The
+ * What the picker shows instead of the map while a place is being searched. It is an opaque panel
+ * in the surface color under the search pill, with the results as the app's tiles (the place's
+ * name, its address under it, the location disc), or a word about the state of the search: a hint
+ * before the first search, placeholders while it runs, or "no places" after an empty one. The
  * panel is opaque, so the tiles are the flat ones of a sheet, not glass over the hidden map.
  */
 @Composable
@@ -122,7 +122,7 @@ private fun SearchingPlaceholders() {
     }
 }
 
-/** A disc and a line or two, centred in the panel: the search has nothing else to show yet. */
+/** A disc and a line or two, centered in the panel: the search has nothing else to show yet. */
 @Composable
 private fun PanelMessage(icon: DrawableResource, title: String?, text: String) {
     Column(

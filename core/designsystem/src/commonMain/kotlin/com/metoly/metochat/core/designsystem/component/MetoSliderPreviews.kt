@@ -19,13 +19,12 @@ import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 /**
- * The slider live, at both ends of its range, in another colour and disabled. The first two hold
+ * The slider live, at both ends of its range, in another color and disabled. The first two hold
  * their value with `remember`, so tapping or dragging them in an interactive preview exercises the
- * whole behaviour — the thumb gliding to the finger and turning into the lens, the beam following
- * it, the spring on release — exactly as a screen would drive it. The light and the track are the
- * slider's own backdrops (R-COMP-42), so a preview shows the same glass a screen does wherever
- * runtime shaders exist, and the frosted fallback where they do not; nothing comes from outside the
- * component (R-COMP-35).
+ * whole behavior: the thumb gliding to the finger and turning into the lens, the beam following
+ * it, and the spring on release. The light and the track are the slider's own backdrops
+ * (R-COMP-42), so a preview shows the same glass a screen does wherever runtime shaders exist, and
+ * the frosted fallback where they do not; nothing comes from outside the component (R-COMP-35).
  */
 @Preview(name = "MetoSlider light", showBackground = true)
 @Composable

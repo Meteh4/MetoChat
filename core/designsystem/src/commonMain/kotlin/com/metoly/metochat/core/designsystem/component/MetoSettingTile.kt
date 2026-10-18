@@ -33,12 +33,12 @@ import org.jetbrains.compose.resources.DrawableResource
 /**
  * One tile of a settings list: the app's rounded list tile ([MetoGlassSurface]: glass over a
  * backdrop, the low container otherwise), stacked by the caller [MetoSpacing.sm] apart, never
- * rows inside one card divided by lines. Inside: the subject's [icon] in a round disc lit in the
- * subject's own colour ([tint], one of [MetoSettingColors]) with the shared faint ring — the
- * attachment menu's disc, so the two read as one family — the [title], an optional quieter second
- * line ([supportingText]: what the tile holds, or its current value) and whatever the tile ends
- * in ([trailing]: a chevron for a tile that opens more, see [MetoDisclosureRow]; a switch; nothing
- * for a plain action such as "Leave group").
+ * rows inside one card divided by lines. Inside: the subject's [icon] sits in a round disc lit in
+ * the subject's own color ([tint], one of [MetoSettingColors]) with the shared faint ring, the
+ * attachment menu's disc so the two read as one family. Beside it are the [title], an optional
+ * quieter second line ([supportingText]: what the tile holds, or its current value), and whatever
+ * the tile ends in ([trailing]: a chevron for a tile that opens more, see [MetoDisclosureRow], a
+ * switch, or nothing for a plain action such as "Leave group").
  *
  * With an [onClick] the whole tile is the target (at least [MetoSpacing.touchTarget] tall) and it
  * answers a press itself (R-COMP-24): it shrinks a little and the disc brightens under the
@@ -46,15 +46,15 @@ import org.jetbrains.compose.resources.DrawableResource
  * disabled tile is muted and does not respond.
  *
  * A list of people is the same tile with a person in the disc's place: [leading] replaces the
- * icon disc (an avatar, say), so members and settings read as one list language.
+ * icon disc (such as an avatar), so members and settings read as one list language.
  *
  * A tile can also be one choice of a list ([selected] not `null`): it then carries selection
- * semantics (a radio button or a checkbox, by [role]) instead of a button's, and a chosen tile is
- * lit faintly in the brand colour under its content, so the choice reads from across the room and
+ * semantics (a radio button or a checkbox, by [role]) instead of a button's. A chosen tile is
+ * lit faintly in the brand color under its content, so the choice reads from across the room and
  * not only from the control at its end.
  *
- * @param titleColor The title's colour: the theme's content colour, or `error` for a destructive
- *   action (with [tint] in the same colour, so the disc says it too).
+ * @param titleColor The title's color: the theme's content color, or `error` for a destructive
+ *   action (with [tint] in the same color, so the disc says it too).
  * @param leading What stands where the icon disc would, instead of it; `null` for the disc.
  * @param selected Whether this tile is the (or a) chosen one; `null` for a tile that is not a
  *   choice at all.

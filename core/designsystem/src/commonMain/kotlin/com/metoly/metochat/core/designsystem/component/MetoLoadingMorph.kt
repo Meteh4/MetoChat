@@ -29,8 +29,8 @@ import kotlin.math.sqrt
  * A shape is therefore described by how many lobes it has and how deeply they cut, and morphing is
  * a **cross-fade between two of them**: the outgoing shape's depth fades out while the incoming
  * one's fades in. Both lobe counts stay whole numbers, so the outline always closes on itself
- * exactly — the seam a fractional lobe count would leave never appears — while the blend in
- * between reads as one organic shape turning into the next.
+ * exactly without leaving the seam a fractional lobe count would produce. The blend in between
+ * reads as one organic shape turning into the next.
  *
  * The cycle passes through the brand's eight lobes ([com.metoly.metochat.core.designsystem.decoration.RoundedStarShape]
  * is an eight-lobed star), so the loader is the app's own shape language in motion rather than a
@@ -113,13 +113,13 @@ internal fun morphTurnAt(progress: Float): Float {
 }
 
 /**
- * How far through its turn one morph step is at [t] of that step: an underdamped spring's step
- * response, so the shape whips round, overshoots the turn by about a tenth of it, rebounds once and
- * holds — the bounce Material 3's indicator gets from driving its morph at `dampingRatio = 0.6`.
+ * How far through its turn one morph step is at [t] of that step. It uses an underdamped spring's
+ * step response, so the shape whips round, overshoots the turn by about a tenth, rebounds once,
+ * and holds — the bounce Material 3's indicator gets from driving its morph at `dampingRatio = 0.6`.
  */
 internal fun turnBounce(t: Float): Float = turnSpring(t.coerceIn(0f, 1f)) / TURN_SETTLED
 
-/** The spring's response before the normalisation that lands its end on exactly 1. */
+/** The spring's response before the normalization that lands its end on exactly 1. */
 private fun turnSpring(x: Float): Float =
     1f - exp(-TURN_DAMPING * TURN_SPAN * x) * (cos(TURN_WAVE * x) + TURN_DAMPING_RATIO * sin(TURN_WAVE * x))
 

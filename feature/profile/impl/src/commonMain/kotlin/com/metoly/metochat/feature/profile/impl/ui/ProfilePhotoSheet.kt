@@ -29,7 +29,7 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * What to do with the profile photo: choose a new one from the library, or remove the current
- * one — two tiles (R-COMP-47), the second in the error colour. Opened only while there is a
+ * one, as two tiles (R-COMP-47) with the second in the error color. Opened only while there is a
  * photo; without one the picker opens right away.
  */
 @OptIn(ExperimentalMaterial3Api::class)

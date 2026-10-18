@@ -46,7 +46,7 @@ public interface MessageRepository {
 
     /**
      * Removes a failed message, or cancels one whose files are still being prepared or uploaded.
-     * A message already handed to the server cannot be cancelled any more.
+     * A message already handed to the server cannot be canceled any more.
      */
     public fun discardMessage(conversationId: ConversationId, clientId: ClientMessageId)
 

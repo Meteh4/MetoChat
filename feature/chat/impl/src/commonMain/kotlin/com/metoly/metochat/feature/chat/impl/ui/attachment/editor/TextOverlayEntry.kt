@@ -61,8 +61,8 @@ import org.jetbrains.compose.resources.stringResource
 internal class TextEntry(val id: String?, val initialText: String)
 
 /**
- * The text entry over the editor: a dim scrim, the text being typed large and centred in its
- * colour and style, the keyboard under it, and done / cancel in the top corners. Typing is the
+ * The text entry over the editor: a dim scrim, the text being typed large and centered in its
+ * color and style, the keyboard under it, and done / cancel in the top corners. Typing is the
  * only thing on screen; the canvas hides the text being edited meanwhile.
  */
 @Composable
@@ -132,7 +132,7 @@ internal fun TextOverlayEntry(
     }
 }
 
-/** Large, centred and bold, in the colour the text will have; the outline style draws a stroke. */
+/** Large, centered and bold, in the color the text will have; the outline style draws a stroke. */
 @Composable
 private fun entryTextStyle(color: Color, style: TextStyleUi): TextStyle {
     val base = MaterialTheme.typography.headlineMedium.copy(

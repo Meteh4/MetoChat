@@ -283,7 +283,7 @@ internal fun Modifier.longPressAnywhere(enabled: Boolean, onLongPress: () -> Uni
         }
     }
 
-/** Returns when pointer [id] is lifted, cancelled, or moves more than [slop] from [start]. */
+/** Returns when pointer [id] is lifted, canceled, or moves more than [slop] from [start]. */
 private suspend fun AwaitPointerEventScope.awaitReleaseOrMove(
     id: PointerId,
     start: Offset,

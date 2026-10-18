@@ -36,8 +36,8 @@ import kotlinx.coroutines.launch
 /**
  * MetoChat's circular checkbox (see `COMPONENT_RULES.md`, R-COMP-*).
  *
- * Unchecked, it is an empty circle with a 2dp light-grey ring. When [checked], it lights
- * up: the disc fills with solid, lit colour inside the ring and casts only a short
+ * Unchecked, it is an empty circle with a 2dp light-gray ring. When [checked], it lights
+ * up: the disc fills with solid, lit color inside the ring and casts only a short
  * reflection onto the surface hugging the ring (half a radius out) — the rest of the
  * light never leaves the component. Light, not glass (no blur, no translucency, no
  * specular highlight). While the light settles, the check mark draws itself stroke by
@@ -45,15 +45,15 @@ import kotlinx.coroutines.launch
  *
  * There is deliberately no Material ripple (no default Material 3 indication): the press
  * feedback is the circle itself. Under the finger the disc shrinks and a soft circular wash
- * fills the interior of the ring, while the tab bar's lens grows out of its centre — a disc of
- * clear glass, tinted with the checked colour, that rises past the ring and stays as long as the
- * finger holds the checkbox ([MetoPressLens], R-COMP-45); on release the lens shrinks back in
- * (a quick tap still sees it grow all the way first) and the disc springs back with a pop,
+ * fills the interior of the ring, while the tab bar's lens grows out of its center. That lens is a
+ * disc of clear glass, tinted with the checked color, that rises past the ring and stays as long
+ * as the finger holds the checkbox ([MetoPressLens], R-COMP-45). On release the lens shrinks back
+ * in (a quick tap still sees it grow all the way first) and the disc springs back with a pop,
  * growing into the new state. A toggle the checkbox performs itself is also felt with
  * `MetoHaptics.toggled` (R-FB-2); a display-only checkbox plays nothing, because its parent
  * owns that tap.
  *
- * One animated progress value drives the glow, the ring colour and the check mark, and it is
+ * One animated progress value drives the glow, the ring color and the check mark, and it is
  * read only in the draw / layer phases, so animating never recomposes (R-MOT-4, R-PERF-5).
  * The first composition never animates: a checkbox that is already checked when it scrolls
  * into view is simply shown checked (R-MOT-3).
@@ -67,7 +67,7 @@ import kotlinx.coroutines.launch
  * @param onCheckedChange Called with the new value on tap, or `null` for a display-only
  *   indicator driven by a parent that owns the click and the semantics.
  * @param enabled Disabled checkboxes do not respond and are drawn muted.
- * @param colors The colour set; override only through [MetoCheckboxDefaults.colors].
+ * @param colors The color set; override only through [MetoCheckboxDefaults.colors].
  * @param interactionSource Hoist this to observe or drive the press state from outside;
  *   a private one is created when omitted.
  */
@@ -189,7 +189,7 @@ private fun DrawScope.drawMetoCheckbox(progress: Float, pressedProgress: Float, 
             center = center,
         )
     }
-    // The 2dp ring: its colour follows the glow from light grey to the checked colour.
+    // The 2dp ring: its color follows the glow from light gray to the checked color.
     drawCircle(
         color = colors.borderColorFor(enabled = enabled, progress = settled),
         radius = radius - borderWidth / 2f,

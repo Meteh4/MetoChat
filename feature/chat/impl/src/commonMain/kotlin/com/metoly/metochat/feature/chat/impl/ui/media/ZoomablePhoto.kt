@@ -107,8 +107,8 @@ private fun Size.isUsable(): Boolean = this != Size.Unspecified && width > 0f &&
 
 /**
  * The extra scale that keeps content of [content] size fitting the [viewport] while it is rotated
- * by [degrees]: 1 upright, the ratio of the sideways fit to the upright fit at a quarter turn,
- * and smoothly in between during the animation.
+ * by [degrees]. It is 1 upright, the ratio of the sideways fit to the upright fit at a quarter
+ * turn, and smoothly in between during the animation.
  */
 internal fun sidewaysScale(viewport: Size, content: Size?, degrees: Float): Float {
     if (content == null || viewport.width <= 0f || viewport.height <= 0f || content.width <= 0f || content.height <= 0f) return 1f

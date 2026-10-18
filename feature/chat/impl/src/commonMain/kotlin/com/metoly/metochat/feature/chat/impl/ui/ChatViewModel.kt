@@ -357,7 +357,7 @@ internal class ChatViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
     /**
-     * A state flow rather than `onStart { emit(MessagesState()) }`: when the streams restart after
+     * A state flow rather than `onStart { emit(MessagesState()) }`. When the streams restart after
      * the screen was away (media viewer, app in the background), the chat keeps showing its
      * messages instead of flashing the loading placeholder, which would also recreate the list
      * and lose the reading position.
@@ -797,7 +797,7 @@ internal class ChatViewModel(
     }
 
     /**
-     * The automatic cut-out runs on the original file and hands the editor a transparent PNG; the
+     * The automatic cutout runs on the original file and hands the editor a transparent PNG; the
      * editor turns it into a mask over its own canvas, so crop, strokes and undo keep working.
      */
     private fun removeStickerBackground() {
@@ -942,7 +942,7 @@ internal class ChatViewModel(
     }
 
     /**
-     * One vote at a time per poll: a choice made while the earlier one is still on its way waits
+     * One vote at a time per poll. A choice made while the earlier one is still on its way waits
      * and only the latest waiting choice is sent, so quick re-taps cannot overtake each other on
      * the server. The answer shows at once either way (the repository stores it before asking).
      */
@@ -1361,9 +1361,9 @@ internal class ChatViewModel(
 
     /**
      * One download, reporting how far it is into [downloads]. The report is written from the
-     * download's own thread — snapshot state is safe to write anywhere — and a tick that would not
-     * move the ring is dropped there, so a fast download does not redraw its bubble hundreds of
-     * times (R-PERF-9).
+     * download's own thread because snapshot state is safe to write anywhere. A tick that would
+     * not move the ring is dropped there, so a fast download does not redraw its bubble hundreds
+     * of times (R-PERF-9).
      */
     private suspend fun fetch(source: MediaSource, file: MediaFileUi) = useCases.media.downloadMedia(
         source = source,

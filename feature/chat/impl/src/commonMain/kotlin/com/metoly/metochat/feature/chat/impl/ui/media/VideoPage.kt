@@ -57,8 +57,8 @@ private const val LOADING_INDICATOR_DELAY_MS = 400L
  * the viewer's chrome. The controls are not drawn here: the page reports its [VideoPlayback]
  * through [onActiveChange] while it is current, and the chrome above the pager shows them, so
  * the glass blurs the video instead of blurring itself. [quarterTurns] rotates it, like photos.
- * The poster frame covers the player only until the video has first played; a seek — above all a
- * live scrub's seeks, every hundred milliseconds — loads briefly and must never flash the poster
+ * The poster frame covers the player only until the video has first played. A seek (especially a
+ * live scrub's seeks, every hundred milliseconds) loads briefly and must never flash the poster
  * or the spinner over the frame being chosen. The media editor previews a trim through [window]
  * and a mute through [muted] (ADR 0028).
  */
@@ -129,7 +129,7 @@ internal fun VideoPage(
 }
 
 /**
- * Opens the video the first time the page is current and plays it; plays on when the page is
+ * Opens the video the first time the page is current and plays it. It plays on when the page is
  * current again (an ended video from its start, through [VideoPlayback.play]) and pauses when it
  * is swiped away or the app goes to the background.
  */

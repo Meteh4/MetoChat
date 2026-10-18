@@ -9,11 +9,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.Dp
 
 /**
- * The faint light-grey ring that edges the app's own controls: the glass floating action button,
- * the circular selection controls and the labelled icon button all wear this one ring, so it is
+ * The faint light-gray ring that edges the app's own controls: the glass floating action button,
+ * the circular selection controls and the labeled icon button all wear this one ring, so it is
  * defined once instead of per component.
  *
- * It is an edge, not a frame — a control is recognised by its shape, its icon and its light, and
+ * It is an edge, not a frame — a control is recognized by its shape, its icon and its light, and
  * the ring only separates it from busy content.
  */
 public object MetoBorder {
@@ -26,7 +26,7 @@ public object MetoBorder {
      */
     public const val ALPHA: Float = 0.31f
 
-    /** The ring colour: the theme's `outlineVariant` at [ALPHA], so it follows light and dark. */
+    /** The ring color: the theme's `outlineVariant` at [ALPHA], so it follows light and dark. */
     public val color: Color
         @Composable
         @ReadOnlyComposable

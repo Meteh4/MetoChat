@@ -51,8 +51,8 @@ private const val CHOICE_ENTER_SCALE = 0.6f
 private val ChoiceEnterOffset = 12.dp
 
 /**
- * The composer's attach menu: one button per attachment kind, each lit in that kind's colour
- * (`MetoAttachmentColors`) so the row is recognisable at a glance, popping in one after another
+ * The composer's attach menu: one button per attachment kind, each lit in that kind's color
+ * (`MetoAttachmentColors`) so the row is recognizable at a glance, popping in one after another
  * when the menu opens.
  */
 @Composable
@@ -142,9 +142,10 @@ internal fun AttachChoices(
 }
 
 /**
- * One attachment kind: the shared [MetoLabeledIconButton] — the icon and the light of its disc in
- * the kind's colour, the faint ring every control wears ([com.metoly.metochat.core.designsystem.theme.MetoBorder]),
- * and a press that shrinks the disc and pops it back — plus this menu's own entrance below.
+ * One attachment kind: the shared [MetoLabeledIconButton] with the icon and the light of its disc
+ * in the kind's color, the faint ring every control wears
+ * ([com.metoly.metochat.core.designsystem.theme.MetoBorder]), and a press that shrinks the disc
+ * and pops it back, plus this menu's own entrance below.
  *
  * [appearance] goes from 0 to 1 as the choice pops in (read in the layer phase only).
  */

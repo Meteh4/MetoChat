@@ -20,11 +20,10 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 
 /**
- * The app's subject disc: an [icon] in a round disc lit from the centre outward in the subject's
- * colour ([tint], which paints the icon too), inside the shared faint ring ([MetoBorder]). It is
- * the disc of [MetoSettingTile] and of the attachment menu's [MetoLabeledIconButton], on its own for
- * cards that name a subject without being a tile — a place in a location card, say — so every
- * subject in the app is introduced the same way.
+ * The app's subject disc: an [icon] in a round disc lit from the center outward in the subject's
+ * color ([tint], which paints the icon too), inside the shared faint ring ([MetoBorder]). It is
+ * the disc of [MetoSettingTile] and of the attachment menu's [MetoLabeledIconButton], and stands on
+ * its own for cards that name a subject without being a tile (such as a place in a location card).
  *
  * The light is the shared radial falloff (`MetoAmbientGlow.kt`), clipped to the disc
  * (R-COMP-21). [lightIntensity] is read in the draw phase only, so a caller may hand in an

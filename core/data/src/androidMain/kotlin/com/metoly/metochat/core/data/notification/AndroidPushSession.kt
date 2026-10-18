@@ -27,9 +27,9 @@ import org.koin.mp.KoinPlatform
  *
  * A push starts a process without a screen, and in that process the session is still being
  * restored when the first notification arrives. Repositories refuse work (or drop it) until the
- * device database belongs to the signed-in user, so a reply or a read receipt from the notification
- * panel waits here first — briefly, with a timeout, because the notification panel is no place to
- * hang.
+ * device database belongs to the signed-in user. A reply or a read receipt from the notification
+ * panel therefore waits here first — briefly, with a timeout, because the notification panel is no
+ * place to hang.
  *
  * A process that slept past its token's end (Android freezes cached apps) is a second kind of
  * "not ready": the session is there, but its access token is expired and being renewed. Both

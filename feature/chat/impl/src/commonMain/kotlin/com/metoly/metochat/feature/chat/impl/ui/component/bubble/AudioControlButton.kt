@@ -76,7 +76,7 @@ private enum class AudioControlKind { Upload, Busy, Downloading, Download, Play 
 
 /**
  * The leading control of a voice or audio bubble, built in the app's lit-disc language
- * ([MetoIconDisc], R-COMP-24, R-COMP-49, R-COMP-50): a circular disc lit from the centre outward in
+ * ([MetoIconDisc], R-COMP-24, R-COMP-49, R-COMP-50): a circular disc lit from the center outward in
  * its subject [tint], shrinking on press and popping on activation without a Material ripple.
  */
 @Composable

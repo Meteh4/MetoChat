@@ -62,7 +62,7 @@ internal fun MetoFieldSupportingText(
 private class FieldMessage(val text: String, val isError: Boolean)
 
 /**
- * Height of the label cut-out padding Material 3 adds above an outlined text field's container
+ * Height of the label cutout padding Material 3 adds above an outlined text field's container
  * (half of the minimized label line height).
  */
 @Composable

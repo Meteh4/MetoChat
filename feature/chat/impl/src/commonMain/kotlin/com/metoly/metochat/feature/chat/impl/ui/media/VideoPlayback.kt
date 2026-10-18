@@ -21,33 +21,33 @@ import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * A video's playback as the viewer shows it: the seek bar's position, who it belongs to, and
- * scrubbing (ADR 0027). The bar's position is the app's, **never the player's own slider state**:
- * the players keep theirs in ways that leave it stale, frozen or a tick behind — on Android it
- * stops with the clock when the video is paused or has ended, on iOS it is not written while a
- * seek loads and the flag that says so can stay set — so [fraction] is computed here from the
- * only facts both players keep honestly: the clock (`currentTime`, written while the video
+ * scrubbing (ADR 0027). The bar's position is the app's, **never the player's own slider state**.
+ * The players keep theirs in ways that leave it stale, frozen or a tick behind: on Android it
+ * stops with the clock when the video is paused or has ended, and on iOS it is not written while
+ * a seek loads and the flag that says so can stay set. [fraction] is therefore computed here from
+ * the only facts both players keep honestly: the clock (`currentTime`, written while the video
  * plays and, on iOS, when a seek lands), the length, whether the video plays, and the end.
  *
  * The position has an owner. While a finger holds the bar it is the **finger's**, and the video
- * follows it in real time: once the finger has stayed for [LIVE_SEEK_DELAY_MS] — a tap never does —
+ * follows it in real time: once the finger has stayed for [LIVE_SEEK_DELAY_MS] (a tap never does),
  * playback pauses and the player is seeked to the bar at most every [LIVE_SEEK_INTERVAL_MS], so
  * the frame under the finger is the one being chosen. When the finger lifts the player is seeked
- * to the final value and the position is **pending**: it keeps the finger's value until the
- * player's clock has moved on from what it read before the seek — the clock never changes except
+ * to the final value and the position is **pending**. It keeps the finger's value until the
+ * player's clock has moved on from what it read before the seek: the clock never changes except
  * by playing or by a seek landing, so the first change is the seek's or playback resumed from it,
  * and nothing the player still reports from before the seek can reach the bar. Then the position
  * is the **player's**, read from its clock every frame while it plays, or the end once it has
- * ended. A paused player whose clock never moves leaves the position pending, which is exactly
- * where the thumb is; no timeout ever hands the bar to a clock that did not move.
+ * ended. A paused player whose clock never moves leaves the position pending, which is where the
+ * thumb is; no timeout ever hands the bar to a clock that did not move.
  *
  * The desktop player seeks with AVPlayer's default tolerance and lands on the nearest keyframe,
- * so there a seek can land seconds before its target ([videoSeeksAreExact]): the bar then shows
+ * so there a seek can land seconds before its target ([videoSeeksAreExact]). The bar then shows
  * where the video really is, and a video paused for a scrub plays on from there even when the
  * finger left it at the end. The desktop player also stays at the end when told to play, where
  * the phones start over, so [play] starts an ended video over itself, the same everywhere.
  *
- * A [window] confines playback to a part of the video — the media editor previewing a trim (ADR
- * 0028): playing past its end starts it over from its start, playing from outside it starts at
+ * A [window] confines playback to a part of the video when the media editor previews a trim (ADR
+ * 0028). Playing past its end starts it over from its start, playing from outside it starts at
  * its start, and the `shown` values map the bar onto it, so the controls need not know.
  */
 @Stable
@@ -158,8 +158,8 @@ internal class VideoPlayback(
         if (!resumesOnRelease) return
         resumesOnRelease = false
         // At the end the video has ended and playing would start it over (both phones' players
-        // do, iOS already from a frame before the end) — unless seeks land before their target,
-        // where there is room to play on from; a touch the system cancelled because the app left
+        // do, iOS already from a frame before the end), unless seeks land before their target,
+        // where there is room to play on from. A touch the system canceled because the app left
         // the foreground must not play on in the background.
         val remaining = (1f - target) * player.duration
         if ((remaining > END_GUARD_SECONDS || !videoSeeksAreExact) && isForeground()) player.play()
@@ -176,8 +176,8 @@ internal class VideoPlayback(
 
     /**
      * Plays; an ended video from its start. The phones' players start over by themselves when told
-     * to play at the end, the desktop player stays there — so the start is asked for outright, and
-     * the bar goes to it at once rather than when the clock first reports it.
+     * to play at the end, whereas the desktop player stays there. The start is therefore asked for
+     * outright, and the bar goes to it at once rather than when the clock first reports it.
      */
     fun play() {
         val start = windowStart

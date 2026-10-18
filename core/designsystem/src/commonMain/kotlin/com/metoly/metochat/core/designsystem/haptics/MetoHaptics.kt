@@ -39,7 +39,7 @@ public class MetoHaptics internal constructor(private val feedback: HapticFeedba
         feedback.performHapticFeedback(HapticFeedbackType.LongPress)
     }
 
-    /** Something the user started was thrown away, e.g. a cancelled recording. */
+    /** Something the user started was thrown away, e.g. a canceled recording. */
     public fun discarded() {
         feedback.performHapticFeedback(HapticFeedbackType.ToggleOff)
     }

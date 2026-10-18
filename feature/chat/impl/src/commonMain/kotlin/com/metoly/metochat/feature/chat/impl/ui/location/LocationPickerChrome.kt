@@ -46,10 +46,10 @@ import org.jetbrains.compose.resources.stringResource
 private const val BOTTOM_SLIDE_FRACTION = 4
 
 /**
- * Everything floating over the picker's map, as siblings of it (the glass blurs the map): the top
- * row with the back button and the search pill; under it, while a search is open, the results
- * panel; otherwise the map buttons and the card at the bottom; and the toasts, last, above the
- * card (R-COMP-43). The back button closes an open search first.
+ * Everything floating over the picker's map, as siblings of it so the glass blurs the map. The top
+ * row holds the back button and the search pill; under it, while a search is open, sits the
+ * results panel, and otherwise sit the map buttons and the card at the bottom. Toasts sit last,
+ * above the card (R-COMP-43). The back button closes an open search first.
  */
 @Composable
 internal fun BoxScope.LocationPickerChrome(
@@ -132,9 +132,10 @@ internal fun BoxScope.LocationPickerChrome(
 }
 
 /**
- * The card naming what is under the pin: the place's name and address once known, shimmer lines
- * while they are looked up, the coordinates when nothing is named there; "Your location" in the
- * device's blue when the pin stands on the device. Under it, the one button of the screen.
+ * The card naming what is under the pin. It shows the place's name and address once known,
+ * shimmer lines while they are looked up, or the coordinates when nothing is named there, and
+ * "Your location" in the device's blue when the pin stands on the device. Under it sits the one
+ * button of the screen.
  */
 @Composable
 private fun PickedPlaceCard(

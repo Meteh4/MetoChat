@@ -94,7 +94,7 @@ The alternatives were weaker:
 
 ### 4. Performance
 
-- **Neighbouring pages.** Pages next to the visible one are composed only when swiped to
+- **Neighboring pages.** Pages next to the visible one are composed only when swiped to
   (`beyondViewportPageCount = 0`).
 - **Videos.** A video's streaming URL is fetched when its page first shows. A video plays only
   while its page is the settled one, and pauses when the app goes to the background.

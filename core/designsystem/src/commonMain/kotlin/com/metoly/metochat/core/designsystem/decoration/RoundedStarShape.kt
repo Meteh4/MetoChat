@@ -18,7 +18,7 @@ import androidx.compose.ui.unit.LayoutDirection
  * scaled to fill the requested size.
  *
  * Uses the multiplatform Compose [PathParser] (not Android's `PathParser`/`android.graphics.Matrix`),
- * so it works in `commonMain` on every target. The path is parsed once and normalised to the
+ * so it works in `commonMain` on every target. The path is parsed once and normalized to the
  * origin; each outline only copies and scales it.
  */
 @Immutable

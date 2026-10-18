@@ -23,11 +23,11 @@ import kotlin.time.Instant
  * message of the user, a silenced conversation, a switch turned off, the conversation on screen — is
  * not an announcement.
  *
- * Two rules keep the banner from becoming noise:
+ * Two rules keep the banner from becoming noise.
  *
  * * [reset] marks the next snapshot as a new baseline, so opening the app (or coming back to it)
  *   does not announce the messages the OS already pushed while the app was away.
- * * a message must be younger than [freshness]: an old conversation that scrolls into the fetched
+ * * A message must be younger than [freshness]: an old conversation that scrolls into the fetched
  *   page later is not announced as if it had just arrived.
  *
  * One announcement per conversation and snapshot: a burst of messages reads as one banner showing

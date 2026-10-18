@@ -59,8 +59,8 @@ internal fun cropHandleAt(position: Offset, frame: Rect, slop: Float): CropHandl
 /**
  * The crop frame after [handle] moved by [delta] (shown frame, normalized). The frame never
  * leaves the photo or gets smaller than [MIN_CROP_FRACTION] of it, and keeps [aspect]
- * (width / height in shown pixels of a photo of [shown] size) when one is locked: the side
- * opposite the handle stays put, and an edge drag keeps the frame centred on the other axis.
+ * (width / height in shown pixels of a photo of [shown] size) when one is locked. The side
+ * opposite the handle stays put, and an edge drag keeps the frame centered on the other axis.
  */
 internal fun EditRectUi.dragged(handle: CropHandle, delta: Offset, aspect: Float?, shown: IntSize): EditRectUi {
     if (handle == CropHandle.Inside) {

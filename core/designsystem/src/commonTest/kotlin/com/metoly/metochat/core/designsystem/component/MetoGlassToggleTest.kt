@@ -112,9 +112,9 @@ class MetoGlassToggleTest {
         val halfWidth = halfHeight * DISC_ASPECT
         assertTrue(halfWidth > halfHeight, "the disc is a pill lying along the track")
         assertEquals(height / 2f - halfHeight, unchecked - halfWidth, absoluteTolerance = 0.0001f)
-        // The lamp's source is nearer the rim than the cap's centre: the torch is held at the end.
+        // The lamp's source is nearer the rim than the cap's center: the torch is held at the end.
         val lampInset = width - checked
-        assertTrue(lampInset < height / 2f, "the lamp must sit past the cap's centre, inset $lampInset")
+        assertTrue(lampInset < height / 2f, "the lamp must sit past the cap's center, inset $lampInset")
         assertTrue(lampInset > 0f, "the lamp's source stays inside the pill, inset $lampInset")
         // Halfway is halfway between the two rests.
         assertEquals((unchecked + checked) / 2f, indicatorCenterFromStart(0.5f, width, height), absoluteTolerance = 0.0001f)
@@ -147,13 +147,13 @@ class MetoGlassToggleTest {
     }
 
     @Test
-    fun `the indicator centre moves monotonically along the travel`() {
+    fun `the indicator center moves monotonically along the travel`() {
         val width = 64f
         val height = 36f
         var last = indicatorCenterFromStart(0f, width, height)
         (1..20).forEach { step ->
             val next = indicatorCenterFromStart(step / 20f, width, height)
-            assertTrue(next > last, "the centre went back at step $step: $next after $last")
+            assertTrue(next > last, "the center went back at step $step: $next after $last")
             last = next
         }
     }

@@ -123,7 +123,7 @@ internal fun StickerShelf(
 
 /**
  * A pack on the shelf: its first sticker in the disc (an empty pack shows the collection
- * glyph), ringed in the pack colour while open, captioned with its name. Pressing shrinks the
+ * glyph), ringed in the pack color while open, captioned with its name. Pressing shrinks the
  * disc as the lit discs do; there is no Material ripple anywhere on the sheet.
  */
 @Composable

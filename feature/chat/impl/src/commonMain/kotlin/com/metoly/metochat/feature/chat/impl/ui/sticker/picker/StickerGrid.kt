@@ -110,7 +110,7 @@ internal fun LazyGridScope.actionTile(key: String, icon: DrawableResource, label
     }
 }
 
-/** What an empty section says: a title and a line under it, centred where the cells would be. */
+/** What an empty section says: a title and a line under it, centered where the cells would be. */
 @Composable
 internal fun StickerGridEmptyState(title: String, body: String, modifier: Modifier = Modifier) {
     Column(

@@ -9,10 +9,10 @@
 The group management sheet (Groups tab → a group's menu → "Group settings") was a single tall form:
 a photo header, an always-editable name field with its own Save button, a members list with role
 menus, a friend picker that unfolded in place, and a text-button to leave. It did everything the
-group RPCs allow, but in none of the app's own language — no tiles, no lit discs, no glass pencil,
-Material rows divided by lines — and it had none of what a member expects of a group's settings in a
-chat app: no way to silence the group, no confirmation before removing somebody, no way to take a
-photo away again.
+group RPCs allow, but in none of the app's own language (no tiles, no lit discs, no glass pencil,
+Material rows divided by lines). It also lacked what a member expects of a group's settings in a
+chat app: no way to silence the group, no confirmation before removing somebody, and no way to take
+a photo away again.
 
 The profile tab had meanwhile settled the app's settings language ([ADR 0017](0017-profile-editing.md),
 `MetoSettingTile` / `MetoDisclosureRow`, R-COMP-47): an editable avatar, captioned groups of tiles
@@ -26,11 +26,10 @@ mute (`set_conversation_muted`, [ADR 0013](0013-notifications.md)) that the chat
 `GroupDialogUi.Manage` is one dialog with a `page` (`Overview`, `Photo`, `Name`, `Members`). The
 overview (`GroupSettingsSheet`) is the profile tab in miniature: the group photo in a
 `MetoEditableAvatar` (administrators; a plain photo for members), the name and "N members · M
-administrators", then captioned tiles — *Group*: name (administrators), members; *For you*:
-notifications — and, apart from them, "Leave group" in the error colour. Each tile that changes
-something opens a sheet of its own **over** the overview (`GroupNameSheet`, `GroupPhotoSheet`,
-`GroupMembersSheet`), exactly as the profile does, so a change is one task on one sheet with one
-button, and the overview is still there when it is done.
+administrators", then captioned tiles (*Group*: name and members; *For you*: notifications) and,
+apart from them, "Leave group" in the error color. Each tile that changes something opens a sheet of
+its own **over** the overview (`GroupNameSheet`, `GroupPhotoSheet`, `GroupMembersSheet`), as the
+profile does, so a change is one task on one sheet with one button and the overview stays underneath.
 
 The name is no longer edited in place: the sheet keeps its own draft (`rememberTextFieldState`)
 and sends `SaveTitle(title)` once; `ManageTitleChanged` is gone from the contract. Saving closes the
@@ -62,13 +61,13 @@ The notifications tile carries a `MetoGlassToggle` meaning "notifications on". S
 the app's menu (`MetoDropdownMenu`, anchored at the switch) with the chat's four durations
 (`MuteDuration`); switching on unmutes without a question. The tile's second line says what is in
 force ("On", "Muted until 18:30", "Muted until Tomorrow, 09:00", "Muted until you turn them back
-on"); the end time is formatted in the view model with `MetoDateTimeFormatter` into a `MuteEndUi`
+on"). The end time is formatted in the view model with `MetoDateTimeFormatter` into a `MuteEndUi`
 (`Today(time)` / `OnDay(day, time)`), so the composable only prints. `SetConversationMutedUseCase`
 is reused unchanged; its errors arrive as `GroupsEffect.ShowMuteError`.
 
 While here, `MuteDuration.endsAt` was fixed: `Always` returned `null`, which `set_conversation_muted`
 reads as *unmute*, so "mute until further notice" silently did nothing. It now returns
-`MuteDuration.Forever` (`9999-12-31T23:59:59Z`), and `isForever` recognises it on the way back.
+`MuteDuration.Forever` (`9999-12-31T23:59:59Z`), and `isForever` recognizes it on the way back.
 
 ### 5. Removing a group photo is a server function
 
@@ -101,7 +100,7 @@ page motion) with a back arrow, rather than unfolding inside it.
   sheets dim the tab. System back closes the topmost sheet only.
 - Feedback belongs to the sheet it concerns. A modal sheet covers the screen's toast host, so each
   group sheet hosts the shared `MetoToastState` itself (`GroupSheetToast`), only the sheet on top at
-  a time; the one message that arrives after the sheets are gone — a new group whose photo did not
+  a time. The one message that arrives after the sheets are gone — a new group whose photo did not
   upload — goes to the app-wide `LocalMetoToaster`, over the chat that just opened.
 
 ## Addendum: the photo that was never shown (migration `20261021120000`)

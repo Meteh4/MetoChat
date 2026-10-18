@@ -55,7 +55,7 @@ public sealed interface AuthError {
     @Serializable
     public data object SessionExpired : AuthError
 
-    /** The user cancelled or denied consent on the provider page. */
+    /** The user canceled or denied consent on the provider page. */
     @Serializable
     public data object SignInCancelled : AuthError
 

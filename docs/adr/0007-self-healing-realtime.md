@@ -33,7 +33,7 @@ the chat without live updates until its flows were restarted.
 ## Decisions
 
 ### 1. Every channel is held through `RealtimeChannelSupervisor`
-`hold(channelId, configure, attach, onJoined)` runs until cancelled:
+`hold(channelId, configure, attach, onJoined)` runs until canceled:
 - It creates a fresh channel, runs `attach` (collectors, Postgres Changes filters) and joins.
 - A watchdog declares the channel lost when it is no longer registered, stays unsubscribed on a
   connected socket for 3 s, or is not joined for 30 s while joining/reconnecting.
