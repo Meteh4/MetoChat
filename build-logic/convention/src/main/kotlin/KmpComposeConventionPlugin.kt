@@ -77,7 +77,7 @@ class KmpComposeConventionPlugin : Plugin<Project> {
                     it.name.startsWith("generateExpectResourceCollectorsFor") ||
                     it.name.startsWith("generateActualResourceCollectorsFor")
             }.configureEach {
-                inputs.property("suppressGeneratedIdeWarnings", 18)
+                inputs.property("suppressGeneratedIdeWarnings", 19)
                 doLast(PostProcessComposeResourcesAction())
             }
         }
@@ -98,9 +98,10 @@ private class PostProcessComposeResourcesAction : Action<Task> {
 private fun postProcessComposeResourceFiles(roots: Iterable<File>) {
     val putCallRegex = Regex("""^(\s+)([A-Za-z0-9_]+)\.put\(([^,\n]+),\s*([^)\n]+)\)$""", RegexOption.MULTILINE)
     val collectFunctionRegex = Regex("""\b_collect([A-Za-z0-9]+Resources)\(""")
+    val composeResourcePathConcatRegex = Regex(""""(composeResources/[^"]+)" \+ path\b""")
     val existingSuppressRegex = Regex("""@file:Suppress\([\s\S]*?\)[ \t]*\r?\n*""")
     val suppression =
-        "@file:Suppress(\"RedundantSuppression\", \"SpellCheckingInspection\", \"LiftReturnOrAssignment\", \"ConvertTryFinallyToUseCall\", \"CanBeParameter\", \"unused\", \"UnusedSymbol\", \"CanBeVal\", \"BooleanLiteralArgument\", \"RemoveRedundantBackticks\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"ReplaceCallWithBinaryOperator\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"RedundantSamConstructor\", \"RedundantLambdaArrow\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"ConstPropertyName\", \"PrivatePropertyName\", \"MayBeConstant\", \"ArrayInDataClass\", \"UnusedReceiverParameter\")\n"
+        "@file:Suppress(\"RedundantSuppression\", \"SpellCheckingInspection\", \"ConvertToStringTemplate\", \"LiftReturnOrAssignment\", \"ConvertTryFinallyToUseCall\", \"CanBeParameter\", \"unused\", \"UnusedSymbol\", \"CanBeVal\", \"BooleanLiteralArgument\", \"RemoveRedundantBackticks\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"ReplaceCallWithBinaryOperator\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"RedundantSamConstructor\", \"RedundantLambdaArrow\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"ConstPropertyName\", \"PrivatePropertyName\", \"MayBeConstant\", \"ArrayInDataClass\", \"UnusedReceiverParameter\")\n"
 
     roots
         .filter { it.exists() }
@@ -113,6 +114,11 @@ private fun postProcessComposeResourceFiles(roots: Iterable<File>) {
                         .replace(".`impl`.", ".impl.")
                         .let { putCallRegex.replace(it, "$1$2[$3] = $4") }
                         .let { collectFunctionRegex.replace(it, "collect$1(") }
+                        .let { text ->
+                            composeResourcePathConcatRegex.replace(text) { match ->
+                                "\"${match.groupValues[1]}\$path\""
+                            }
+                        }
                     val cleaned = existingSuppressRegex.replace(transformed, "").trimStart('\r', '\n')
                     val updated = suppression + cleaned
                     if (updated != original) {
