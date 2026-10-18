@@ -174,7 +174,6 @@ internal class OfflineFirstGroupRepository(
         val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
 
-        var uploadedPath: String? = null
         val error = suspendRunCatching {
             val current = remote.fetchGroup(conversationId.value)
                 ?: throw GroupOperationException(GroupError.NotFound)
@@ -211,7 +210,6 @@ internal class OfflineFirstGroupRepository(
             val temporaryPath = files.write(files.downloadsDirectory(), "group-photo-$photoId.jpg", jpeg)
             try {
                 try {
-                    uploadedPath = photoPath
                     files.open(temporaryPath).buffered().use { content ->
                         media.upload(
                             path = photoPath,
@@ -229,14 +227,10 @@ internal class OfflineFirstGroupRepository(
                 }
 
                 remote.setGroupPhoto(conversationId.value, photoPath)
-                uploadedPath = null
             } catch (error: Throwable) {
-                uploadedPath?.let { path ->
-                    uploadedPath = null
-                    withContext(NonCancellable) {
-                        suspendRunCatching { media.delete(listOf(path)) }
-                            .onFailure { log.w(it) { "Deleting an uncommitted group photo failed" } }
-                    }
+                withContext(NonCancellable) {
+                    suspendRunCatching { media.delete(listOf(photoPath)) }
+                        .onFailure { log.w(it) { "Deleting an uncommitted group photo failed" } }
                 }
                 throw error
             }
