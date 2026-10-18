@@ -3,6 +3,7 @@ import com.metoly.metochat.buildlogic.androidLibrary
 import com.metoly.metochat.buildlogic.kotlinMultiplatform
 import com.metoly.metochat.buildlogic.libs
 import com.metoly.metochat.buildlogic.library
+import java.io.File
 import org.gradle.api.Action
 import org.gradle.api.Plugin
 import org.gradle.api.Project
@@ -59,6 +60,10 @@ class KmpComposeConventionPlugin : Plugin<Project> {
             // Compose Resource Generator (KotlinPoet) wraps `impl` in backticks in package headers
             // and emits `map.put(...)` calls in resource collectors; rewrite those patterns in the
             // generated sources and add file-level suppressions for remaining generator artifacts.
+            postProcessComposeResourceFiles(
+                listOf(layout.buildDirectory.get().asFile.resolve("generated/compose/resourceGenerator/kotlin")),
+            )
+
             tasks.matching {
                 it.name == "generateResClass" ||
                     it.name == "generateComposeResClass" ||
@@ -66,7 +71,7 @@ class KmpComposeConventionPlugin : Plugin<Project> {
                     it.name.startsWith("generateExpectResourceCollectorsFor") ||
                     it.name.startsWith("generateActualResourceCollectorsFor")
             }.configureEach {
-                inputs.property("suppressGeneratedIdeWarnings", 12)
+                inputs.property("suppressGeneratedIdeWarnings", 13)
                 doLast(PostProcessComposeResourcesAction())
             }
         }
@@ -80,27 +85,31 @@ class KmpComposeConventionPlugin : Plugin<Project> {
  */
 private class PostProcessComposeResourcesAction : Action<Task> {
     override fun execute(task: Task) {
-        val putCallRegex = Regex("""^(\s+)([A-Za-z0-9_]+)\.put\(([^,\n]+),\s*([^)\n]+)\)$""", RegexOption.MULTILINE)
-        val existingSuppressRegex = Regex("""@file:Suppress\([\s\S]*?\)[ \t]*\r?\n*""")
-        val suppression =
-            "@file:Suppress(\"unused\", \"UnusedSymbol\", \"CanBeVal\", \"BooleanLiteralArgument\", \"RemoveRedundantBackticks\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"ReplaceCallWithBinaryOperator\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"RedundantSamConstructor\", \"RedundantLambdaArrow\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"ConstPropertyName\", \"PrivatePropertyName\", \"MayBeConstant\", \"ArrayInDataClass\", \"UnusedReceiverParameter\")\n"
-
-        task.outputs.files.files
-            .filter { it.exists() }
-            .forEach { outputRoot ->
-                outputRoot.walkTopDown()
-                    .filter { it.isFile && it.extension == "kt" }
-                    .forEach { ktFile ->
-                        val original = ktFile.readText()
-                        val transformed = original
-                            .replace(".`impl`.", ".impl.")
-                            .let { putCallRegex.replace(it, "$1$2[$3] = $4") }
-                        val cleaned = existingSuppressRegex.replace(transformed, "").trimStart('\r', '\n')
-                        val updated = suppression + cleaned
-                        if (updated != original) {
-                            ktFile.writeText(updated)
-                        }
-                    }
-            }
+        postProcessComposeResourceFiles(task.outputs.files.files)
     }
+}
+
+private fun postProcessComposeResourceFiles(roots: Iterable<File>) {
+    val putCallRegex = Regex("""^(\s+)([A-Za-z0-9_]+)\.put\(([^,\n]+),\s*([^)\n]+)\)$""", RegexOption.MULTILINE)
+    val existingSuppressRegex = Regex("""@file:Suppress\([\s\S]*?\)[ \t]*\r?\n*""")
+    val suppression =
+        "@file:Suppress(\"unused\", \"UnusedSymbol\", \"CanBeVal\", \"BooleanLiteralArgument\", \"RemoveRedundantBackticks\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"ReplaceCallWithBinaryOperator\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"RedundantSamConstructor\", \"RedundantLambdaArrow\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"ConstPropertyName\", \"PrivatePropertyName\", \"MayBeConstant\", \"ArrayInDataClass\", \"UnusedReceiverParameter\")\n"
+
+    roots
+        .filter { it.exists() }
+        .forEach { outputRoot ->
+            outputRoot.walkTopDown()
+                .filter { it.isFile && it.extension == "kt" }
+                .forEach { ktFile ->
+                    val original = ktFile.readText()
+                    val transformed = original
+                        .replace(".`impl`.", ".impl.")
+                        .let { putCallRegex.replace(it, "$1$2[$3] = $4") }
+                    val cleaned = existingSuppressRegex.replace(transformed, "").trimStart('\r', '\n')
+                    val updated = suppression + cleaned
+                    if (updated != original) {
+                        ktFile.writeText(updated)
+                    }
+                }
+        }
 }
