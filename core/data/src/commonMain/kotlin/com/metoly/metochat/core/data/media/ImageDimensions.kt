@@ -39,10 +39,10 @@ internal object ImageDimensions {
         while (offset + 9 < bytes.size) {
             if (bytes.u8(offset) != 0xFF) return null
             val marker = bytes.u8(offset + 1)
-            when {
-                marker == 0xFF -> offset++ // Fill byte.
-                marker == 0xD8 || marker == 0x01 || marker in 0xD0..0xD7 -> offset += 2 // No length.
-                marker in SOF_MARKERS -> return ImageSize(width = bytes.u16be(offset + 7), height = bytes.u16be(offset + 5))
+            when (marker) {
+                0xFF -> offset++ // Fill byte.
+                0xD8, 0x01, in 0xD0..0xD7 -> offset += 2 // No length.
+                in SOF_MARKERS -> return ImageSize(width = bytes.u16be(offset + 7), height = bytes.u16be(offset + 5))
                 else -> offset += 2 + bytes.u16be(offset + 2)
             }
         }

@@ -87,10 +87,9 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
      * resumes, or asks for its URL via [onPrepare] and plays it once [start] is called.
      */
     fun toggle(key: String, durationMillis: Long, onPrepare: () -> Unit) {
-        when {
-            key == activeKey && isPlaying -> pause()
-            key == activeKey -> resume()
-            key == preparingKey -> Unit
+        when (key) {
+            activeKey -> if (isPlaying) pause() else resume()
+            preparingKey -> Unit
             else -> {
                 stop()
                 preparingKey = key

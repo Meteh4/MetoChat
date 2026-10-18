@@ -9,9 +9,9 @@ import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.network.media.StorageRejectedException
 
-internal fun Throwable.toMessageError(): MessageError = when {
-    this is MessagePreparationException -> error
-    this is StorageRejectedException -> when (reason) {
+internal fun Throwable.toMessageError(): MessageError = when (this) {
+    is MessagePreparationException -> error
+    is StorageRejectedException -> when (reason) {
         StorageRejectedException.Reason.TooLarge -> MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES)
         StorageRejectedException.Reason.UnsupportedType -> MessageError.UnsupportedFile
         StorageRejectedException.Reason.Unauthorized -> MessageError.SessionExpired

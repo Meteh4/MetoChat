@@ -154,33 +154,36 @@ private fun MediaEditorMode(
 ) {
     val haptics = rememberMetoHaptics()
     val attachment = target?.let { t -> items.firstOrNull { it.key == t.key } }
-    when {
-        target is EditTarget.Photo && attachment != null -> ImageEditScreen(
-            attachment = attachment,
-            initialTool = target.tool,
-            toastState = toastState,
-            onApply = { edits, rendered ->
-                onAction(ChatAction.ApplyImageEdits(attachment.key, edits, rendered))
-                haptics.success()
-                onDone()
-            },
-            onClear = {
-                onAction(ChatAction.ClearImageEdits(attachment.key))
-                onDone()
-            },
-            onCancel = onDone,
-        )
-        target is EditTarget.Video && attachment != null -> VideoTrimScreen(
-            attachment = attachment,
-            preview = previewOf(attachment),
-            onApply = { edits ->
-                onAction(ChatAction.SetVideoEdits(attachment.key, edits.takeUnless { it.isIdentity }))
-                haptics.success()
-                onDone()
-            },
-            onCancel = onDone,
-        )
-        else -> MediaEditorPreview(
+    if (target != null && attachment != null) {
+        when (target) {
+            is EditTarget.Photo -> ImageEditScreen(
+                attachment = attachment,
+                initialTool = target.tool,
+                toastState = toastState,
+                onApply = { edits, rendered ->
+                    onAction(ChatAction.ApplyImageEdits(attachment.key, edits, rendered))
+                    haptics.success()
+                    onDone()
+                },
+                onClear = {
+                    onAction(ChatAction.ClearImageEdits(attachment.key))
+                    onDone()
+                },
+                onCancel = onDone,
+            )
+            is EditTarget.Video -> VideoTrimScreen(
+                attachment = attachment,
+                preview = previewOf(attachment),
+                onApply = { edits ->
+                    onAction(ChatAction.SetVideoEdits(attachment.key, edits.takeUnless { it.isIdentity }))
+                    haptics.success()
+                    onDone()
+                },
+                onCancel = onDone,
+            )
+        }
+    } else {
+        MediaEditorPreview(
             items = items,
             posterOf = { item -> previewOf(item)?.frameAt(item.videoEdits?.trimStartMillis ?: 0L) },
             canEditVideos = canEditVideos,
