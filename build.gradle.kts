@@ -105,7 +105,7 @@ run {
             val existingComponentRegex = Regex("""[ \t]*<component name="SpellCheckerSettings"[^>]*(?:/>|>[\s\S]*?</component>)""")
             val wsUpdated = when {
                 existingComponentRegex.containsMatchIn(wsOriginal) ->
-                    existingComponentRegex.replace(wsOriginal, spellCheckerComponent)
+                    existingComponentRegex.replace(wsOriginal) { spellCheckerComponent }
                 wsOriginal.contains("</project>") ->
                     wsOriginal.replaceFirst("</project>", "$spellCheckerComponent\n</project>")
                 else -> wsOriginal
