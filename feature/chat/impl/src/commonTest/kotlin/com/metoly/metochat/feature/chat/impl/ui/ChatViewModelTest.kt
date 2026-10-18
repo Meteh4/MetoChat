@@ -511,7 +511,7 @@ class ChatViewModelTest {
         val pack = viewModel.state.value.stickerPacks.single()
         viewModel.onAction(ChatAction.CreateStickerFromPhoto(pack.id, photo(4)))
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.stickerEditor?.canAutoCutout == true)
+        assertEquals(true, viewModel.state.value.stickerEditor?.canAutoCutout)
 
         stickers.cutoutResult = AppResult.Success(byteArrayOf(9, 9))
         viewModel.onAction(ChatAction.RemoveStickerBackground)

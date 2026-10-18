@@ -151,7 +151,7 @@ class PersistentMediaFileRepositoryTest {
         assertEquals(listOf(4L), stored.map { it.sizeBytes })
         assertEquals(listOf(DOWNLOADED_AT_MICROS), stored.map { it.downloadedAtMicros })
         assertEquals(listOf(false), stored.map { it.savedToDevice })
-        assertTrue(records.rows.value[CLIP]?.savedToDevice == true)
+        assertEquals(true, records.rows.value[CLIP]?.savedToDevice)
     }
 
     @Test
