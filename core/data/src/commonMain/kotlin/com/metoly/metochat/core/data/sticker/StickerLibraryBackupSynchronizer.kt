@@ -136,11 +136,12 @@ internal class StickerLibraryBackupSynchronizer(
             local?.let { item ->
                 val parent = packs[item.packId]
                 if (parent?.isDeleted == true && !item.isDeleted) {
-                    local = item.copy(
+                    val deletedItem = item.copy(
                         isDeleted = true,
                         updatedAtMillis = maxOf(item.updatedAtMillis, parent.updatedAtMillis),
                     )
-                    dao.upsertItem(checkNotNull(local))
+                    local = deletedItem
+                    dao.upsertItem(deletedItem)
                 }
             }
             cloud?.let { item ->
@@ -166,7 +167,7 @@ internal class StickerLibraryBackupSynchronizer(
                         log.w { "Skipped orphan sticker backup row ${remoteItem.id}" }
                     }
                 }
-                currentCloud == null -> pushLocalItem(userId, checkNotNull(currentLocal), null)
+                currentCloud == null -> pushLocalItem(userId, currentLocal, null)
                 currentLocal.preferredTo(currentCloud) -> pushLocalItem(userId, currentLocal, currentCloud)
                 else -> applyRemoteItem(userId, currentLocal, currentCloud)
             }
