@@ -531,33 +531,31 @@ val chatModule = module {
 
 ### 7.4 App shell (`:shared`)
 
-```
-@Composable
-fun MetoChatNavDisplay(
-    navigationState: NavigationState,
-    navigator: Navigator,
-    modifier: Modifier = Modifier,
-) {
-    val koin = getKoin()
-    val installers = remember(koin) { koin.getAll<EntryProviderInstaller>() }
-    val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>()
-    val entries = remember(installers, navigator) {
-        entryProvider<NavKey> { installers.forEach { with(it) { install(navigator) } } }
-    }
+    @Composable
+    fun MetoChatNavDisplay(
+        navigationState: NavigationState,
+        navigator: Navigator,
+        modifier: Modifier = Modifier,
+    ) {
+        val koin = getKoin()
+        val installers = remember(koin) { koin.getAll<EntryProviderInstaller>() }
+        val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>()
+        val entries = remember(installers, navigator) {
+            entryProvider<NavKey> { installers.forEach { with(it) { install(navigator) } } }
+        }
 
-    NavDisplay(
-        backStack = navigationState.currentBackStack,
-        onBack = navigator::goBack,
-        modifier = modifier,
-        sceneStrategy = listDetailStrategy,
-        entryDecorators = listOf(
-            rememberSaveableStateHolderNavEntryDecorator(),
-            rememberViewModelStoreNavEntryDecorator(),
-        ),
-        entryProvider = entries,
-    )
-}
-```
+        NavDisplay(
+            backStack = navigationState.currentBackStack,
+            onBack = navigator::goBack,
+            modifier = modifier,
+            sceneStrategy = listDetailStrategy,
+            entryDecorators = listOf(
+                rememberSaveableStateHolderNavEntryDecorator(),
+                rememberViewModelStoreNavEntryDecorator(),
+            ),
+            entryProvider = entries,
+        )
+    }
 
 > **Note:** Koin's `navigation<T> { }` DSL and `koinEntryProvider()` return an `Any`-typed entry provider, which can cause a type mismatch with a typed `SceneStrategy<NavKey>` ([InsertKoinIO/koin#2336](https://github.com/InsertKoinIO/koin/issues/2336)). Therefore, the typed `EntryProviderInstaller` pattern above is the **mandatory** pattern. It will be re-evaluated via an ADR once the Koin integration resolves this issue.
 

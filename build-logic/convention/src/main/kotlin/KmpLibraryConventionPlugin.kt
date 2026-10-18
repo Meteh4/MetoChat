@@ -32,7 +32,7 @@ class KmpLibraryConventionPlugin : Plugin<Project> {
             tasks.matching {
                 it.name.startsWith("ksp") || it.name.startsWith("generateBuildKonfig")
             }.configureEach {
-                inputs.property("suppressGeneratedIdeWarnings", 16)
+                inputs.property("suppressGeneratedIdeWarnings", 17)
                 doLast(PostProcessKspGeneratedSourcesAction())
             }
         }
