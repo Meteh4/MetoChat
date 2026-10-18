@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- =============================================================================================
 -- Polls, part 2 of 2: tables, creating and voting, and reading.
 --

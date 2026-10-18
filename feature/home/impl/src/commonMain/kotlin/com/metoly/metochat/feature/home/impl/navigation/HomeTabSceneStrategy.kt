@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.home.impl.navigation
 
 import androidx.compose.runtime.Composable

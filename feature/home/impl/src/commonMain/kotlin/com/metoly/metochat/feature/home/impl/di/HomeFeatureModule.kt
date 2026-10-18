@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.home.impl.di
 
 import com.metoly.metochat.core.navigation.EntryProviderInstaller

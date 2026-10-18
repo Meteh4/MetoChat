@@ -1,3 +1,4 @@
+// Copyright MetoChat contributors.
 // Base64 and PEM helpers for the push function. Written with the Web APIs that Deno provides, so
 // the function has no external imports (nothing to resolve at deploy time).
 

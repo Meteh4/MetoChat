@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Profile editing (ADR 0017): a first name, a last name and a bio on `profiles`, and a public
 -- `avatars` bucket for the profile photos the app uploads.
 --

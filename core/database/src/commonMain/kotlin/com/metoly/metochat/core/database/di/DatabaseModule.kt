@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.database.di
 
 import com.metoly.metochat.core.database.LocalDataEraser

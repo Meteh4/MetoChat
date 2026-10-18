@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- =============================================================================================
 -- Audio file messages (ADR 0009), part 2 of 2: sending and editing them.
 --

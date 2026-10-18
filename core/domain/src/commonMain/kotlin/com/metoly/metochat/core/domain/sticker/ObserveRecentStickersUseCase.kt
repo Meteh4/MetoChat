@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.domain.sticker
 
 import com.metoly.metochat.core.model.sticker.RecentSticker

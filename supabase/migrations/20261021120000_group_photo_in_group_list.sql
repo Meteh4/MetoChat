@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Group photos (ADR 0018): the group list RPC returns `group_photo_path` again.
 --
 -- 20261015120800 added `group_photo_path` to `get_my_group_conversations`, and 20261016120000

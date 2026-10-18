@@ -1,3 +1,4 @@
+// Copyright MetoChat contributors.
 // Secrets of the push function. Everything is optional: a provider without configuration is
 // skipped, so a project that only uses Android push does not need an Apple key (and the other way
 // around). The database half of the setup lives in `20261016120000_notifications.sql`.

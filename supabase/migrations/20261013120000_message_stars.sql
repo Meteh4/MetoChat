@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- =============================================================================================
 -- Personal message stars: each user can star messages for their own starred list. Stars are
 -- private: nobody else learns that a message was starred.

@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- User relationships for the contact info screen (ADR 0029): blocking, reporting, unfriending,
 -- and one query that tells a user where they stand with another.
 --

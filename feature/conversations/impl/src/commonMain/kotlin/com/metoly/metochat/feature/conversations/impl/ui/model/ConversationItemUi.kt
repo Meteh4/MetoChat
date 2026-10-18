@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.conversations.impl.ui.model
 
 import androidx.compose.runtime.Immutable

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.profile.impl.ui
 
 import com.metoly.metochat.core.model.user.ProfileError

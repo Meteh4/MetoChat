@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Public user profiles, one row per auth user.
 -- Created automatically on sign-up (email or OAuth) by the trigger below.
 

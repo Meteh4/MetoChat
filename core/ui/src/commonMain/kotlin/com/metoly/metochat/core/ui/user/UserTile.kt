@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.ui.user
 
 import androidx.compose.foundation.layout.fillMaxWidth

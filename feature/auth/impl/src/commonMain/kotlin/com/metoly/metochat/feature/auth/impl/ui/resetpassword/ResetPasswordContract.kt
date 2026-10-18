@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.auth.impl.ui.resetpassword
 
 import androidx.compose.runtime.Immutable

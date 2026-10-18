@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.auth.impl.ui.common
 
 import com.metoly.metochat.core.model.auth.AuthError

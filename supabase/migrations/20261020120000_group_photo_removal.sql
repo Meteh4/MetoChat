@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Group settings (ADR 0018): an administrator can take a group's photo away again.
 --
 -- `set_group_photo` only accepts a freshly uploaded object, so until now a photo could be replaced

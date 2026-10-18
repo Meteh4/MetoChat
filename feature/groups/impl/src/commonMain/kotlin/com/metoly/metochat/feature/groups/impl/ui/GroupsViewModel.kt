@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.groups.impl.ui
 
 import androidx.lifecycle.ViewModel

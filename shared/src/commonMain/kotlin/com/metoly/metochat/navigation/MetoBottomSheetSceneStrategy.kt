@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.navigation
 
 import androidx.compose.material3.ExperimentalMaterial3Api

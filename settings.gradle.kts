@@ -1,4 +1,4 @@
-@file:Suppress("UnstableApiUsage")
+@file:Suppress("RedundantSuppression", "UnstableApiUsage", "SpellCheckingInspection")
 
 rootProject.name = "MetoChat"
 

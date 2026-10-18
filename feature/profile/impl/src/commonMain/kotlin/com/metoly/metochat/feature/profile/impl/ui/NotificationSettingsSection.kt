@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 /**
  * The notification settings of the profile's notifications sheet: what the server sends (the
  * switches) and what this device may show (the permission). Kept apart from the sheet so both

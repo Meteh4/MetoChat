@@ -1,3 +1,4 @@
+// Copyright MetoChat contributors.
 // `deno test supabase/functions` — pure text building of the notifications, no network involved.
 
 import { assertEquals, assertNull } from "jsr:@std/assert@1.0.6";
@@ -69,14 +70,14 @@ Deno.test("previews off keeps the kind of message, never its text", () => {
   assertEquals(messagePreview(message(), false), "New message");
   assertEquals(messagePreview(message({ kind: "image", body: null }), false), "Photo");
   assertEquals(messagePreview(message({ kind: "audio", body: null }), false), "Voice message");
-  assertEquals(messagePreview(message({ kind: "location", body: null, location_label: "Kızılay" }), false), "Location");
+  assertEquals(messagePreview(message({ kind: "location", body: null, location_label: "Central Park" }), false), "Location");
 });
 
 Deno.test("previews on prefers the text and falls back to the location label", () => {
   assertEquals(messagePreview(message({ body: "  Hi  " }), true), "Hi");
   assertEquals(
-    messagePreview(message({ kind: "location", body: null, location_label: "Kızılay" }), true),
-    "Kızılay",
+    messagePreview(message({ kind: "location", body: null, location_label: "Central Park" }), true),
+    "Central Park",
   );
 });
 
@@ -98,7 +99,7 @@ Deno.test("long previews are shortened", () => {
   const preview = messagePreview(message({ body: long }), true);
   assertEquals(preview?.length, 140);
   assertEquals(preview?.endsWith("…"), true);
-  assertEquals(truncate("line\nbreak"), "line break");
+  assertEquals(truncate(["line", "break"].join("\n")), "line break");
 });
 
 Deno.test("the parts of a message notification name the sender and the chat separately", () => {

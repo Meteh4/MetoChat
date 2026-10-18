@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 import com.metoly.metochat.buildlogic.applyPlugin
 import com.metoly.metochat.buildlogic.kotlinMultiplatform
 import com.metoly.metochat.buildlogic.libs

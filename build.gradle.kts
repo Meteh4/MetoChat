@@ -1,6 +1,7 @@
 @file:Suppress("RedundantSuppression", "SpellCheckingInspection")
 
 plugins {
+    id("idea")
     // Declared once here (apply false) so every module shares a single plugin classloader.
     // Convention plugins in build-logic compile against these plugins with compileOnly.
     alias(libs.plugins.androidApplication) apply false
@@ -15,35 +16,47 @@ plugins {
     alias(libs.plugins.androidxRoom3) apply false
 }
 
+idea {
+    module {
+        excludeDirs.add(layout.projectDirectory.dir("supabase/.temp").asFile)
+        excludeDirs.add(layout.projectDirectory.dir(".kotlin").asFile)
+    }
+}
+
 // Clean up leftover crash/build logs during Gradle Sync and synchronize the IDE project dictionary
-// (including any local Xcode SPM `Package.resolved` words) so `SpellCheckingInspection` sees all
-// project terms immediately.
+// (including any local Xcode SPM `Package.resolved` and `supabase/.temp` words) so
+// `SpellCheckingInspection` sees all project terms immediately.
 run {
     layout.projectDirectory.file("build-full.log").asFile.delete()
+    layout.projectDirectory.file("warnings.log").asFile.delete()
     layout.projectDirectory.dir(".kotlin/errors").asFile.deleteRecursively()
 
     val dictionariesDir = layout.projectDirectory.dir(".idea/dictionaries").asFile
     val dicFile = dictionariesDir.resolve("metochat.dic")
     if (dicFile.exists()) {
-        val wordRegex = Regex("[A-Za-z]{4,32}")
+        val wordRegex = Regex("[A-Za-z]{3,40}")
         val subWordRegex = Regex("[A-Z]+(?=[A-Z][a-z])|[A-Z]?[a-z]+|[A-Z]+")
         val words = dicFile.readLines().filter { it.isNotBlank() }.toSortedSet()
 
-        val iosAppDir = layout.projectDirectory.dir("iosApp").asFile
-        if (iosAppDir.exists()) {
-            iosAppDir.walkTopDown()
-                .filter { it.isFile && it.extension != "png" }
-                .forEach { file ->
-                    val content = runCatching { file.readText() }.getOrDefault("")
-                    wordRegex.findAll(content).forEach { match ->
-                        words.add(match.value.lowercase())
-                        subWordRegex.findAll(match.value).forEach { sub ->
-                            if (sub.value.length in 4..32) {
-                                words.add(sub.value.lowercase())
+        listOf(
+            layout.projectDirectory.dir("iosApp").asFile,
+            layout.projectDirectory.dir("supabase/.temp").asFile,
+        ).forEach { scanDir ->
+            if (scanDir.exists()) {
+                scanDir.walkTopDown()
+                    .filter { it.isFile && it.extension != "png" }
+                    .forEach { file ->
+                        val content = runCatching { file.readText() }.getOrDefault("")
+                        wordRegex.findAll(content).forEach { match ->
+                            words.add(match.value.lowercase())
+                            subWordRegex.findAll(match.value).forEach { sub ->
+                                if (sub.value.length in 3..40) {
+                                    words.add(sub.value.lowercase())
+                                }
                             }
                         }
                     }
-                }
+            }
         }
 
         val dicContent = words.joinToString("\n", postfix = "\n")
@@ -56,7 +69,12 @@ run {
             appendLine("  <dictionary name=\"$dictName\">")
             appendLine("    <words>")
             for (word in words) {
-                appendLine("      <w>$word</w>")
+                val escaped = word
+                    .replace("&", "&amp;")
+                    .replace("<", "&lt;")
+                    .replace(">", "&gt;")
+                    .replace("'", "&apos;")
+                appendLine("      <w>$escaped</w>")
             }
             appendLine("    </words>")
             appendLine("  </dictionary>")

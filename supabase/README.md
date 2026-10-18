@@ -412,7 +412,7 @@ PY
 (`local.properties` also needs `sdk.dir=$HOME/Library/Android/sdk` when the build runs outside Android
 Studio.) iOS: write the git-ignored `iosApp/Configuration/Local.xcconfig` and open the project:
 
-```bash
+```
 cat > iosApp/Configuration/Local.xcconfig <<'EOF'
 TEAM_ID=<TEAM_ID>
 GOOGLE_IOS_CLIENT_ID_PREFIX=<the part before .apps.googleusercontent.com>

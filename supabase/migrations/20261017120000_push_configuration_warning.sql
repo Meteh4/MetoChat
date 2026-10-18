@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Make a push configuration that is missing say so.
 --
 -- `dispatch_notification_push` is best-effort by design: it must never fail the write that triggered

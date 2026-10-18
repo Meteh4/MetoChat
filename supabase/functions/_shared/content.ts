@@ -1,3 +1,4 @@
+// Copyright MetoChat contributors.
 // Notification text. English only, like the app (PROJECT_RULES R-LANG-3/R-LANG-4): the server
 // answers with the same language the UI speaks. Pure functions, so they are unit tested without a
 // network or a database (`content_test.ts`).

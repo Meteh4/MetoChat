@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.contacts.impl.ui.message
 
 import com.metoly.metochat.core.model.conversation.ConversationError

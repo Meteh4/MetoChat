@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Media messages: photos, albums, videos, voice messages, documents and locations.
 --
 -- Design notes (ADR 0003):

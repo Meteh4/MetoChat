@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- =============================================================================================
 -- Message actions: replies (quotes), editing, deleting messages (for me / for everyone),
 -- reactions, deleting a chat, and change sync for messages already on the device (ADR 0005).

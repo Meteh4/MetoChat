@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 plugins {
     alias(libs.plugins.metochat.kmp.compose)
     alias(libs.plugins.kotlinSerialization)

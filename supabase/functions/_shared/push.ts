@@ -1,3 +1,4 @@
+// Copyright MetoChat contributors.
 // What both push providers have in common.
 
 /** Result of one delivery attempt. `invalid` retires the stored device row. */

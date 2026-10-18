@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.ui.effect
 
 import androidx.compose.foundation.text.input.TextFieldState

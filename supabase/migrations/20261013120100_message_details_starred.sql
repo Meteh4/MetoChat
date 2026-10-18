@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- =============================================================================================
 -- message_details gains `starred`: whether the signed-in user starred the message.
 -- The column is appended, so existing readers keep working (as in 20261011120000).

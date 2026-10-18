@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- =============================================================================================
 -- Audio file messages (ADR 0009), part 1 of 2: the new message kind.
 --

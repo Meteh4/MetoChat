@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Search the messages of one conversation on the server.
 --
 -- The message list is keyset-paginated (`get_messages`) and the device holds only the pages it has

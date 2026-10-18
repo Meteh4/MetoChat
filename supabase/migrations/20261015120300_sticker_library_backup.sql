@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Private per-account sticker-library backups. The local Room library remains the offline source
 -- of truth; these tables and Storage objects are only a recoverable cloud copy.
 

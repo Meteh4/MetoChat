@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- =============================================================================================
 -- Read receipts reach the reader's other devices (ADR 0023).
 --

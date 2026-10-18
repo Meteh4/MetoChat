@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.di
 
 import com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource

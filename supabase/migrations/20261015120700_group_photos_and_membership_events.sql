@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Group photo paths and membership events need a dedicated system message kind.
 -- Keep this migration isolated so PostgreSQL commits the enum value before functions reference it.
 

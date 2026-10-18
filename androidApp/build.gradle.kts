@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
