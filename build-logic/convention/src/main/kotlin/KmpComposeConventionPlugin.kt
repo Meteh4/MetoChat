@@ -77,7 +77,7 @@ class KmpComposeConventionPlugin : Plugin<Project> {
                     it.name.startsWith("generateExpectResourceCollectorsFor") ||
                     it.name.startsWith("generateActualResourceCollectorsFor")
             }.configureEach {
-                inputs.property("suppressGeneratedIdeWarnings", 17)
+                inputs.property("suppressGeneratedIdeWarnings", 18)
                 doLast(PostProcessComposeResourcesAction())
             }
         }
@@ -100,7 +100,7 @@ private fun postProcessComposeResourceFiles(roots: Iterable<File>) {
     val collectFunctionRegex = Regex("""\b_collect([A-Za-z0-9]+Resources)\(""")
     val existingSuppressRegex = Regex("""@file:Suppress\([\s\S]*?\)[ \t]*\r?\n*""")
     val suppression =
-        "@file:Suppress(\"RedundantSuppression\", \"SpellCheckingInspection\", \"ConvertTryFinallyToUseCall\", \"CanBeParameter\", \"unused\", \"UnusedSymbol\", \"CanBeVal\", \"BooleanLiteralArgument\", \"RemoveRedundantBackticks\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"ReplaceCallWithBinaryOperator\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"RedundantSamConstructor\", \"RedundantLambdaArrow\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"ConstPropertyName\", \"PrivatePropertyName\", \"MayBeConstant\", \"ArrayInDataClass\", \"UnusedReceiverParameter\")\n"
+        "@file:Suppress(\"RedundantSuppression\", \"SpellCheckingInspection\", \"LiftReturnOrAssignment\", \"ConvertTryFinallyToUseCall\", \"CanBeParameter\", \"unused\", \"UnusedSymbol\", \"CanBeVal\", \"BooleanLiteralArgument\", \"RemoveRedundantBackticks\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"ReplaceCallWithBinaryOperator\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"RedundantSamConstructor\", \"RedundantLambdaArrow\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"ConstPropertyName\", \"PrivatePropertyName\", \"MayBeConstant\", \"ArrayInDataClass\", \"UnusedReceiverParameter\")\n"
 
     roots
         .filter { it.exists() }

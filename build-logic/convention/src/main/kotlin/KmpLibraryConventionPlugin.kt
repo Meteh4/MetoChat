@@ -32,7 +32,7 @@ class KmpLibraryConventionPlugin : Plugin<Project> {
             tasks.matching {
                 it.name.startsWith("ksp") || it.name.startsWith("generateBuildKonfig")
             }.configureEach {
-                inputs.property("suppressGeneratedIdeWarnings", 17)
+                inputs.property("suppressGeneratedIdeWarnings", 18)
                 doLast(PostProcessKspGeneratedSourcesAction())
             }
         }
@@ -42,8 +42,9 @@ class KmpLibraryConventionPlugin : Plugin<Project> {
 /**
  * Rewrites KSP-generated Kotlin files (such as Room `_Impl` classes) to clean up redundant
  * qualifiers, double-underscore private property names, split declarations/assignments, `map.put()`
- * calls, `.equals()` calls, unnamed boolean arguments on `performSuspending`, and unmutated
- * `var _index` locals, and ensures a single file-level `@file:Suppress(...)` annotation is present.
+ * calls, `.equals()` calls, unnamed boolean arguments on `performSuspending`, unmutated
+ * `var _index` locals, and `if`/`else` branch assignments, and ensures a single file-level
+ * `@file:Suppress(...)` annotation is present.
  *
  * Implemented as a standalone [Action] class operating only on `task.outputs.files` so Gradle's
  * configuration cache never serializes a script or plugin receiver and parallel KSP tasks never
@@ -61,11 +62,23 @@ private fun postProcessKspFiles(roots: Iterable<File>) {
     val positiveEqualsRegex = Regex("""\b(_[A-Za-z0-9_]+)\.equals\((_[A-Za-z0-9_]+)\)""")
     val putCallRegex = Regex("""^(\s+)([A-Za-z0-9_]+)\.put\(([^,\n]+),\s*([^)\n]+)\)$""", RegexOption.MULTILINE)
     val splitAssignRegex = Regex("""^(\s+)val (_[A-Za-z0-9_]+): ([^\n=]+)\n\1\2 = """, RegexOption.MULTILINE)
+    val nullableValIfAssignRegex = Regex(
+        """^(\s+)val (_[A-Za-z0-9_]+): ([^\n=]+)\n\1if \((_stmt\.isNull\([^\n]+\))\) \{\n\1  \2 = null\n\1\} else \{\n\1  \2 = ([^\n]+)\n\1\}""",
+        RegexOption.MULTILINE,
+    )
+    val nullableIfAssignRegex = Regex(
+        """^(\s+)if \((_stmt\.isNull\([^\n]+\))\) \{\n\1  (_[A-Za-z0-9_]+) = null\n\1\} else \{\n\1  \3 = ([^\n]+)\n\1\}""",
+        RegexOption.MULTILINE,
+    )
+    val stepIfAssignRegex = Regex(
+        """^(\s+)val (_[A-Za-z0-9_]+): ([^\n=]+)\n\1if \(_stmt\.step\(\)\) \{\n([\s\S]*?)\1  \2 = ([\s\S]*?)\n\1\} else \{\n\1  \2 = null\n\1\}""",
+        RegexOption.MULTILINE,
+    )
     val performSuspendingRegex = Regex("""performSuspending\(_+db,\s*(true|false),\s*(true|false)\)""")
     val stmtBlockRegex = Regex("""var _index: Int = 1\b[\s\S]*?_stmt\.close\(\)""")
     val existingSuppressRegex = Regex("""@file:Suppress\([\s\S]*?\)[ \t]*\r?\n*""")
     val suppression =
-        "@file:Suppress(\"RedundantSuppression\", \"SpellCheckingInspection\", \"ConvertTryFinallyToUseCall\", \"CanBeParameter\", \"unused\", \"UnusedSymbol\", \"CanBeVal\", \"BooleanLiteralArgument\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"ReplaceCallWithBinaryOperator\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"RedundantSamConstructor\", \"RedundantLambdaArrow\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"ConstPropertyName\", \"PrivatePropertyName\", \"MayBeConstant\", \"ArrayInDataClass\", \"UnusedReceiverParameter\")\n"
+        "@file:Suppress(\"RedundantSuppression\", \"SpellCheckingInspection\", \"LiftReturnOrAssignment\", \"ConvertTryFinallyToUseCall\", \"CanBeParameter\", \"unused\", \"UnusedSymbol\", \"CanBeVal\", \"BooleanLiteralArgument\", \"RedundantVisibilityModifier\", \"RemoveRedundantQualifierName\", \"RemoveExplicitTypeArguments\", \"JoinDeclarationAndAssignment\", \"ReplacePutWithAssignment\", \"ReplaceGetOrSet\", \"ReplaceCallWithBinaryOperator\", \"UnnecessaryVariable\", \"RedundantUnitReturnType\", \"RedundantSamConstructor\", \"RedundantLambdaArrow\", \"LocalVariableName\", \"PropertyName\", \"FunctionName\", \"ClassName\", \"ConstPropertyName\", \"PrivatePropertyName\", \"MayBeConstant\", \"ArrayInDataClass\", \"UnusedReceiverParameter\")\n"
 
     roots
         .filter { it.exists() }
@@ -87,6 +100,9 @@ private fun postProcessKspFiles(roots: Iterable<File>) {
                         .let { performSuspendingRegex.replace(it, "performSuspending(_db, isReadOnly = $1, inTransaction = $2)") }
                         .let { putCallRegex.replace(it, "$1$2[$3] = $4") }
                         .let { splitAssignRegex.replace(it, "$1val $2: $3 = ") }
+                        .let { nullableValIfAssignRegex.replace(it, "$1val $2: $3 = if ($4) {\n$1  null\n$1} else {\n$1  $5\n$1}") }
+                        .let { nullableIfAssignRegex.replace(it, "$1$3 = if ($2) {\n$1  null\n$1} else {\n$1  $4\n$1}") }
+                        .let { stepIfAssignRegex.replace(it, "$1val $2: $3 = if (_stmt.step()) {\n$4$1  $5\n$1} else {\n$1  null\n$1}") }
                         .let { text ->
                             stmtBlockRegex.replace(text) { match ->
                                 val block = match.value
