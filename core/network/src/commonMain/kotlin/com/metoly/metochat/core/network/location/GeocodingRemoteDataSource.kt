@@ -18,4 +18,4 @@ public interface GeocodingRemoteDataSource {
 }
 
 /** The geocoding service answered with an error status (e.g. 429 when rate limited, 5xx when down). */
-public class GeocodingServiceException(public val statusCode: Int) : Exception("Geocoding failed with HTTP $statusCode")
+public class GeocodingServiceException(statusCode: Int) : Exception("Geocoding failed with HTTP $statusCode")

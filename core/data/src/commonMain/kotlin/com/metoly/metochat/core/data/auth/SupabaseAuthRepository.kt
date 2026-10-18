@@ -49,7 +49,7 @@ import kotlinx.serialization.json.put
  */
 internal class SupabaseAuthRepository(
     private val auth: Auth,
-    private val externalErrorBus: ExternalAuthErrorBus,
+    externalErrorBus: ExternalAuthErrorBus,
     private val nativeIdTokenSource: NativeIdTokenSource,
     applicationScope: CoroutineScope,
 ) : SessionRepository, EmailAuthRepository, SocialAuthRepository, PasswordRecoveryRepository {
