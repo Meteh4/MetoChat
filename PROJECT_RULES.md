@@ -811,6 +811,7 @@ section; where the two disagree, this document wins.
 | **R-MOT-4** | Animated values are read in the layer / draw phase (`graphicsLayer { }`, `drawBehind { }`, `offset { }`), never in composition (R-PERF-5). `Animatable`s that drive one-shot entrances live in `remember` and start in a keyed `LaunchedEffect`. |
 | **R-MOT-5** | Staggered entrances (rows of choices, quick reactions) use a delay of **30–40 ms** per item and finish within the spatial spec; selection feedback (numbered checks, pressed scale) uses the fast spatial spec. |
 | **R-MOT-6** | Gestures settle with the spatial spec (e.g., swipe-to-reply springs back); a long press gives haptic feedback (`MetoHaptics.longPress()`, R-FB-2) plus a brief press-in of the pressed element. |
+| **R-MOT-7** | Deleting a chat row **bursts** it: the bubble breaks into round pieces that scatter away from its body and dissolve, drawn over the list in a click-through layer while the row itself leaves through `animateItem` as always. One `Animatable` per burst (the motion scheme's spatial spec) is the whole choreography and every pose is read in the draw phase (R-MOT-4); a multi-delete staggers its pops ~35 ms (R-MOT-5). The pieces' scatter is a pure function of the message key — the same deletion always pops the same way — and each burst starts **once**, from the row's last laid-out bounds, when its key vanishes from the list: a row that was never on screen, or a bubble-less row (a sticker), does not burst, and the conversation opening bursts nothing (R-MOT-3). |
 
 ### 11.5 Device access & permissions
 

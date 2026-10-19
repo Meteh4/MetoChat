@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.matchParentSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
@@ -28,8 +29,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
@@ -48,6 +51,7 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
 private const val KEY_TYPING = "typing"
 private const val KEY_LOADING_OLDER = "loading_older"
@@ -203,45 +207,75 @@ internal fun MessageList(
     val arrivals = remember { MessageArrivals() }
     arrivals.publish(rows)
 
-    LazyColumn(
-        // Retire the arrival frame after measure, when its rows have read their flags; a row that
-        // only scrolls into view later must never see one.
-        modifier = modifier.fillMaxSize().onPlaced { arrivals.retire() },
-        state = listState,
-        reverseLayout = true,
-        contentPadding = contentPadding,
-    ) {
-        if (isPeerTyping) {
-            item(key = KEY_TYPING, contentType = CONTENT_TYPE_TYPING) {
-                val isArrival = remember { arrivals.isArriving(KEY_TYPING) }
-                TypingIndicator(modifier = rowAnimation(isArrival))
+    // Deleted bubbles burst into round pieces at their last bounds (R-MOT-7): rows report where
+    // they lay out as the list scrolls, and a message key that vanishes pops exactly once.
+    val bursts = remember { MessageBursts() }
+    LaunchedEffect(items) {
+        bursts.update(
+            items.mapNotNull { item ->
+                (item as? MessageItemUi)?.let {
+                    BurstRow(
+                        key = it.key,
+                        poppable = it.body !is MessageBodyUi.Sticker,
+                        isMine = it.isMine,
+                    )
+                }
+            },
+        )
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        LazyColumn(
+            // Retire the arrival frame after measure, when its rows have read their flags; a row
+            // that only scrolls into view later must never see one.
+            modifier = Modifier.fillMaxSize().onPlaced { arrivals.retire() },
+            state = listState,
+            reverseLayout = true,
+            contentPadding = contentPadding,
+        ) {
+            if (isPeerTyping) {
+                item(key = KEY_TYPING, contentType = CONTENT_TYPE_TYPING) {
+                    val isArrival = remember { arrivals.isArriving(KEY_TYPING) }
+                    TypingIndicator(modifier = rowAnimation(isArrival))
+                }
+            }
+            items(items = items, key = { it.key }, contentType = { it.contentType() }) { item ->
+                val isArrival = remember(item.key) { arrivals.isArriving(item.key) }
+                when (item) {
+                    is MessageItemUi -> MessageBubble(
+                        message = item,
+                        peerName = peerName,
+                        isHighlighted = item.key == highlightedKey,
+                        isSelected = item.key in selectedMessageKeys,
+                        isSelectionMode = selectedMessageKeys.isNotEmpty(),
+                        callbacks = callbacks,
+                        playback = playback,
+                        downloads = downloads,
+                        listState = listState,
+                        isOpeningDocument = item.key == openingDocumentKey,
+                        modifier = rowAnimation(isArrival).onGloballyPositioned { coordinates ->
+                            val position = coordinates.positionInParent()
+                            val x = position.x.roundToInt()
+                            val y = position.y.roundToInt()
+                            bursts.track(
+                                item.key,
+                                IntRect(x, y, x + coordinates.size.width, y + coordinates.size.height),
+                            )
+                        },
+                    )
+                    is GroupEventItemUi -> GroupEventRow(event = item, modifier = rowAnimation(isArrival))
+                    is DaySeparatorUi -> DaySeparator(separator = item, modifier = rowAnimation(isArrival))
+                }
+            }
+            if (loadOlderStatus != LoadMoreStatus.Idle) {
+                item(key = KEY_LOADING_OLDER, contentType = CONTENT_TYPE_LOADING) {
+                    LoadMoreFooter(status = loadOlderStatus, onRetry = onRetryLoadOlder)
+                }
             }
         }
-        items(items = items, key = { it.key }, contentType = { it.contentType() }) { item ->
-            val isArrival = remember(item.key) { arrivals.isArriving(item.key) }
-            when (item) {
-                is MessageItemUi -> MessageBubble(
-                    message = item,
-                    peerName = peerName,
-                    isHighlighted = item.key == highlightedKey,
-                    isSelected = item.key in selectedMessageKeys,
-                    isSelectionMode = selectedMessageKeys.isNotEmpty(),
-                    callbacks = callbacks,
-                    playback = playback,
-                    downloads = downloads,
-                    listState = listState,
-                    isOpeningDocument = item.key == openingDocumentKey,
-                    modifier = rowAnimation(isArrival),
-                )
-                is GroupEventItemUi -> GroupEventRow(event = item, modifier = rowAnimation(isArrival))
-                is DaySeparatorUi -> DaySeparator(separator = item, modifier = rowAnimation(isArrival))
-            }
-        }
-        if (loadOlderStatus != LoadMoreStatus.Idle) {
-            item(key = KEY_LOADING_OLDER, contentType = CONTENT_TYPE_LOADING) {
-                LoadMoreFooter(status = loadOlderStatus, onRetry = onRetryLoadOlder)
-            }
-        }
+        // Bursting bubbles float over the rows, in the list's coordinates; the layer is a plain
+        // drawing canvas and never touches them back.
+        MessageBurstLayer(bursts, Modifier.matchParentSize())
     }
 }
 
