@@ -10,32 +10,34 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asComposeImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.drawscope.drawImage
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
-import com.metoly.metochat.core.designsystem.utils.liveVideoAspectRatio
 import io.github.kdroidfilter.composemediaplayer.DefaultVideoPlayerState
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import kotlinx.cinterop.ByteVar
 import kotlinx.cinterop.interpretCPointer
 import kotlinx.cinterop.reinterpret
 import kotlinx.coroutines.isActive
-import kotlinx.coroutines.withFrameNanos
 import org.jetbrains.skia.Bitmap
 import org.jetbrains.skia.ColorAlphaType
 import org.jetbrains.skia.ColorType
 import org.jetbrains.skia.ImageInfo
 import platform.AVFoundation.AVPlayerItem
 import platform.AVFoundation.AVPlayerItemVideoOutput
+import platform.AVFoundation.currentItem
+import platform.AVFoundation.currentTime
+import platform.AVFoundation.removeOutput
 import platform.CoreFoundation.CFRelease
 import platform.CoreVideo.CVPixelBufferGetBaseAddress
 import platform.CoreVideo.CVPixelBufferGetBytesPerRow
@@ -170,7 +172,7 @@ private class FrameBitmaps {
             val width = CVPixelBufferGetWidth(buffer).toInt()
             val height = CVPixelBufferGetHeight(buffer).toInt()
             if (width <= 0 || height <= 0) return null
-            val src = CVPixelBufferGetBaseAddress(buffer)?.reinterpret<ByteVar>() ?: return null
+            val srcAddr = CVPixelBufferGetBaseAddress(buffer)?.rawValue ?: return null
             val srcStride = CVPixelBufferGetBytesPerRow(buffer).toInt()
             if (width != this.width || height != this.height) {
                 this.width = width
@@ -188,13 +190,13 @@ private class FrameBitmaps {
             next = 1 - next
             val bitmap = bitmaps[index] ?: return null
             val pixmap = bitmap.peekPixels() ?: return null
-            val dst = interpretCPointer<ByteVar>(pixmap.addr) ?: return null
+            val dstAddr = pixmap.addr
             val dstStride = pixmap.rowBytes.toInt()
             val rowBytes = width * 4
             for (y in 0 until height) {
                 memcpy(
-                    dst + (y.toLong() * dstStride),
-                    src + (y.toLong() * srcStride),
+                    interpretCPointer<ByteVar>(dstAddr + y.toLong() * dstStride),
+                    interpretCPointer<ByteVar>(srcAddr + y.toLong() * srcStride),
                     rowBytes.toULong(),
                 )
             }
