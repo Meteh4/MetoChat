@@ -1,0 +1,73 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.feature.chat.impl.ui.component
+
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class MessageArrivalsTest {
+
+    @Test
+    fun whenTheConversationFirstOpensNothingArrives() {
+        val arriving = arrivingKeys(previousKeys = emptySet(), previousCount = 0, keys = listOf("b", "a"))
+        assertEquals(emptySet(), arriving)
+    }
+
+    @Test
+    fun aNewMessageAtTheNewestEdgeArrives() {
+        val arriving = arrivingKeys(previousKeys = setOf("b", "a"), previousCount = 2, keys = listOf("c", "b", "a"))
+        assertEquals(setOf("c"), arriving)
+    }
+
+    @Test
+    fun severalMessagesSentAtOnceAllArrive() {
+        val arriving = arrivingKeys(previousKeys = setOf("a"), previousCount = 1, keys = listOf("d", "c", "b", "a"))
+        assertEquals(setOf("d", "c", "b"), arriving)
+    }
+
+    @Test
+    fun historyPagesAppendedAtTheTailStaySilent() {
+        val arriving = arrivingKeys(previousKeys = setOf("c", "b"), previousCount = 2, keys = listOf("c", "b", "a", "0"))
+        assertEquals(emptySet(), arriving)
+    }
+
+    @Test
+    fun aMessageArrivingWhileHistoryLoadsArrivesAlone() {
+        // "c" is new inside the previous count (a live message); "y" is appended past it (history).
+        val arriving = arrivingKeys(previousKeys = setOf("b", "a", "z"), previousCount = 3, keys = listOf("c", "b", "a", "z", "y"))
+        assertEquals(setOf("c"), arriving)
+    }
+
+    @Test
+    fun theTypingIndicatorArrivesAndLeavesSilently() {
+        val arrived = arrivingKeys(previousKeys = setOf("b", "a"), previousCount = 2, keys = listOf("typing", "b", "a"))
+        assertEquals(setOf("typing"), arrived)
+        val left = arrivingKeys(previousKeys = setOf("typing", "b", "a"), previousCount = 3, keys = listOf("b", "a"))
+        assertEquals(emptySet(), left)
+    }
+
+    @Test
+    fun aRowInsertedAmongOlderRowsArrives() {
+        // A day separator can appear between older rows; it is live content, not a history tail.
+        val arriving = arrivingKeys(previousKeys = setOf("c", "a"), previousCount = 2, keys = listOf("c", "sep", "a"))
+        assertEquals(setOf("sep"), arriving)
+    }
+
+    @Test
+    fun rowsThatOnlyChangedDoNotArriveAgain() {
+        val arriving = arrivingKeys(previousKeys = setOf("c", "b", "a"), previousCount = 3, keys = listOf("c", "b", "a"))
+        assertEquals(emptySet(), arriving)
+    }
+
+    @Test
+    fun arrivalsAreRetiredAfterTheirFrame() {
+        val arrivals = MessageArrivals()
+        arrivals.publish(keys = listOf("b", "a"))
+        arrivals.retire()
+        arrivals.publish(keys = listOf("c", "b", "a"))
+        assertEquals(true, arrivals.isArriving("c"))
+        // Once the frame is applied, a row that scrolls away and back must not animate again.
+        arrivals.retire()
+        assertEquals(false, arrivals.isArriving("c"))
+    }
+}
