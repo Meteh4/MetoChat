@@ -4,8 +4,6 @@ package com.metoly.metochat.feature.chat.impl.ui.media
 
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -35,16 +33,17 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.platform.playableUri
+import com.metoly.metochat.feature.chat.impl.platform.videoZoomContentSize
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_video
 import com.metoly.metochat.feature.chat.impl.resources.media_viewer_video_error
 import io.github.kdroidfilter.composemediaplayer.InitialPlayerState
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
-import io.github.kdroidfilter.composemediaplayer.VideoPlayerSurface
 import io.github.kdroidfilter.composemediaplayer.rememberVideoPlayerState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlin.time.Duration.Companion.milliseconds
+import me.saket.telephoto.zoomable.zoomable
 import org.jetbrains.compose.resources.stringResource
 
 private const val CONTROLS_ALPHA = 0.5f
@@ -54,13 +53,14 @@ private const val LOADING_INDICATOR_DELAY_MS = 400L
 
 /**
  * A video page: plays while it is the settled page and pauses when swiped away. Tapping toggles
- * the viewer's chrome. The controls are not drawn here: the page reports its [VideoPlayback]
- * through [onActiveChange] while it is current, and the chrome above the pager shows them, so
- * the glass blurs the video instead of blurring itself. [quarterTurns] rotates it, like photos.
- * The poster frame covers the player only until the video has first played. A seek (especially a
- * live scrub's seeks, every hundred milliseconds) loads briefly and must never flash the poster
- * or the spinner over the frame being chosen. The media editor previews a trim through [window]
- * and a mute through [muted] (ADR 0028).
+ * the viewer's chrome, and the video zooms like a photo ([rememberMediaZoom], R-VIEW-3): pinch,
+ * double tap, one-finger zoom, flings, mouse wheel. The controls are not drawn here: the page
+ * reports its [VideoPlayback] through [onActiveChange] while it is current, and the chrome above
+ * the pager shows them, so the glass blurs the video instead of blurring itself. [quarterTurns]
+ * rotates it, like photos. The poster frame covers the player only until the video has first
+ * played. A seek (especially a live scrub's seeks, every hundred milliseconds) loads briefly and
+ * must never flash the poster or the spinner over the frame being chosen. The media editor
+ * previews a trim through [window] and a mute through [muted] (ADR 0028).
  */
 @Composable
 internal fun VideoPage(
@@ -79,6 +79,9 @@ internal fun VideoPage(
     LaunchedEffect(player, muted) { player.volume = if (muted) 0f else 1f }
     var hasPlayed by remember { mutableStateOf(false) }
     var viewport by remember { mutableStateOf(Size.Zero) }
+    // The video's own size: its box for the zoom bounds, and the size the rotation fits.
+    val contentSize = videoZoomContentSize(player)
+    val zoomState = rememberMediaZoom(contentSize, quarterTurns)
     val rotation by animateFloatAsState(
         targetValue = quarterTurns * QUARTER_TURN_DEGREES,
         animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
@@ -103,26 +106,28 @@ internal fun VideoPage(
     }
     PlayWhileCurrent(playback, streamUri = video.playableUri, isCurrent = isCurrent)
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .onSizeChanged { viewport = it.toSize() }
-            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onTap),
-        contentAlignment = Alignment.Center,
-    ) {
+    Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    rotationZ = rotation
-                    val scale = sidewaysScale(viewport, Size(player.aspectRatio, 1f), rotation)
-                    scaleX = scale
-                    scaleY = scale
-                },
+                .onSizeChanged { viewport = it.toSize() }
+                .zoomable(state = zoomState, onClick = onTap),
+            contentAlignment = Alignment.Center,
         ) {
-            VideoPlayerSurface(playerState = player, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
-            // The poster frame until the video first plays; never again over a seek.
-            if (!hasPlayed) VideoPoster(video)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        rotationZ = rotation
+                        val scale = sidewaysScale(viewport, contentSize, rotation)
+                        scaleX = scale
+                        scaleY = scale
+                    },
+            ) {
+                VideoCanvas(playerState = player, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                // The poster frame until the video first plays; never again over a seek.
+                if (!hasPlayed) VideoPoster(video)
+            }
         }
         VideoStatus(video, player)
     }
