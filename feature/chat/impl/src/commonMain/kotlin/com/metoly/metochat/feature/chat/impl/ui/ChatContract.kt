@@ -1,3 +1,4 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
 @file:UseSerializers(ImmutableListSerializer::class)
 
 package com.metoly.metochat.feature.chat.impl.ui
@@ -40,10 +41,10 @@ import kotlinx.serialization.UseSerializers
  * Temporary editor state for creating a sticker in one of the user's packs.
  *
  * @property sourceBytes the photo as picked, decoded by the editor itself.
- * @property sourceFile where the photo came from, which the automatic cut-out reads again.
+ * @property sourceFile where the photo came from, which the automatic cutout reads again.
  * @property canAutoCutout whether this device can find the subject by itself.
- * @property isCuttingOut whether the automatic cut-out is running.
- * @property cutout the latest automatic cut-out, for the editor to apply as a mask.
+ * @property isCuttingOut whether the automatic cutout is running.
+ * @property cutout the latest automatic cutout, for the editor to apply as a mask.
  */
 @Immutable
 @Serializable
@@ -56,10 +57,33 @@ internal data class StickerEditorUi(
     val isSaving: Boolean = false,
     val isCuttingOut: Boolean = false,
     @Transient val cutout: StickerCutoutUi? = null,
-)
+) {
+    override fun equals(other: Any?): Boolean =
+        other is StickerEditorUi &&
+            packId == other.packId &&
+            name == other.name &&
+            sourceBytes contentEquals other.sourceBytes &&
+            sourceFile == other.sourceFile &&
+            canAutoCutout == other.canAutoCutout &&
+            isSaving == other.isSaving &&
+            isCuttingOut == other.isCuttingOut &&
+            cutout == other.cutout
+
+    override fun hashCode(): Int {
+        var result = packId.hashCode()
+        result = 31 * result + name.hashCode()
+        result = 31 * result + sourceBytes.contentHashCode()
+        result = 31 * result + (sourceFile?.hashCode() ?: 0)
+        result = 31 * result + canAutoCutout.hashCode()
+        result = 31 * result + isSaving.hashCode()
+        result = 31 * result + isCuttingOut.hashCode()
+        result = 31 * result + (cutout?.hashCode() ?: 0)
+        return result
+    }
+}
 
 /**
- * One result of the automatic cut-out: the subject on a transparent background, applied by the
+ * One result of the automatic cutout: the subject on a transparent background, applied by the
  * editor once per [revision] so a second run replaces the first.
  */
 @Immutable
@@ -259,12 +283,25 @@ internal sealed interface ChatAction {
     @Serializable
     data class CreateStickerFromPhoto(val packId: String, val file: LocalFile) : ChatAction
 
-    /** Runs the device's automatic cut-out on the editor's photo; the editor applies the result. */
+    /** Runs the device's automatic cutout on the editor's photo; the editor applies the result. */
     data object RemoveStickerBackground : ChatAction
 
     /** Saves the image produced by the sticker editor into its selected local pack. */
     @Serializable
-    data class SaveStickerEdits(val packId: String, val name: String, val pngBytes: ByteArray) : ChatAction
+    data class SaveStickerEdits(val packId: String, val name: String, val pngBytes: ByteArray) : ChatAction {
+        override fun equals(other: Any?): Boolean =
+            other is SaveStickerEdits &&
+                packId == other.packId &&
+                name == other.name &&
+                pngBytes.contentEquals(other.pngBytes)
+
+        override fun hashCode(): Int {
+            var result = packId.hashCode()
+            result = 31 * result + name.hashCode()
+            result = 31 * result + pngBytes.contentHashCode()
+            return result
+        }
+    }
 
     @Serializable
     data object CancelStickerEditor : ChatAction
@@ -374,7 +411,7 @@ internal sealed interface ChatAction {
     @Serializable
     data class RetryMessage(val clientId: String) : ChatAction
 
-    /** Throws away an own message that is not stored yet (failed, or cancelled while uploading). */
+    /** Throws away an own message that is not stored yet (failed, or canceled while uploading). */
     @Serializable
     data class DeleteMessage(val clientId: String) : ChatAction
 

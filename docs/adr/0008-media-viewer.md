@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0008: A conversation-wide media viewer
 
 - **Status:** Accepted
@@ -6,7 +7,7 @@
 ## Context
 
 Tapping a photo or video opened a full-screen viewer that showed only the files of that single
-message. It had a close (X) button, hand-written pinch zoom, and no actions. Users expect what
+message. It had a close (X) button, handwritten pinch zoom, and no actions. Users expect what
 other messengers offer:
 
 - swiping through **every** photo and video of the chat, with older ones to the right;
@@ -93,7 +94,7 @@ The alternatives were weaker:
 
 ### 4. Performance
 
-- **Neighbouring pages.** Pages next to the visible one are composed only when swiped to
+- **Neighboring pages.** Pages next to the visible one are composed only when swiped to
   (`beyondViewportPageCount = 0`).
 - **Videos.** A video's streaming URL is fetched when its page first shows. A video plays only
   while its page is the settled one, and pauses when the app goes to the background.

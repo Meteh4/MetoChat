@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.media
 
 import android.content.Context
@@ -6,6 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
+import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
@@ -33,13 +36,14 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Videos through Media3's Transformer: trimmed by a clipping configuration, muted by leaving the
  * audio track out, and — when re-encoding — scaled to the level's short side ([Presentation])
  * at its bit rate, H.264 and AAC, HDR tone-mapped to SDR. A video that needs none of the
  * picture changes and is already H.264 is transmuxed, not re-encoded. The Transformer lives on
- * the main looper: it is built, started, polled and cancelled there.
+ * the main looper: it is built, started, polled and canceled there.
  */
 @OptIn(UnstableApi::class)
 internal class AndroidVideoTranscoder(private val context: Context) : VideoTranscoder {
@@ -74,7 +78,7 @@ internal class AndroidVideoTranscoder(private val context: Context) : VideoTrans
 
     private fun composition(uri: String, edits: VideoEdits, reencode: Boolean): Composition {
         val item = MediaItem.Builder()
-            .setUri(if (uri.startsWith("/")) Uri.fromFile(File(uri)) else Uri.parse(uri))
+            .setUri(if (uri.startsWith("/")) Uri.fromFile(File(uri)) else uri.toUri())
             .apply { if (edits.isTrimmed) setClippingConfiguration(clipping(edits)) }
             .build()
         val effects = if (reencode) {
@@ -106,7 +110,7 @@ internal class AndroidVideoTranscoder(private val context: Context) : VideoTrans
         )
         .build()
 
-    /** Runs the export to its end; a cancelled caller cancels it (on the looper, as it must be). */
+    /** Runs the export to its end; a canceled caller cancels it (on the looper, as it must be). */
     private suspend fun Transformer.export(composition: Composition, outputPath: String) =
         suspendCancellableCoroutine { continuation ->
             addListener(
@@ -134,7 +138,7 @@ internal class AndroidVideoTranscoder(private val context: Context) : VideoTrans
             if (transformer.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
                 onProgress(holder.progress / PERCENT)
             }
-            delay(PROGRESS_INTERVAL_MS)
+            delay(PROGRESS_INTERVAL_MS.milliseconds)
         }
     }
 

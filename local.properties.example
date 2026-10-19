@@ -1,3 +1,4 @@
+# suppress inspection "SpellCheckingInspection" for whole file
 # Copy this file to `local.properties` (git-ignored) and fill in your Supabase project values.
 # Dashboard > Project Settings > API (Data API / API Keys).
 #

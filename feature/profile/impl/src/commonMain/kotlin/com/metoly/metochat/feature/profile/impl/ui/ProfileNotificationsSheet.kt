@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.profile.impl.ui
 
 import androidx.compose.foundation.layout.Arrangement
@@ -10,11 +12,11 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_sheet_subtitle
@@ -35,7 +37,7 @@ internal fun ProfileNotificationsSheet(
     onOpenNotificationSettings: (() -> Unit)?,
     canPromptForNotifications: Boolean,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMetoModalBottomSheetState(skipPartiallyExpanded = true)
     MetoGlassModalBottomSheet(
         onDismissRequest = { onAction(ProfileAction.SheetDismissed) },
         sheetState = sheetState,

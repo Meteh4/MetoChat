@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.component.actions
 
 import androidx.compose.animation.core.Animatable
@@ -22,7 +24,6 @@ import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -39,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -57,6 +59,7 @@ import com.metoly.metochat.feature.chat.impl.ui.ChatAction
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
@@ -86,7 +89,7 @@ internal fun MessageActionsSheet(
     onCopied: () -> Unit,
     onOpenInViewer: (clientId: String) -> Unit,
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMetoModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
     val clipboard = LocalClipboard.current
     val haptics = rememberMetoHaptics()
@@ -177,7 +180,7 @@ private fun EmojiButton(emoji: String, index: Int, isSelected: Boolean, onClick:
     val appearance = remember { Animatable(0f) }
     val appearanceSpec = motion.fastSpatialSpec<Float>()
     LaunchedEffect(appearance) {
-        delay(index * EMOJI_STAGGER_MILLIS)
+        delay((index * EMOJI_STAGGER_MILLIS).milliseconds)
         appearance.animateTo(1f, appearanceSpec)
     }
     val scale by animateFloatAsState(

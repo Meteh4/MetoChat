@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 /**
  * The body of a message as the list draws it: what a stored `MessageContent` becomes, and the
  * small parts around it — a quote, reactions, the shape of a photo, the details line of a file.

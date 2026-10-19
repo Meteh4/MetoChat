@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.domain.media.repository
 
 import com.metoly.metochat.core.common.AppResult
@@ -10,7 +12,7 @@ import kotlinx.coroutines.flow.Flow
  * The message files this device downloaded and kept, so media works offline (PROJECT_RULES §8).
  *
  * A copy is written to the app's private media directory — persistent, unlike a cache the OS may
- * clear — and recorded, so the app knows what it holds: a bubble can show a download control
+ * clear — and recorded so the app knows what it holds. A bubble can show a download control
  * instead of a play control, playback can be promised only for a file that is really there, and a
  * storage list can account for every byte.
  */
@@ -29,7 +31,7 @@ public interface MediaFileRepository {
     /**
      * This device's copy of the file at [path], downloading it first when needed. One download runs
      * per file: a second caller waits and then receives the same copy, and a download that is
-     * cancelled leaves nothing behind.
+     * canceled leaves nothing behind.
      *
      * @param fileName the name the copy keeps, so the storage list and any app that opens the file
      *   show what it is.

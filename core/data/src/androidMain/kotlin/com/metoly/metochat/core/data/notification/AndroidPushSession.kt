@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.notification
 
 import co.touchlab.kermit.Logger
@@ -25,9 +27,9 @@ import org.koin.mp.KoinPlatform
  *
  * A push starts a process without a screen, and in that process the session is still being
  * restored when the first notification arrives. Repositories refuse work (or drop it) until the
- * device database belongs to the signed-in user, so a reply or a read receipt from the notification
- * panel waits here first — briefly, with a timeout, because the notification panel is no place to
- * hang.
+ * device database belongs to the signed-in user. A reply or a read receipt from the notification
+ * panel therefore waits here first — briefly, with a timeout, because the notification panel is no
+ * place to hang.
  *
  * A process that slept past its token's end (Android freezes cached apps) is a second kind of
  * "not ready": the session is there, but its access token is expired and being renewed. Both
@@ -88,7 +90,7 @@ public object AndroidPushSession {
     }.getOrDefault(false)
 
     /**
-     * Returns once the access token is one the server accepts. Nothing to wait for without a
+     * Returns once the access token is accepted by the server. Nothing to wait for without a
      * session; an expired token that supabase-kt is already renewing is waited for, one nobody
      * renews is refreshed here (which also restarts the automatic refresh). A refresh that fails
      * is left to the request: it reports the failure the way it always does.

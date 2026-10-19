@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
 import androidx.compose.foundation.layout.Box
@@ -39,13 +41,13 @@ private const val TRACK_ALPHA = 0.25f
 private val PROGRESS_RANGE = 0f..1f
 
 /**
- * A picture with a glass control above it: the picture is drawn first and captured as a backdrop,
- * the control after it as a sibling, so the glass blurs the picture it covers (R-COMP-22) — the
- * only arrangement in which glass shows what lies behind it, and the one the media viewer's chrome
- * uses over its photos.
+ * A picture with a glass control above it. The picture is drawn first and captured as a backdrop,
+ * and the control is drawn after it as a sibling so the glass blurs the picture it covers
+ * (R-COMP-22). That is the only arrangement in which glass shows what lies behind it, and the one
+ * the media viewer's chrome uses over its photos.
  *
  * With [hasControl] false nothing is captured and nothing is drawn above, so a picture that needs
- * no control costs no layer and looks exactly as it did before.
+ * no control costs no layer and looks as it did before.
  *
  * @param modifier has to size the box (an aspect ratio, a fill): the picture fills it.
  */
@@ -72,10 +74,11 @@ internal fun PictureWithGlassControl(
 }
 
 /**
- * The control a picture carries until its file is on this device: a glass download button, and
- * while the file arrives the same glass with a ring that fills, so waiting has a shape and — when
- * the message knows how big its file is — a visible fraction of it. A refusal turns the icon to the
- * error colour and offers the download again. A file that is here needs no control and draws none.
+ * The control a picture carries until its file is on this device. It shows a glass download
+ * button, and while the file arrives it shows the same glass with a ring that fills so waiting has
+ * a shape and, when the message knows how big its file is, a visible fraction of it. A refusal
+ * turns the icon to the error color and offers the download again. A file that is here needs no
+ * control and draws none.
  */
 @Composable
 internal fun MediaDownloadControl(

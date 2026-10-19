@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- =============================================================================================
 -- A conversation without a visible message has an attachment count of 0, not null.
 --

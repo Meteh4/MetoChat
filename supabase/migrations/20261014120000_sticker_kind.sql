@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- =============================================================================================
 -- Sticker messages, part 1 of 2: the new message kind.
 --

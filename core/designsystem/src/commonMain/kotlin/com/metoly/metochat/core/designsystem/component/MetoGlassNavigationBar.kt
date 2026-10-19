@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,7 +33,6 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.ClipOp
@@ -76,7 +77,7 @@ private val LENS_INSET_X: Dp = 6.dp
 private val LENS_INSET_Y: Dp = 0.dp
 
 /**
- * The lens swells to this size under the finger. At rest it is 54dp tall inside the 62dp bar;
+ * The lens swells to this size under the finger. At rest, it is 54dp tall inside the 62dp bar;
  * swollen it is about 70dp, so it rises past the bar's edges as the iOS 26 lens does.
  */
 private const val LENS_PRESSED_SCALE = 1.3f
@@ -109,9 +110,9 @@ private val BACKDROP_ONLY: HazeSourceSelection =
  * A capsule-shaped glass container [BAR_HEIGHT] tall, inset from each screen edge and above the
  * navigation bar. The selection is a lens that the user can drag between tabs: it follows the
  * finger, swells past the bar's edges, and springs onto the nearest tab on release. While it is
- * active it is clear liquid glass that refracts the tab under it, drawn in the primary colour; at
+ * active it is clear liquid glass that refracts the tab under it, drawn in the primary color; at
  * rest it is a plain tinted disc, so an idle bar does no blur work. Any touch on the bar swells the
- * bar itself slightly. Tabs outside the lens keep the unselected colour.
+ * bar itself slightly. Tabs outside the lens keep the unselected color.
  *
  * Tabs are placed in [content] as [MetoGlassNavigationBarItem]s; they share the width equally.
  *
@@ -228,7 +229,6 @@ public fun MetoGlassNavigationBar(
                     }
                     BarLayers(
                         lens = lens,
-                        itemCount = itemCount,
                         lensSource = if (glassComposed) lensSource else Modifier,
                         lensGlass = if (glassComposed) lensGlass else null,
                         lensIdle = lensIdle,
@@ -255,18 +255,17 @@ private fun rememberBarPressScale(touch: MutableInteractionSource): State<Float>
 }
 
 /**
- * The layers of the bar, drawn in order:
- * 1. the unselected tabs, shown everywhere outside the lens;
- * 2. the lens tint, at rest only;
- * 3. the lens window: the selected-colour tabs, drawn at their bar positions and clipped to the
- *    lens. While the lens is active the window is the source the glass refracts;
- * 4. the lens glass, while it is active.
+ * The layers of the bar, drawn in order.
+ * 1. The unselected tabs, shown everywhere outside the lens.
+ * 2. The lens tint, at rest only.
+ * 3. The lens window: the selected-color tabs, drawn at their bar positions and clipped to the
+ *    lens. While the lens is active the window is the source the glass refracts.
+ * 4. The lens glass, while it is active.
  */
 @Composable
 @Suppress("LongParameterList") // Each is a distinct layer input of the bar; a holder would only hide them.
 private fun BoxWithConstraintsScope.BarLayers(
     lens: MetoLensState,
-    itemCount: Int,
     lensSource: Modifier,
     lensGlass: Modifier?,
     lensIdle: Modifier,
@@ -314,13 +313,13 @@ private fun BoxWithConstraintsScope.BarLayers(
 }
 
 /**
- * The selected-colour tabs, laid out exactly where the unselected tabs are (no offset), clipped to
- * the lens and scaled about the lens centre. Only the lens' rectangle is drawn, so it reads as the
+ * The selected-color tabs, laid out exactly where the unselected tabs are (no offset), clipped to
+ * the lens and scaled about the lens center. Only the lens' rectangle is drawn, so it reads as the
  * selected tab under the lens. [clearAndSetSemantics] hides the copy from accessibility, since the
  * unselected row is announced.
  */
 @Composable
-private fun BoxWithConstraintsScope.LensWindow(
+private fun LensWindow(
     lens: MetoLensState,
     lensPress: State<Float>,
     source: Modifier,
@@ -358,7 +357,7 @@ private fun Modifier.lensGeometry(lens: MetoLensState, lensPress: State<Float>):
         .padding(vertical = LENS_INSET_Y)
         .width(LENS_CELL_WIDTH - 2 * LENS_INSET_X)
         .graphicsLayer {
-            // Centred on the bar cell, which is narrower than the lens' own cell.
+            // Centered on the bar cell, which is narrower than the lens' own cell.
             translationX = lens.position * lens.cellPx + (lens.cellPx - lens.lensWidthPx) / 2f
             val press = lensPress.value
             scaleX = lens.lensScaleX(press)

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.media
 
 import com.metoly.metochat.core.domain.message.mimeType

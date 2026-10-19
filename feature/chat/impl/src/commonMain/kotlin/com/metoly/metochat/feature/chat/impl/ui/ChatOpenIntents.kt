@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui
 
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -10,11 +12,11 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.filterNotNull
 
 /**
- * What another screen asks of a chat that is, or is about to be, on screen (ADR 0029): the
+ * What another screen asks of a chat that is, or is about to be, on screen (ADR 0029). The
  * contact info screen's "search in chat" hands the chat back to the user with its search open, and
  * the starred messages screen jumps the chat straight to the chosen starred message.
- * One request waits at a time, for the chat it names, and is taken once by that chat's view
- * model — whether the chat is under the asking screen or opened right after — and dropped when it
+ * One request waits at a time for the chat it names, and is taken once by that chat's view
+ * model whether the chat is under the asking screen or opened right after. It is dropped when it
  * is older than [MAX_AGE], so a request no chat took never acts on a later visit.
  */
 internal class ChatOpenIntents {

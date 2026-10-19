@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.animateFloatAsState
@@ -35,7 +37,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
 /**
  * A floating action button made of glass — by default the very glass of the chat message field
- * ([MetoMessageField] → [MetoGlassSurface]): untinted, in the theme surface colour, with the whole
+ * ([MetoMessageField] → [MetoGlassSurface]): untinted, in the theme surface color, with the whole
  * backdrop fully blurred and no rim of its own. Pass [containerColor] to tint it instead.
  *
  * The button blurs the nearest [LocalMetoBackdropState]; without one it falls back to a flat fill
@@ -47,11 +49,11 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
  * and shows through it, clipped to the button's shape: the light stays inside the button and never
  * spills onto the content around it. Only where there is no glass to show through — the opaque
  * fallback — is it painted over the flat fill, as that fill is all there is. The light is fed by the
- * shared `ambientLightBrush` and strengthens under the finger; its colour is [containerColor], or
- * [contentColor] on untinted glass (a transparent or surface-coloured lens has no colour of its
+ * shared `ambientLightBrush` and strengthens under the finger. Its color is [containerColor], or
+ * [contentColor] on untinted glass (a transparent or surface-colored lens has no color of its
  * own), lifted towards white so it reads as light on every treatment.
  *
- * Like the selection controls, the button is ringed with a 2dp light-grey border
+ * Like the selection controls, the button is ringed with a 2dp light-gray border
  * (`outlineVariant`, `MetoSpacing.xxs`) in every rendering mode — liquid, frosted and opaque alike
  * — drawn over the glass. That border is the button's only outline: the glass draws no rim of its
  * own (`withRim = false`).
@@ -59,8 +61,8 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
  * @param size The button diameter; defaults to a compact touch target.
  * @param shape A rounded square by default; liquid glass follows it when it is a
  *   [RoundedCornerShape] (`CircleShape` is one).
- * @param containerColor The glass colour: the theme surface colour by default (the message field's
- *   untinted glass), a container colour to tint it, or [Color.Transparent] for a colorless lens.
+ * @param containerColor The glass color: the theme surface color by default (the message field's
+ *   untinted glass), a container color to tint it, or [Color.Transparent] for a colorless lens.
  * @param fullyBlurred Blurs the whole backdrop instead of leaving part of it sharp. `true` by
  *   default, as in the message field: liquid glass under-blurs a button this small.
  */
@@ -79,7 +81,7 @@ public fun MetoGlassFab(
     val isPressed by interactionSource.collectIsPressedAsState()
     val glowStrength by animateFloatAsState(
         targetValue = if (isPressed) LIGHT_PRESSED_INTENSITY else LIGHT_IDLE_INTENSITY,
-        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec<Float>(),
+        animationSpec = MaterialTheme.motionScheme.fastEffectsSpec(),
         label = "metoGlassFabGlow",
     )
     val fill = glassFill(
@@ -87,17 +89,17 @@ public fun MetoGlassFab(
         shape = shape as? RoundedCornerShape,
         opaqueColor = containerColor,
         containerColor = containerColor,
-        // No extra tint layer: the glass colour comes from containerColor alone, exactly as
+        // No extra tint layer: the glass color comes from containerColor alone, exactly as
         // glassFill fills every other glass surface (message field, glass icon buttons).
         fullyBlurred = fullyBlurred,
         interactionSource = interactionSource,
-        // No glass rim: the 2dp light-grey border below is the only outline.
+        // No glass rim: the 2dp light-gray border below is the only outline.
         withRim = false,
     )
     val pressScale = glassPressScale(interactionSource, pressedScale = FAB_PRESSED_SCALE)
 
-    // Untinted glass (transparent, or the surface colour like the message field) has no colour
-    // of its own: the radial light then takes the content colour, so it stays visible on it.
+    // Untinted glass (transparent, or the surface color like the message field) has no color
+    // of its own: the radial light then takes the content color, so it stays visible on it.
     val isUntinted = containerColor == Color.Transparent || containerColor == MaterialTheme.colorScheme.surface
     val lightColor = lerp(if (isUntinted) contentColor else containerColor, Color.White, LIGHT_TINT_FRACTION)
 
@@ -119,7 +121,7 @@ public fun MetoGlassFab(
                 .then(if (isOpaque) Modifier else radialLight)
                 .then(fill.modifier)
                 .then(if (isOpaque) radialLight else Modifier)
-                // The 2dp light-grey border, as on the selection controls.
+                // The 2dp light-gray border, as on the selection controls.
                 .border(width = MetoBorder.width, color = MetoBorder.color, shape = shape)
                 .clickable(
                     interactionSource = interactionSource,
@@ -135,7 +137,7 @@ public fun MetoGlassFab(
     }
 }
 
-/** How far the light colour is lifted towards white, so the wash reads as light, not tint. */
+/** How far the light color is lifted towards white, so the wash reads as light, not tint. */
 private const val LIGHT_TINT_FRACTION = 0.55f
 
 /** Small controls swell more, as on iOS. */

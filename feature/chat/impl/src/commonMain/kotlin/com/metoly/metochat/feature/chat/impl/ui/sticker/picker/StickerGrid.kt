@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.sticker.picker
 
 import androidx.compose.animation.core.animateFloatAsState
@@ -48,6 +50,7 @@ import com.metoly.metochat.feature.chat.impl.ui.sticker.AnimatedStickerImage
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.readBytes
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -107,7 +110,7 @@ internal fun LazyGridScope.actionTile(key: String, icon: DrawableResource, label
     }
 }
 
-/** What an empty section says: a title and a line under it, centred where the cells would be. */
+/** What an empty section says: a title and a line under it, centered where the cells would be. */
 @Composable
 internal fun StickerGridEmptyState(title: String, body: String, modifier: Modifier = Modifier) {
     Column(
@@ -143,7 +146,7 @@ private fun StickerCell(
     val haptics = rememberMetoHaptics()
     val scale by animateFloatAsState(
         targetValue = if (isPressed) PRESSED_SCALE else 1f,
-        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec<Float>(),
+        animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "stickerCellPress",
     )
     Box(

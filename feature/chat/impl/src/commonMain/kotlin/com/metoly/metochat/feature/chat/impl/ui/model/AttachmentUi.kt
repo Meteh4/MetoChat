@@ -1,3 +1,4 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
 @file:UseSerializers(ImmutableListSerializer::class)
 
 package com.metoly.metochat.feature.chat.impl.ui.model
@@ -102,11 +103,14 @@ internal fun audioKindOf(file: LocalFile): AttachmentKind {
 internal fun mediaKindOf(file: LocalFile): AttachmentKind {
     val type = file.mimeType?.substringBefore('/')?.lowercase()
     val extension = file.name.substringAfterLast('.', missingDelimiterValue = "").lowercase()
-    return when {
-        type == "image" -> AttachmentKind.Image
-        type == "video" -> AttachmentKind.Video
-        type == null && extension in IMAGE_EXTENSIONS -> AttachmentKind.Image
-        type == null && extension in VIDEO_EXTENSIONS -> AttachmentKind.Video
+    return when (type) {
+        "image" -> AttachmentKind.Image
+        "video" -> AttachmentKind.Video
+        null -> when (extension) {
+            in IMAGE_EXTENSIONS -> AttachmentKind.Image
+            in VIDEO_EXTENSIONS -> AttachmentKind.Video
+            else -> AttachmentKind.Document
+        }
         else -> AttachmentKind.Document
     }
 }

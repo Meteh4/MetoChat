@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.data.conversation.messageKindOf
@@ -24,7 +26,6 @@ import com.metoly.metochat.core.model.message.StickerIds
 import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
-import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import com.metoly.metochat.core.network.message.dto.ReplyPreviewDto
@@ -163,5 +164,3 @@ private fun AttachmentDto.toDocument(): DocumentAttachment = DocumentAttachment(
     sizeBytes = sizeBytes,
     mimeType = mimeType,
 )
-
-internal fun Message.toCursor(): MessageCursorDto = MessageCursorDto(createdAt = sentAt, id = id.value)

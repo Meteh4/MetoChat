@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.notification
 
 import co.touchlab.kermit.Logger
@@ -26,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.launch
 
@@ -33,8 +36,8 @@ import kotlinx.coroutines.launch
  * Announces new messages inside the running app.
  *
  * It follows the **same inbox signal** the chat list does — the database tells the client that a
- * conversation changed — and refetches the newest conversations whenever it rings, so an
- * announcement never needs a second realtime channel and can never disagree with the list the user
+ * conversation changed — and refetches the newest conversations whenever it rings. An announcement
+ * therefore never needs a second realtime channel and can never disagree with the list the user
  * sees behind the banner. Nothing is fetched while the app is in the background (the OS push covers
  * that) or while the device is offline.
  *
@@ -69,12 +72,18 @@ internal class RealtimeInAppNotificationCenter(
             }
         }
         applicationScope.launch {
-            combine(owner.userId, liveUpdates.isAppInForeground) { userId, isInForeground -> userId to isInForeground }
+            combine(
+                owner.userId,
+                liveUpdates.isAppInForeground,
+                announcements.subscriptionCount.map { it > 0 }.distinctUntilChanged(),
+            ) { userId, isInForeground, hasSubscribers ->
+                Triple(userId, isInForeground, hasSubscribers)
+            }
                 .distinctUntilChanged()
-                .collectLatest { (userId, isInForeground) ->
+                .collectLatest { (userId, isInForeground, hasSubscribers) ->
                     // A new baseline: whatever happened while the app was away was pushed by the OS.
                     decider.reset()
-                    if (userId == null || !isInForeground) return@collectLatest
+                    if (userId == null || !isInForeground || !hasSubscribers) return@collectLatest
                     listen(userId)
                 }
         }

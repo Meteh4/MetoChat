@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.component
 
 import androidx.compose.foundation.BorderStroke
@@ -399,6 +401,7 @@ internal fun highlightedSearchSnippet(text: String, query: String): AnnotatedStr
 }
 
 @Stable
+@Suppress("unused") // PaddingValues contract requires layoutDirection.
 private class SearchListPadding(private val topInset: () -> Dp) : PaddingValues {
     override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp = MetoSpacing.lg
     override fun calculateTopPadding(): Dp = MetoSpacing.sm + topInset()

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.attachment.editor
 
 import androidx.compose.foundation.background
@@ -57,12 +59,12 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * The trim of a staged video (ADR 0028): the video playing the kept part over a black backdrop,
- * the glass chrome of the photo editor — cancel, title, undo, redo and start over at the top, the
- * card with the times, the trim strip, a word of help and Done at the bottom. Dragging a handle
- * pauses the video on the frame under it, so the cut is made by eye; a tap on the kept part goes
- * there, and play loops the kept part. Nothing is rendered here: Done hands the edits to the
- * staged file, the data layer cuts the video when the message is sent. Back asks before changes
- * are thrown away.
+ * with the glass chrome of the photo editor. Cancel, title, undo, redo and start over sit at the
+ * top; the card with the times, the trim strip, a word of help and Done sit at the bottom.
+ * Dragging a handle pauses the video on the frame under it, so the cut is made by eye; a tap on
+ * the kept part goes there, and play loops the kept part. Nothing is rendered here: Done hands
+ * the edits to the staged file, and the data layer cuts the video when the message is sent. Back
+ * asks before changes are thrown away.
  */
 @Composable
 internal fun VideoTrimScreen(

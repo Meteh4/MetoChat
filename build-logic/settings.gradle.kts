@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "UnstableApiUsage", "SpellCheckingInspection")
+
 dependencyResolutionManagement {
     repositories {
         google {

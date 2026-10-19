@@ -1,3 +1,4 @@
+// Copyright MetoChat contributors.
 // JWS signing for the two push providers: RS256 for the Google service account that authorizes the
 // FCM HTTP v1 API, ES256 for the Apple push key.
 

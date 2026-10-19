@@ -1,3 +1,4 @@
+// Copyright MetoChat contributors.
 // PostgREST access with the service role. The function reads the tables the triggers cannot know
 // about (participants, devices, preferences) and is the only place where push decisions are made.
 

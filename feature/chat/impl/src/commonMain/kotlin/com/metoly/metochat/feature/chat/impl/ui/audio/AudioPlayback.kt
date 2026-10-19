@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.audio
 
 import androidx.compose.runtime.Composable
@@ -16,6 +18,7 @@ import com.metoly.metochat.feature.chat.impl.platform.playableUri
 import io.github.kdroidfilter.composemediaplayer.audio.AudioPlayer
 import io.github.kdroidfilter.composemediaplayer.audio.AudioPlayerState
 import io.github.kdroidfilter.composemediaplayer.audio.ErrorListener
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 import kotlinx.coroutines.delay
 
@@ -84,10 +87,9 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
      * resumes, or asks for its URL via [onPrepare] and plays it once [start] is called.
      */
     fun toggle(key: String, durationMillis: Long, onPrepare: () -> Unit) {
-        when {
-            key == activeKey && isPlaying -> pause()
-            key == activeKey -> resume()
-            key == preparingKey -> Unit
+        when (key) {
+            activeKey -> if (isPlaying) pause() else resume()
+            preparingKey -> Unit
             else -> {
                 stop()
                 preparingKey = key
@@ -198,7 +200,7 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
      */
     suspend fun track() {
         while (true) {
-            delay(TICK_MILLIS)
+            delay(TICK_MILLIS.milliseconds)
             if (activeKey == null || !isPlaying) continue
             val state = player.currentPlayerState()
             val isBuffering = state == AudioPlayerState.BUFFERING
@@ -246,7 +248,7 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
         return if (duration > 0) candidate.coerceIn(0L, duration) else candidate
     }
 
-    /** Frees the native player; the instance cannot be used afterwards. */
+    /** Frees the native player; the instance cannot be used afterward. */
     fun release() {
         stop()
         playerOrNull?.release()

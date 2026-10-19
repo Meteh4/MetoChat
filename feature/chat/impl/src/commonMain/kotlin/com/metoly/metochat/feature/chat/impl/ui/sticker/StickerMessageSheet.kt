@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.sticker
 
 import androidx.compose.foundation.Image
@@ -180,5 +182,5 @@ private fun StickerPreview(sticker: StickerUi, asset: StickerAssetUi?) {
     }
 }
 
-/** Larger than the bubble's sticker, so the cut-out and any animation can be judged. */
+/** Larger than the bubble's sticker, so the cutout and any animation can be judged. */
 private val PreviewSize = 200.dp

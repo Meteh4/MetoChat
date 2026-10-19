@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.media.recording
 
 import com.metoly.metochat.core.data.media.LocalFileStore

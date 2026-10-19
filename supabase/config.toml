@@ -1,3 +1,4 @@
+# Copyright MetoChat contributors.
 # Supabase CLI configuration (local development + `supabase config push` for the hosted project).
 # Only auth-related settings are listed; every other key uses the CLI defaults.
 project_id = "metochat"

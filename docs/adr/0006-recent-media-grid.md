@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0006: Recent photos in the attachment panel
 
 - **Status:** Superseded by [ADR 0025](0025-remove-recent-media-grid.md) — the grid, the
@@ -29,11 +30,11 @@ Android it falls under the Google Play *Photo and Video Permissions* policy.
 ### 2. Previews go through Coil
 `AsyncImage(model = DeviceMediaThumbnail(id))` is served by `DeviceMediaThumbnailFetcher` in the
 app's image loader: it asks the library for a preview at the size Coil resolved, so previews are
-memory-cached, cancelled when a cell leaves the screen and never decoded at full size. (Coil's own
+memory-cached, canceled when a cell leaves the screen and never decoded at full size. (Coil's own
 `ContentUriFetcher` decodes MediaStore images at full size and does not handle videos.)
 
 ### 3. Access is asked for only when the user taps "Allow access"
-- The panel never prompts on its own. Without access it shows a card explaining the benefit with
+- The panel never prompts on its own. Without access, it shows a card explaining the benefit with
   **Allow access**, and after a refusal **Open settings** (`rememberAppSettingsOpener`).
 - `AppPermission.PhotoLibrary` requests `READ_MEDIA_IMAGES` + `READ_MEDIA_VIDEO` (+
   `READ_MEDIA_VISUAL_USER_SELECTED` on Android 14+), `READ_EXTERNAL_STORAGE` up to Android 12, and
@@ -41,7 +42,7 @@ memory-cached, cancelled when a cell leaves the screen and never decoded at full
 - **Limited access** (Android 14+ "select photos", iOS limited library) shows only the shared items
   with a **Manage** action (`rememberPhotoSelectionEditor`) to change the selection.
 - The **system picker stays available** at all times (the "Photos & videos" choice and the
-  **All photos** tile), so users who refuse lose nothing.
+  "All photos" tile), so users who decline the permission lose nothing.
 - The panel reloads when it opens and when the app returns to the foreground while it was shown
   (the user may have changed access in the settings).
 

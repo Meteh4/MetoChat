@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.location
 
 import androidx.compose.foundation.background
@@ -124,9 +126,9 @@ internal fun LocationPickerDestination(
 /**
  * Choosing a location to send: a full-bleed map with a pin fixed in the middle (move the map
  * under it; the pin lifts while the map moves and drops when it rests), the device's blue dot,
- * and floating glass chrome over the map, which is the backdrop it blurs — the back button and
- * the search pill at the top, the zoom and locate buttons and the card naming the pinned place
- * at the bottom. Searching replaces the map with an opaque results panel under the pill; the
+ * and floating glass chrome over the map, which is the backdrop it blurs. The back button and the
+ * search pill sit at the top; the zoom and locate buttons and the card naming the pinned place
+ * sit at the bottom. Searching replaces the map with an opaque results panel under the pill; the
  * system back gesture closes that panel before it closes the screen.
  */
 @Composable

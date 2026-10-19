@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Messaging: text messages, read receipts, chat list previews and realtime signals.
 --
 -- Design notes:

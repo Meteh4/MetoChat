@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.groups.impl.ui
 
 import androidx.compose.animation.AnimatedContent
@@ -17,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -29,7 +30,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
@@ -39,6 +39,7 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.MetoToastState
+import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -74,7 +75,7 @@ internal fun GroupMembersSheet(
     onAction: (GroupsAction) -> Unit,
 ) {
     val isBusyState = rememberUpdatedState(dialog.isSavingMembers)
-    val sheetState = rememberModalBottomSheetState(
+    val sheetState = rememberMetoModalBottomSheetState(
         skipPartiallyExpanded = true,
         confirmValueChange = { target -> !isBusyState.value || target != SheetValue.Hidden },
     )

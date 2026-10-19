@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.component
 
 import androidx.compose.animation.AnimatedVisibility
@@ -56,6 +58,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_search_placeholder
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
@@ -77,10 +80,10 @@ private const val CountCap = 99
 private const val SearchDebounceMillis = MetoUserSearch.DEBOUNCE_MILLIS
 
 /**
- * The search bar that takes the place of the top bar while this chat is being searched: a round
- * glass X to close it and a glass field carrying the search icon, the term, a clear button and the
- * number of matches. Like the top bar it is tinted glass ([MetoGlassDefaults.chromeTint]) over the
- * messages scrolling underneath (the nearest `LocalMetoBackdropState`).
+ * The search bar that takes the place of the top bar while this chat is being searched. It has a
+ * round glass X to close it and a glass field carrying the search icon, the term, a clear button
+ * and the number of matches. Like the top bar it is tinted glass ([MetoGlassDefaults.chromeTint])
+ * over the messages scrolling underneath (the nearest `LocalMetoBackdropState`).
  *
  * @param resultCount the matches found so far, `null` while they are not known (the field is then
  *   empty after the term).
@@ -107,7 +110,7 @@ internal fun ChatSearchBar(
     val currentOnQueryChange by rememberUpdatedState(onQueryChange)
     LaunchedEffect(fieldState) {
         snapshotFlow { fieldState.text.toString() }
-            .debounce(SearchDebounceMillis)
+            .debounce(SearchDebounceMillis.milliseconds)
             .distinctUntilChanged()
             .collect { text -> currentOnQueryChange(text) }
     }

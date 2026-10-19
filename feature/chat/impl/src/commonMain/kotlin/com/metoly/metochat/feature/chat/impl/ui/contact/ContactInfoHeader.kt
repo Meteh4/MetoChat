@@ -1,10 +1,11 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.contact
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -87,7 +88,7 @@ internal fun ContactHeader(
 
 /** The name, the handle under it when there is a name, "Online" while they are, and the bio. */
 @Composable
-private fun ColumnScope.ContactIdentity(profile: ContactProfileUi, isOnline: Boolean) {
+private fun ContactIdentity(profile: ContactProfileUi, isOnline: Boolean) {
     Text(text = profile.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
     if (profile.displayName != null) {
         Text(
@@ -119,7 +120,7 @@ private fun ColumnScope.ContactIdentity(profile: ContactProfileUi, isOnline: Boo
 }
 
 /**
- * The actions people reach for first, as a row of lit discs (the attach menu's): message, search
+ * The actions people reach for first, as a row of lit discs (the attachment menu's): message, search
  * the chat and mute it. Only what can be done shows: the chat's actions need a chat, messaging
  * needs a friend or an existing chat.
  */

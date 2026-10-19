@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.notification
 
 import co.touchlab.kermit.Logger
@@ -19,6 +21,7 @@ import com.metoly.metochat.core.network.notification.NotificationRemoteDataSourc
 import com.metoly.metochat.core.network.notification.dto.NotificationPreferencesDto
 import kotlin.time.Instant
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.emptyFlow
@@ -38,6 +41,7 @@ import kotlinx.coroutines.launch
  * per participant, so the chat list of the muted user carries the state and `set_conversation_muted`
  * writes it.
  */
+@OptIn(ExperimentalCoroutinesApi::class)
 internal class OfflineFirstNotificationRepository(
     private val remote: NotificationRemoteDataSource,
     private val conversations: ConversationDao,

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.groups.impl.ui
 
 import com.metoly.metochat.core.model.conversation.ConversationError
@@ -36,7 +38,18 @@ internal fun GroupError.message(): StringResource = when (this) {
     GroupError.Unknown -> Res.string.groups_error_unknown
 }
 
-internal fun FriendError.groupsMessage(): StringResource = Res.string.groups_error_friends
+internal fun FriendError.groupsMessage(): StringResource = when (this) {
+    FriendError.SessionExpired -> Res.string.groups_error_session
+    FriendError.UserNotFound,
+    FriendError.CannotAddYourself,
+    FriendError.AlreadyFriends,
+    FriendError.RequestAlreadySent,
+    FriendError.RequestNotFound,
+    FriendError.Blocked,
+    FriendError.Network,
+    FriendError.Unknown,
+    -> Res.string.groups_error_friends
+}
 
 /** Why a group's notifications could not be changed. */
 internal fun ConversationError.muteMessage(): StringResource = when (this) {

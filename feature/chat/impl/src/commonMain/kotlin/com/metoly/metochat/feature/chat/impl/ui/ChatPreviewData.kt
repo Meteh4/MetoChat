@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 /**
  * The messages a chat preview shows: every kind of body, in the order a real list has them
  * (newest first). Kept apart from the previews themselves so both files stay readable.
@@ -9,7 +11,6 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
-import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageUi
@@ -42,7 +43,7 @@ internal fun previewMessage(
 )
 
 // Newest first, like the real list.
-internal val PreviewItems = persistentListOf<ChatItemUi>(
+internal val PreviewItems = persistentListOf(
     previewMessage(7, "This one did not go through", isMine = true, status = MessageStatusUi.Failed),
     previewMessage(6, "On my way 🚀", isMine = true, status = MessageStatusUi.Sending, isFirstInGroup = false),
     previewMessage(5, "Perfect, see you there!", isMine = true, status = MessageStatusUi.Seen, isLastInGroup = false).copy(
@@ -145,12 +146,12 @@ internal val PreviewItems = persistentListOf<ChatItemUi>(
         body = MessageBodyUi.AudioFile(
             source = MediaSource.Remote("preview/song.mp3"),
             file = MediaFileUi(
-                fileName = "Karadeniz Akşamları.mp3",
+                fileName = "Midnight Jazz.mp3",
                 kind = MediaFileKind.Audio,
                 mimeType = "audio/mpeg",
                 sizeBytes = 4_928_331,
             ),
-            fileName = "Karadeniz Akşamları.mp3",
+            fileName = "Midnight Jazz.mp3",
             durationMillis = 213_000,
             details = "MP3 · 4.9 MB",
             caption = "Our song 🎶",

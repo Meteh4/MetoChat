@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.sticker
 
 import com.metoly.metochat.core.common.AppResult
@@ -9,22 +11,26 @@ import io.github.yuroyami.imagekodec.KiteAnimation
 import io.github.yuroyami.imagekodec.KiteFrame
 import io.github.yuroyami.imagekodec.scaled
 import kotlin.coroutines.cancellation.CancellationException
-import kotlin.coroutines.coroutineContext
 import kotlin.math.roundToInt
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 /** A sticker file as it is kept: the bytes to store and the type they are. */
-internal data class NormalizedSticker(val bytes: ByteArray, val mimeType: String)
+internal data class NormalizedSticker(val bytes: ByteArray, val mimeType: String) {
+    override fun equals(other: Any?): Boolean =
+        other is NormalizedSticker && mimeType == other.mimeType && bytes.contentEquals(other.bytes)
+
+    override fun hashCode(): Int = 31 * bytes.contentHashCode() + mimeType.hashCode()
+}
 
 /**
  * Brings an imported sticker within the sticker budget ([StickerFormats]) so that every sticker in
  * the library plays everywhere it is shown. A still, or an animation already inside the budget,
- * is kept byte for byte (transparent WebP stays WebP). An animation beyond it — too many frames,
- * too large a frame, or too many pixels for a chat row to hold while it plays — is decoded,
- * thinned to at most [StickerFormats.MAX_ANIMATION_FRAMES] frames whose delays add up to the
- * same duration, scaled to the largest side the pixel budget allows, and written back as a GIF,
- * the one animated format the pure-Kotlin codecs can write with transparency. The work runs on
- * the caller's dispatcher and stops between frames when the caller is cancelled.
+ * is kept byte for byte (transparent WebP stays WebP). An animation beyond the budget is decoded
+ * and thinned to at most [StickerFormats.MAX_ANIMATION_FRAMES] frames whose delays add up to the
+ * same duration. It is then scaled to the largest side the pixel budget allows and written back as
+ * a GIF, the one animated format the pure-Kotlin codecs can write with transparency. The work runs
+ * on the caller's dispatcher and stops between frames when the caller is canceled.
  */
 internal class StickerAnimationNormalizer {
 
@@ -48,7 +54,7 @@ internal class StickerAnimationNormalizer {
             return AppResult.Failure(StickerLibraryError.AnimationTooLong)
         }
         return try {
-            val context = coroutineContext
+            val context = currentCoroutineContext()
             val animation = ImageKodec.decodeAnimation(bytes, maxFrames = MAX_SOURCE_FRAMES) { context.ensureActive() }
             encodeWithinBudget(thinFrames(animation, StickerFormats.MAX_ANIMATION_FRAMES))
         } catch (cancellation: CancellationException) {
@@ -68,7 +74,7 @@ internal class StickerAnimationNormalizer {
             width.toLong() * height * frames <= StickerFormats.MAX_ANIMATION_PIXELS
         }.coerceAtLeast(0)
         for (index in firstSide..OUTPUT_SIDES.lastIndex) {
-            coroutineContext.ensureActive()
+            currentCoroutineContext().ensureActive()
             val side = OUTPUT_SIDES[index]
             val scaled = animation.scaledTo(side)
             val encoded = ImageKodec.encodeGif(scaled, dither = true)
@@ -88,7 +94,7 @@ internal class StickerAnimationNormalizer {
     private suspend fun KiteAnimation.scaledTo(side: Int): KiteAnimation {
         if (width <= side && height <= side) return this
         val frames = frames.map { frame ->
-            coroutineContext.ensureActive()
+            currentCoroutineContext().ensureActive()
             KiteFrame(frame.bitmap.scaled(side, side), frame.delayMillis, frame.delayRawCentiseconds)
         }
         val first = frames.first().bitmap

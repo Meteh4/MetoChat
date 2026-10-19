@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 import com.codingfeline.buildkonfig.compiler.FieldSpec.Type.STRING
 import java.util.Base64
 import java.util.Properties
@@ -128,12 +130,12 @@ buildkonfig {
     objectName = "SupabaseBuildConfig"
 
     defaultConfigs {
-        buildConfigField(STRING, "SUPABASE_URL", supabaseUrl)
-        buildConfigField(STRING, "SUPABASE_PUBLISHABLE_KEY", supabasePublishableKey)
-        buildConfigField(STRING, "GOOGLE_WEB_CLIENT_ID", googleWebClientId)
-        buildConfigField(STRING, "FIREBASE_ANDROID_APP_ID", firebaseAppId)
-        buildConfigField(STRING, "FIREBASE_PROJECT_ID", firebaseProjectId)
-        buildConfigField(STRING, "FIREBASE_API_KEY", firebaseApiKey)
-        buildConfigField(STRING, "FIREBASE_SENDER_ID", firebaseSenderId)
+        buildConfigField(STRING, "SUPABASE_URL", supabaseUrl, const = true)
+        buildConfigField(STRING, "SUPABASE_PUBLISHABLE_KEY", supabasePublishableKey, const = true)
+        buildConfigField(STRING, "GOOGLE_WEB_CLIENT_ID", googleWebClientId, const = true)
+        buildConfigField(STRING, "FIREBASE_ANDROID_APP_ID", firebaseAppId, const = true)
+        buildConfigField(STRING, "FIREBASE_PROJECT_ID", firebaseProjectId, const = true)
+        buildConfigField(STRING, "FIREBASE_API_KEY", firebaseApiKey, const = true)
+        buildConfigField(STRING, "FIREBASE_SENDER_ID", firebaseSenderId, const = true)
     }
 }

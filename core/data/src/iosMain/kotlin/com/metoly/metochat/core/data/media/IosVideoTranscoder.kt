@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.media
 
 import com.metoly.metochat.core.domain.media.video.VideoCompressionPolicy
@@ -8,6 +10,7 @@ import kotlin.coroutines.resumeWithException
 import kotlin.math.abs
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
 import kotlinx.cinterop.useContents
@@ -54,10 +57,11 @@ internal class IosVideoTranscoder(private val ioDispatcher: CoroutineDispatcher)
         val composition = AVMutableComposition()
         val video = composition.addMutableTrackWithMediaType(AVMediaTypeVideo ?: "vide", kCMPersistentTrackID_Invalid)
             ?: throw IllegalStateException("No composition video track")
-        video.insertTimeRange(range, ofTrack = videoTrack, atTime = kCMTimeZero, error = null)
+        val zeroTime = CMTimeMake(value = 0, timescale = 1)
+        video.insertTimeRange(range, ofTrack = videoTrack, atTime = zeroTime, error = null)
         if (!edits.muted && audioTrack != null) {
             composition.addMutableTrackWithMediaType(AVMediaTypeAudio ?: "soun", kCMPersistentTrackID_Invalid)
-                ?.insertTimeRange(range, ofTrack = audioTrack, atTime = kCMTimeZero, error = null)
+                ?.insertTimeRange(range, ofTrack = audioTrack, atTime = zeroTime, error = null)
         }
         val session = if (reencode) {
             // The video composition turns the frames; the track must not turn them again.
@@ -103,31 +107,31 @@ internal class IosVideoTranscoder(private val ioDispatcher: CoroutineDispatcher)
         val (displayWidth, displayHeight) = CGSizeApplyAffineTransform(source.naturalSize, transform)
             .useContents { abs(width) to abs(height) }
         val scale = min(1.0, shortSide / min(displayWidth, displayHeight).coerceAtLeast(1.0))
-        val layer = AVMutableVideoCompositionLayerInstruction().apply {
-            trackID = track.trackID
+        val zeroTime = CMTimeMake(value = 0, timescale = 1)
+        val layer = AVMutableVideoCompositionLayerInstruction.videoCompositionLayerInstructionWithAssetTrack(track).apply {
             val scaled = CGAffineTransformConcat(transform, CGAffineTransformMakeScale(scale, scale))
-            setTransform(scaled, atTime = kCMTimeZero)
+            setTransform(scaled, atTime = zeroTime)
         }
-        val instruction = AVMutableVideoCompositionInstruction().apply {
-            timeRange = CMTimeRangeMake(kCMTimeZero, duration)
-            layerInstructions = listOf(layer)
+        val instruction = AVMutableVideoCompositionInstruction.videoCompositionInstruction().apply {
+            setTimeRange(CMTimeRangeMake(zeroTime, duration))
+            setLayerInstructions(listOf(layer))
         }
         val frameRate = source.nominalFrameRate.roundToInt().coerceIn(1, MAX_FRAME_RATE)
-        return AVMutableVideoComposition().apply {
-            renderSize = CGSizeMake(even(displayWidth * scale), even(displayHeight * scale))
-            frameDuration = CMTimeMake(value = 1, timescale = frameRate)
-            instructions = listOf(instruction)
+        return AVMutableVideoComposition.videoComposition().apply {
+            setRenderSize(CGSizeMake(even(displayWidth * scale), even(displayHeight * scale)))
+            setFrameDuration(CMTimeMake(value = 1, timescale = frameRate))
+            setInstructions(listOf(instruction))
         }
     }
 
-    /** Runs the export to its end; a cancelled caller cancels it. */
+    /** Runs the export to its end; a canceled caller cancels it. */
     private suspend fun AVAssetExportSession.export() = suspendCancellableCoroutine { continuation ->
         exportAsynchronouslyWithCompletionHandler {
             if (!continuation.isActive) return@exportAsynchronouslyWithCompletionHandler
             when (status) {
                 AVAssetExportSessionStatusCompleted -> continuation.resume(Unit)
                 AVAssetExportSessionStatusCancelled ->
-                    continuation.resumeWithException(CancellationException("Export cancelled"))
+                    continuation.resumeWithException(CancellationException("Export canceled"))
                 else -> continuation.resumeWithException(
                     IllegalStateException(error?.localizedDescription ?: "Exporting the video failed"),
                 )
@@ -139,7 +143,7 @@ internal class IosVideoTranscoder(private val ioDispatcher: CoroutineDispatcher)
     private suspend fun reportProgress(session: AVAssetExportSession, onProgress: (Float) -> Unit) {
         while (currentCoroutineContext().isActive) {
             onProgress(session.progress.coerceIn(0f, 1f))
-            delay(PROGRESS_INTERVAL_MS)
+            delay(PROGRESS_INTERVAL_MS.milliseconds)
         }
     }
 

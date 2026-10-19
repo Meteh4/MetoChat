@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.di
 
 import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
@@ -25,7 +27,7 @@ import org.koin.core.module.dsl.viewModel
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
-public val chatFeatureModule: Module = module {
+val chatFeatureModule: Module = module {
     factoryOf(::ChatMediaUseCases)
     // Where a file is for this device outlives the screen showing it: leaving a chat does not
     // forget what its downloads achieved, and coming back does not ask for them again.

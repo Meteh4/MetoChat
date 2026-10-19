@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.foundation.border
@@ -18,11 +20,10 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 
 /**
- * The app's subject disc: an [icon] in a round disc lit from the centre outward in the subject's
- * colour ([tint], which paints the icon too), inside the shared faint ring ([MetoBorder]). It is
- * the disc of [MetoSettingTile] and of the attach menu's [MetoLabeledIconButton], on its own for
- * cards that name a subject without being a tile — a place in a location card, say — so every
- * subject in the app is introduced the same way.
+ * The app's subject disc: an [icon] in a round disc lit from the center outward in the subject's
+ * color ([tint], which paints the icon too), inside the shared faint ring ([MetoBorder]). It is
+ * the disc of [MetoSettingTile] and of the attachment menu's [MetoLabeledIconButton], and stands on
+ * its own for cards that name a subject without being a tile (such as a place in a location card).
  *
  * The light is the shared radial falloff (`MetoAmbientGlow.kt`), clipped to the disc
  * (R-COMP-21). [lightIntensity] is read in the draw phase only, so a caller may hand in an
@@ -39,7 +40,7 @@ public fun MetoIconDisc(
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
     size: Dp = MetoIconDiscDefaults.Size,
-    lightIntensity: () -> Float = { MetoIconDiscDefaults.IdleLight },
+    lightIntensity: () -> Float = { MetoIconDiscDefaults.IDLE_LIGHT },
 ) {
     Box(
         modifier = modifier
@@ -67,7 +68,7 @@ public object MetoIconDiscDefaults {
     /** The standard icon size inside the disc. */
     public val IconSize: Dp = MetoSpacing.xl
 
-    /** The light of a disc at rest; a pressed one goes up to [PressedLight]. */
-    public const val IdleLight: Float = LIGHT_IDLE_INTENSITY
-    public const val PressedLight: Float = LIGHT_PRESSED_INTENSITY
+    /** The light of a disc at rest; a pressed one goes up to [PRESSED_LIGHT]. */
+    public const val IDLE_LIGHT: Float = LIGHT_IDLE_INTENSITY
+    public const val PRESSED_LIGHT: Float = LIGHT_PRESSED_INTENSITY
 }

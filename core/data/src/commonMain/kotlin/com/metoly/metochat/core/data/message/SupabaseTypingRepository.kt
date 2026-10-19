@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.data.common.signedInUserId
@@ -42,7 +44,7 @@ internal class SupabaseTypingRepository(
 
     /** Each typing participant has an expiry timer; a new signal restarts it, "stopped" or expiry ends it. */
     private fun typingUserIds(conversationId: ConversationId, myUserId: String): Flow<Set<UserId>> =
-        channelFlow<Set<UserId>> {
+        channelFlow {
             val lock = Mutex()
             val timers = HashMap<String, Job>()
 

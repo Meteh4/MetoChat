@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat
 
 import co.touchlab.kermit.Logger
@@ -13,7 +15,7 @@ import org.koin.mp.KoinPlatform
  * It is safe to forward every incoming URL: a navigation deep link (a chat, the friend requests,
  * R-NAV-13) is turned into its synthetic back stack and the rest goes to the auth callback handler.
  */
-public fun handleDeepLink(url: String) {
+fun handleDeepLink(url: String) {
     val koin = KoinPlatform.getKoinOrNull()
     if (koin == null) {
         Logger.withTag("DeepLinks").w { "Deep link received before Koin was started; ignoring." }

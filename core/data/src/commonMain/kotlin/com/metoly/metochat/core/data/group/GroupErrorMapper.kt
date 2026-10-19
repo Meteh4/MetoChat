@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.group
 
 import com.metoly.metochat.core.data.common.RemoteErrorCodes
@@ -6,9 +8,9 @@ import com.metoly.metochat.core.data.common.toRemoteFailure
 import com.metoly.metochat.core.model.group.GroupError
 import com.metoly.metochat.core.network.media.StorageRejectedException
 
-internal fun Throwable.toGroupError(): GroupError = when {
-    this is GroupOperationException -> groupError
-    this is StorageRejectedException -> when (reason) {
+internal fun Throwable.toGroupError(): GroupError = when (this) {
+    is GroupOperationException -> groupError
+    is StorageRejectedException -> when (reason) {
         StorageRejectedException.Reason.TooLarge -> GroupError.PhotoTooLarge
         StorageRejectedException.Reason.UnsupportedType -> GroupError.InvalidPhoto
         StorageRejectedException.Reason.NotFound -> GroupError.InvalidPhoto

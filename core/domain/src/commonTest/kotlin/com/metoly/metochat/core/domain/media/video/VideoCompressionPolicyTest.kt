@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.domain.media.video
 
 import com.metoly.metochat.core.domain.validation.MessageLimits

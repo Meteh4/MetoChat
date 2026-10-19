@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.groups.impl.di
 
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
@@ -8,7 +10,7 @@ import org.koin.core.module.dsl.viewModel
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
-public val groupsFeatureModule: Module = module {
+val groupsFeatureModule: Module = module {
     // The tab passes no parameter; the group info screen passes the group it shows (ADR 0029).
     viewModel { parameters ->
         GroupsViewModel(

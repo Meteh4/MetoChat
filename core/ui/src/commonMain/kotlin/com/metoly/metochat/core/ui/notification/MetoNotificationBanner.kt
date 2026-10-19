@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.ui.notification
 
 import androidx.compose.animation.AnimatedContent

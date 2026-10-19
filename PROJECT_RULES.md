@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # MetoChat — Project Rules & Engineering Standards
 
 > This document defines the **binding** engineering rules of MetoChat.
@@ -10,25 +11,25 @@
 
 ## Table of Contents
 
-0. [Language Policy: English Only](#0-language-policy-english-only)
-1. [Product Definition & Target Platforms](#1-product-definition--target-platforms)
-2. [Technology Stack](#2-technology-stack)
-3. [Multi-Module Architecture](#3-multi-module-architecture)
-4. [File & Package Structure](#4-file--package-structure)
-5. [Layered Architecture & UDF/MVI](#5-layered-architecture--udfmvi)
-6. [Data Class Rules: Serializable + SOLID](#6-data-class-rules-serializable--solid)
-7. [Navigation 3 Rules](#7-navigation-3-rules)
-8. [Supabase Rules](#8-supabase-rules)
-9. [Koin (Dependency Injection) Rules](#9-koin-dependency-injection-rules)
-10. [Coil (Image Loading) Rules](#10-coil-image-loading-rules)
-11. [Compose Multiplatform & Material 3 Rules](#11-compose-multiplatform--material-3-rules)
-12. [Performance & Recomposition Rules](#12-performance--recomposition-rules)
-13. [Coroutines, Flow & Error Handling](#13-coroutines-flow--error-handling)
-14. [Testing Strategy](#14-testing-strategy)
-15. [Code Quality & Static Analysis](#15-code-quality--static-analysis)
-16. [Professional Development Process](#16-professional-development-process)
-17. [Security](#17-security)
-18. [PR Checklist (Definition of Done)](#18-pr-checklist-definition-of-done)
+- [0. Language Policy: English Only](#0-language-policy-english-only)
+- [1. Product Definition & Target Platforms](#1-product-definition--target-platforms)
+- [2. Technology Stack](#2-technology-stack)
+- [3. Multi-Module Architecture](#3-multi-module-architecture)
+- [4. File & Package Structure](#4-file--package-structure)
+- [5. Layered Architecture & UDF/MVI](#5-layered-architecture--udfmvi)
+- [6. Data Class Rules: Serializable + SOLID](#6-data-class-rules-serializable--solid)
+- [7. Navigation 3 Rules](#7-navigation-3-rules)
+- [8. Supabase Rules](#8-supabase-rules)
+- [9. Koin (Dependency Injection) Rules](#9-koin-dependency-injection-rules)
+- [10. Coil (Image Loading) Rules](#10-coil-image-loading-rules)
+- [11. Compose Multiplatform & Material 3 Rules](#11-compose-multiplatform--material-3-rules)
+- [12. Performance & Recomposition Rules](#12-performance--recomposition-rules)
+- [13. Coroutines, Flow & Error Handling](#13-coroutines-flow--error-handling)
+- [14. Testing Strategy](#14-testing-strategy)
+- [15. Code Quality & Static Analysis](#15-code-quality--static-analysis)
+- [16. Professional Development Process](#16-professional-development-process)
+- [17. Security](#17-security)
+- [18. PR Checklist (Definition of Done)](#18-pr-checklist-definition-of-done)
 
 ---
 
@@ -37,7 +38,7 @@
 > **Everything written for this application MUST be in English.** There are no exceptions.
 
 | Rule | Scope |
-|---|---|
+| --- | --- |
 | **R-LANG-1** | **Source code:** all identifiers (packages, modules, classes, functions, variables, parameters, constants, enum entries, resource keys) MUST be English. |
 | **R-LANG-2** | **Comments & KDoc:** all code comments, KDoc, and `TODO`/`FIXME` notes MUST be English. |
 | **R-LANG-3** | **User-facing text:** all UI strings (labels, buttons, errors, notifications, empty states, accessibility `contentDescription`s) MUST be English and live in `composeResources/values/strings.xml`. English is the only supported UI language; adding another locale requires an approved ADR. |
@@ -57,7 +58,7 @@ Non-English text found in any of the above is treated as a defect and MUST be fi
 MetoChat is a real-time chat application built with **Kotlin Multiplatform + Compose Multiplatform**, with **all** backend capabilities provided by **Supabase**.
 
 | Platform | Entry point | Note |
-|---|---|---|
+| --- | --- | --- |
 | Android | `:androidApp` | `MainActivity` only calls `App()` |
 | iOS | `iosApp/` (Xcode) | Compose UI is embedded via `MainViewController()` |
 | Desktop (JVM) | `:desktopApp` | `main.kt` only calls `App()` |
@@ -79,7 +80,7 @@ MetoChat is a real-time chat application built with **Kotlin Multiplatform + Com
 > All libraries are kept on their **latest stable** version; for Material 3, the **latest version** published for Compose Multiplatform is used.
 
 | Area | Library | Maven coordinate (group) |
-|---|---|---|
+| --- | --- | --- |
 | Language | Kotlin (K2) | `org.jetbrains.kotlin` |
 | UI | Compose Multiplatform | `org.jetbrains.compose.*` |
 | Design system | Material 3 (CMP, latest version) | `org.jetbrains.compose.material3:material3` |
@@ -188,7 +189,7 @@ androidApp / desktopApp / iosApp
 ```
 
 | Rule | Description |
-|---|---|
+| --- | --- |
 | **R-MOD-1** | `feature:*:impl` modules **MUST NOT depend on each other**. To navigate to another feature, depend only on that feature's `:api` module. |
 | **R-MOD-2** | `feature:*:api` modules may depend only on `core:navigation` and `kotlinx-serialization`. They MUST NOT contain UI, ViewModels, or DI. |
 | **R-MOD-3** | `feature:*` modules MUST NOT depend directly on `core:data` or `core:network`; they only see `core:domain` interfaces (DIP). |
@@ -202,7 +203,7 @@ androidApp / desktopApp / iosApp
 All modules are configured through plugins in `build-logic/convention`; module `build.gradle.kts` files stay short.
 
 | Plugin ID | Purpose |
-|---|---|
+| --- | --- |
 | `metochat.kmp.library` | KMP targets (android, iosArm64, iosSimulatorArm64, jvm), JVM toolchain, shared compiler options |
 | `metochat.kmp.compose` | `kmp.library` + Compose Multiplatform + Compose Compiler + stability configuration |
 | `metochat.kmp.feature.api` | `kmp.library` + serialization + `core:navigation` |
@@ -212,7 +213,7 @@ All modules are configured through plugins in `build-logic/convention`; module `
 
 Example feature module:
 
-```kotlin
+```
 // feature/chat/impl/build.gradle.kts
 plugins {
     id("metochat.kmp.feature.impl")
@@ -239,7 +240,7 @@ kotlin {
 Root package: `com.metoly.metochat`. Each module has its own sub-package:
 
 | Module | Package |
-|---|---|
+| --- | --- |
 | `core:model` | `com.metoly.metochat.core.model` |
 | `core:network` | `com.metoly.metochat.core.network` |
 | `feature:chat:api` | `com.metoly.metochat.feature.chat.api` |
@@ -280,7 +281,7 @@ feature/chat/impl/src/
 ### 4.3 Naming conventions
 
 | Kind | Rule | Example |
-|---|---|---|
+| --- | --- | --- |
 | Network DTO | `…Dto` | `MessageDto` |
 | Domain model | No suffix | `Message` |
 | UI model | `…Ui` | `MessageUi` |
@@ -309,7 +310,7 @@ feature/chat/impl/src/
 ### 5.1 Layers
 
 | Layer | Module | Responsibility | May depend on |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | **Presentation** | `feature:*:impl` | Composables, ViewModel, UiState | Domain |
 | **Domain** | `core:domain`, `core:model` | Business rules, repository interfaces, use cases | Nothing (pure Kotlin) |
 | **Data** | `core:data` | Repository implementations, DTO ↔ domain mapping, caching | Domain, Network |
@@ -329,7 +330,7 @@ feature/chat/impl/src/
 - State is produced with `stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)`.
 - Composables obtain the ViewModel **only at the `…Screen` level**; passing a ViewModel to child composables is **forbidden**.
 
-```kotlin
+```
 class ChatViewModel(
     private val conversationId: String,
     private val observeMessages: ObserveMessagesUseCase,
@@ -365,7 +366,7 @@ class ChatViewModel(
 ### 6.1 General rules (MUST, for every data class)
 
 | Rule | Description |
-|---|---|
+| --- | --- |
 | **R-DC-1** | **Every `data class` and `data object` MUST be `@Serializable`.** No exceptions (DTOs, domain models, UI models, UiState, NavKeys, Actions, Effects included). |
 | **R-DC-2** | All properties are `val`. `var` is **forbidden**. |
 | **R-DC-3** | Collections: read-only `List`/`Map`/`Set` in the domain/DTO layers; `ImmutableList`/`ImmutableMap`/`ImmutableSet` in the **UI layer** (`…Ui`, `…UiState`). |
@@ -380,7 +381,7 @@ class ChatViewModel(
 
 Shared serializers for `ImmutableList` are provided in `core:common`:
 
-```kotlin
+```
 // core/common/.../serialization/ImmutableListSerializer.kt
 class ImmutableListSerializer<T>(elementSerializer: KSerializer<T>) : KSerializer<ImmutableList<T>> {
     private val delegate = ListSerializer(elementSerializer)
@@ -397,7 +398,7 @@ In UI model files: `@file:UseSerializers(ImmutableListSerializer::class)`.
 Every new data class is reviewed in the PR against the following five questions:
 
 | Principle | Application to data classes | Review question |
-|---|---|---|
+| --- | --- | --- |
 | **S — Single Responsibility** | Each layer has **its own model**: `MessageDto` (network contract), `Message` (business concept), `MessageUi` (presentation). No model tries to serve the needs of multiple layers. | "Does this class have more than one reason to change?" (if a DB schema change forces a UI model change → violation) |
 | **O — Open/Closed** | New behavior is added through **extension functions** and by adding **new subtypes** to a `sealed` hierarchy, not by modifying the class. | "Does adding a new message type require modifying existing classes?" |
 | **L — Liskov Substitution** | Subtypes of `sealed interface MessageContent` (`Text`, `Image`, `File`) can safely be used wherever the supertype is expected; subtypes don't narrow the supertype's contract or throw. | "Does substituting a subtype for its supertype cause unexpected behavior?" |
@@ -406,7 +407,7 @@ Every new data class is reviewed in the PR against the following five questions:
 
 ### 6.3 Example: the message model across three layers
 
-```kotlin
+```
 // core/network — DTO (Supabase contract only)
 @Serializable
 data class MessageDto(
@@ -447,7 +448,7 @@ data class MessageUi(
 )
 
 // core/data — Mapper (OCP: behavior lives outside the class)
-internal fun MessageDto.toDomain(): Message = Message(/* … */)
+internal fun MessageDto.toDomain(): Message = Message(id = MessageId(id), /* … */)
 ```
 
 ---
@@ -459,7 +460,7 @@ Navigation is done **exclusively** with `androidx.navigation3` (for Compose Mult
 ### 7.1 Core principles
 
 | Rule | Description |
-|---|---|
+| --- | --- |
 | **R-NAV-1** | **The back stack is state owned by the app.** The single source of truth is `NavigationState` in `core:navigation`. |
 | **R-NAV-2** | Every route is a `NavKey` and is **`@Serializable`**. Routes without arguments are `data object`s; routes with arguments are `data class`es. |
 | **R-NAV-3** | Routes carry **only IDs/primitive arguments** (`conversationId: String`). Domain objects, lists, or large payloads MUST NOT be put into routes. Screens load data from repositories by ID. |
@@ -479,7 +480,7 @@ Navigation is done **exclusively** with `androidx.navigation3` (for Compose Mult
 
 ### 7.2 Route definitions (feature `api`)
 
-```kotlin
+```
 // feature/chat/api/.../ChatRoute.kt
 @Serializable
 data class ChatRoute(val conversationId: String) : NavKey
@@ -500,14 +501,14 @@ val chatNavSerializersModule = SerializersModule {
 
 Features register their own entries without knowing about the app shell:
 
-```kotlin
+```
 // core/navigation/.../EntryProviderInstaller.kt
 fun interface EntryProviderInstaller {
     fun EntryProviderScope<NavKey>.install(navigator: Navigator)
 }
 ```
 
-```kotlin
+```
 // feature/chat/impl/.../navigation/ChatEntryInstaller.kt
 internal object ChatEntryInstaller : EntryProviderInstaller {
     override fun EntryProviderScope<NavKey>.install(navigator: Navigator) {
@@ -530,33 +531,31 @@ val chatModule = module {
 
 ### 7.4 App shell (`:shared`)
 
-```kotlin
-@Composable
-fun MetoChatNavDisplay(
-    navigationState: NavigationState,
-    navigator: Navigator,
-    modifier: Modifier = Modifier,
-) {
-    val koin = getKoin()
-    val installers = remember(koin) { koin.getAll<EntryProviderInstaller>() }
-    val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>()
-    val entries = remember(installers, navigator) {
-        entryProvider<NavKey> { installers.forEach { with(it) { install(navigator) } } }
-    }
+    @Composable
+    fun MetoChatNavDisplay(
+        navigationState: NavigationState,
+        navigator: Navigator,
+        modifier: Modifier = Modifier,
+    ) {
+        val koin = getKoin()
+        val installers = remember(koin) { koin.getAll<EntryProviderInstaller>() }
+        val listDetailStrategy = rememberListDetailSceneStrategy<NavKey>()
+        val entries = remember(installers, navigator) {
+            entryProvider<NavKey> { installers.forEach { with(it) { install(navigator) } } }
+        }
 
-    NavDisplay(
-        backStack = navigationState.currentBackStack,
-        onBack = navigator::goBack,
-        modifier = modifier,
-        sceneStrategy = listDetailStrategy,
-        entryDecorators = listOf(
-            rememberSaveableStateHolderNavEntryDecorator(),
-            rememberViewModelStoreNavEntryDecorator(),
-        ),
-        entryProvider = entries,
-    )
-}
-```
+        NavDisplay(
+            backStack = navigationState.currentBackStack,
+            onBack = navigator::goBack,
+            modifier = modifier,
+            sceneStrategy = listDetailStrategy,
+            entryDecorators = listOf(
+                rememberSaveableStateHolderNavEntryDecorator(),
+                rememberViewModelStoreNavEntryDecorator(),
+            ),
+            entryProvider = entries,
+        )
+    }
 
 > **Note:** Koin's `navigation<T> { }` DSL and `koinEntryProvider()` return an `Any`-typed entry provider, which can cause a type mismatch with a typed `SceneStrategy<NavKey>` ([InsertKoinIO/koin#2336](https://github.com/InsertKoinIO/koin/issues/2336)). Therefore, the typed `EntryProviderInstaller` pattern above is the **mandatory** pattern. It will be re-evaluated via an ADR once the Koin integration resolves this issue.
 
@@ -567,7 +566,7 @@ fun MetoChatNavDisplay(
 All backend capabilities of the app are provided by Supabase:
 
 | Need | Supabase module (`supabase-kt`) |
-|---|---|
+| --- | --- |
 | Authentication, session | `auth-kt` (native social sign-in via the `id_token` grant, see §8.2.1) |
 | Database (CRUD, queries) | `postgrest-kt` |
 | Real-time messages, typing, presence | `realtime-kt` (Postgres Changes, Broadcast, Presence) |
@@ -582,7 +581,7 @@ All backend capabilities of the app are provided by Supabase:
 - `SUPABASE_URL` and `SUPABASE_PUBLISHABLE_KEY` (anon/publishable key) are read via **BuildKonfig** from `local.properties` / CI secrets; they MUST NOT be written in source code.
 - **The `service_role` / secret key MUST NEVER be present in the client.**
 
-```kotlin
+```
 val networkModule = module {
     single {
         createSupabaseClient(
@@ -616,13 +615,13 @@ val networkModule = module {
 Native platform UI is mandatory wherever the platform offers it; the browser is only a fallback.
 
 | Platform | Google | Apple |
-|---|---|---|
+| --- | --- | --- |
 | Android | **Native**: Credential Manager + `GetSignInWithGoogleOption` (`androidx.credentials`, `googleid`) | Browser (Custom Tabs): Apple ships no Android SDK |
 | iOS | **Native**: GoogleSignIn-iOS SDK (Swift Package) | **Native**: AuthenticationServices (`ASAuthorizationAppleIDProvider`) |
 | Desktop (JVM) | System browser + loopback redirect + PKCE (RFC 8252) | Same |
 
 | ID | Rule |
-|---|---|
+| --- | --- |
 | **R-AUTH-1** | Native flows produce an OIDC ID token that is exchanged with `auth.signInWith(IDToken)`; the browser OAuth flow (PKCE) is used only when `NativeIdTokenSource.isAvailable` is `false` or it returns `Unavailable`. |
 | **R-AUTH-2** | Every native request uses a fresh cryptographically random nonce: the provider gets its SHA-256 (hex), Supabase gets the raw value. "Skip nonce check" stays **off** in the Supabase dashboard. |
 | **R-AUTH-3** | Native SDKs live behind `NativeIdTokenSource` (`core:data`): Android implementation in `core:data/androidMain`, iOS implementation in Swift (`iosApp/iosApp/NativeSignIn/`) exposed to Kotlin through `IosNativeSignInBridge` (`:shared/iosMain`). Feature modules never see these types (R-MOD-3). |
@@ -639,7 +638,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 - **Row Level Security (RLS) MUST be enabled on every table.** Users can only read and write conversations and messages they participate in.
 - **Relationships** ([ADR 0029](docs/adr/0029-contact-info.md)): `user_blocks` (one row per blocker/blocked pair, switched off with `unblocked_at` rather than deleted; readable by the blocker only — the blocked user is never told) and `user_reports` (no client policies; written through `report_user`). Blocks are enforced by triggers, not by the clients: direct messages, friend requests and new direct chats between two users are refused with `MC017` while either has blocked the other. `get_user_relationship`, `block_user`, `unblock_user`, `remove_friend` (an accepted friendship becomes `declined`, like an answered request) and `report_user` are the RPCs.
 - Frequently queried columns MUST be indexed: `messages(conversation_id, created_at desc, id)`, `conversation_participants(user_id)`.
-- Multi-step operations with side effects (e.g. "create conversation + add participants") MUST NOT be done as sequential client requests; they are done atomically via a **Postgres RPC function** (`postgrest.rpc`).
+- Multistep operations with side effects (e.g. "create conversation + add participants") MUST NOT be done as sequential client requests; they are done atomically via a **Postgres RPC function** (`postgrest.rpc`).
 - Generated Supabase types (`supabase gen types`) are kept under `supabase/types/` as a reference; DTOs are updated accordingly.
 
 ### 8.4 Queries & pagination
@@ -650,7 +649,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 **Every list that can grow without bound is paginated** — today: messages, conversations, friends, incoming friend requests, and private sticker-backup metadata. Loading a whole table "because it is small for now" is **forbidden**.
 
 | ID | Rule |
-|---|---|
+| --- | --- |
 | **R-PAGE-1** | Pagination is **keyset (cursor)** based; `offset` is never used. The order is **total**: the sort column plus `id` as tie-breaker (`(created_at, id)`, `(coalesce(last_message_at, created_at), id)`, `(profile_sort_key, id)`), and every list has a matching composite index. |
 | **R-PAGE-2** | Chat/social pages are read through `security invoker` RPCs (`get_messages`, `search_messages`, `get_my_conversations`, `get_friends`, `get_incoming_friend_requests`) taking the cursor of the last item and `p_limit`. No cursor means the first page; the server clamps `p_limit` to 1–100. The private sticker-backup synchronizer is the exception: it keyset-selects its metadata directly through PostgREST under RLS, in pages of 100. Page size in user-facing lists: **50** (30–50). |
 | **R-PAGE-3** | Name-ordered lists compare `profile_sort_key(...)` with `collate "C"` (byte order), so the device database (SQLite `BINARY`) orders exactly like the server and cursors stay valid. |
@@ -663,8 +662,8 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 ### 8.5 Realtime
 
 - Each chat screen subscribes **only** to its own conversation channel (`conversation:$id`), plus the app-wide shared `inbox:$userId` channel that the chat list already holds.
-- Channels are **never** created, subscribed or removed directly: every channel is held through `RealtimeChannelSupervisor.hold` ([ADR 0007](docs/adr/0007-self-healing-realtime.md)). It replaces a channel whenever it stops being joined (closed by the server, a late `phx_close`, an error, a dead socket), leaves it when collection stops, and lets only one holder per topic exist at a time, waiting until the previous channel has left. The subscription ends when the screen is left (`WhileSubscribed(5_000)`).
-- supabase-kt returns the **existing** channel when a topic is reused. Therefore every Postgres Changes collection uses a **unique topic** (`"$prefix:${Uuid.random()}"`, see `tableChangeSignals`), with all `postgresChangeFlow`s registered in `attach`, **before** the channel joins. Private Broadcast topics have fixed names (authorization is per topic), so they are shared through the reference-counted `SharedRealtimeChannels` pool (declared as `BroadcastTopic`s with all their events), which keeps a topic for 15 s after its last user so leaving and reopening a chat reuses the joined channel.
+- Channels are **never** created, subscribed or removed directly: every channel is held through `RealtimeChannelSupervisor.hold` ([ADR 0007](docs/adr/0007-self-healing-realtime.md)). It replaces a channel whenever it stops being joined (closed by the server, a late `phx_close`, an error, or a dead socket) and leaves it when collection stops. It also lets only one holder per topic exist at a time, waiting until the previous channel has left. The subscription ends when the screen is left (`WhileSubscribed(5_000)`).
+- supabase-kt returns the **existing** channel when a topic is reused. Therefore, every Postgres Changes collection uses a **unique topic** (`"$prefix:${Uuid.random()}"`, see `tableChangeSignals`), with all `postgresChangeFlow`s registered in `attach`, **before** the channel joins. Private Broadcast topics have fixed names (authorization is per topic), so they are shared through the reference-counted `SharedRealtimeChannels` pool (declared as `BroadcastTopic`s with all their events). That pool keeps a topic for 15 s after its last user so leaving and reopening a chat reuses the joined channel.
 - `install(Realtime) { maxAttempts = 1 }` is required: supabase-kt's own rejoin after a channel error runs inside its message loop and can stall the whole socket; the supervisor rejoins instead.
 - The app reports its foreground state (`SetAppInForegroundUseCase` from `App`); returning after 10 s in the background, or the network coming back, renews the socket at once (`RealtimeConnection.reconnect`) instead of waiting for the heartbeat. Change signal flows are consumed with `keepListening` (retry with backoff), never with a terminal `catch`.
 - Lists (chats, friends, friend requests, messages) are **live queries**: Realtime events are only *invalidation signals* (conflated) that trigger a refetch of the first page through a `security definer` RPC, written to the device database (R-PAGE-7, §8.8); the first page is also refetched after every (re)`SUBSCRIBED` and when the connection returns, so nothing is missed while disconnected. Event payloads are never trusted as data.
@@ -675,22 +674,22 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 
 ### 8.6 Storage
 
-- Buckets: `avatars` (public, 2 MiB per JPEG/PNG/WebP file, paths `{user_id}/{photo_id}.jpg`, owner-folder RLS for writes, never overwritten — a new photo is a new path and the previous object is deleted afterwards; [ADR 0017](docs/adr/0017-profile-editing.md)), `chat-media` (private, 50 MB per file, RLS-protected; [ADR 0003](docs/adr/0003-media-messages.md)), and `sticker-library` (private, 5 MiB per PNG/WebP/GIF file, owner-folder RLS; [ADR 0012](docs/adr/0012-sticker-library-backup.md), GIF since [ADR 0022](docs/adr/0022-stickers.md)).
+- Buckets: `avatars` (public, 2 MiB per JPEG/PNG/WebP file, paths `{user_id}/{photo_id}.jpg`, owner-folder RLS for writes, never overwritten — a new photo is a new path and the previous object is deleted afterward; [ADR 0017](docs/adr/0017-profile-editing.md)), `chat-media` (private, 50 MB per file, RLS-protected; [ADR 0003](docs/adr/0003-media-messages.md)), and `sticker-library` (private, 5 MiB per PNG/WebP/GIF file, owner-folder RLS; [ADR 0012](docs/adr/0012-sticker-library-backup.md), GIF since [ADR 0022](docs/adr/0022-stickers.md)).
 - Object path layout: `chat-media/{conversation_id}/{sender_id}/{client_id}/{index}.{ext}`. Object names never contain user input (the original file name is stored in `message_attachments.file_name`); extensions are reduced to `[a-z0-9]{1,8}`.
 - Objects in `chat-media` are **immutable**: upload with `upsert = false`, never update. A path therefore always means the same bytes and may be cached forever.
 - Storage RLS: participants read every file of their conversations; users upload only into their own `{sender_id}` folder of a conversation they belong to; senders delete only their own files that no message references.
 - Files are uploaded **first**; the message is then committed through the `send_message` RPC, which verifies that every referenced object exists in that message's folder and takes size and MIME type from Storage metadata, never from the client.
 - Private images are loaded through the **authenticated Storage URL + `Authorization` header** (stable Coil cache keys). Time-limited **signed URLs** (`createSignedUrl`, 6 h, cached) are used only where headers cannot be sent (video/audio players).
 - Photos are compressed on the client before upload: oriented, max **2048 px** on the long edge at Standard quality or **4096 px** when the sender chose HD for that photo (`MediaQuality`, carried per file in `MessageDraft.Images.qualities`), JPEG (PNG keeps transparency, GIF is sent untouched), metadata (EXIF/GPS) stripped. Edits made in the media editor (crop, turns, drawing, text) are baked into a rendered copy in `cacheDir/edited/` before that step; the picked original stays staged until the message is sent ([ADR 0024](docs/adr/0024-media-editor.md)).
-- Videos are **transcoded on the client before upload** where the platform can (Android: Media3 Transformer; iOS: AVFoundation; Desktop: sent as picked): trimmed and muted as chosen in the media editor, and re-encoded to the quality level's short side and bit rate — **720 px / 2.5 Mbit/s** Standard, **1080 px / 6 Mbit/s** HD — only when the video is larger than the level (`VideoCompressionPolicy`, the single place for what a level means and for the size estimate the editor shows). The edits travel as `VideoEdits` in `MessageDraft.Video`; nothing is rendered in the editor. A picked video may be up to 2 GB; the sent copy must fit the file limit. The bubble shows `OutgoingMessageStatus.Preparing` progress meanwhile ([ADR 0028](docs/adr/0028-video-tools.md)).
+- Videos are **transcoded on the client before upload** where the platform can (Android: Media3 Transformer; iOS: AVFoundation; Desktop: sent as picked): trimmed and muted as chosen in the media editor, and re-encoded to the quality level's short side and bit rate — **720 px / 2.5 Mbit/s** Standard, **1080 px / 6 Mbit/s** HD — only when the video is larger than the level (`VideoCompressionPolicy`, the single place for what a level means and for the size estimate the editor shows). The edits travel as `VideoEdits` in `MessageDraft.Video`; nothing is rendered in the editor. A picked video may be up to 2 GB; the copy that is sent must fit the file limit. The bubble shows `OutgoingMessageStatus.Preparing` progress meanwhile ([ADR 0028](docs/adr/0028-video-tools.md)).
 - Uploads run on the application scope with bounded parallelism, report progress, survive leaving the screen, and are idempotent on retry (same paths, already uploaded files are skipped).
-- Sticker backups are separate from chat media: the offline-first library syncs private PNG/WebP/GIF objects at `sticker-library/{user_id}/{pack_id}/{sticker_id}.{ext}`. Storage writes and reads are restricted to the first-level owner folder; message sending uploads its own copy through `chat-media` ([ADR 0012](docs/adr/0012-sticker-library-backup.md)). What a sticker may be — formats, size, frame and pixel budget — is `StickerFormats` in `core:model`, read by the library, the synchronizer and `MessagePreparer` alike and mirrored by the database; animations beyond the budget are normalised on import, never refused for being animated ([ADR 0022](docs/adr/0022-stickers.md)).
+- Sticker backups are separate from chat media: the offline-first library syncs private PNG/WebP/GIF objects at `sticker-library/{user_id}/{pack_id}/{sticker_id}.{ext}`. Storage writes and reads are restricted to the first-level owner folder; message sending uploads its own copy through `chat-media` ([ADR 0012](docs/adr/0012-sticker-library-backup.md)). What a sticker may be — formats, size, frame and pixel budget — is `StickerFormats` in `core:model`, read by the library, the synchronizer, and `MessagePreparer` alike and mirrored by the database. Animations beyond the budget are normalized on import, never refused for being animated ([ADR 0022](docs/adr/0022-stickers.md)).
 
 ### 8.7 Maps & geocoding (OpenStreetMap, free only)
 
 > Paid map SDKs and APIs that need a billing account (Google Maps, Mapbox, …) are **forbidden**. Maps use OpenStreetMap data and must respect its usage policies.
 
-- Map tiles: `tile.openstreetmap.org`, drawn by the `OsmMap` / `OsmStaticMap` composables in `core:ui` and loaded through Coil (cached). Every map shows the **"© OpenStreetMap contributors"** attribution — in full, as `OsmAttribution`'s small scrim pill (its compact form on still maps inside a tappable card), never shortened or hidden; the full form links to the copyright page. Tiles are never prefetched or bulk-downloaded, and a camera flight (`OsmMapState.animateTo`) only animates short hops, jumping otherwise, so no flight streams the tiles of every level on the way. In a dark theme the tiles are drawn through the colour matrix in `OsmTileLayer` (the night inversion of web maps); no second tile set is requested ([ADR 0021](docs/adr/0021-location-sharing.md)).
+- Map tiles: `tile.openstreetmap.org`, drawn by the `OsmMap` / `OsmStaticMap` composables in `core:ui` and loaded through Coil (cached). Every map shows the **"© OpenStreetMap contributors"** attribution — in full, as `OsmAttribution`'s small scrim pill (its compact form on still maps inside a tappable card), never shortened or hidden; the full form links to the copyright page. Tiles are never prefetched or bulk-downloaded, and a camera flight (`OsmMapState.animateTo`) only animates short hops, jumping otherwise, so no flight streams the tiles of every level on the way. In a dark theme the tiles are drawn through the color matrix in `OsmTileLayer` (the night inversion of web maps); no second tile set is requested ([ADR 0021](docs/adr/0021-location-sharing.md)).
 - Geocoding (place search, reverse lookup): public **Nominatim**, only inside `core:network`, at most **1 request per second** (serialized client), results cached. Search runs on explicit submit only — **no autocomplete / search-as-you-type**. Reverse lookups are debounced until the map is idle.
 - Every request to an OpenStreetMap service sends the identifying `User-Agent` (and `Referer` for tiles) from `AppHttpIdentity`; generic library user agents are blocked by the policies.
 - Device location uses platform APIs without proprietary services (Android `LocationManager`, iOS `CLLocationManager`); permissions are requested at the moment of use.
@@ -701,7 +700,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 > The app MUST stay usable without a connection: everything loaded before is shown at once, and messages written offline are sent when the connection returns ([ADR 0004](docs/adr/0004-offline-first-pagination.md)).
 
 | ID | Rule |
-|---|---|
+| --- | --- |
 | **R-OFF-1** | The **device database is the single source of truth** for server-backed chat/social lists: repositories read them from Room (`core:database`) and only *write* what the network returns. The UI never waits for the network to show stored data. The user-authored sticker library is the explicit exception and follows R-OFF-11. |
 | **R-OFF-2** | Paginated lists go through `KeysetPager` (`core:data`): it observes the stored rows, refreshes the first page on start / change signal / reconnect, loads more from the database first and from the server beyond it, and reconciles every fetched page (removed items are deleted, gaps drop the stale tail). Page writes run in **one transaction** (`LocalTransactions`). |
 | **R-OFF-3** | Connectivity comes from `NetworkMonitor` (Android `ConnectivityManager` and Apple `NWPathMonitor` callbacks; Desktop checks its network interfaces every 3 s, without traffic) and reaches the UI through `ObserveConnectivityUseCase`. Offline, background work **pauses** (no retries, no error messages) and resumes when the connection returns. The chat list and the chat screen show `OfflineBanner`. |
@@ -721,7 +720,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 > All dependencies (Supabase client, repositories, use cases, ViewModels, entry installers) are provided by **Koin**. Hand-rolled singleton objects, ad-hoc service locators, or global variables are **forbidden**.
 
 | Rule | Description |
-|---|---|
+| --- | --- |
 | **R-DI-1** | Versions are aligned via `koin-bom`. For KMP use `koin-core`, `koin-compose`, `koin-compose-viewmodel`. |
 | **R-DI-2** | Every Gradle module defines **its own Koin module** (`chatModule`, `dataModule`, `networkModule`…). `:shared` combines them with `includes(...)`. |
 | **R-DI-3** | Use constructor injection. Preferred definition styles: `singleOf(::Impl) { bind<Interface>() }`, `factoryOf(::X)`, `viewModelOf(::X)`. |
@@ -732,7 +731,7 @@ Native platform UI is mandatory wherever the platform offers it; the browser is 
 | **R-DI-8** | Platform-specific dependencies are provided via `expect val platformModule: Module`. |
 | **R-DI-9** | The **entire module graph** is tested in `commonTest` with `verify()` / `checkModules`; a missing definition fails CI. |
 
-```kotlin
+```
 val dataModule = module {
     singleOf(::OfflineFirstMessageRepository) { bind<MessageRepository>() }
     singleOf(::SupabaseAuthRepository) { bind<AuthRepository>() }
@@ -746,7 +745,7 @@ val dataModule = module {
 ## 10. Coil (Image Loading) Rules
 
 | Rule | Description |
-|---|---|
+| --- | --- |
 | **R-IMG-1** | Images are loaded **only with Coil 3** (`io.coil-kt.coil3:coil-compose` + `coil-network-ktor3`). |
 | **R-IMG-2** | There is **a single `ImageLoader`** app-wide, set up in `:shared` via `setSingletonImageLoaderFactory`. Memory cache (~25% of app memory) and disk cache (~100 MB) are configured. |
 | **R-IMG-3** | Supabase Storage images are requested with the domain model `MediaSource` (`Remote(path)` / `Local(uri)`); the app-wide `StoredMediaInterceptor` in `:shared` turns remote paths into authenticated Storage requests. supabase-kt types never reach UI modules ([ADR 0003](docs/adr/0003-media-messages.md)). |
@@ -780,7 +779,7 @@ val dataModule = module {
 - Adaptive layouts use `material3-adaptive` (`currentWindowAdaptiveInfo()`, `NavigationSuiteScaffold`).
 - Glass effects are built with Haze and encapsulated in `core:designsystem` (`MetoStarBackdrop`, `MetoGlassSheet`, `MetoGlassSurface`, `MetoGlassNavigationBar`, `MetoDropdownMenu`, `MetoMessageField`, `MetoGlassFab`, `MetoGlassIconButton`, `MetoGlassDefaults`, `MetoBackdropState`). Feature modules MUST NOT depend on Haze directly. Every glass surface is filled through the internal `glassFill()` ([ADR 0010](docs/adr/0010-liquid-glass.md)), which is the only place that opts in to `ExperimentalHazeApi`. With a backdrop it uses Material 3 liquid glass (`GlassStyle.regular.material3()`, `haze-glass-material3`) where runtime shaders exist, and frosted blur (`HazeMaterials.thin`) on Android below 13. Without a backdrop it uses an opaque container. Glass has no outline: Glass's lit rim is turned off in `glassFill()` and components draw no borders on glass. The only exception is the bottom bar (`MetoGlassNavigationBar`), which keeps its rim (`withRim = true`) or, on frosted and opaque glass, its 2dp border. Glass follows iOS Liquid Glass ([ADR 0010](docs/adr/0010-liquid-glass.md)): it is untinted except on prominent controls, glass holding text over busy content is `fullyBlurred`, and interactive glass passes its `InteractionSource` (light under the finger) and swells with `glassPressScale`. Menu rows do not swell.
 - Overflow and context menus use `MetoDropdownMenu` (`core:designsystem`): a stack of frosted-glass pills, `MetoSpacing.xxs` apart, that springs out of its anchor one pill after another. Material `DropdownMenu` / `DropdownMenuItem` MUST NOT be used in feature modules. Items are declared with the builder (`item(label, icon, isDestructive, enabled) { … }`); choosing one closes the menu first, so callers do not close it themselves. Menus live in their own window, so they blur `LocalMetoOverlayBackdropState`: the app shell captures the whole screen of every non-auth graph as that backdrop (`RootNavigation`), and a menu without any backdrop is opaque.
-- Dialogs — confirmations, a question with a field, a short list of choices — use `MetoAlertDialog` (`core:designsystem`, [ADR 0030](docs/adr/0030-meto-alert-dialog.md)): a glass card over the whole graph's capture with the subject's lit disc, the question, the body, whatever it asks for, and the app's buttons stacked (confirm filled — in the error colour when destructive —, alternatives tonal, the way out quiet and last); it grows out of the centre and hosts the covered layer's toasts over its bottom edge. Material `AlertDialog` / `BasicAlertDialog` MUST NOT be used in feature modules.
+- Dialogs — confirmations, a question with a field, or a short list of choices — use `MetoAlertDialog` (`core:designsystem`, [ADR 0030](docs/adr/0030-meto-alert-dialog.md)). It renders a glass card over the whole graph's capture with the subject's lit disc, the question, the body, and whatever input it asks for. The app's buttons are stacked below (confirm filled, in the error color when destructive; alternatives tonal; the way out quiet and last). It grows out of the center and hosts the covered layer's toasts over its bottom edge. Material `AlertDialog` / `BasicAlertDialog` MUST NOT be used in feature modules.
 - Glass that floats over scrolling content (the chat top bar, composer and scroll-to-bottom button) needs that content as its backdrop: the screen marks the content with `metoBackdropSource`, provides the state through `LocalMetoBackdropState` to the floating layer only, and lets the content run on underneath, with a top or bottom padding that follows the floating layer's height. Read that height in the layout phase (e.g. a `PaddingValues` that reads it in `calculateTopPadding` / `calculateBottomPadding`), never in composition. Floating top bars are iOS-style separate pieces, not a full-width bar: round `MetoGlassIconButton`s for back and the overflow menu, and the title (the chat peer, the media sender) in a fully blurred glass pill, all tinted with `MetoGlassDefaults.chromeTint`. The scroll-to-bottom button is a round `MetoGlassFab` (`shape = CircleShape`). The message field holds its buttons (attach, send / record) inside the glass pill, and anything shown above the text (quoted message, picked files) is passed through its `header` slot.
 - Continuous decorative animations (e.g. `AnimatedRoundedStar`) read animated values only inside draw/layer lambdas (`graphicsLayer { }`), never during composition.
 - Accessibility: minimum touch target of 48dp, sufficient contrast, semantic descriptions on all interactive elements.
@@ -805,20 +804,20 @@ section; where the two disagree, this document wins.
 > Every state change the user can see is animated: nothing pops in, jumps or disappears abruptly. Motion explains what happened; it never delays the user.
 
 | ID | Rule |
-|---|---|
-| **R-MOT-1** | `MetoChatTheme` uses `MotionScheme.expressive()`. Animation specs come from **`MaterialTheme.motionScheme`**: `fast/default/slowSpatialSpec()` for movement, size and scale; `fast/default/slowEffectsSpec()` for alpha and colour. Explicit `spring()` / `tween()` specs are allowed only for continuous animations (`infiniteRepeatable`: typing dots, decorative rotation) and for motion that follows something outside the theme (e.g. the software keyboard's slide); they are documented where they appear. Older explicit specs move to the motion scheme when their file is touched. |
-| **R-MOT-2** | Appearing / disappearing content uses `AnimatedVisibility` (expand + fade); swapped content (icons, numbers, states) uses `AnimatedContent` with a meaningful `transitionSpec` (scale + fade for icons, vertical slide for counts); size changes use `animateContentSize`; colours use `animateColorAsState`. `Crossfade` is used only for whole-screen content. |
+| --- | --- |
+| **R-MOT-1** | `MetoChatTheme` uses `MotionScheme.expressive()`. Animation specs come from **`MaterialTheme.motionScheme`**: `fast/default/slowSpatialSpec()` for movement, size and scale; `fast/default/slowEffectsSpec()` for alpha and color. Explicit `spring()` / `tween()` specs are allowed only for continuous animations (`infiniteRepeatable`: typing dots, decorative rotation) and for motion that follows something outside the theme (e.g., the software keyboard's slide); they are documented where they appear. Older explicit specs move to the motion scheme when their file is touched. |
+| **R-MOT-2** | Appearing / disappearing content uses `AnimatedVisibility` (expand + fade); swapped content (icons, numbers, states) uses `AnimatedContent` with a meaningful `transitionSpec` (scale + fade for icons, vertical slide for counts); size changes use `animateContentSize`; colors use `animateColorAsState`. `Crossfade` is used only for whole-screen content. |
 | **R-MOT-3** | Lazy rows **never replay** animations when they scroll into view or are reused: rely on `AnimatedVisibility` / `AnimatedContent` (which do not animate their initial state), `Modifier.animateItem()` for inserted / removed rows, and entrance animations only for things created while visible (decided once, in `remember`). Entrance state for a lazy item's children is hoisted out of the lazy list. Rows that can appear **while the list scrolls to them** (the chat's newest messages and typing bubble) use `animateItem(fadeInSpec = null)`: a fade-in that starts during an animated scroll can stay at alpha 0 and leave an empty gap; the scroll itself introduces the row. |
 | **R-MOT-4** | Animated values are read in the layer / draw phase (`graphicsLayer { }`, `drawBehind { }`, `offset { }`), never in composition (R-PERF-5). `Animatable`s that drive one-shot entrances live in `remember` and start in a keyed `LaunchedEffect`. |
 | **R-MOT-5** | Staggered entrances (rows of choices, quick reactions) use a delay of **30–40 ms** per item and finish within the spatial spec; selection feedback (numbered checks, pressed scale) uses the fast spatial spec. |
-| **R-MOT-6** | Gestures settle with the spatial spec (e.g. swipe-to-reply springs back); a long press gives haptic feedback (`MetoHaptics.longPress()`, R-FB-2) plus a brief press-in of the pressed element. |
+| **R-MOT-6** | Gestures settle with the spatial spec (e.g., swipe-to-reply springs back); a long press gives haptic feedback (`MetoHaptics.longPress()`, R-FB-2) plus a brief press-in of the pressed element. |
 
 ### 11.5 Device access & permissions
 
 | ID | Rule |
-|---|---|
+| --- | --- |
 | **R-PERM-1** | Runtime permissions are requested **only at the moment of use**, after an explicit user action (`rememberPermissionRequest(AppPermission.…)` in `core:ui`). Screens never prompt on open. |
-| **R-PERM-2** | Before asking, the UI explains the benefit in place (e.g. the notification settings explain what a notification brings before **Allow**). After a refusal the UI offers **Open settings** (`rememberAppSettingsOpener`) instead of asking again, and the app re-checks access when it returns to the foreground. |
+| **R-PERM-2** | Before asking, the UI explains the benefit in place (e.g., the notification settings explain what a notification brings before **Allow**). After a refusal the UI offers **Open settings** (`rememberAppSettingsOpener`) instead of asking again, and the app re-checks access when it returns to the foreground. |
 | **R-PERM-3** | Partial grants (approximate location, a limited photo library should one ever be read) are first-class: the feature works with what was granted and says so, and never asks again in a loop. |
 | **R-PERM-4** | Every feature behind a permission keeps a **permission-free fallback** (system photo picker, document picker). The app declares **no** photo / video read permission: media is picked with the system pickers, which need none, so it stays outside the Google Play *Photo and Video Permissions* policy ([ADR 0025](docs/adr/0025-remove-recent-media-grid.md)); a feature that would need one is an ADR first. |
 | **R-PERM-5** | Device capabilities are reached through domain ports (`DeviceMediaSaver`, `VoiceRecorder`) implemented per platform in `core:data`; platforms without the capability provide an `Unsupported…` implementation and the UI hides the feature. |
@@ -827,9 +826,9 @@ section; where the two disagree, this document wins.
 ### 11.6 Media viewer
 
 | ID | Rule |
-|---|---|
+| --- | --- |
 | **R-VIEW-1** | The full-screen viewer shows **every photo, video, voice message and audio file of the conversation** (documents are opened in other apps instead), opened at the tapped file (`MediaViewerRoute(conversationId, clientId, position)`). Pages are a live view of the conversation's messages (`ObserveConversationMediaUseCase`), newest first in a `HorizontalPager` with `reverseLayout = true`: swiping to the right walks back in time. Older media load through `LoadOlderMessagesUseCase` as the user nears the oldest page; failures wait for the next swipe and never loop ([ADR 0008](docs/adr/0008-media-viewer.md)). |
-| **R-VIEW-2** | Pages are keyed `"clientId:position"` (stable across the server's confirmation); neighbours are composed only when swiped to (`beyondViewportPageCount = 0`), and streaming URLs are fetched only for shown videos and sound pages (`ResolvePlayback`). |
+| **R-VIEW-2** | Pages are keyed `"clientId:position"` (stable across the server's confirmation); neighbors are composed only when swiped to (`beyondViewportPageCount = 0`), and streaming URLs are fetched only for shown videos and sound pages (`ResolvePlayback`). |
 | **R-VIEW-3** | Photos zoom with **Telephoto** `Modifier.zoomable` only (pinch, double tap, one-finger zoom, mouse wheel); hand-written transform gestures are not used. Rotation is view-only (the file is never changed). |
 | **R-VIEW-4** | The chrome follows other messengers: a top bar with back, the sender ("You" or the peer) and the sent day and time, and an overflow menu with **Save**, **Share** (where the platform has a share sheet), **Rotate** (photos and videos only) and **Delete** (stored messages only); a **Reply** field for active messages. A tap toggles the chrome. The viewer is always dark. The chrome is floating tinted glass over the pages, which are the viewer's own backdrop source (never the chrome itself): round `MetoGlassIconButton`s for back and the menu, the sender and time in a glass pill, and the reply `MetoMessageField`, all tinted with `MetoGlassDefaults.chromeTint`; no gradient scrims. |
 | **R-VIEW-5** | Saving goes through the `DeviceMediaSaver` port (FileKit gallery APIs in `core:data`) with `AppPermission.SaveMedia`, asked for at the moment of use (needed only on Android 9 and older and on iOS, add-only). Deleting an album photo deletes the whole message, and the dialog says so. |
@@ -842,7 +841,7 @@ section; where the two disagree, this document wins.
 > Every user action gets an answer the user can perceive: the screen changes, a toast reports the outcome, or the hand feels it. Haptics are reserved for what the eyes may miss; they never decorate ordinary taps.
 
 | ID | Rule |
-|---|---|
+| --- | --- |
 | **R-FB-1** | Haptics go through **`MetoHaptics`** (`rememberMetoHaptics()`, `core:designsystem/haptics`). It names *what happened* and maps it to Android's haptic constants (which follow the system touch-feedback setting) and iOS's feedback generators. Feature modules MUST NOT call `LocalHapticFeedback` / `HapticFeedbackType` directly. |
 | **R-FB-2** | The vocabulary: `longPress()` (a long press opened something), `thresholdReached()` (a drag passed the point where letting go acts), `started()` / `discarded()` (voice recording begins / is thrown away), `toggled(isOn)` (a reaction given or taken back), `success()` / `error()` (the outcome of an explicit action). Outcomes arriving together are felt once. **No haptics** on plain taps, sending, tab switches, scrolling, selection in grids or navigation. `combinedClickable`'s built-in long-press haptic is kept. |
 | **R-FB-3** | Toasts state their **`MetoToastKind`**: `Info` (neutral), `Success` (an explicit action succeeded: a check icon and the success haptic) or `Error` (a failure: an error icon, the error haptic, and it stays longer). Every effect that reports a failure is shown as `Error`. The haptic is played by `MetoToastHost`, never by the caller. A toast is never hidden under a modal sheet: the sheet (`MetoGlassModalBottomSheet`) hosts the toasts of the layer it covers (`LocalMetoToastState`) over its own bottom edge while it is open, and the topmost host alone shows and plays a toast (R-COMP-43). |
@@ -861,7 +860,7 @@ section; where the two disagree, this document wins.
 ### 12.1 Stability
 
 | Rule | Description |
-|---|---|
+| --- | --- |
 | **R-PERF-1** | Strong Skipping Mode is enabled (Kotlin 2.x default); disabling it is **forbidden**. |
 | **R-PERF-2** | A Compose Compiler **stability configuration file** (`compose-stability.conf`) is applied to all Compose modules through the convention plugin; `kotlin.time.Instant`, ID value classes, etc. are declared stable there. |
 | **R-PERF-3** | `List`, `Map`, `Set`, `MutableState`, ViewModels, and `Flow` MUST NOT be passed as composable parameters; use `ImmutableList` and `@Immutable` models. |
@@ -870,7 +869,7 @@ section; where the two disagree, this document wins.
 ### 12.2 Keeping recomposition to a minimum
 
 | Rule | Description |
-|---|---|
+| --- | --- |
 | **R-PERF-5** | State is **read as late as possible**. Frequently changing values (scroll offset, animations) are read in lambda-based modifiers: `Modifier.offset { }`, `Modifier.graphicsLayer { }`, `Modifier.drawBehind { }`. |
 | **R-PERF-6** | Values derived from state that change less often are computed with `derivedStateOf` (e.g. `showScrollToBottom = listState.firstVisibleItemIndex > 3`). |
 | **R-PERF-7** | `LazyColumn`/`LazyRow` items MUST have a **`key`** (stable ID) and a **`contentType`**. The message list is rendered with `reverseLayout = true`. |
@@ -883,7 +882,7 @@ section; where the two disagree, this document wins.
 ### 12.3 Measurable targets
 
 | Scenario | Target |
-|---|---|
+| --- | --- |
 | A new message arrives | Only the **new item** and the list container recompose; existing message items: **0** recompositions |
 | Typing a message | Only the input field recomposes; message list: **0** recompositions |
 | The "typing…" indicator changes | Only the indicator composable recomposes |
@@ -910,7 +909,7 @@ Verification tools: Android Studio **Layout Inspector (recomposition counts)**, 
 ## 14. Testing Strategy
 
 | Level | Scope | Tools | Location |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Unit | Use cases, mappers, ViewModels | `kotlin-test`, `kotlinx-coroutines-test`, Turbine | `commonTest` |
 | DI | Koin graph | `koin-test` (`verify()`) | `:shared` `commonTest` |
 | Data | Repositories (with fake data sources) | Fakes (`core:testing`) | `core:data` `commonTest` |
@@ -1026,7 +1025,7 @@ The following list must be ticked in every PR description:
 
 **UI & performance**
 - [ ] `collectAsStateWithLifecycle` is used.
-- [ ] Lazy lists have `key` and `contentType`; paginated lists use `LoadMoreNearEnd` + `LoadMoreFooter` and stop auto-loading after a failure.
+- [ ] Lazy lists have `key` and `contentType`; paginated lists use `LoadMoreNearEnd` + `LoadMoreFooter` and stop autoloading after a failure.
 - [ ] No new unstable UI classes in the Compose Compiler report.
 - [ ] Recomposition counts were checked with Layout Inspector (section 12.3 targets).
 - [ ] No hard-coded text/colors/dimensions; Compose Resources and theme tokens are used.

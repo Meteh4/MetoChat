@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.material3.MaterialTheme
@@ -6,7 +8,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
 
 /**
- * The colours of [MetoLoadingIndicator] and [MetoLoadingScreen]: one lights the morphing shape and
+ * The colors of [MetoLoadingIndicator] and [MetoLoadingScreen]: one lights the morphing shape and
  * draws its edge, one carries the optional label, one backs a full-screen wait.
  */
 @Immutable
@@ -23,7 +25,7 @@ public object MetoLoadingIndicatorDefaults {
      * the neutral `onSurfaceVariant`, and a full-screen wait sits on the theme background.
      *
      * Override for a wait on a background of its own — the media viewer's black, for instance —
-     * where the theme colour would not carry.
+     * where the theme color would not carry.
      */
     @Composable
     public fun colors(

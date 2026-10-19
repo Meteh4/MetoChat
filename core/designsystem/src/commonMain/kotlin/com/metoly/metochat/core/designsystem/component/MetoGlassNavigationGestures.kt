@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -9,7 +11,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.platform.LocalViewConfiguration
 import com.metoly.metochat.core.designsystem.haptics.MetoHaptics
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -49,7 +50,7 @@ internal fun Modifier.metoNavigationGestures(
         lens.cancelSettle()
         val lensCenter = (lens.position + 0.5f) * cell
         val insideLens = abs(down.position.x - lensCenter) <= halfLens
-        // Where the finger holds the lens, relative to its centre. Constant while dragging, so the
+        // Where the finger holds the lens, relative to its center. Constant while dragging, so the
         // lens follows the finger without jumping.
         var grab = if (insideLens) down.position.x - lensCenter else 0f
         val tracker = VelocityTracker()
@@ -69,7 +70,7 @@ internal fun Modifier.metoNavigationGestures(
             if (!dragging && (change.position - down.position).getDistance() > touchSlop) {
                 dragging = true
                 if (!insideLens) {
-                    // A drag that started off the lens takes it under the finger's centre.
+                    // A drag that started off the lens takes it under the finger's center.
                     grab = 0f
                     lens.press(Offset(halfLens, change.position.y - lens.insetYPx))
                 }
@@ -77,8 +78,8 @@ internal fun Modifier.metoNavigationGestures(
             }
             if (dragging) {
                 change.consume()
-                val centre = change.position.x - grab
-                val position = (centre / cell - 0.5f).coerceIn(0f, lastIndex.toFloat())
+                val center = change.position.x - grab
+                val position = (center / cell - 0.5f).coerceIn(0f, lastIndex.toFloat())
                 lens.dragTo(position, tracker.calculateVelocity().x / cell)
                 val nearest = position.roundToInt().coerceIn(0, lastIndex)
                 if (nearest != lastSelection) {

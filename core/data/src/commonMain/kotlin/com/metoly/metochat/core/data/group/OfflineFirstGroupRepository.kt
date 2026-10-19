@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.group
 
 import co.touchlab.kermit.Logger
@@ -111,7 +113,7 @@ internal class OfflineFirstGroupRepository(
     override fun observeGroups(): Flow<AppResult<PagedList<ConversationPreview>, GroupError>> =
         owner.userId.flatMapLatest { userId ->
             if (userId == null) {
-                emptyFlow<AppResult<PagedList<ConversationPreview>, GroupError>>()
+                emptyFlow()
             } else {
                 pagers[userId]
                     .observe(
@@ -172,7 +174,6 @@ internal class OfflineFirstGroupRepository(
         val userId = owner.userId.value ?: return AppResult.Failure(GroupError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
 
-        var uploadedPath: String? = null
         val error = suspendRunCatching {
             val current = remote.fetchGroup(conversationId.value)
                 ?: throw GroupOperationException(GroupError.NotFound)
@@ -180,18 +181,18 @@ internal class OfflineFirstGroupRepository(
                 throw GroupOperationException(GroupError.PermissionDenied)
             }
 
-            val sourceSize = runCatching { files.size(photo.uri) }.getOrDefault(photo.sizeBytes)
+            val sourceSize = suspendRunCatching { files.size(photo.uri) }.getOrDefault(photo.sizeBytes)
             if (sourceSize > MAX_GROUP_PHOTO_SOURCE_BYTES) {
                 throw GroupOperationException(GroupError.PhotoTooLarge)
             }
-            val source = runCatching { files.readBytes(photo.uri) }
+            val source = suspendRunCatching { files.readBytes(photo.uri) }
                 .getOrElse { throw GroupOperationException(GroupError.InvalidPhoto, it) }
             if (source.isEmpty()) throw GroupOperationException(GroupError.InvalidPhoto)
             if (source.size.toLong() > MAX_GROUP_PHOTO_SOURCE_BYTES) {
                 throw GroupOperationException(GroupError.PhotoTooLarge)
             }
 
-            val jpeg = runCatching {
+            val jpeg = suspendRunCatching {
                 imageCompressor.compress(
                     bytes = source,
                     keepTransparency = false,
@@ -208,25 +209,31 @@ internal class OfflineFirstGroupRepository(
             val photoPath = "${conversationId.value}/$userId/$photoId/group-photo.jpg"
             val temporaryPath = files.write(files.downloadsDirectory(), "group-photo-$photoId.jpg", jpeg)
             try {
-                uploadedPath = photoPath
-                files.open(temporaryPath).buffered().use { content ->
-                    media.upload(
-                        path = photoPath,
-                        content = content,
-                        size = jpeg.size.toLong(),
-                        contentType = JPEG_CONTENT_TYPE,
-                        onProgress = {},
-                    )
+                try {
+                    files.open(temporaryPath).buffered().use { content ->
+                        media.upload(
+                            path = photoPath,
+                            content = content,
+                            size = jpeg.size.toLong(),
+                            contentType = JPEG_CONTENT_TYPE,
+                            onProgress = {},
+                        )
+                    }
+                } finally {
+                    withContext(NonCancellable) {
+                        suspendRunCatching { files.delete(temporaryPath) }
+                            .onFailure { log.w(it) { "Deleting the compressed group photo failed" } }
+                    }
                 }
-            } finally {
-                withContext(NonCancellable) {
-                    suspendRunCatching { files.delete(temporaryPath) }
-                        .onFailure { log.w(it) { "Deleting the compressed group photo failed" } }
-                }
-            }
 
-            remote.setGroupPhoto(conversationId.value, photoPath)
-            uploadedPath = null
+                remote.setGroupPhoto(conversationId.value, photoPath)
+            } catch (error: Throwable) {
+                withContext(NonCancellable) {
+                    suspendRunCatching { media.delete(listOf(photoPath)) }
+                        .onFailure { log.w(it) { "Deleting an uncommitted group photo failed" } }
+                }
+                throw error
+            }
             current.groupPhotoPath?.let { oldPath ->
                 suspendRunCatching { media.delete(listOf(oldPath)) }
                     .onFailure { log.w(it) { "Deleting the previous group photo failed" } }
@@ -234,12 +241,6 @@ internal class OfflineFirstGroupRepository(
         }.exceptionOrNull()
 
         if (error != null) {
-            uploadedPath?.let { path ->
-                withContext(NonCancellable) {
-                    suspendRunCatching { media.delete(listOf(path)) }
-                        .onFailure { log.w(it) { "Deleting an uncommitted group photo failed" } }
-                }
-            }
             log.w(error) { "Updating a group photo failed" }
             return AppResult.Failure(error.toGroupError())
         }

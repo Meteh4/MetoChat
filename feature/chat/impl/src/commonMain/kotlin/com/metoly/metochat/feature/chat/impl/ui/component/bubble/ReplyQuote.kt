@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
 import androidx.compose.foundation.background
@@ -123,7 +125,7 @@ private fun ReplySummary(reply: ReplyUi) {
             )
         }
         Text(
-            text = text.orEmpty(),
+            text = text,
             style = MaterialTheme.typography.bodySmall,
             fontStyle = if (reply.kind == MessageKind.Deleted) FontStyle.Italic else null,
             maxLines = 2,

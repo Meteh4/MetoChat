@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.auth.impl.ui.common
 
 import com.metoly.metochat.core.model.auth.AuthError
@@ -5,6 +7,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 /** Supabase allows one email per address per 60 s by default (Auth > Rate Limits). */
 internal const val RESEND_COOLDOWN_SECONDS: Int = 60
@@ -21,7 +24,7 @@ internal fun CoroutineScope.launchCooldown(
     return launch {
         for (remaining in seconds downTo 1) {
             onTick(remaining)
-            delay(ONE_SECOND_MILLIS)
+            delay(ONE_SECOND_MILLIS.milliseconds)
         }
         onTick(0)
     }

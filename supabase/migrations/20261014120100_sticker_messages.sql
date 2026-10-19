@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- =============================================================================================
 -- Sticker messages, part 2 of 2: sending them.
 --

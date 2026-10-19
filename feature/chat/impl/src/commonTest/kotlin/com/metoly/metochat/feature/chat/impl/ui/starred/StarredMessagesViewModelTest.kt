@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.starred
 
 import com.metoly.metochat.core.common.AppResult
@@ -171,7 +173,7 @@ class StarredMessagesViewModelTest {
         assertEquals(1, viewModel.state.value.items.size)
 
         messages.actionResult = AppResult.Failure(MessageError.Network)
-        viewModel.onAction(StarredMessagesAction.Unstar(conversationId.value, "m-1"))
+        viewModel.onAction(StarredMessagesAction.Unstar("m-1"))
         // Optimistically removed before the coroutine finishes.
         assertTrue(viewModel.state.value.items.isEmpty())
 
@@ -190,5 +192,27 @@ class StarredMessagesViewModelTest {
         val jump = assertIs<ChatOpenIntent.JumpToMessage>(intent)
         assertEquals("m-42", jump.messageId)
         assertTrue(chatIntents.consume(jump, now))
+    }
+
+    @Test
+    fun loadMoreStopsWhenCursorReturnsOnlyAlreadyLoadedMessages() = runTest(dispatcher) {
+        val msg = Message(
+            id = MessageId("m-1"),
+            clientId = ClientMessageId("c-1"),
+            conversationId = conversationId,
+            senderId = peer.id,
+            content = MessageContent.Text("Important note"),
+            sentAt = now,
+            isStarred = true,
+        )
+        messages.starredMessages = listOf(msg)
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.canLoadMore)
+
+        viewModel.onAction(StarredMessagesAction.LoadMore)
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.items.size)
+        assertFalse(viewModel.state.value.canLoadMore)
     }
 }

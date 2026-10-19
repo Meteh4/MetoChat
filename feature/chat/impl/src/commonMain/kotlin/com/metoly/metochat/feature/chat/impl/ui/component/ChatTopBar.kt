@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.component
 
 import androidx.compose.animation.AnimatedContent
@@ -81,12 +83,12 @@ private val PeerPillAvatarInset = (PeerPillMinHeight - AvatarSize) / 2
 private enum class PeerStatus { Typing, Online, Offline }
 
 /**
- * Floating glass top bar, like iOS: a round back button, the peer in a glass pill (avatar, name
- * and a live status line: "typing…", "Online" or the handle — a tap opens the contact info,
- * [onOpenPeer], ADR 0029) and a round button for the overflow menu (search the chat, the starred
- * messages, mute or delete). All of it is tinted glass ([MetoGlassDefaults.chromeTint]) that blurs
- * the messages scrolling under it (the nearest `LocalMetoBackdropState`); the bar has no
- * background of its own.
+ * Floating glass top bar, like iOS. It shows a round back button, the peer in a glass pill
+ * (avatar, name and a live status line: "typing…", "Online" or the handle; a tap opens the
+ * contact info, [onOpenPeer], ADR 0029), and a round button for the overflow menu (search the
+ * chat, the starred messages, mute or delete). All of it is tinted glass
+ * ([MetoGlassDefaults.chromeTint]) that blurs the messages scrolling under it (the nearest
+ * `LocalMetoBackdropState`); the bar has no background of its own.
  */
 @Composable
 internal fun ChatTopBar(

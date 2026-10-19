@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.attachment.editor
 
 import androidx.compose.animation.AnimatedVisibility
@@ -45,7 +47,7 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
-/** The three tools as a selectable family of labelled discs, as in the attach menu. */
+/** The three tools as a selectable family of labeled discs, as in the attachment menu. */
 @Composable
 internal fun ImageEditToolRow(
     state: ImageEditState,
@@ -165,7 +167,7 @@ internal fun DrawPanel(state: ImageEditState, enabled: Boolean) {
 }
 
 /**
- * Adding a text, and the style and colour of the selected one (or of the next one when none is
+ * Adding a text, and the style and color of the selected one (or of the next one when none is
  * selected); a selected text can also be removed here.
  */
 @Composable

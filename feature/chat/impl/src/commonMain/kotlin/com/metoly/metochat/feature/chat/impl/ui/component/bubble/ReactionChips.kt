@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
 import androidx.compose.animation.AnimatedContent
@@ -59,7 +61,7 @@ private const val CHIP_ENTER_SCALE = 0.3f
  * outlined; tapping a chip gives that reaction, or takes it back when it is the user's.
  *
  * Motion: a reaction given while the message is on screen pops in, counts roll up or down and
- * the own-reaction colours fade. Chips already there when the row appears (also when it is
+ * the own-reaction colors fade. Chips already there when the row appears (also when it is
  * scrolled back into view) are shown as they are.
  */
 @Composable

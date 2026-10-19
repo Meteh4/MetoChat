@@ -1,3 +1,4 @@
+// Copyright MetoChat contributors.
 // send-push: the only place that decides whether a notification leaves the server (ADR 0013).
 //
 // The database triggers (`20261016120000_notifications.sql`, `20261023120000_read_receipt_push.sql`)
@@ -289,7 +290,7 @@ async function handleFriendRequest(
   const [requesters, devices] = await Promise.all([
     rest.select<ProfileRow>("profiles", {
       id: `eq.${friendship.requester_id}`,
-      select: "id,username,display_name",
+      select: "id,username,display_name,avatar_url",
       limit: "1",
     }),
     loadDevices(rest, [friendship.addressee_id]),

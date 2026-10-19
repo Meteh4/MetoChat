@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.domain.di
 
 import com.metoly.metochat.core.domain.auth.usecase.CancelPasswordRecoveryUseCase

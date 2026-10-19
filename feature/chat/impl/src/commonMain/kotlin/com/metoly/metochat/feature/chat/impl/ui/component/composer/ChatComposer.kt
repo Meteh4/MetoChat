@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.component.composer
 
 import androidx.compose.animation.AnimatedContent
@@ -78,13 +80,13 @@ import org.jetbrains.compose.resources.stringResource
 private val MessageInputTransformation: InputTransformation = InputTransformation.maxLength(MessageValidator.MAX_LENGTH)
 
 /**
- * The glass message field, with the quoted message, the picked files and the attach and
+ * The glass message field, with the quoted message, the picked files and the attachment and
  * send / record buttons all inside it. It floats over the message list (which shows through).
  *
  * - The text stays in [state] (R-PERF-10): typing recomposes only this composable, and
  *   [ComposerActions.onHasTextChanged] reports edits (for the typing indicator) without putting
  *   the text into the ViewModel state.
- * - The attach button opens the attachment choices in the glass header ([AttachChoices]) and
+ * - The attachment button opens the attachment choices in the glass header ([AttachChoices]) and
  *   turns into a close button while they show; a choice closes them again.
  * - Picked files show above the text; the text becomes their caption.
  * - While replying or editing ([mode]), the quoted / edited message shows above the text with a

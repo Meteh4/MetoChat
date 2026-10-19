@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.attachment.editor
 
 import androidx.compose.ui.geometry.CornerRadius
@@ -166,11 +168,10 @@ internal fun DrawScope.drawTextOverlay(
         }
         drawText(textLayoutResult = layout, topLeft = topLeft)
         if (selected) {
-            val inset = padding
             drawRect(
                 color = Color.White,
-                topLeft = topLeft - Offset(inset, inset),
-                size = Size(size.width + inset * 2f, size.height + inset * 2f),
+                topLeft = topLeft - Offset(padding, padding),
+                size = Size(size.width + padding * 2f, size.height + padding * 2f),
                 style = Stroke(
                     width = 1.5.dp.toPx(),
                     pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 4.dp.toPx())),
@@ -180,7 +181,7 @@ internal fun DrawScope.drawTextOverlay(
     }
 }
 
-/** Black or white, whichever reads on this colour. */
+/** Black or white, whichever reads on this color. */
 internal fun Color.contrast(): Color = if (luminance() > LIGHT_LUMINANCE) Color.Black else Color.White
 
 private const val LINE_HEIGHT = 1.15f

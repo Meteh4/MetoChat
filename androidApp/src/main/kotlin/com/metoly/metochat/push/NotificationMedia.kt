@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.push
 
 import android.content.Context
@@ -37,14 +39,22 @@ internal class NotificationMedia(private val context: Context) {
     /** The lettered disc that stands in for [name] until (or instead of) a photo; cheap, no I/O. */
     fun placeholderAvatar(name: String): Bitmap = NotificationImages.letterAvatar(name, AVATAR_PX)
 
-    /** A round avatar from [url], or a lettered disc from [name] when there is none or it fails. */
+    /** A round avatar from [url], or a lettered disc from [name] when absent or when fetching fails. */
     suspend fun avatar(name: String, url: String?): Bitmap {
         cachedAvatar(name, url)?.let { return it }
-        val photo = url?.let { fetch(it) }?.let { NotificationImages.decode(it, AVATAR_PX) }
-        val bitmap = photo?.let { NotificationImages.circle(it, AVATAR_PX) }
-            ?: NotificationImages.letterAvatar(name, AVATAR_PX)
-        NotificationImages.write(context, avatarName(name, url), bitmap)
-        return bitmap
+        val photo = url?.takeIf { it.isNotBlank() }
+            ?.let { fetch(it) }
+            ?.let { NotificationImages.decode(it, AVATAR_PX) }
+            ?.let { NotificationImages.circle(it, AVATAR_PX) }
+        if (photo != null) {
+            NotificationImages.write(context, avatarName(name, url), photo)
+            return photo
+        }
+        val fallback = NotificationImages.letterAvatar(name, AVATAR_PX)
+        if (url.isNullOrBlank()) {
+            NotificationImages.write(context, avatarName(name, url), fallback)
+        }
+        return fallback
     }
 
     /** A round group photo from the private bucket; `null` without one (the lettered disc applies). */

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.sticker
 
 import co.touchlab.kermit.Logger
@@ -13,6 +15,8 @@ import com.metoly.metochat.core.model.sticker.StickerFormats
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import kotlin.time.Clock
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 
 /**
  * Writes new stickers into a pack: files picked from the device and images produced by the
@@ -34,32 +38,39 @@ internal class StickerFileImporter(
         val pack = dao.getPack(packId) ?: return AppResult.Failure(StickerLibraryError.PackNotFound)
         if (filesToImport.isEmpty()) return AppResult.Success(Unit)
         val existingItems = dao.getItems(packId)
+        val basePosition = (existingItems.maxOfOrNull(StickerPackItemEntity::position) ?: -1) + 1
         val writtenPaths = mutableListOf<String>()
         return suspendRunCatching {
-            val newItems = filesToImport.mapIndexed { index, file ->
-                val sourceType = MimeTypes.of(file.mimeType, file.name)
-                if (!StickerFormats.isSupported(sourceType)) failWith(StickerLibraryError.UnsupportedFile)
-                val bytes = files.readBytes(file.uri)
-                if (bytes.isEmpty()) failWith(StickerLibraryError.FileUnreadable)
-                if (bytes.size > MAX_SOURCE_BYTES) failWith(StickerLibraryError.FileTooLarge)
-                val sticker = normalizeOrFail(bytes, StickerFormats.normalize(sourceType).orEmpty())
-                val id = Uuid.random().toString()
-                val extension = StickerFormats.extensionFor(sticker.mimeType)
-                    ?: failWith(StickerLibraryError.UnsupportedFile)
-                val safeName = file.name
-                    .substringAfterLast('/')
-                    .take(MAX_STICKER_NAME_LENGTH)
-                    .ifBlank { "Sticker.$extension" }
-                val directory = files.child(files.stickerLibraryDirectory(), pack.id)
-                val uri = files.write(directory, "$id.$extension", sticker.bytes)
-                writtenPaths += uri
-                newItem(id, pack.id, safeName, uri, sticker, existingItems.size + index)
+            try {
+                val newItems = filesToImport.mapIndexed { index, file ->
+                    val sourceType = MimeTypes.of(file.mimeType, file.name)
+                    if (!StickerFormats.isSupported(sourceType)) failWith(StickerLibraryError.UnsupportedFile)
+                    val bytes = files.readBytes(file.uri)
+                    if (bytes.isEmpty()) failWith(StickerLibraryError.FileUnreadable)
+                    if (bytes.size > MAX_SOURCE_BYTES) failWith(StickerLibraryError.FileTooLarge)
+                    val sticker = normalizeOrFail(bytes, StickerFormats.normalize(sourceType).orEmpty())
+                    val id = Uuid.random().toString()
+                    val extension = StickerFormats.extensionFor(sticker.mimeType)
+                        ?: failWith(StickerLibraryError.UnsupportedFile)
+                    val safeName = file.name
+                        .substringAfterLast('/')
+                        .take(MAX_STICKER_NAME_LENGTH)
+                        .ifBlank { "Sticker.$extension" }
+                    val directory = files.child(files.stickerLibraryDirectory(), pack.id)
+                    val uri = files.write(directory, "$id.$extension", sticker.bytes)
+                    writtenPaths += uri
+                    newItem(id, pack.id, safeName, uri, sticker, basePosition + index)
+                }
+                dao.upsertItems(newItems)
+            } catch (error: Throwable) {
+                withContext(NonCancellable) {
+                    writtenPaths.forEach { path -> suspendRunCatching { files.delete(path) } }
+                }
+                throw error
             }
-            dao.upsertItems(newItems)
         }.fold(
             onSuccess = { AppResult.Success(Unit) },
             onFailure = { error ->
-                writtenPaths.forEach { path -> suspendRunCatching { files.delete(path) } }
                 when (error) {
                     is StickerLibraryOperationException -> AppResult.Failure(error.error)
                     else -> {
@@ -90,15 +101,18 @@ internal class StickerFileImporter(
         val extension = StickerFormats.extensionFor(sticker.mimeType)
             ?: return AppResult.Failure(StickerLibraryError.UnsupportedFile)
         val existingItems = dao.getItems(packId)
+        val basePosition = (existingItems.maxOfOrNull(StickerPackItemEntity::position) ?: -1) + 1
         val id = Uuid.random().toString()
         val displayName = name.trim().take(MAX_STICKER_NAME_LENGTH).ifBlank { "Sticker.$extension" }
         val directory = files.child(files.stickerLibraryDirectory(), pack.id)
         return suspendRunCatching {
             val uri = files.write(directory, "$id.$extension", sticker.bytes)
             try {
-                dao.upsertItem(newItem(id, pack.id, displayName, uri, sticker, existingItems.size))
+                dao.upsertItem(newItem(id, pack.id, displayName, uri, sticker, basePosition))
             } catch (error: Throwable) {
-                files.delete(uri)
+                withContext(NonCancellable) {
+                    suspendRunCatching { files.delete(uri) }
+                }
                 throw error
             }
         }.fold(
@@ -141,7 +155,7 @@ internal class StickerFileImporter(
     private companion object {
         const val MAX_STICKER_NAME_LENGTH = 96
 
-        /** The largest file accepted for normalisation; an animation this big is still thinned to fit. */
+        /** The largest file accepted for normalization; an animation this big is still thinned to fit. */
         const val MAX_SOURCE_BYTES = 20 * 1024 * 1024
     }
 }

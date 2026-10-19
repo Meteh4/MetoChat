@@ -1,3 +1,4 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
 @file:UseSerializers(ImmutableListSerializer::class)
 
 package com.metoly.metochat.feature.chat.impl.ui.location
@@ -67,7 +68,7 @@ internal sealed interface LocationPickerAction {
 @Serializable
 internal sealed interface LocationPickerEffect {
 
-    /** Bring the camera to [center]; [fly] glides there when it is near (a re-centre), else it jumps. */
+    /** Bring the camera to [center]; [fly] glides there when it is near (a re-center), else it jumps. */
     @Serializable
     data class MoveCamera(val center: GeoPoint, val fly: Boolean = false) : LocationPickerEffect
 

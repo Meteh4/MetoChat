@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0005: Message actions (reply, edit, delete, react) and deleting a chat
 
 - **Status:** Accepted
@@ -20,7 +21,7 @@ Server side: `supabase/migrations/20261011120000_message_actions.sql` (M6).
 rules again and fail with `MC010 message_action_not_allowed` / `MC011 message_not_found`:
 
 | Action | Who | Window | Kinds |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | Edit (`edit_message`) | sender | 15 minutes | text, and the caption of image / video / document messages |
 | Delete for everyone (`delete_message_for_everyone`) | sender | 48 hours | any message that is not deleted |
 | Delete for me (`delete_messages_for_me`) | any participant | none | any |
@@ -30,7 +31,7 @@ rules again and fail with `MC010 message_action_not_allowed` / `MC011 message_no
 ### 2. Deleting for everyone leaves a tombstone
 The row stays with `deleted_at` set; body, location, reactions and attachment rows are removed, and
 the kind is kept so the app can show "This message was deleted". The sender's app deletes the files
-from Storage afterwards (best effort: a file without an attachment row is unreachable). SQL never
+from Storage afterward (on a best-effort basis: a file without an attachment row is unreachable). SQL never
 deletes from `storage.objects`.
 
 ### 3. Per-user deletion never touches the shared rows

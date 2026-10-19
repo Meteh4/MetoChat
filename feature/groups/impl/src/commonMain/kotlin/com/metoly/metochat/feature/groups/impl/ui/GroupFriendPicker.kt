@@ -1,15 +1,15 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.groups.impl.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -136,52 +136,5 @@ internal fun LazyListScope.groupFriendPickerItems(
                 }
             }
         }
-    }
-}
-
-/**
- * Standalone scrollable friend picker list, delegating to [groupFriendPickerItems] and
- * [GroupFriendPickerEffects].
- */
-@Composable
-internal fun GroupFriendPicker(
-    friends: ImmutableList<GroupFriendUi>,
-    selectedFriendIds: Set<String>,
-    isLoading: Boolean,
-    enabled: Boolean,
-    query: String,
-    emptyText: String,
-    canLoadMore: Boolean,
-    loadMoreStatus: LoadMoreStatus,
-    onToggle: (String) -> Unit,
-    onAction: (GroupsAction) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val listState = rememberLazyListState()
-    GroupFriendPickerEffects(
-        listState = listState,
-        friendsCount = friends.size,
-        isLoading = isLoading,
-        canLoadMore = canLoadMore,
-        loadMoreStatus = loadMoreStatus,
-        onAction = onAction,
-    )
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        state = listState,
-        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-    ) {
-        groupFriendPickerItems(
-            friends = friends,
-            selectedFriendIds = selectedFriendIds,
-            isLoading = isLoading,
-            enabled = enabled,
-            query = query,
-            emptyText = emptyText,
-            canLoadMore = canLoadMore,
-            loadMoreStatus = loadMoreStatus,
-            onToggle = onToggle,
-            onAction = onAction,
-        )
     }
 }

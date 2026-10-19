@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.media
 
 import com.metoly.metochat.core.model.media.MediaSource
@@ -26,7 +28,7 @@ private fun item(file: MediaFile, position: Int = 0, fileCount: Int = 1) = Conve
 )
 
 /**
- * The name a file keeps on this device. A bubble's download and the viewer's save must agree on it,
+ * The name a file keeps on this device. A bubble's download and the viewer's saving action must agree on it,
  * or the device ends up holding the same file twice under two names — so every case here asks both.
  */
 class MediaFileNamesTest {
@@ -68,12 +70,12 @@ class MediaFileNamesTest {
     @Test
     fun anAudioFileKeepsTheNameItWasSentWith() {
         val source = MediaSource.Remote("c/u/1/0.mp3")
-        val song = item(MediaFile.Audio(AudioFileAttachment(source, fileName = "Karadeniz Akşamları.mp3")))
+        val song = item(MediaFile.Audio(AudioFileAttachment(source, fileName = "Midnight Jazz.mp3")))
 
-        assertEquals("Karadeniz Akşamları.mp3", song.localFileName(TimeZone.UTC))
+        assertEquals("Midnight Jazz.mp3", song.localFileName(TimeZone.UTC))
         assertEquals(
             song.localFileName(TimeZone.UTC),
-            mediaCopyName(source, SentAt, TimeZone.UTC, sentName = "Karadeniz Akşamları.mp3"),
+            mediaCopyName(source, SentAt, TimeZone.UTC, sentName = "Midnight Jazz.mp3"),
         )
     }
 

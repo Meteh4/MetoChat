@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.conversation
 
 import co.touchlab.kermit.Logger
@@ -122,7 +124,7 @@ internal class OfflineFirstConversationRepository(
     override fun observeConversations(): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
         owner.userId.flatMapLatest { userId ->
             if (userId == null) {
-                emptyFlow<AppResult<PagedList<ConversationPreview>, ConversationError>>()
+                emptyFlow()
             } else {
                 pagers[userId]
                     .observe(changes = remote.conversationChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
@@ -143,13 +145,13 @@ internal class OfflineFirstConversationRepository(
 
     override fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>> =
         owner.userId.flatMapLatest { userId ->
-            if (userId == null) emptyFlow<AppResult<ConversationPreview?, ConversationError>>() else watchConversation(userId, id)
+            if (userId == null) emptyFlow() else watchConversation(userId, id)
         }
 
     private fun watchConversation(
         userId: String,
         id: ConversationId,
-    ): Flow<AppResult<ConversationPreview?, ConversationError>> = channelFlow<AppResult<ConversationPreview?, ConversationError>> {
+    ): Flow<AppResult<ConversationPreview?, ConversationError>> = channelFlow {
         // The server said it does not exist (or the user left it).
         val missing = MutableStateFlow(false)
         launch {

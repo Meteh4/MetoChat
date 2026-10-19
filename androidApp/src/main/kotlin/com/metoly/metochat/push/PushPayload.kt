@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.push
 
 /**
@@ -53,7 +55,6 @@ internal class PushPayload(private val data: Map<String, String>) {
 
     /** The picture of the message (photo, video poster, uploaded sticker) in the private bucket. */
     val attachmentPath: String? get() = text("attachment_path")
-    val attachmentMimeType: String? get() = text("attachment_mime")
 
     /** The id of a sticker shipped with the app. */
     val stickerId: String? get() = text("sticker_id")

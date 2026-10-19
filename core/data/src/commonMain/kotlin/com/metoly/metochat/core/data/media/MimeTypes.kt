@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.media
 
 /** File type helpers for uploads. The server takes the stored type from Storage, not from us. */
@@ -31,7 +33,7 @@ internal object MimeTypes {
         reported?.substringBefore(';')?.trim()?.lowercase()?.takeIf { it.contains('/') && it != OCTET_STREAM }
             ?: guess(fileName)
 
-    /** The type of a file named [fileName], judged by its extension alone. */
+    /** The MIME type of [fileName], judged by its extension alone. */
     fun guess(fileName: String): String? = byExtension[extensionOf(fileName)]
 
     /** Lower case extension of [fileName], or `""`. */

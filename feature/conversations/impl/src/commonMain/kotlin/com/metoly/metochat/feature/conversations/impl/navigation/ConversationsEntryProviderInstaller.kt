@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.conversations.impl.navigation
 
 import androidx.navigation3.runtime.EntryProviderScope

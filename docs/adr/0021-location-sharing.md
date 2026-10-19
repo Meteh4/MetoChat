@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0021: Location sharing — the map as a backdrop, a pin that drops, and a quiet attribution
 
 - **Status:** Accepted
@@ -12,10 +13,10 @@ first-pass UI around it. The engine held up; the UI did not belong to the app:
   middle, a `Surface` with a bare `Button` under it — none of the floating glass chrome the chat,
   the media viewer and the sheets ([ADR 0017](0017-profile-editing.md) to
   [ADR 0020](0020-polls.md)) had settled. Its three buttons were tinted glass over a map that
-  offered no backdrop, so they were flat discs in a container colour.
+  offered no backdrop, so they were flat discs in a container color.
 - **The bubble was a map with a line of text under it**, no icon, no hierarchy, the full address
   on two lines.
-- **The attribution shouted.** "© OpenStreetMap contributors" sat in a 75 % surface-coloured
+- **The attribution shouted.** "© OpenStreetMap contributors" sat in a 75 % surface-colored
   `Surface` of `labelSmall` text, the largest thing on a 280×150 bubble map, and the same size on
   the full screen. The tile policy requires the credit; it does not require it to be loud.
 - **The map ignored the theme.** Day tiles in a dark chat glared.
@@ -36,7 +37,7 @@ are `FloatingTopBar`, `FloatingTitlePill` and `FloatingCard` in `ui/component/Fl
 shared with the sticker editor; the map screens keep `MapControls`.* The card measures itself and lifts the attribution above it
 (`OsmMap(attributionInsets)`), and the screen's toasts are hosted above the card (R-COMP-43).
 
-In the picker the search is the chat search bar's glass pill (`PlaceSearchField`); focusing it or
+In the picker the search is the chat search bar's glass pill (`PlaceSearchField`). Focusing it or
 having results opens an opaque `Surface` panel under the top row (`PlaceSearchPanel`) with the
 results as `MetoSettingTile`s under a `MetoSectionCaption`, a hint before the first search,
 shimmer tiles while it runs and "No places found." after an empty one. The panel is opaque, so it
@@ -65,7 +66,7 @@ sending a spot next to it read differently.
 
 `MapPin` is drawn, not an icon: a teardrop with a white dot, a fixed saturated pin red (map
 iconography, not a theme semantic, so it reads the same on every tile) and a soft elliptical
-shadow at the tip. Its tip is at the centre of its own box, so a box centred on the map or an
+shadow at the tip. Its tip is at the center of its own box, so a box centered on the map or an
 `OsmMapMarker` points exactly at the spot. `OsmMapState.isMoving` (set by `OsmMap` from the
 camera, cleared 160 ms after it rests) lifts the picker's pin 10 dp and shrinks its shadow; the
 drop plays a selection tick. Only the small `CenterPin` composable reads `isMoving`, so the
@@ -75,7 +76,7 @@ screen never recomposes for it (R-MOT-4). `DeviceLocationDot` is the blue dot of
 
 ### 4. The camera flies when it is near, jumps when it is far
 
-`OsmMapState.animateTo` glides to a point within 1.5 screens and one zoom level — a re-centre on
+`OsmMapState.animateTo` glides to a point within 1.5 screens and one zoom level — a re-center on
 the device, "Back to the location" in the viewer — and jumps otherwise: a long flight would
 stream the tiles of every level and place on the way, which the tile policy frowns on. The flight
 is a child job; a finger on the map or a newer flight cancels it where it is. `MoveCamera` carries
@@ -115,8 +116,11 @@ a chevron, inside the bubble's media shape as before. One tap anywhere opens the
 - `DeviceLocationProvider` still returns a bare `GeoPoint`, so there is no accuracy ring around
   the blue dot; adding one means the provider returning accuracy on Android (`Location.accuracy`)
   and iOS (`horizontalAccuracy`, through the Swift bridge).
-- Not done, proposed for later: **live location** (a message kind that updates for a chosen
-  duration — a schema and a background-location story), **distance to the place** in the viewer
-  (`distanceTo` is ready; it needs the device location on that screen and its permission),
-  **nearby places** in the picker (Nominatim has no nearby endpoint; Overpass would be a second
-  OpenStreetMap service with its own policy), and **recent places** (a small local table).
+- Not done, proposed for later:
+  - **Live location** (a message kind that updates for a chosen duration — a schema and a
+    background-location story).
+  - **Distance to the place** in the viewer (`distanceTo` is ready; it needs the device location on
+    that screen and its permission).
+  - **Nearby places** in the picker (Nominatim has no nearby endpoint; Overpass would be a second
+    OpenStreetMap service with its own policy).
+  - **Recent places** (a small local table).

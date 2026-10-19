@@ -1,12 +1,14 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.media
 
 /**
  * Names for the copies of message files on this device.
  *
  * A file keeps the name it was sent with: it is what the storage list shows and what an app that
- * opens the file displays. As far as the file system allows, that is — characters that are illegal
- * on any platform become `_`, and a name that is too long is shortened keeping its extension,
- * because the extension is what tells an opening app what the file is.
+ * opens the file displays. Characters that are illegal on any platform become `_`. A name that is
+ * too long is shortened while keeping its extension, because the extension tells an opening app
+ * what the file is.
  */
 internal object SafeMediaFileNames {
 

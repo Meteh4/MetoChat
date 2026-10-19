@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.media.gallery
 
 import androidx.lifecycle.ViewModel
@@ -24,12 +26,13 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.datetime.TimeZone
 
 /**
  * Every photo and video of a conversation, by month (ADR 0029). The items are a live view of
- * the conversation's messages, as the media viewer's are; nearing the end of the grid loads
- * older messages page by page until new media appear or the conversation's start is reached — a
+ * the conversation's messages, as the media viewer's items are. Nearing the end of the grid loads
+ * older messages page by page until new media appear or the conversation's start is reached; a
  * long run of pages without media stops, and the user's next scroll tries again.
  */
 internal class ConversationMediaViewModel(
@@ -103,7 +106,7 @@ internal class ConversationMediaViewModel(
         when (val result = loadOlderMessages(conversationId)) {
             is AppResult.Success -> {
                 // A page without media changes nothing here: wait briefly for one that does.
-                withTimeoutOrNull(OLDER_PAGE_WAIT_MS) { media.first { it !== before } }
+                withTimeoutOrNull(OLDER_PAGE_WAIT_MS.milliseconds) { media.first { it !== before } }
                 if ((media.value?.items?.size ?: 0) <= before.items.size) fruitlessLoads++
             }
             is AppResult.Failure -> {

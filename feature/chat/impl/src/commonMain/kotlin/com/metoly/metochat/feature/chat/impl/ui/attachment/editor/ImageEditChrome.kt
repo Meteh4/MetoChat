@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.attachment.editor
 
 import androidx.compose.animation.AnimatedContent
@@ -92,7 +94,7 @@ internal fun FitToScreenButton(onClick: () -> Unit, modifier: Modifier = Modifie
 
 /**
  * The glass card at the bottom: what the current tool does, the tool's own controls (crop
- * shapes and turns, brushes and colours, text styles), the tool row and the button that keeps
+ * shapes and turns, brushes and colors, text styles), the tool row and the button that keeps
  * the edits.
  */
 @Composable

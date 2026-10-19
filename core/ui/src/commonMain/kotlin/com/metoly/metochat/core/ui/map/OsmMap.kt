@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.ui.map
 
 import androidx.compose.foundation.background
@@ -39,7 +41,7 @@ import kotlinx.coroutines.flow.drop
 import kotlin.time.Duration.Companion.milliseconds
 
 /**
- * An interactive OpenStreetMap: drag to move, pinch or double-tap to zoom. Overlays (a centre pin,
+ * An interactive OpenStreetMap: drag to move, pinch or double-tap to zoom. Overlays (a center pin,
  * markers) go into [content]; the required attribution is always shown, in the bottom-start corner,
  * inset by [attributionInsets] so a card floating over the map can leave room for it.
  *
@@ -91,7 +93,7 @@ public fun OsmMap(
 }
 
 /**
- * Keeps [content] centred over [point] of an [OsmMap] while it is panned and zoomed (use inside
+ * Keeps [content] centered over [point] of an [OsmMap] while it is panned and zoomed (use inside
  * the map's content). The camera is read during layout, so moving the map never recomposes it.
  */
 @Composable
@@ -102,7 +104,7 @@ public fun BoxScope.OsmMapMarker(state: OsmMapState, point: GeoPoint, content: @
         modifier = Modifier.align(Alignment.Center).offset {
             val worldPx = tilePx * 2.0.pow(state.zoom)
             val center = state.mercatorCenter
-            // The world repeats sideways: aim at the copy of the point nearest to the centre.
+            // The world repeats sideways: aim at the copy of the point nearest to the center.
             val dx = (target.x - center.x).let { it - round(it) }
             val dy = target.y - center.y
             IntOffset((dx * worldPx).roundToInt(), (dy * worldPx).roundToInt())
@@ -111,7 +113,7 @@ public fun BoxScope.OsmMapMarker(state: OsmMapState, point: GeoPoint, content: @
 }
 
 /**
- * A still map of [point] with a pin, e.g. inside a message bubble. Not interactive; wrap it in a
+ * A still map of [point] with a pin, e.g., inside a message bubble. Not interactive; wrap it in a
  * clickable container to open a full map. The attribution is the compact one, as small as it
  * stays legible, since the card itself is small.
  */

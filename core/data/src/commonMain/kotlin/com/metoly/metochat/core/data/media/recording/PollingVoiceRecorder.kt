@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.media.recording
 
 import co.touchlab.kermit.Logger
@@ -13,6 +15,7 @@ import com.metoly.metochat.core.model.media.RecordingError
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeSource
 import kotlin.uuid.Uuid
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -56,7 +59,7 @@ internal abstract class PollingVoiceRecorder(
     /** Stops recording and finishes the file. Throws when nothing usable was recorded. */
     protected abstract suspend fun stopRecorder()
 
-    /** Stops recording and releases the recorder; the file is deleted afterwards. Never throws. */
+    /** Stops recording and releases the recorder; the file is deleted afterward. Never throws. */
     protected abstract suspend fun abortRecorder()
 
     private class Session(val path: String, val startedAt: TimeSource.Monotonic.ValueTimeMark, val samples: MutableList<Float>, val sampler: Job)
@@ -78,6 +81,12 @@ internal abstract class PollingVoiceRecorder(
         try {
             files.createDirectory(directory)
             startRecorder(path)
+        } catch (error: CancellationException) {
+            withContext(NonCancellable) {
+                abortRecorder()
+                files.delete(path)
+            }
+            throw error
         } catch (error: Exception) {
             log.w(error) { "The recorder could not start" }
             withContext(NonCancellable) {
@@ -109,6 +118,9 @@ internal abstract class PollingVoiceRecorder(
         val duration = current.startedAt.elapsedNow().coerceAtMost(MessageLimits.MAX_VOICE_DURATION)
         try {
             stopRecorder()
+        } catch (error: CancellationException) {
+            withContext(NonCancellable) { files.delete(current.path) }
+            throw error
         } catch (error: Exception) {
             // Typical for a recording stopped right after it started (no audio data yet).
             log.w(error) { "The recorder could not finish the file" }
@@ -117,7 +129,13 @@ internal abstract class PollingVoiceRecorder(
                 if (duration < MessageLimits.MIN_VOICE_DURATION) RecordingError.TooShort else RecordingError.Failed,
             )
         }
-        val size = runCatching { files.size(current.path) }.getOrDefault(0L)
+        val size = try {
+            files.size(current.path)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Throwable) {
+            0L
+        }
         if (size <= 0L) {
             files.delete(current.path)
             return@withLock AppResult.Failure(RecordingError.Failed)

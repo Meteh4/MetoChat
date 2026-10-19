@@ -1,5 +1,8 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.push
 
+import android.annotation.SuppressLint
 import co.touchlab.kermit.Logger
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
@@ -27,6 +30,8 @@ import kotlinx.coroutines.runBlocking
  * hides notifications). The log tells the two apart (`adb logcat -s PushService`); no identifier is
  * ever logged, only that one was received.
  */
+// FCM 26+ delivers installation changes via onRegistered/onUnregistered instead of onNewToken.
+@SuppressLint("MissingFirebaseInstanceTokenRefresh")
 class MetoFirebaseMessagingService : FirebaseMessagingService() {
 
     private val log = Logger.withTag(TAG)

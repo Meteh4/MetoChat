@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.network.user
 
 import com.metoly.metochat.core.network.user.dto.ProfileDto
@@ -34,6 +36,6 @@ public interface UserRemoteDataSource {
     /** Uploads a profile photo to [path] in the public `avatars` bucket and returns its public URL. */
     public suspend fun uploadAvatar(path: String, bytes: ByteArray, contentType: String): String
 
-    /** Deletes profile photos the user uploaded earlier (best effort; the caller logs failures). */
+    /** Deletes profile photos the user uploaded earlier (on a best-effort basis; the caller logs failures). */
     public suspend fun deleteAvatars(paths: List<String>)
 }

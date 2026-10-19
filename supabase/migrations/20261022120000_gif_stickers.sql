@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- =============================================================================================
 -- Animated stickers: GIF joins PNG and WebP as a sticker format (ADR 0022).
 --

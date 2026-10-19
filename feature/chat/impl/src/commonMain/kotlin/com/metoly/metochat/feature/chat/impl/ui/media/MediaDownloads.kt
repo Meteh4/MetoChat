@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.media
 
 import androidx.compose.runtime.Immutable
@@ -5,16 +7,19 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableStateMapOf
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.StoredMediaFile
+import kotlinx.serialization.Serializable
 
 /**
- * Where the file of a message is for this device, as a bubble shows it: a file that is not here is
+ * Where the file of a message is for this device, as a bubble shows it. A file that is not here is
  * offered as a download, a file that is arriving shows how far it is, and a file that is here
  * plays, opens and shows without a connection.
  */
 @Immutable
+@Serializable
 internal sealed interface MediaDownloadUi {
 
     /** Not on this device. The bubble offers a download instead of playing or showing the file. */
+    @Serializable
     data object NotDownloaded : MediaDownloadUi
 
     /**
@@ -23,12 +28,15 @@ internal sealed interface MediaDownloadUi {
      * @property progress the fraction received, 0..1, or `null` while the size is unknown — then
      *   the ring turns without claiming a percentage nobody knows.
      */
+    @Serializable
     data class Downloading(val progress: Float?) : MediaDownloadUi
 
     /** On this device at [localPath]: playback, opening and showing all work offline. */
+    @Serializable
     data class Downloaded(val localPath: String) : MediaDownloadUi
 
     /** A download was refused (no connection, the file is gone). The bubble offers it again. */
+    @Serializable
     data object Failed : MediaDownloadUi
 }
 
@@ -97,7 +105,7 @@ internal class MediaDownloads {
 
     /**
      * Mirrors what the device's store holds: a file that is there is ready, one that is not there
-     * any more is offered again. A download in flight is left alone — the store does not know about
+     * anymore is offered again. A download in flight is left alone — the store does not know about
      * it yet, and the download itself will report how it ended.
      */
     fun publish(stored: List<StoredMediaFile>) {

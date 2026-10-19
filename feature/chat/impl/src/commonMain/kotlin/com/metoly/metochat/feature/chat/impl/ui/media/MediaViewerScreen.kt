@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.media
 
 import androidx.compose.animation.AnimatedVisibility
@@ -226,7 +228,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
             modifier = Modifier.fillMaxSize().metoBackdropSource(backdrop).background(Color.Black),
             // Newest first, laid out from the right: a swipe to the right shows older media.
             reverseLayout = true,
-            // Neighbours are composed only when swiped to: videos and sound never load in the background.
+            // Neighbors are composed only when swiped to: videos and sound never load in the background.
             beyondViewportPageCount = 0,
             key = { index -> pages[index].key },
         ) { index ->

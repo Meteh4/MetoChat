@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.sticker.editor
 
 import androidx.compose.ui.geometry.Offset
@@ -68,8 +70,8 @@ internal data class StickerOrientation(val quarterTurns: Int = 0, val mirrored: 
 }
 
 /**
- * Where the oriented image sits on the canvas: fitted and centred at [zoom] 1, scaled around the
- * canvas centre by [zoom], then moved by [pan] (canvas pixels). Pure, so pinches, the zoom
+ * Where the oriented image sits on the canvas: fitted and centered at [zoom] 1, scaled around the
+ * canvas center by [zoom], then moved by [pan] (canvas pixels). Pure, so pinches, the zoom
  * buttons and pointer mapping all agree and can be tested without a canvas.
  */
 internal data class StickerViewport(val zoom: Float = MIN_ZOOM, val pan: Offset = Offset.Zero) {
@@ -102,7 +104,7 @@ internal data class StickerViewport(val zoom: Float = MIN_ZOOM, val pan: Offset 
     fun pannedBy(delta: Offset, canvas: Size, imageWidth: Int, imageHeight: Int): StickerViewport =
         copy(pan = pan + delta).clamped(canvas, imageWidth, imageHeight)
 
-    /** Keeps the image reachable: it may not be pushed past the canvas centre on any side. */
+    /** Keeps the image reachable: it may not be pushed past the canvas center on any side. */
     fun clamped(canvas: Size, imageWidth: Int, imageHeight: Int): StickerViewport {
         if (zoom <= MIN_ZOOM) return StickerViewport()
         val rect = imageRect(canvas, imageWidth, imageHeight)
@@ -127,7 +129,7 @@ internal data class StickerViewport(val zoom: Float = MIN_ZOOM, val pan: Offset 
     }
 }
 
-/** The largest rectangle of the image's aspect that fits [canvas], centred; empty when either is empty. */
+/** The largest rectangle of the image's aspect that fits [canvas], centered; empty when either is empty. */
 internal fun fittedImageRect(canvas: Size, imageWidth: Int, imageHeight: Int): Rect {
     if (canvas.width <= 0f || canvas.height <= 0f || imageWidth <= 0 || imageHeight <= 0) return Rect.Zero
     val scale = min(canvas.width / imageWidth, canvas.height / imageHeight)
@@ -154,7 +156,7 @@ internal fun canvasToSource(
     if (rect.width <= 0f || rect.height <= 0f) return null
     val u = (position.x - rect.left) / rect.width
     val v = (position.y - rect.top) / rect.height
-    if (!clamp && (u < 0f || u > 1f || v < 0f || v > 1f)) return null
+    if (!clamp && (u !in 0f..1f || v !in 0f..1f)) return null
     val source = orientation.toSource(Offset(u.coerceIn(0f, 1f), v.coerceIn(0f, 1f)))
     return Offset(
         (source.x * sourceWidth).coerceIn(0f, (sourceWidth - 1).toFloat()),

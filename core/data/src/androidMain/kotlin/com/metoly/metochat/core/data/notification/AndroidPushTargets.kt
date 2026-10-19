@@ -1,6 +1,9 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.notification
 
 import android.content.Context
+import androidx.core.content.edit
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -65,10 +68,9 @@ public object AndroidPushTargets {
         isLoaded = true
         target.value = installationId
         runCatching {
-            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-                .edit()
-                .apply { if (installationId == null) remove(KEY_TARGET) else putString(KEY_TARGET, installationId) }
-                .apply()
+            context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE).edit {
+                if (installationId == null) remove(KEY_TARGET) else putString(KEY_TARGET, installationId)
+            }
         }.onFailure { error -> Logger.withTag("AndroidPush").w(error) { "Storing the push target failed" } }
     }
 }

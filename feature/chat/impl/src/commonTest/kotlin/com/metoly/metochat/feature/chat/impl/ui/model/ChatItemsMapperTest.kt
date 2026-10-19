@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.model
 
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -153,7 +155,7 @@ class ChatItemsMapperTest {
                 message(2, "peer", "2026-10-08T10:06:00Z"),
                 message(1, "me", "2026-10-08T10:05:00Z"),
             ),
-        ).mapNotNull { it as? MessageItemUi }
+        ).filterIsInstance<MessageItemUi>()
 
         assertEquals(
             listOf(true to true, false to true, true to false, true to true),
@@ -187,7 +189,7 @@ class ChatItemsMapperTest {
             ),
             outgoing = outgoing,
             peerLastReadAt = Instant.parse("2026-10-08T10:02:30Z"),
-        ).mapNotNull { it as? MessageItemUi }
+        ).filterIsInstance<MessageItemUi>()
 
         assertEquals(
             listOf(MessageStatusUi.Failed, MessageStatusUi.Sending, MessageStatusUi.Sent, null, MessageStatusUi.Seen),

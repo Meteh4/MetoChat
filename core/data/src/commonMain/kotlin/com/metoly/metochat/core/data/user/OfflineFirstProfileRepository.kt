@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.user
 
 import co.touchlab.kermit.Logger
@@ -114,14 +116,14 @@ internal class OfflineFirstProfileRepository(
      */
     @OptIn(ExperimentalUuidApi::class)
     private suspend fun uploadAvatar(userId: String, photo: LocalFile): ProfileDto {
-        val sourceSize = runCatching { files.size(photo.uri) }.getOrDefault(photo.sizeBytes)
+        val sourceSize = suspendRunCatching { files.size(photo.uri) }.getOrDefault(photo.sizeBytes)
         if (sourceSize > MAX_AVATAR_SOURCE_BYTES) throw ProfileOperationException(ProfileError.PhotoTooLarge)
-        val source = runCatching { files.readBytes(photo.uri) }
+        val source = suspendRunCatching { files.readBytes(photo.uri) }
             .getOrElse { throw ProfileOperationException(ProfileError.InvalidPhoto, it) }
         if (source.isEmpty()) throw ProfileOperationException(ProfileError.InvalidPhoto)
         if (source.size.toLong() > MAX_AVATAR_SOURCE_BYTES) throw ProfileOperationException(ProfileError.PhotoTooLarge)
 
-        val jpeg = runCatching {
+        val jpeg = suspendRunCatching {
             imageCompressor.compress(
                 bytes = source,
                 keepTransparency = false,

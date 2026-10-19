@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.domain.user.repository
 
 import com.metoly.metochat.core.common.AppResult
@@ -23,7 +25,7 @@ public interface ProfileRepository {
 
     /**
      * Re-encodes the picked photo, uploads it and makes it the profile photo. The picked temporary
-     * copy is deleted afterwards, whether the upload succeeded or not.
+     * copy is deleted afterward, whether the upload succeeded or not.
      */
     public suspend fun updateAvatar(photo: LocalFile): EmptyResult<ProfileError>
 

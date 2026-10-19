@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.media
 
 import androidx.compose.animation.core.animateFloatAsState
@@ -42,6 +44,7 @@ import io.github.kdroidfilter.composemediaplayer.VideoPlayerSurface
 import io.github.kdroidfilter.composemediaplayer.rememberVideoPlayerState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.compose.resources.stringResource
 
 private const val CONTROLS_ALPHA = 0.5f
@@ -54,8 +57,8 @@ private const val LOADING_INDICATOR_DELAY_MS = 400L
  * the viewer's chrome. The controls are not drawn here: the page reports its [VideoPlayback]
  * through [onActiveChange] while it is current, and the chrome above the pager shows them, so
  * the glass blurs the video instead of blurring itself. [quarterTurns] rotates it, like photos.
- * The poster frame covers the player only until the video has first played; a seek — above all a
- * live scrub's seeks, every hundred milliseconds — loads briefly and must never flash the poster
+ * The poster frame covers the player only until the video has first played. A seek (especially a
+ * live scrub's seeks, every hundred milliseconds) loads briefly and must never flash the poster
  * or the spinner over the frame being chosen. The media editor previews a trim through [window]
  * and a mute through [muted] (ADR 0028).
  */
@@ -126,7 +129,7 @@ internal fun VideoPage(
 }
 
 /**
- * Opens the video the first time the page is current and plays it; plays on when the page is
+ * Opens the video the first time the page is current and plays it. It plays on when the page is
  * current again (an ended video from its start, through [VideoPlayback.play]) and pauses when it
  * is swiped away or the app goes to the background.
  */
@@ -187,7 +190,7 @@ private fun rememberDelayedLoading(player: VideoPlayerState): Boolean {
     val loading = player.isLoading
     var delayed by remember { mutableStateOf(false) }
     LaunchedEffect(loading) {
-        if (loading) delay(LOADING_INDICATOR_DELAY_MS)
+        if (loading) delay(LOADING_INDICATOR_DELAY_MS.milliseconds)
         delayed = loading
     }
     return delayed

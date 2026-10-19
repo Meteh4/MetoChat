@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.Animatable
@@ -56,6 +58,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
@@ -111,7 +114,7 @@ public fun MetoDropdownMenu(
             progresses.forEachIndexed { index, progress ->
                 val order = if (opensUp) progresses.lastIndex - index else index
                 launch {
-                    delay(order * STAGGER_MILLIS)
+                    delay((order * STAGGER_MILLIS).milliseconds)
                     progress.animateTo(1f, enterSpec)
                 }
             }
@@ -169,7 +172,7 @@ public fun MetoDropdownMenu(
 public class MetoDropdownMenuScope internal constructor() {
     internal val items: MutableList<MenuItem> = mutableListOf()
 
-    /** An item labelled with a string resource. */
+    /** An item labeled with a string resource. */
     public fun item(
         label: StringResource,
         icon: DrawableResource? = null,
@@ -180,7 +183,7 @@ public class MetoDropdownMenuScope internal constructor() {
         items += MenuItem(labelRes = label, labelText = null, icon, isDestructive, enabled, onClick)
     }
 
-    /** An item labelled with a ready string, e.g. one carrying a name. */
+    /** An item labeled with a ready string, e.g. one carrying a name. */
     public fun item(
         label: String,
         icon: DrawableResource? = null,
@@ -283,6 +286,7 @@ private class MenuPositionProvider(
     private val margin: IntOffset,
     private val onTransformOrigin: (TransformOrigin) -> Unit,
 ) : PopupPositionProvider {
+    @Suppress("unused") // PopupPositionProvider contract requires layoutDirection.
     override fun calculatePosition(
         anchorBounds: IntRect,
         windowSize: IntSize,

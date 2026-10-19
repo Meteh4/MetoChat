@@ -1,10 +1,13 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.media
 
 import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
-import android.net.Uri
 import android.os.Build
+import androidx.core.graphics.scale
+import androidx.core.net.toUri
 import java.io.ByteArrayOutputStream
 import kotlin.math.max
 import kotlin.math.roundToInt
@@ -14,7 +17,7 @@ internal object AndroidVideoReader {
 
     /** A retriever on [uri] (`file://`, a path or `content://`); the caller releases it. */
     fun open(context: Context, uri: String): MediaMetadataRetriever = MediaMetadataRetriever().apply {
-        if (uri.startsWith("/")) setDataSource(uri) else setDataSource(context, Uri.parse(uri))
+        if (uri.startsWith("/")) setDataSource(uri) else setDataSource(context, uri.toUri())
     }
 
     /** The displayed size (the stored size turned by the video's rotation) as (width, height); `null` when unknown. */
@@ -55,7 +58,7 @@ internal object AndroidVideoReader {
         val scale = maxDimension.toFloat() / longest
         val width = (bitmap.width * scale).roundToInt()
         val height = (bitmap.height * scale).roundToInt()
-        val scaled = Bitmap.createScaledBitmap(bitmap, width, height, true)
+        val scaled = bitmap.scale(width, height)
         if (scaled !== bitmap) bitmap.recycle()
         return scaled
     }

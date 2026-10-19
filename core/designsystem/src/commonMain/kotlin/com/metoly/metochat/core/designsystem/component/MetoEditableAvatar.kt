@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.AnimatedContent
@@ -31,7 +33,7 @@ private const val PENCIL_FRACTION = 0.5f
 /** The busy ring's share of the button's diameter (16dp on the 40dp button). */
 private const val BUSY_RING_FRACTION = 0.4f
 
-/** How far inside the photo's rim the button's centre sits, as a share of the button's diameter. */
+/** How far inside the photo's rim the button's center sits, as a share of the button's diameter. */
 private const val BUTTON_RIM_INSET = 0.1f
 
 private const val SQRT_2 = 1.4142135f
@@ -39,9 +41,9 @@ private const val SQRT_2 = 1.4142135f
 /**
  * The signed-in user's profile photo with the control that changes it: the [avatar] at [size]
  * and, sitting over the photo's bottom-end rim, a round glass button with a pencil. The glass
- * refracts the photo under it — the avatar is captured as a backdrop of its own (R-COMP-42) and
+ * refracts the photo under it: the avatar is captured as a backdrop of its own (R-COMP-42) and
  * the button is its sibling, the one arrangement in which glass shows what lies behind it
- * (R-COMP-22); where nothing lies behind it (outside the circle) it is the theme surface. The
+ * (R-COMP-22). Where nothing lies behind it (outside the circle) it uses the theme surface. The
  * button is tinted like the app's other floating chrome ([MetoGlassDefaults.chromeTint]) so the
  * pencil stays legible over bright photos, and it swells and lights up under the finger like
  * every [MetoGlassIconButton].
@@ -57,7 +59,7 @@ private const val SQRT_2 = 1.4142135f
  * @param editContentDescription What the button does, for screen readers ("Change profile photo").
  * @param size The avatar's diameter; the default is 1.5 × the 96dp profile header avatar.
  * @param editButtonSize The button's visual diameter (its pencil scales with it). Whatever the two
- * sizes, the button's centre sits on the photo's rim at the bottom-end diagonal, a hair inside it.
+ * sizes, the button's center sits on the photo's rim at the bottom-end diagonal, a hair inside it.
  * Every editable photo in the app uses the defaults, so they all read as the same control.
  * @param isBusy A change is in flight; see above.
  * @param avatar The avatar to show, drawn at the given diameter (e.g. `MetoAvatar(size = it)`).
@@ -81,7 +83,7 @@ public fun MetoEditableAvatar(
         Box(modifier = Modifier.matchParentSize().metoBackdropSource(backdrop)) {
             avatar(size)
         }
-        // The button is placed by its centre, from the photo's centre out along the diagonal: its
+        // The button is placed by its center, from the photo's center out along the diagonal: its
         // box is padded out to the touch target, so aligning the box to the corner would push a
         // small button well inside a small photo.
         val buttonOffset = (size / 2 - editButtonSize * BUTTON_RIM_INSET) / SQRT_2
@@ -96,8 +98,8 @@ public fun MetoEditableAvatar(
                 AnimatedContent(
                     targetState = isBusy,
                     transitionSpec = {
-                        val enter = fadeIn(motion.fastEffectsSpec<Float>()) + scaleIn(motion.fastSpatialSpec<Float>())
-                        val exit = fadeOut(motion.fastEffectsSpec<Float>()) + scaleOut(motion.fastSpatialSpec<Float>())
+                        val enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec())
+                        val exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec())
                         enter togetherWith exit
                     },
                     label = "metoEditableAvatarBadge",

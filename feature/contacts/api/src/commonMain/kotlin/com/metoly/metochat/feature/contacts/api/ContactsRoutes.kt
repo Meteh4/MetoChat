@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.contacts.api
 
 import androidx.navigation3.runtime.NavKey

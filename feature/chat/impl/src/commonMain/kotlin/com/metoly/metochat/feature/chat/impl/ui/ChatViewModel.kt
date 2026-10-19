@@ -1,3 +1,4 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
 @file:UseSerializers(ImmutableListSerializer::class)
 
 package com.metoly.metochat.feature.chat.impl.ui
@@ -106,6 +107,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
@@ -355,7 +357,7 @@ internal class ChatViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
     /**
-     * A state flow rather than `onStart { emit(MessagesState()) }`: when the streams restart after
+     * A state flow rather than `onStart { emit(MessagesState()) }`. When the streams restart after
      * the screen was away (media viewer, app in the background), the chat keeps showing its
      * messages instead of flashing the loading placeholder, which would also recreate the list
      * and lose the reading position.
@@ -795,7 +797,7 @@ internal class ChatViewModel(
     }
 
     /**
-     * The automatic cut-out runs on the original file and hands the editor a transparent PNG; the
+     * The automatic cutout runs on the original file and hands the editor a transparent PNG; the
      * editor turns it into a mask over its own canvas, so crop, strokes and undo keep working.
      */
     private fun removeStickerBackground() {
@@ -839,7 +841,7 @@ internal class ChatViewModel(
     /**
      * Sends the staged files (photos as one album, every video and document on its own, [text] as
      * the caption of the first) or [text] alone. Everything is validated before anything is sent,
-     * so a send never goes out half.
+     * so a message never goes out half-sent.
      */
     private fun send(text: String) {
         val local = localState.value
@@ -881,7 +883,7 @@ internal class ChatViewModel(
         val message = storedMessage(MessageId(editing.messageId))
         if (message != null && MessageActionPolicy.editableText(message) == text.trim()) return
         viewModelScope.launch {
-            useCases.editMessage(conversationId, MessageId(editing.messageId), text, editing.isCaption).onFailure { error ->
+            useCases.editMessage(MessageId(editing.messageId), text, editing.isCaption).onFailure { error ->
                 localState.update { local ->
                     if (local.composerMode == ComposerModeUi.Compose) local.copy(composerMode = editing, replyTo = null) else local
                 }
@@ -934,13 +936,13 @@ internal class ChatViewModel(
         if (!MessageActionPolicy.canReact(message)) return
         val mine = message.reactions.firstOrNull { it.userId == current.viewerId }?.emoji
         viewModelScope.launch {
-            useCases.setMessageReaction(conversationId, message.id, emoji.takeUnless { it == mine })
+            useCases.setMessageReaction(message.id, emoji.takeUnless { it == mine })
                 .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         }
     }
 
     /**
-     * One vote at a time per poll: a choice made while the earlier one is still on its way waits
+     * One vote at a time per poll. A choice made while the earlier one is still on its way waits
      * and only the latest waiting choice is sent, so quick re-taps cannot overtake each other on
      * the server. The answer shows at once either way (the repository stores it before asking).
      */
@@ -966,7 +968,7 @@ internal class ChatViewModel(
     private fun toggleStar(messageId: String, starred: Boolean) {
         localState.update { it.copy(messageActions = null) }
         viewModelScope.launch {
-            useCases.setMessageStar(conversationId, MessageId(messageId), starred)
+            useCases.setMessageStar(MessageId(messageId), starred)
                 .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         }
     }
@@ -982,7 +984,7 @@ internal class ChatViewModel(
         viewModelScope.launch {
             var firstError: MessageError? = null
             for (message in messages) {
-                val result = useCases.setMessageStar(conversationId, message.id, starred)
+                val result = useCases.setMessageStar(message.id, starred)
                 if (result is AppResult.Failure && firstError == null) firstError = result.error
             }
             firstError?.let { emit(ChatEffect.ShowMessageError(it)) }
@@ -1046,7 +1048,7 @@ internal class ChatViewModel(
 
     private fun deleteMessage(forEveryone: Boolean) {
         val deletion = localState.value.messageDeletion ?: return
-        // A reply to (or an edit of) the deleted message makes no sense any more.
+        // A reply to (or an edit of) the deleted message makes no sense anymore.
         val mode = localState.value.composerMode
         val affected = when (mode) {
             is ComposerModeUi.Replying -> mode.reply.messageId == deletion.messageId
@@ -1064,9 +1066,9 @@ internal class ChatViewModel(
         val messageId = MessageId(deletion.messageId)
         viewModelScope.launch {
             val result = if (forEveryone && deletion.canDeleteForEveryone) {
-                useCases.deleteMessageForEveryone(conversationId, messageId)
+                useCases.deleteMessageForEveryone(messageId)
             } else {
-                useCases.deleteMessagesForMe(conversationId, listOf(messageId))
+                useCases.deleteMessagesForMe(listOf(messageId))
             }
             result.onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         }
@@ -1102,7 +1104,7 @@ internal class ChatViewModel(
 
         viewModelScope.launch {
             if (stored.isNotEmpty()) {
-                useCases.deleteMessagesForMe(conversationId, stored.map { it.id }.distinct())
+                useCases.deleteMessagesForMe(stored.map { it.id }.distinct())
                     .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
             }
             failedOutgoing.forEach { outgoing ->
@@ -1336,23 +1338,32 @@ internal class ChatViewModel(
         if (downloads.isBusy(key) || downloads.stateOf(source) is MediaDownloadUi.Downloaded) return
         downloads.begin(key)
         downloadScope.launch {
-            val result = if (isAutomatic) automaticDownloads.withPermit { fetch(source, file) } else fetch(source, file)
-            when (result) {
-                is AppResult.Success -> downloads.complete(key, result.data)
-                is AppResult.Failure -> {
-                    downloads.fail(key)
-                    // A photo nobody asked for fails quietly: its bubble offers the download again.
-                    if (!isAutomatic) _effects.send(ChatEffect.ShowMediaError(result.error))
+            var settled = false
+            try {
+                val result = if (isAutomatic) automaticDownloads.withPermit { fetch(source, file) } else fetch(source, file)
+                when (result) {
+                    is AppResult.Success -> {
+                        settled = true
+                        downloads.complete(key, result.data)
+                    }
+                    is AppResult.Failure -> {
+                        settled = true
+                        downloads.fail(key)
+                        // A photo nobody asked for fails quietly: its bubble offers the download again.
+                        if (!isAutomatic) _effects.send(ChatEffect.ShowMediaError(result.error))
+                    }
                 }
+            } finally {
+                if (!settled) downloads.fail(key)
             }
         }
     }
 
     /**
      * One download, reporting how far it is into [downloads]. The report is written from the
-     * download's own thread — snapshot state is safe to write anywhere — and a tick that would not
-     * move the ring is dropped there, so a fast download does not redraw its bubble hundreds of
-     * times (R-PERF-9).
+     * download's own thread because snapshot state is safe to write anywhere. A tick that would
+     * not move the ring is dropped there, so a fast download does not redraw its bubble hundreds
+     * of times (R-PERF-9).
      */
     private suspend fun fetch(source: MediaSource, file: MediaFileUi) = useCases.media.downloadMedia(
         source = source,
@@ -1608,7 +1619,7 @@ internal class ChatViewModel(
                 }
                 .filterNotNull()
                 .distinctUntilChanged()
-                .debounce(MARK_READ_DEBOUNCE_MILLIS)
+                .debounce(MARK_READ_DEBOUNCE_MILLIS.milliseconds)
                 .collect { newestId -> markAsRead(newestId) }
         }
     }

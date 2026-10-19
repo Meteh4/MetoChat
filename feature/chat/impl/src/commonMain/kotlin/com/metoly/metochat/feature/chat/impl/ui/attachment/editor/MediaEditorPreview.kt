@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.attachment.editor
 
 import androidx.compose.foundation.background
@@ -75,10 +77,10 @@ internal class MediaPreviewActions(
 )
 
 /**
- * The preview: the pager of photos and videos as the backdrop, glass over it — back, the
- * counter and the file's quality and tools at the top (a photo's crop, drawing and text; a
- * video's sound and trim where videos can be edited, [canEditVideos]); the strip and the
- * caption at the bottom. Pages keep clear of both, so a whole photo is always in view.
+ * The preview: the pager of photos and videos as the backdrop, with glass over it. At the top sit
+ * back, the counter, and the file's quality and tools (a photo's crop, drawing and text; a
+ * video's sound and trim where videos can be edited, [canEditVideos]). The strip and the caption
+ * sit at the bottom. Pages keep clear of both, so a whole photo is always in view.
  */
 @Composable
 internal fun MediaEditorPreview(
@@ -157,7 +159,7 @@ private fun MediaPager(
     HorizontalPager(
         state = pagerState,
         modifier = modifier,
-        // Neighbours are composed only when swiped to: videos never load in the background.
+        // Neighbors are composed only when swiped to: videos never load in the background.
         beyondViewportPageCount = 0,
         key = { index -> items[index].key },
     ) { index ->
@@ -253,7 +255,7 @@ private fun VideoTools(current: StagedAttachmentUi, actions: MediaPreviewActions
     }
 }
 
-/** HD lit in the primary colour when the file goes out in high quality. */
+/** HD lit in the primary color when the file goes out in high quality. */
 @Composable
 private fun QualityButton(quality: MediaQuality, isVideo: Boolean, onClick: () -> Unit) {
     val isHigh = quality == MediaQuality.High

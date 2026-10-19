@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Group conversations: role-based membership, secure management RPCs and offline-list previews.
 --
 -- Group policy: the creator starts as an administrator; administrators can rename a group, add

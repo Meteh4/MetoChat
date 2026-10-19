@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.ui.paging
 
 import com.metoly.metochat.core.common.AppResult
@@ -29,7 +31,7 @@ class FriendSearchControllerTest {
         val queries = mutableListOf<Pair<String, FriendCursor?>>()
         var result: FriendSearchResult = AppResult.Success(SearchPage(items = emptyList()))
 
-        suspend fun page(query: String, after: FriendCursor?): FriendSearchResult {
+        fun page(query: String, after: FriendCursor?): FriendSearchResult {
             queries += query to after
             return result
         }
@@ -114,7 +116,7 @@ class FriendSearchControllerTest {
         advanceUntilIdle()
 
         // The screens fall back to the stored friends instead, so this is not worth a toast.
-        assertEquals(emptyList<FriendError>(), failures)
+        assertEquals(emptyList(), failures)
         assertEquals(LoadMoreStatus.Failed, controller.state.value.status)
         assertTrue(controller.state.value.isLoaded)
     }

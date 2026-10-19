@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Idempotently restore group conversation schema objects if migration history and schema drifted.
 -- This includes the group RPCs, participant roles, triggers, and their privileges.
 

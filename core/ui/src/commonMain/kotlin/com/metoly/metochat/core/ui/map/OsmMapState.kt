@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.ui.map
 
 import androidx.compose.animation.core.AnimationSpec
@@ -23,7 +25,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-/** Camera of an [OsmMap]: what it is centred on and how far it is zoomed in. Survives recreation. */
+/** Camera of an [OsmMap]: what it is centered on and how far it is zoomed in. Survives recreation. */
 @Stable
 public class OsmMapState(initialCenter: GeoPoint, initialZoom: Double) {
 
@@ -49,7 +51,7 @@ public class OsmMapState(initialCenter: GeoPoint, initialZoom: Double) {
     /** The flight of [animateTo] in progress, if any; a gesture or a newer flight cancels it. */
     private var flight: Job? = null
 
-    /** The point under the centre of the map (where a location pin points). */
+    /** The point under the center of the map (where a location pin points). */
     public val center: GeoPoint get() = WebMercator.unproject(mercatorCenter)
 
     public fun moveTo(center: GeoPoint, zoom: Double = this.zoom) {
@@ -58,8 +60,8 @@ public class OsmMapState(initialCenter: GeoPoint, initialZoom: Double) {
     }
 
     /**
-     * Flies to [center] when it is near — within [MAX_ANIMATED_SCREENS] screens at the current
-     * zoom and at most [MAX_ANIMATED_ZOOM_DELTA] zoom levels away — and jumps otherwise: a long
+     * Flies to [center] when it is near (within [MAX_ANIMATED_SCREENS] screens at the current
+     * zoom and at most [MAX_ANIMATED_ZOOM_DELTA] zoom levels away) and jumps otherwise. A long
      * flight would stream the tiles of every level and place on the way (tile usage policy).
      */
     public suspend fun animateTo(
@@ -71,7 +73,7 @@ public class OsmMapState(initialCenter: GeoPoint, initialZoom: Double) {
         val startZoom = this.zoom
         val target = WebMercator.project(center)
         val targetZoom = zoom.coerceIn(MIN_ZOOM, MAX_ZOOM)
-        // The world repeats sideways: fly the short way round.
+        // The world repeats sideways: fly the short way around.
         val dx = (target.x - start.x).let { it - round(it) }
         val dy = target.y - start.y
         flight?.cancel()
@@ -80,7 +82,7 @@ public class OsmMapState(initialCenter: GeoPoint, initialZoom: Double) {
             return
         }
         // The flight is a child job, so a finger (or a newer flight) can cancel it without
-        // cancelling the caller; a cancelled flight simply stays where it was.
+        // canceling the caller; a canceled flight simply stays where it was.
         coroutineScope {
             val job = launch {
                 animate(initialValue = 0f, targetValue = 1f, animationSpec = animationSpec) { fraction, _ ->

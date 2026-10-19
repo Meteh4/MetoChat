@@ -1,8 +1,11 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.auth.nativesignin
 
 import kotlinx.serialization.Serializable
 
 /** Outcome of [NativeIdTokenSource.requestIdToken]. */
+@Serializable
 public sealed interface NativeIdTokenResult {
 
     /**

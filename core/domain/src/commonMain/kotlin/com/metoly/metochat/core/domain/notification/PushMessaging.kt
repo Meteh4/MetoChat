@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.domain.notification
 
 import com.metoly.metochat.core.model.notification.PushPermission

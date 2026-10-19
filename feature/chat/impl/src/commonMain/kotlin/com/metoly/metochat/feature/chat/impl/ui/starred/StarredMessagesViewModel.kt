@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.starred
 
 import androidx.lifecycle.ViewModel
@@ -8,7 +10,6 @@ import com.metoly.metochat.core.domain.message.usecase.LoadStarredMessagesUseCas
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
-import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.Message
@@ -85,7 +86,7 @@ internal class StarredMessagesViewModel(
             is StarredMessagesAction.FilterSelected -> updateFilter(filter = action.filter)
             StarredMessagesAction.ClearFilters -> updateFilter(query = "", filter = StarredFilter.All)
             is StarredMessagesAction.OpenMessage -> openMessage(action.conversationId, action.messageId)
-            is StarredMessagesAction.Unstar -> unstar(action.conversationId, action.messageId)
+            is StarredMessagesAction.Unstar -> unstar(action.messageId)
         }
     }
 
@@ -96,18 +97,21 @@ internal class StarredMessagesViewModel(
         isRequestRunning = true
         _state.update { it.copy(isLoading = true, hasFailed = false) }
         viewModelScope.launch {
-            when (val result = loadStarredMessages(before)) {
-                is AppResult.Success -> {
-                    val existingIds = rawMessages.value.mapTo(HashSet()) { it.id.value }
-                    val added = result.data.filterNot { it.id.value in existingIds }
-                    rawMessages.value = rawMessages.value + added
-                    _state.update { it.copy(canLoadMore = result.data.isNotEmpty()) }
-                    rebuildItems()
+            try {
+                when (val result = loadStarredMessages(before)) {
+                    is AppResult.Success -> {
+                        val existingIds = rawMessages.value.mapTo(HashSet()) { it.id.value }
+                        val added = result.data.filterNot { it.id.value in existingIds }
+                        rawMessages.value += added
+                        _state.update { it.copy(canLoadMore = added.isNotEmpty()) }
+                        rebuildItems()
+                    }
+                    is AppResult.Failure -> _state.update { it.copy(hasFailed = true) }
                 }
-                is AppResult.Failure -> _state.update { it.copy(hasFailed = true) }
+            } finally {
+                _state.update { it.copy(isLoading = false) }
+                isRequestRunning = false
             }
-            _state.update { it.copy(isLoading = false) }
-            isRequestRunning = false
         }
     }
 
@@ -138,7 +142,7 @@ internal class StarredMessagesViewModel(
         )
     }
 
-    private fun unstar(conversationId: String, messageId: String) {
+    private fun unstar(messageId: String) {
         val previous = rawMessages.value
         val removed = previous.firstOrNull { it.id.value == messageId } ?: return
         rawMessages.value = previous.filterNot { it.id.value == messageId }
@@ -147,7 +151,7 @@ internal class StarredMessagesViewModel(
 
         val useCase = setMessageStar ?: return
         viewModelScope.launch {
-            val result = useCase(ConversationId(conversationId), MessageId(messageId), starred = false)
+            val result = useCase(MessageId(messageId), starred = false)
             if (result is AppResult.Failure) {
                 rawMessages.value = (rawMessages.value + removed).sortedByDescending { it.sentAt }
                 rebuildItems()
@@ -193,7 +197,7 @@ private fun Message.toStarredUi(
     val isOwn = viewerId != null && senderId.value == viewerId
     val senderName = when {
         isOwn -> null
-        isGroup -> preview?.toGroupMemberNames()?.get(senderId.value)
+        isGroup -> preview.toGroupMemberNames()[senderId.value]
         else -> header?.title
     }
     return StarredMessageUi(

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.Animatable
@@ -15,8 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.ClipOp
-import androidx.compose.ui.graphics.drawscope.DrawScope
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -27,7 +27,7 @@ import kotlin.math.abs
  * Motion and geometry of the selection lens of a [MetoGlassNavigationBar].
  *
  * Positions are measured in tab cells: `0f` is the first tab, `1f` the second. The lens is
- * centred on `(position + 0.5) * cellWidth`. While the finger drags it, [position] follows the
+ * centered on `(position + 0.5) * cellWidth`. While the finger drags it, [position] follows the
  * finger; otherwise it is driven by the settle animation. Every value is read only in draw or
  * layer lambdas, so moving the lens never recomposes the bar (PROJECT_RULES R-MOT-4).
  */
@@ -55,7 +55,7 @@ internal class MetoLensState(
     private val pressedFlag = mutableStateOf(false)
     private val settling = mutableStateOf(false)
 
-    /** Counts settle animations, so a cancelled one cannot clear the flag of its successor. */
+    /** Counts settle animations, so a canceled one cannot clear the flag of its successor. */
     private var settleToken = 0
 
     /**
@@ -79,7 +79,7 @@ internal class MetoLensState(
     /** Width of the whole bar, in pixels. */
     val barWidthPx: Float get() = barWidth.floatValue
 
-    /** Horizontal centre of the lens along the bar, in pixels. */
+    /** Horizontal center of the lens along the bar, in pixels. */
     val centerXPx: Float get() = (position + 0.5f) * cellPx
 
     /** Stores the bar size measured in the layout phase. */
@@ -117,7 +117,7 @@ internal class MetoLensState(
     fun cancelSettle() {
         settleJob?.cancel()
         settleJob = null
-        // Invalidates the cancelled animation, so its end cannot clear whatever comes next.
+        // Invalidates the canceled animation, so its end cannot clear whatever comes next.
         settleToken++
         settling.value = false
         endTravel()
@@ -125,7 +125,7 @@ internal class MetoLensState(
 
     /**
      * A tap on a far tab: the lens travels there as if dragged. It swells and stretches on the way,
-     * and lets go when it arrives, so the tap reads as the same motion as a drag.
+     * and releases when it arrives, so the tap reads as the same motion as a drag.
      */
     fun travelTo(target: Float) {
         cancelSettle()
@@ -145,14 +145,14 @@ internal class MetoLensState(
         }
     }
 
-    /** Presses the lens at its centre, as a finger would hold it. */
+    /** Presses the lens at its center, as a finger would hold it. */
     private fun pressAtCentre() {
         val halfWidth = lensWidthPx / 2f
         val halfHeight = (barHeight.floatValue - 2f * insetYPx) / 2f
         press(Offset(halfWidth, halfHeight))
     }
 
-    /** Lets go of the press that [travelTo] started, if it is still the one held. */
+    /** Releases the press that [travelTo] started, if it is still the one held. */
     private fun endTravel() {
         if (travelling) {
             travelling = false
@@ -221,7 +221,7 @@ internal class MetoLensState(
         interactionSource.tryEmit(pressed)
     }
 
-    /** Lets go of the lens' press, if any. */
+    /** Releases the lens' press, if any. */
     fun release() {
         currentPress?.let { interactionSource.tryEmit(PressInteraction.Release(it)) }
         currentPress = null
@@ -252,19 +252,6 @@ internal fun rememberMetoLensState(
             settleSpec = settleSpec,
         )
     }
-}
-
-/**
- * Draws the block with its output clipped to [rect] ([ClipOp.Intersect]) or to everything outside
- * it ([ClipOp.Difference]). The tab labels use this to show the selected colour only inside the
- * lens, which is how the focused colour is revealed as the lens moves.
- */
-internal inline fun DrawScope.clipToRect(rect: Rect, clipOp: ClipOp, block: () -> Unit) {
-    val canvas = drawContext.canvas
-    canvas.save()
-    canvas.clipRect(rect.left, rect.top, rect.right, rect.bottom, clipOp)
-    block()
-    canvas.restore()
 }
 
 /** How far a fast lens stretches along its motion, at most. */

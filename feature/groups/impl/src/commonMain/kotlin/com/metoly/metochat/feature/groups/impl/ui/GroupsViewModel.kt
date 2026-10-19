@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.groups.impl.ui
 
 import androidx.lifecycle.ViewModel
@@ -498,8 +500,8 @@ internal class GroupsViewModel(
         operation: suspend (GroupsLocalDialog.Manage) -> EmptyResult<GroupError>,
     ) {
         val active = local.value.dialog as? GroupsLocalDialog.Manage ?: return
-        if (!active.canStart()) return
-        local.update { it.copy(dialog = active.begin()) }
+        if (!canStart(active)) return
+        local.update { it.copy(dialog = begin(active)) }
         viewModelScope.launch {
             when (val result = operation(active)) {
                 is AppResult.Success -> updateManage(onSuccess)
@@ -564,14 +566,14 @@ internal class GroupsViewModel(
     private inline fun updateCreate(transform: GroupsLocalDialog.Create.() -> GroupsLocalDialog.Create) {
         local.update { current ->
             val active = current.dialog as? GroupsLocalDialog.Create ?: return@update current
-            current.copy(dialog = active.transform())
+            current.copy(dialog = transform(active))
         }
     }
 
     private inline fun updateManage(transform: GroupsLocalDialog.Manage.() -> GroupsLocalDialog.Manage) {
         local.update { current ->
             val active = current.dialog as? GroupsLocalDialog.Manage ?: return@update current
-            current.copy(dialog = active.transform())
+            current.copy(dialog = transform(active))
         }
     }
 

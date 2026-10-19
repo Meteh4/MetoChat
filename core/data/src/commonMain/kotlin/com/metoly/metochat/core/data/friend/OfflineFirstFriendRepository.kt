@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.friend
 
 import co.touchlab.kermit.Logger
@@ -132,7 +134,7 @@ internal class OfflineFirstFriendRepository(
     override fun observeIncomingRequests(): Flow<AppResult<PagedList<FriendRequest>, FriendError>> =
         owner.userId.flatMapLatest { userId ->
             if (userId == null) {
-                emptyFlow<AppResult<PagedList<FriendRequest>, FriendError>>()
+                emptyFlow()
             } else {
                 requestPagers[userId]
                     .observe(changes = remote.friendshipChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
@@ -146,7 +148,7 @@ internal class OfflineFirstFriendRepository(
     override fun observeFriends(): Flow<AppResult<PagedList<UserProfile>, FriendError>> =
         owner.userId.flatMapLatest { userId ->
             if (userId == null) {
-                emptyFlow<AppResult<PagedList<UserProfile>, FriendError>>()
+                emptyFlow()
             } else {
                 friendPagers[userId]
                     .observe(changes = remote.friendshipChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)

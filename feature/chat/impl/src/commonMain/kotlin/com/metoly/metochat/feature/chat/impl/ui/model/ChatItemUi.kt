@@ -1,3 +1,4 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
 @file:UseSerializers(ImmutableListSerializer::class)
 
 package com.metoly.metochat.feature.chat.impl.ui.model
@@ -139,7 +140,7 @@ internal sealed interface MessageBodyUi {
     ) : MessageBodyUi
 
     /**
-     * A voice message; [waveform] has 0..100 per bar (may be empty).
+     * A voice message; [waveform] has values from 0 to 100 per bar (and can be empty).
      *
      * @property file what downloading it needs: the play control is a download control until the
      *   recording is on this device.

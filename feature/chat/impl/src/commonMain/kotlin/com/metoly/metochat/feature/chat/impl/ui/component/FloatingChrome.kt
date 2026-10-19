@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.component
 
 import androidx.compose.foundation.layout.Arrangement
@@ -30,8 +32,8 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 /**
- * The chrome every full-bleed screen of the chat feature shares — the two map screens and the
- * sticker editor — so they are one place in the app: floating tinted glass
+ * The chrome every full-bleed screen of the chat feature shares (the two map screens and the
+ * sticker editor) so they are one place in the app. It uses floating tinted glass
  * ([MetoGlassDefaults.chromeTint]) over the content, which is the backdrop it blurs, laid out
  * like the media viewer's: a round back button and a pill at the top, a card at the bottom.
  * Nothing here is a Material app bar or bottom sheet. The content must be a `metoBackdropSource`

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.auth.nativesignin
 
 import com.metoly.metochat.core.model.auth.SocialProvider
@@ -20,6 +22,7 @@ public interface NativeIdTokenSource {
     public fun isAvailable(provider: SocialProvider): Boolean
 
     /** Shows the native sign-in UI and suspends until the user finishes or dismisses it. */
+    @Suppress("unused") // Used by platform implementations in androidMain and iosMain.
     public suspend fun requestIdToken(provider: SocialProvider): NativeIdTokenResult
 
     /** Clears cached provider state so the next sign-in shows the account picker again. Never throws. */

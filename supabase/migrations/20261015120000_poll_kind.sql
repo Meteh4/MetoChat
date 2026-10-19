@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- =============================================================================================
 -- Polls, part 1 of 2: the `poll` message kind.
 --

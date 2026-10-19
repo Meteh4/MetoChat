@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.Animatable
@@ -28,33 +30,33 @@ import kotlin.math.roundToInt
  * The press lens of a small control: the tab bar's selection lens, over a checkbox or a radio
  * button while a finger touches it (R-COMP-45).
  *
- * On touch a disc of clear liquid glass grows out of the control's centre, past its ring, to
- * [LENS_PRESSED_SCALE], and stays as long as the finger does; when it lifts, the lens shrinks back
- * into the centre and is gone, while the control plays its own press underneath (shrink under the
+ * On touch a disc of clear liquid glass grows out of the control's center, past its ring, to
+ * [LENS_PRESSED_SCALE], and stays as long as the finger does. When it lifts, the lens shrinks back
+ * into the center and is gone, while the control plays its own press underneath (shrink under the
  * finger, pop on release). A tap that lets go before the lens has grown still gets the whole
  * motion — the lens finishes growing, then shrinks — so the glass is seen on every tap and not only
  * on a hold. The glass is the tab bar's ([glassLens]: the same optics, the same spatial spring),
- * tinted with the control's colour at [LENS_TINT_ALPHA] — the tint the tab bar's lens wears at
+ * tinted with the control's color at [LENS_TINT_ALPHA] — the tint the tab bar's lens wears at
  * rest — so it has a body over a control that gives it little else to refract.
  *
  * It refracts the control alone, captured as the lens' own [backdrop]: the page is not a source a
- * control may consume, since the control is drawn inside it. And it is **laid out** at its current
+ * control may consume, since the control is drawn inside it. It is **laid out** at its current
  * size rather than scaled with a layer: a scaled lens would magnify the control it samples and
- * show it twice, once under the lens and once enlarged inside it; laid out, the lens copy and the
- * control coincide and only the rim bends it, so the control still shrinks under the finger as the
- * lens grows.
+ * show it twice, once under the lens and once enlarged inside it. When laid out, the lens copy and
+ * the control coincide and only the rim bends it, so the control still shrinks under the finger as
+ * the lens grows.
  *
  * One `Animatable` — the swell, 0 at rest and 1 fully grown ([rememberPressLensSwell]) — is the
  * whole choreography (R-COMP-25): a press grows it, a release grows it to the full size and shrinks
- * it, a cancelled touch shrinks it. It is read in the layout phase only (R-COMP-26), and nothing is
- * composed while it is 0 (a `derivedStateOf`), so an idle control composes no glass and demands no
- * captured layer. A control whose lens is not centred on it — the slider's thumb, which travels —
+ * it, and a canceled touch shrinks it. It is read in the layout phase only (R-COMP-26), and nothing
+ * is composed while it is 0 (a `derivedStateOf`), so an idle control composes no glass and demands
+ * no captured layer. A control whose lens is not centered on it — the slider's thumb, which travels —
  * shares the swell and the glass ([pressLensGlass]) and lays the lens out where its thumb is.
  *
  * @param interactionSource The control's own source (R-COMP-17): the lens answers the same touch
  *   as the control's shrink and wash.
  * @param backdrop The control's private backdrop, holding the control's drawing and nothing else.
- * @param color The control's lit colour; the lens is tinted with it.
+ * @param color The control's lit color; the lens is tinted with it.
  * @param active Whether the control answers presses at all; a display-only control shows no lens.
  */
 @Composable
@@ -79,7 +81,7 @@ internal fun BoxScope.MetoPressLens(
 /**
  * The swell of a press lens answering [interactionSource]: 0 at rest, 1 fully grown, on the motion
  * scheme's fast spatial spring. A press grows it, a release grows it all the way and then shrinks
- * it (so a quick tap sees the whole motion), a cancelled touch shrinks it; each touch event
+ * it (so a quick tap sees the whole motion), and a canceled touch shrinks it; each touch event
  * retargets the one animation. While not [active] it is 0, and a control disabled under a finger
  * loses its lens at once. Read it in layout or draw lambdas only (R-COMP-26).
  */
@@ -122,7 +124,7 @@ internal fun pressLensGlass(backdrop: MetoBackdropState, interactionSource: Inte
 
 /**
  * Lays the content out at the incoming size times the swell's share of [LENS_PRESSED_SCALE],
- * centred on it, so the lens' rim is a real edge at every size of the swell. [swell] is read here,
+ * centered on it, so the lens' rim is a real edge at every size of the swell. [swell] is read here,
  * in the layout phase (R-COMP-26); the reported size never changes, so the parent is not measured
  * again. A spring settling on 0 may dip under it for a frame; the size never does.
  */
@@ -144,5 +146,5 @@ private fun Modifier.swollen(swell: State<Float>): Modifier = layout { measurabl
  */
 private const val LENS_PRESSED_SCALE = 1.5f
 
-/** The lens' tint: the opacity the tab bar's lens has at rest, in the control's colour. */
+/** The lens' tint: the opacity the tab bar's lens has at rest, in the control's color. */
 private const val LENS_TINT_ALPHA = 0.15f

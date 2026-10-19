@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 /**
  * The notification settings of the profile's notifications sheet: what the server sends (the
  * switches) and what this device may show (the permission). Kept apart from the sheet so both
@@ -62,7 +64,6 @@ internal fun NotificationSettingsSection(
             Column(modifier = Modifier.padding(vertical = MetoSpacing.xs)) {
                 if (settings.isPushSupported && settings.permission != PushPermission.Granted) {
                     PermissionRow(
-                        permission = settings.permission,
                         canPrompt = settings.permission != PushPermission.Denied || canPromptForNotifications,
                         onRequestNotificationPermission = onRequestNotificationPermission,
                         onOpenNotificationSettings = onOpenNotificationSettings,
@@ -116,7 +117,6 @@ internal fun NotificationSettingsSection(
  */
 @Composable
 private fun PermissionRow(
-    permission: PushPermission,
     canPrompt: Boolean,
     onRequestNotificationPermission: () -> Unit,
     onOpenNotificationSettings: (() -> Unit)?,

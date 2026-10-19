@@ -1,9 +1,15 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+@file:UseSerializers(ImmutableListSerializer::class)
+
 package com.metoly.metochat.feature.chat.impl.ui.media.gallery
 
 import androidx.compose.runtime.Immutable
+import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.media.MediaSource
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.UseSerializers
 
 /**
  * The gallery of a conversation (ADR 0029): every photo and video, newest first, by month.
@@ -13,6 +19,7 @@ import kotlinx.collections.immutable.persistentListOf
  * @property canLoadOlder older messages (possibly holding media) remain.
  */
 @Immutable
+@Serializable
 internal data class ConversationMediaUi(
     val months: ImmutableList<MediaMonthUi> = persistentListOf(),
     val isLoaded: Boolean = false,
@@ -25,6 +32,7 @@ internal data class ConversationMediaUi(
 
 /** The media of one month, newest first. */
 @Immutable
+@Serializable
 internal data class MediaMonthUi(val label: String, val items: ImmutableList<GalleryItemUi>)
 
 /**
@@ -33,6 +41,7 @@ internal data class MediaMonthUi(val label: String, val items: ImmutableList<Gal
  * @property durationLabel a video's length, `m:ss`; `null` for a photo.
  */
 @Immutable
+@Serializable
 internal data class GalleryItemUi(
     val clientId: String,
     val position: Int,
@@ -43,9 +52,12 @@ internal data class GalleryItemUi(
     val key: String get() = "$clientId:$position"
 }
 
+@Serializable
 internal sealed interface ConversationMediaAction {
     /** The grid is near its end: older messages are fetched for more media. */
+    @Serializable
     data object LoadOlder : ConversationMediaAction
 
+    @Serializable
     data object Retry : ConversationMediaAction
 }

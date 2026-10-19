@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.contacts.impl.ui.createchat.component
 
 import androidx.compose.runtime.Composable

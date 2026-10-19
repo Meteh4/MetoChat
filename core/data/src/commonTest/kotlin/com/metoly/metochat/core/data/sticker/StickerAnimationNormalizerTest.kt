@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.sticker
 
 import com.metoly.metochat.core.common.AppResult
@@ -11,7 +13,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
-import kotlin.test.assertTrue
+import kotlin.test.assertSame
 import kotlinx.coroutines.test.runTest
 
 class StickerAnimationNormalizerTest {
@@ -89,7 +91,7 @@ class StickerAnimationNormalizerTest {
     fun thinningLeavesShortAnimationsAlone() {
         val source = animation(frames = 3, width = 4, height = 4)
 
-        assertTrue(thinFrames(source, maxFrames = 3) === source)
+        assertSame(source, thinFrames(source, maxFrames = 3))
     }
 
     @Test

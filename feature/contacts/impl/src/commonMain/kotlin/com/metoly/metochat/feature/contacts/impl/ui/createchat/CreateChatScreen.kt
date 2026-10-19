@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.contacts.impl.ui.createchat
 
 import androidx.compose.animation.AnimatedVisibility
@@ -56,6 +58,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -118,7 +121,7 @@ internal fun CreateChatScreen(
         snapshotFlow { searchState.text.toString() }
             .map(MetoUserSearch::normalize)
             .distinctUntilChanged()
-            .debounce(MetoUserSearch.DEBOUNCE_MILLIS)
+            .debounce(MetoUserSearch.DEBOUNCE_MILLIS.milliseconds)
             .collect { query -> onAction(CreateChatAction.SearchQueryChanged(query)) }
     }
     LaunchedEffect(state.searchQuery) {

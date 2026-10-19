@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.auth
 
 import co.touchlab.kermit.Logger
@@ -47,7 +49,7 @@ import kotlinx.serialization.json.put
  */
 internal class SupabaseAuthRepository(
     private val auth: Auth,
-    private val externalErrorBus: ExternalAuthErrorBus,
+    externalErrorBus: ExternalAuthErrorBus,
     private val nativeIdTokenSource: NativeIdTokenSource,
     applicationScope: CoroutineScope,
 ) : SessionRepository, EmailAuthRepository, SocialAuthRepository, PasswordRecoveryRepository {
@@ -242,7 +244,7 @@ internal class SupabaseAuthRepository(
             }
     }
 
-    private suspend inline fun <T> runAuth(operation: String, block: () -> T): AppResult<T, AuthError> =
+    private inline fun <T> runAuth(operation: String, block: () -> T): AppResult<T, AuthError> =
         suspendRunCatching(block).fold(
             onSuccess = { AppResult.Success(it) },
             onFailure = { throwable ->

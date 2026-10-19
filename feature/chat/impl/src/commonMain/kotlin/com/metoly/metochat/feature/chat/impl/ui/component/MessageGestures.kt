@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.component
 
 import androidx.compose.animation.core.Animatable
@@ -30,7 +32,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -282,7 +283,7 @@ internal fun Modifier.longPressAnywhere(enabled: Boolean, onLongPress: () -> Uni
         }
     }
 
-/** Returns when pointer [id] is lifted, cancelled, or moves more than [slop] from [start]. */
+/** Returns when pointer [id] is lifted, canceled, or moves more than [slop] from [start]. */
 private suspend fun AwaitPointerEventScope.awaitReleaseOrMove(
     id: PointerId,
     start: Offset,

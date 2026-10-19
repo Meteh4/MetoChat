@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.domain.user
 
 /** Maximum size accepted for a source image picked as a profile photo. */

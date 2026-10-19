@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Notifications: device registrations, per-user preferences, per-conversation mute and the push
 -- dispatch hook (ADR 0013).
 --

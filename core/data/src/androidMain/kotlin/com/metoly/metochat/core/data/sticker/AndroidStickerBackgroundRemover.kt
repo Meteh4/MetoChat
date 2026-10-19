@@ -1,8 +1,12 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.sticker
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Color
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.scale
 import co.touchlab.kermit.Logger
 import com.google.android.gms.tasks.Task
 import com.google.mlkit.vision.common.InputImage
@@ -26,9 +30,9 @@ internal class AndroidStickerBackgroundRemover : StickerBackgroundRemover {
     override val isSupported: Boolean = true
 
     override suspend fun removeBackground(imageBytes: ByteArray): AppResult<ByteArray, StickerLibraryError> {
-        val source = imageBytes.decodeWithinDimension(MAX_DIMENSION)
+        val source = imageBytes.decodeWithinDimension()
             ?: return AppResult.Failure(StickerLibraryError.ProcessingFailed)
-        val inputBitmap = source.fitWithin(MAX_DIMENSION)
+        val inputBitmap = source.fitWithin()
         val options = SelfieSegmenterOptions.Builder()
             .setDetectorMode(SelfieSegmenterOptions.SINGLE_IMAGE_MODE)
             .enableRawSizeMask()
@@ -82,18 +86,18 @@ internal class AndroidStickerBackgroundRemover : StickerBackgroundRemover {
             }
         }
         if (foregroundPixels < MIN_FOREGROUND_PIXELS) return null
-        return Bitmap.createBitmap(bitmap.width, bitmap.height, Bitmap.Config.ARGB_8888).apply {
+        return createBitmap(bitmap.width, bitmap.height).apply {
             setPixels(source, 0, width, 0, 0, width, height)
         }
     }
 
-    private fun ByteArray.decodeWithinDimension(maxDimension: Int): Bitmap? {
+    private fun ByteArray.decodeWithinDimension(): Bitmap? {
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         BitmapFactory.decodeByteArray(this, 0, size, bounds)
         if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
 
         var sampleSize = 1
-        while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > maxDimension) sampleSize *= 2
+        while (maxOf(bounds.outWidth / sampleSize, bounds.outHeight / sampleSize) > MAX_DIMENSION) sampleSize *= 2
         return BitmapFactory.decodeByteArray(
             this,
             0,
@@ -105,13 +109,13 @@ internal class AndroidStickerBackgroundRemover : StickerBackgroundRemover {
         )
     }
 
-    private fun Bitmap.fitWithin(maxDimension: Int): Bitmap {
+    private fun Bitmap.fitWithin(): Bitmap {
         val longestSide = maxOf(width, height)
-        if (longestSide <= maxDimension) return this
-        val ratio = maxDimension.toFloat() / longestSide
+        if (longestSide <= MAX_DIMENSION) return this
+        val ratio = MAX_DIMENSION.toFloat() / longestSide
         val targetWidth = (width * ratio).toInt().coerceAtLeast(1)
         val targetHeight = (height * ratio).toInt().coerceAtLeast(1)
-        return Bitmap.createScaledBitmap(this, targetWidth, targetHeight, true)
+        return scale(targetWidth, targetHeight)
     }
 
     private suspend fun Task<SegmentationMask>.await(): SegmentationMask = suspendCancellableCoroutine { continuation ->

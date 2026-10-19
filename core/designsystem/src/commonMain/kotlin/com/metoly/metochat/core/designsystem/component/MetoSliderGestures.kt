@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -26,10 +28,10 @@ import com.metoly.metochat.core.designsystem.haptics.MetoHaptics
  * the finger and carries it along — the value follows the finger at once while the thumb catches
  * up ([MetoSliderMotion]). The press is held in [interactionSource] for the length of the touch,
  * so the thumb's lens grows and stays while the finger does (R-COMP-17). The gesture claims a
- * pointer once it has moved horizontally past the touch slop — a vertical scroll or a pager's
- * swipe that starts on the track can still take it — or once it has stayed for a long press
- * without moving, which no scroll wants: the thumb then comes to the resting finger and follows
- * it whichever way it moves from there. From the claim on every move is consumed, so nothing
+ * pointer once it has moved horizontally past the touch slop, so a vertical scroll or a pager's
+ * swipe that starts on the track can still take it. It also claims a pointer once it has stayed
+ * for a long press without moving; the thumb then comes to the resting finger and follows it
+ * whichever way it moves from there. From the claim on every move is consumed, so nothing
  * under the slider follows a seek. Arriving at either end of the range is felt once (R-FB-2);
  * when the finger lifts, [onFinished] follows the last value.
  *
@@ -86,11 +88,11 @@ internal fun Modifier.metoSliderGestures(
 
 /**
  * Claims the pointer of [down] and follows it, giving [take] every x the finger chooses: the
- * horizontal slop's, then every move's; a finger that stays put for a long press is claimed where
+ * horizontal slop's, then every move's. A finger that stays put for a long press is claimed where
  * it is; a lift without either is a tap. Consuming the slop change claims the pointer — a scroll
- * or pager under the slider sees a consumed change and lets go — and the timeout leaves [lost]
+ * or pager under the slider sees a consumed change and yields — and the timeout leaves [lost]
  * false, which tells a claim by stillness from a pointer lifted or taken. Returns whether the
- * touch ended with a lift rather than being taken by another gesture or cancelled.
+ * touch ended with a lift rather than being taken by another gesture or canceled.
  */
 private suspend fun AwaitPointerEventScope.follow(down: PointerInputChange, take: (Float) -> Unit): Boolean {
     var lost = false
@@ -137,10 +139,10 @@ private fun AwaitPointerEventScope.positionOf(down: PointerInputChange): Offset 
     currentEvent.changes.firstOrNull { it.id == down.id }?.position ?: down.position
 
 /**
- * Keyboard control of a focused [MetoSlider] (a desktop, a TV, an external keyboard): the arrows
+ * Keyboard control of a focused [MetoSlider] (a desktop, a TV, an external keyboard). The arrows
  * move the value by a hundredth of the range — left and right along the track, so they mirror
- * right to left — Page Up and Page Down by a tenth, Home and End to the ends ([keyboardTarget]);
- * the change is final when the key is released. Other keys pass on.
+ * right to left — while Page Up and Page Down move by a tenth, and Home and End jump to the ends
+ * ([keyboardTarget]). The change is final when the key is released. Other keys pass on.
  */
 internal fun Modifier.metoSliderKeys(
     enabled: Boolean,

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.notification
 
 import com.metoly.metochat.core.data.common.RemoteErrorCodes

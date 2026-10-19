@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.component.composer
 
 import androidx.compose.animation.core.Animatable
@@ -31,6 +33,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_attach_sticker
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
@@ -48,8 +51,8 @@ private const val CHOICE_ENTER_SCALE = 0.6f
 private val ChoiceEnterOffset = 12.dp
 
 /**
- * The composer's attach menu: one button per attachment kind, each lit in that kind's colour
- * (`MetoAttachmentColors`) so the row is recognisable at a glance, popping in one after another
+ * The composer's attach menu: one button per attachment kind, each lit in that kind's color
+ * (`MetoAttachmentColors`) so the row is recognizable at a glance, popping in one after another
  * when the menu opens.
  */
 @Composable
@@ -69,7 +72,7 @@ internal fun AttachChoices(
     LaunchedEffect(Unit) {
         appearance.forEachIndexed { index, item ->
             launch {
-                delay(index * CHOICE_STAGGER_MILLIS)
+                delay((index * CHOICE_STAGGER_MILLIS).milliseconds)
                 item.animateTo(1f, choiceSpec)
             }
         }
@@ -139,9 +142,10 @@ internal fun AttachChoices(
 }
 
 /**
- * One attachment kind: the shared [MetoLabeledIconButton] — the icon and the light of its disc in
- * the kind's colour, the faint ring every control wears ([com.metoly.metochat.core.designsystem.theme.MetoBorder]),
- * and a press that shrinks the disc and pops it back — plus this menu's own entrance below.
+ * One attachment kind: the shared [MetoLabeledIconButton] with the icon and the light of its disc
+ * in the kind's color, the faint ring every control wears
+ * ([com.metoly.metochat.core.designsystem.theme.MetoBorder]), and a press that shrinks the disc
+ * and pops it back, plus this menu's own entrance below.
  *
  * [appearance] goes from 0 to 1 as the choice pops in (read in the layer phase only).
  */

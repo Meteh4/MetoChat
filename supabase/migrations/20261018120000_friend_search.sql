@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Search the friend list on the server.
 --
 -- The lists read `get_friends` page by page, and the device only holds the pages it has shown, so a

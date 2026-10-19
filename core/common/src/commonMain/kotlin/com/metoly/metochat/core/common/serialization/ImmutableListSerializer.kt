@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.common.serialization
 
 import kotlinx.collections.immutable.ImmutableList

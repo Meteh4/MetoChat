@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.foundation.layout.Arrangement
@@ -28,7 +30,7 @@ private fun MetoDisclosureRowDarkPreview() {
     }
 }
 
-/** The profile tab's settings: one tile per subject, each lit in the subject's colour. */
+/** The profile tab's settings: one tile per subject, each lit in the subject's color. */
 @Composable
 private fun MetoDisclosureRowPreviewContent(modifier: Modifier = Modifier) {
     Surface(modifier = modifier) {

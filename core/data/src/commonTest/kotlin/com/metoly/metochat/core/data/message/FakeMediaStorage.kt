@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.data.media.ImageCompressor
@@ -101,7 +103,8 @@ internal class FakeMediaRemoteDataSource : MediaRemoteDataSource {
         onProgress(size)
     }
 
-    override suspend fun signedUrl(path: String, expiresIn: Duration): String = "https://storage.test/signed/$path"
+    override suspend fun signedUrl(path: String, expiresIn: Duration): String =
+        "https://storage.test/signed/$path?expiresIn=${expiresIn.inWholeSeconds}"
 
     override suspend fun download(path: String, destination: RawSink) {
         val bytes = objects[path] ?: throw StorageRejectedException(StorageRejectedException.Reason.NotFound, path)
@@ -126,7 +129,7 @@ internal class FakeMediaRemoteDataSource : MediaRemoteDataSource {
 internal val PassThroughImageCompressor = ImageCompressor { bytes, _, _, _ -> bytes }
 
 internal class FakeVideoInspector(private val details: VideoDetails = VideoDetails()) : VideoInspector {
-    override suspend fun inspect(uri: String): VideoDetails = details
+    override suspend fun inspect(uri: String): VideoDetails = if (uri.isEmpty()) VideoDetails() else details
 }
 
 /**

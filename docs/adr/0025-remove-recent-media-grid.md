@@ -1,4 +1,5 @@
-# ADR 0025: Removing the recent photos grid — the attach menu alone, no photo-library permission
+<!--suppress SpellCheckingInspection -->
+# ADR 0025: Removing the recent photos grid — the attachment menu alone, no photo-library permission
 
 - **Status:** Accepted (supersedes [ADR 0006](0006-recent-media-grid.md))
 - **Date:** 2026-10-15
@@ -21,11 +22,11 @@ by tapping the photo picker; it is no longer a necessary part".
 
 ## Decisions
 
-### 1. The attach button opens the choices, and only the choices
+### 1. The attachment button opens the choices, and only the choices
 
 The paperclip toggles the `AttachChoices` row in the composer's glass header — the lit discs,
 one per attachment kind — and turns into a close button while the row shows. There is no panel under
-the composer any more: the keyboard stays where it is, nothing replaces it and nothing slides in
+the composer anymore: the keyboard stays where it is, nothing replaces it and nothing slides in
 its place, so the message list does not move when the menu opens. A choice closes the row and
 opens its picker or sheet; focusing the field, a back press, starting a recording, opening the
 search or the media editor close it too. `AttachPanelState` (`Closed` / `Open` /
@@ -79,5 +80,5 @@ would need `coil-video` (Android only) or a player per tile — not worth it for
   takes the media repository only.
 - `core:model` and `core:domain` shrink by the media-library types; nothing in the database, the
   RPCs or the Edge Functions is involved.
-- The `AttachChoices` previews moved to `AttachChoicesPreviews.kt`; the attach panel previews are
+- The `AttachChoices` previews moved to `AttachChoicesPreviews.kt`; the attachment panel previews are
   gone with the panel.

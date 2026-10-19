@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.auth.impl.ui.signin
 
 import app.cash.turbine.test
@@ -88,7 +90,7 @@ class SignInViewModelTest {
             viewModel.onAction(SignInAction.Submit(email = "user@example.com", password = "secret123"))
             assertEquals(SignInEffect.NavigateToVerifyEmail("user@example.com"), awaitItem())
         }
-        assertEquals(emptyList<String>(), repositories.resendCalls)
+        assertEquals(emptyList(), repositories.resendCalls)
         assertNull(viewModel.state.value.error)
     }
 

@@ -1,8 +1,11 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 plugins {
     alias(libs.plugins.metochat.kmp.library)
     alias(libs.plugins.kotlinSerialization)
     alias(libs.plugins.ksp)
     alias(libs.plugins.androidxRoom3)
+    idea
 }
 
 kotlin {
@@ -31,5 +34,18 @@ dependencies {
     // Room's code generator runs once per target (KSP2).
     listOf("kspAndroid", "kspJvm", "kspIosArm64", "kspIosSimulatorArm64").forEach { configuration ->
         add(configuration, libs.androidx.room3.compiler)
+    }
+}
+
+idea {
+    module {
+        generatedSourceDirs.addAll(
+            listOf(
+                file("build/generated/ksp/android/androidMain/kotlin"),
+                file("build/generated/ksp/jvm/jvmMain/kotlin"),
+                file("build/generated/ksp/iosArm64/iosArm64Main/kotlin"),
+                file("build/generated/ksp/iosSimulatorArm64/iosSimulatorArm64Main/kotlin"),
+            ),
+        )
     }
 }

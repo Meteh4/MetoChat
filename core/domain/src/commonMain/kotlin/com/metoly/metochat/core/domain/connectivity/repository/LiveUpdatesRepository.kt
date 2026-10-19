@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.domain.connectivity.repository
 
 import kotlinx.coroutines.flow.StateFlow

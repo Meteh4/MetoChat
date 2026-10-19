@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.profile.impl.ui.storage
 
 import androidx.lifecycle.ViewModel
@@ -56,12 +58,14 @@ internal class StorageViewModel(
         val zone = timeZone()
         val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
         val files = store.files
+        val validPaths = files.mapTo(HashSet()) { it.path }
+        val activeSelectedPaths = marked.paths.filter { it in validPaths }
         StorageUiState(
             files = files.map { it.toFileUi(zone, today) }.toImmutableList(),
             summary = if (files.isEmpty()) "" else MediaFormatter.fileSize(files.sumOf { it.sizeBytes }),
             isLoading = store is Store.Loading,
-            isSelectionMode = marked.isActive,
-            selectedPaths = marked.paths.toImmutableList(),
+            isSelectionMode = marked.isActive && files.isNotEmpty(),
+            selectedPaths = activeSelectedPaths.toImmutableList(),
             isDeleting = deleting,
             isDeleteAllConfirmationVisible = confirming,
         )
@@ -82,7 +86,7 @@ internal class StorageViewModel(
     }
 
     private fun deleteSelected() {
-        val paths = selection.value.paths
+        val paths = state.value.selectedPaths.ifEmpty { selection.value.paths }
         if (paths.isEmpty()) return
         deleteWhile { paths.forEach { deleteStoredMedia(it) } }
     }
@@ -93,8 +97,8 @@ internal class StorageViewModel(
 
     /** One deletion at a time: the wait is shown, and the selection goes with what it deleted. */
     private fun deleteWhile(delete: suspend () -> Unit) {
+        if (!isDeleting.compareAndSet(expect = false, update = true)) return
         viewModelScope.launch {
-            isDeleting.value = true
             try {
                 delete()
             } finally {

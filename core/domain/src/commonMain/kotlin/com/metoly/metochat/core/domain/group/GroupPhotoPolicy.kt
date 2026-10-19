@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.domain.group
 
 /** Maximum size accepted for a source image selected as a group photo. */

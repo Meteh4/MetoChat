@@ -1,8 +1,9 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.home.impl.ui
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
@@ -59,8 +60,8 @@ internal fun HomeScreen(modifier: Modifier = Modifier) {
                 onBack = tabsState::onBack,
                 modifier = Modifier.fillMaxSize().metoBackdropSource(backdropState),
                 entryDecorators = listOf(
-                    rememberSaveableStateHolderNavEntryDecorator<HomeTab>(),
-                    rememberViewModelStoreNavEntryDecorator<HomeTab>(),
+                    rememberSaveableStateHolderNavEntryDecorator(),
+                    rememberViewModelStoreNavEntryDecorator(),
                 ),
                 sceneStrategies = sceneStrategies,
                 transitionSpec = { slideBetweenTabs() },

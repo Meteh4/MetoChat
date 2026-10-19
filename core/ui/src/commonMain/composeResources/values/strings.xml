@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--suppress SpellCheckingInspection -->
 <resources>
     <string name="ui_date_today">Today</string>
     <string name="ui_date_yesterday">Yesterday</string>

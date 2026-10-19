@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Create admin-only group-photo RPCs and durable membership-event messages.
 -- The preceding migration adds `system` to message_kind and commits that enum value first.
 

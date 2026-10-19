@@ -1,4 +1,9 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.push
+
+import kotlin.experimental.ExperimentalObjCName
+import kotlin.native.ObjCName
 
 /**
  * The notification permission as iOS reports it.
@@ -7,14 +12,18 @@ package com.metoly.metochat.push
  * exports the declarations of its own module, not those of an `implementation` dependency, so the
  * Swift bridge may only see types of this module. [IosPushMessaging] maps the value.
  */
-public enum class IosNotificationPermission {
+@OptIn(ExperimentalObjCName::class)
+enum class IosNotificationPermission {
 
     /** iOS shows its prompt the first time the app asks. */
+    @ObjCName("notDetermined")
     NotDetermined,
 
+    @ObjCName("granted")
     Granted,
 
     /** Denied (in the prompt or in Settings); only the Settings app can change it. */
+    @ObjCName("denied")
     Denied,
 }
 
@@ -33,26 +42,26 @@ public enum class IosNotificationPermission {
  * - [registerForRemoteNotifications] asks iOS for a device token; the permission is asked by the UI
  *   (`AppPermission.Notifications`), not here.
  */
-public interface IosPushBridge {
+interface IosPushBridge {
 
     /** The notification permission iOS currently reports. */
-    public fun currentPermission(): IosNotificationPermission
+    fun currentPermission(): IosNotificationPermission
 
     /** The APNs device token as hex, or `null` before iOS delivered one. */
-    public fun currentDeviceToken(): String?
+    fun currentDeviceToken(): String?
 
     /** Asks iOS for a device token; every change arrives through the listener. */
-    public fun registerForRemoteNotifications()
+    fun registerForRemoteNotifications()
 
     /** Registers the listener of permission and device-token changes. */
-    public fun setListener(listener: IosPushListener)
+    fun setListener(listener: IosPushListener)
 }
 
 /** What the Kotlin side wants to know about the platform. Called on the main thread. */
-public interface IosPushListener {
+interface IosPushListener {
 
-    public fun onPermissionChanged(permission: IosNotificationPermission)
+    fun onPermissionChanged(permission: IosNotificationPermission)
 
     /** A new device token, or `null` when iOS retired the old one. */
-    public fun onDeviceTokenChanged(token: String?)
+    fun onDeviceTokenChanged(token: String?)
 }

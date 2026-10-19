@@ -1,8 +1,9 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.navigation
 
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SheetState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.contains
@@ -11,6 +12,7 @@ import androidx.navigation3.scene.Scene
 import androidx.navigation3.scene.SceneStrategy
 import androidx.navigation3.scene.SceneStrategyScope
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.navigation.SceneMetadata
 
 /**
@@ -47,7 +49,7 @@ private class BottomSheetScene<T : Any>(
     private var sheetState: SheetState? = null
 
     override val content: @Composable () -> Unit = {
-        val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        val state = rememberMetoModalBottomSheetState(skipPartiallyExpanded = true)
         sheetState = state
         MetoGlassModalBottomSheet(onDismissRequest = onDismiss, sheetState = state) {
             entry.Content()

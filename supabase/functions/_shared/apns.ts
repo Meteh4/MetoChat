@@ -1,3 +1,4 @@
+// Copyright MetoChat contributors.
 // Apple Push Notification service, HTTP/2 with the team's `.p8` key.
 //
 // iOS installations are targeted by their APNs device token (hex, as the app receives it in

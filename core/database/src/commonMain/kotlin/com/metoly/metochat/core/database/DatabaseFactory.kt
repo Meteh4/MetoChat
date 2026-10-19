@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.database
 
 import androidx.room3.RoomDatabase
@@ -10,6 +12,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.IO
 
 /** A Room builder for the database file at [path] (platform specific: Room's builders are). */
+@Suppress("unused") // Used by platform actual implementations.
 internal expect fun metoDatabaseBuilder(path: String): RoomDatabase.Builder<MetoDatabase>
 
 /**

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.navigation
 
 import androidx.navigation3.runtime.NavBackStack
@@ -51,7 +53,7 @@ public class Navigator(private val backStack: NavBackStack<NavKey>) {
      * it. An empty [keys] is ignored: the stack is never observed empty.
      */
     public fun replaceAll(keys: List<NavKey>) {
-        if (keys.isEmpty()) return
+        if (keys.isEmpty() || backStack.toList() == keys) return
         keys.forEach { key -> backStack.add(key) }
         while (backStack.size > keys.size) backStack.removeAt(0)
     }

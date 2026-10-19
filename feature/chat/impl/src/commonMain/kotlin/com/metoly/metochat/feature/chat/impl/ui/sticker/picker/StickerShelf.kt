@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.sticker.picker
 
 import androidx.compose.animation.animateColorAsState
@@ -57,7 +59,7 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * The strip of covers along the top of the picker: Recent, Included, the user's packs with
  * their first sticker as the cover, and the pack-creating disc at the end. Each cover is the
- * attach panel's lit disc with a caption, so the sheet reads as a sibling of that panel.
+ * attachment panel's lit disc with a caption, so the sheet reads as a sibling of that panel.
  */
 @Composable
 internal fun StickerShelf(
@@ -121,7 +123,7 @@ internal fun StickerShelf(
 
 /**
  * A pack on the shelf: its first sticker in the disc (an empty pack shows the collection
- * glyph), ringed in the pack colour while open, captioned with its name. Pressing shrinks the
+ * glyph), ringed in the pack color while open, captioned with its name. Pressing shrinks the
  * disc as the lit discs do; there is no Material ripple anywhere on the sheet.
  */
 @Composable
@@ -131,18 +133,18 @@ private fun PackCover(pack: StickerPackUi, isSelected: Boolean, onClick: () -> U
     val isPressed by source.collectIsPressedAsState()
     val pressScale by animateFloatAsState(
         targetValue = if (isPressed) PRESSED_SCALE else 1f,
-        animationSpec = motion.fastSpatialSpec<Float>(),
+        animationSpec = motion.fastSpatialSpec(),
         label = "stickerPackCoverPress",
     )
     val tint = MetoAttachmentColors.Gallery
     val ringColor by animateColorAsState(
         targetValue = if (isSelected) tint.copy(alpha = SELECTED_RING_ALPHA) else MetoBorder.color,
-        animationSpec = motion.fastEffectsSpec<Color>(),
+        animationSpec = motion.fastEffectsSpec(),
         label = "stickerPackCoverRing",
     )
     val fill by animateColorAsState(
         targetValue = if (isSelected) tint.copy(alpha = SELECTED_FILL_ALPHA) else Color.Transparent,
-        animationSpec = motion.fastEffectsSpec<Color>(),
+        animationSpec = motion.fastEffectsSpec(),
         label = "stickerPackCoverFill",
     )
     Column(

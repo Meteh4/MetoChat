@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.ui.map
 
 import androidx.compose.foundation.background
@@ -36,10 +38,10 @@ import kotlin.math.roundToInt
 internal val TileSize: Dp = 192.dp
 
 /**
- * Draws the OpenStreetMap tiles covering this box, centred on [center] at [zoom] (fractional
+ * Draws the OpenStreetMap tiles covering this box, centered on [center] at [zoom] (fractional
  * zooms scale the tiles of the level below). Only visible tiles are composed and loaded.
  *
- * In a dark theme the tiles are drawn through [DarkTileFilter]: the standard tiles are painted
+ * In a dark theme the tiles are drawn through [DarkTileFilter]. The standard tiles are painted
  * for white paper and would glare in a dark chat, so the map follows the theme like every other
  * surface — the same inversion web maps apply for a night mode.
  */
@@ -106,7 +108,7 @@ private fun MapTile(zoom: Int, x: Int, y: Int, size: Dp, offset: IntOffset, colo
         contentScale = ContentScale.FillBounds,
         colorFilter = colorFilter,
         modifier = Modifier
-            // Tiles may be larger than the map and must not be centred by the parent.
+            // Tiles may be larger than the map and must not be centered by the parent.
             .wrapContentSize(Alignment.TopStart, unbounded = true)
             // A layer offset: moving tiles while panning does not re-measure them.
             .graphicsLayer {
@@ -120,8 +122,8 @@ private fun MapTile(zoom: Int, x: Int, y: Int, size: Dp, offset: IntOffset, colo
 private const val DARK_SURFACE_LUMINANCE = 0.5f
 
 /**
- * Night tiles from the day ones: the colours are inverted and their hue turned half a circle, so
- * paper becomes near-black and ink near-white while water stays blue and parks stay green; the
+ * Night tiles from the day ones. The colors are inverted and their hue turned half a circle, so
+ * paper becomes near-black and ink near-white while water stays blue and parks stay green. The
  * contrast is eased a little (0.9) and the brightness (0.95) so that nothing is pure black or
  * blinding. The 5×4 matrix is hue-rotate(180°) folded into invert, brightness and contrast.
  */

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.model.auth
 
 import kotlinx.serialization.Serializable
@@ -53,7 +55,7 @@ public sealed interface AuthError {
     @Serializable
     public data object SessionExpired : AuthError
 
-    /** The user cancelled or denied consent on the provider page. */
+    /** The user canceled or denied consent on the provider page. */
     @Serializable
     public data object SignInCancelled : AuthError
 

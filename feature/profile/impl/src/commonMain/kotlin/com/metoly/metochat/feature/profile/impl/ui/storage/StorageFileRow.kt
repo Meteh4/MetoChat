@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.profile.impl.ui.storage
 
 import androidx.compose.foundation.background
@@ -37,7 +39,7 @@ private val SavedIconSize = MetoSpacing.lg
 /**
  * One file this device holds: what kind it is, the name it keeps, its size and the day it arrived.
  *
- * While the user is choosing files to delete the kind badge gives way to a checkbox; a long press
+ * While the user is choosing files to delete the kind badge gives way to a checkbox. A long press
  * (or a tap outside the selection) starts choosing, and a file that was also saved to the gallery
  * says so, because deleting it here leaves that copy alone.
  */
@@ -77,7 +79,7 @@ internal fun StorageFileRow(
                 text = file.fileName,
                 style = MaterialTheme.typography.titleSmall,
                 maxLines = 1,
-                // Keeps the extension visible: "Karadeniz Akşa…mları.mp3".
+                // Keeps the extension visible: "Midnight Jazz…Session.mp3".
                 overflow = TextOverflow.MiddleEllipsis,
             )
             Text(
@@ -100,7 +102,7 @@ internal fun StorageFileRow(
     }
 }
 
-/** The kind of file, in the colour the app gives that kind everywhere else. */
+/** The kind of file, in the color the app gives that kind everywhere else. */
 @Composable
 private fun KindBadge(kind: MediaFileKind) {
     Box(

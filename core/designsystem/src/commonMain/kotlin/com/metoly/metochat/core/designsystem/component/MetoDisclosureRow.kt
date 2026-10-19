@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.foundation.layout.size
@@ -17,9 +19,9 @@ import org.jetbrains.compose.resources.painterResource
 
 /**
  * A settings tile that leads somewhere — a sheet or a screen: a [MetoSettingTile] ending in a
- * chevron that mirrors in right-to-left layouts. The tile is its own rounded surface, stacked by
+ * chevron that mirrors in right-to-left layouts. The tile is a separate rounded surface, stacked by
  * the caller [MetoSpacing.sm] apart, with the subject's [icon] in a disc lit in the subject's
- * colour ([tint], one of [MetoSettingColors]), the [title] and an optional quieter second line
+ * color ([tint], one of [MetoSettingColors]), the [title], and an optional quieter second line
  * ([supportingText]: what lies behind the tile, or its current value). It is one button named by
  * its title (icon and chevron decorative) and shrinks under the finger instead of rippling
  * (R-COMP-47).

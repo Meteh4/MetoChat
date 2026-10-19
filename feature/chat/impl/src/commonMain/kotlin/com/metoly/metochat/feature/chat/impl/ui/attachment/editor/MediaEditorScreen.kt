@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.attachment.editor
 
 import androidx.compose.animation.AnimatedContent
@@ -61,11 +63,11 @@ private sealed interface EditTarget {
 
 /**
  * The media editor (ADR 0024, ADR 0028): the full screen the staged photos and videos open in,
- * to be looked at large, put in order, edited and captioned before they are sent. It is the
- * preview ([MediaEditorPreview]) until a photo's tool is tapped, then that photo's editor
- * ([ImageEditScreen]) until Done or Cancel — or a video's trim is tapped, then its
- * [VideoTrimScreen]. Back from the preview closes the editor; the files stay staged above the
- * composer. The editor's own toasts show over it, as it covers the chat.
+ * to be looked at large, put in order, edited and captioned before they are sent. It shows the
+ * preview ([MediaEditorPreview]) until a photo's tool is tapped (opening [ImageEditScreen] until
+ * Done or Cancel) or a video's trim is tapped (opening [VideoTrimScreen]). Back from the preview
+ * closes the editor; the files stay staged above the composer. The editor's own toasts show over
+ * it, as it covers the chat.
  */
 @Composable
 internal fun MediaEditorScreen(
@@ -152,33 +154,36 @@ private fun MediaEditorMode(
 ) {
     val haptics = rememberMetoHaptics()
     val attachment = target?.let { t -> items.firstOrNull { it.key == t.key } }
-    when {
-        target is EditTarget.Photo && attachment != null -> ImageEditScreen(
-            attachment = attachment,
-            initialTool = target.tool,
-            toastState = toastState,
-            onApply = { edits, rendered ->
-                onAction(ChatAction.ApplyImageEdits(attachment.key, edits, rendered))
-                haptics.success()
-                onDone()
-            },
-            onClear = {
-                onAction(ChatAction.ClearImageEdits(attachment.key))
-                onDone()
-            },
-            onCancel = onDone,
-        )
-        target is EditTarget.Video && attachment != null -> VideoTrimScreen(
-            attachment = attachment,
-            preview = previewOf(attachment),
-            onApply = { edits ->
-                onAction(ChatAction.SetVideoEdits(attachment.key, edits.takeUnless { it.isIdentity }))
-                haptics.success()
-                onDone()
-            },
-            onCancel = onDone,
-        )
-        else -> MediaEditorPreview(
+    if (target != null && attachment != null) {
+        when (target) {
+            is EditTarget.Photo -> ImageEditScreen(
+                attachment = attachment,
+                initialTool = target.tool,
+                toastState = toastState,
+                onApply = { edits, rendered ->
+                    onAction(ChatAction.ApplyImageEdits(attachment.key, edits, rendered))
+                    haptics.success()
+                    onDone()
+                },
+                onClear = {
+                    onAction(ChatAction.ClearImageEdits(attachment.key))
+                    onDone()
+                },
+                onCancel = onDone,
+            )
+            is EditTarget.Video -> VideoTrimScreen(
+                attachment = attachment,
+                preview = previewOf(attachment),
+                onApply = { edits ->
+                    onAction(ChatAction.SetVideoEdits(attachment.key, edits.takeUnless { it.isIdentity }))
+                    haptics.success()
+                    onDone()
+                },
+                onCancel = onDone,
+            )
+        }
+    } else {
+        MediaEditorPreview(
             items = items,
             posterOf = { item -> previewOf(item)?.frameAt(item.videoEdits?.trimStartMillis ?: 0L) },
             canEditVideos = canEditVideos,

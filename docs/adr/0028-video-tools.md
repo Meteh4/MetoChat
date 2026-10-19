@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0028: Video tools — trimming, muting and compressing videos before they are sent
 
 - **Status:** Accepted
@@ -13,9 +14,9 @@ hundred — and even a sendable video cost its recipient the whole download. And
 to send the ten seconds that mattered of a two-minute clip, or to leave the sound out.
 
 The user's brief: the video tools left out of ADR 0024, as the messengers people compare the app
-with have them, evaluated as a team — trimming with a strip of frames and handles, muting, an HD
-choice, the length and about how large the video will be — compressing as WhatsApp does
-(standard quality by default, HD on request), the work done when the message is sent, not in the
+with have them, evaluated as a team. They include trimming with a strip of frames and handles, muting, an HD
+choice, the length, and about how large the video will be. Compression works as WhatsApp's does
+(standard quality by default, HD on request), with the work done when the message is sent, not in the
 editor. Drawing, text and stickers burned into video, and cropping or turning it, were set aside
 for a later phase.
 
@@ -27,20 +28,20 @@ A video's edits are `VideoEdits` (`core:model`): a trim range in milliseconds of
 video, `muted`, and the `MediaQuality` level (`ImageQuality` renamed, as the HD choice now covers
 videos). The editor keeps them on the staged file (`StagedAttachmentUi.videoEdits` and
 `quality`), `buildDrafts` puts them in `MessageDraft.Video.edits`, and nothing is rendered on the
-device until `MessagePreparer` prepares the message. Done in the trim screen is instant; the
-preview shows the kept part through the player's window (decision 5); the cost is paid once, in
+device until `MessagePreparer` prepares the message. Done in the trim screen is instant, and the
+preview shows the kept part through the player's window (decision 5). The cost is paid once, in
 the background, with progress on the bubble (`OutgoingMessageStatus.Preparing`), the way photos
 are compressed. The picked video stays as it was, so the trim can be moved again at any time
-before the send.
+before sending.
 
 ### 2. One policy says what a quality level means
 
 `VideoCompressionPolicy` (`core:domain`) is the single place for the levels: Standard is a short
 side of 720 px at 2.5 Mbit/s, High 1080 px at 6 Mbit/s (`MessageLimits`). A video is re-encoded
 only when its picture is larger than the level's short side or its rate clearly above the level's
-(a quarter over); a video already within its level is never re-encoded — re-encoding makes no
+(a quarter over). A video already within its level is never re-encoded — re-encoding makes no
 video better — so a plain trim or mute copies the streams where the platform can, and an unedited
-small video is sent as it is. The same policy estimates the sent size, so what the editor shows
+small video is sent as it is. The same policy estimates the outgoing size, so what the editor shows
 ("about 3.4 MB") is what the preparer will do.
 
 ### 3. A platform transcoder behind an interface, with Desktop sending videos as picked
@@ -52,11 +53,11 @@ which every player of the app reads:
   version the ComposeMediaPlayer Android player pulls in): a `ClippingConfiguration` for the
   trim, `removeAudio` for the mute, `Presentation.createForShortSide` and a requested encoder
   bit rate for the level, HDR tone-mapped to SDR on API 29+. The Transformer lives on the main
-  looper: it is built, started, polled for progress and cancelled there. Without picture changes
+  looper: it is built, started, polled for progress and canceled there. Without picture changes
   an H.264 source is transmuxed, not re-encoded.
 - **iOS** — an `AVAssetExportSession` over an `AVMutableComposition` holding the kept range of
   the video track and, unless muted, of the audio track. A trim or mute alone uses the
-  passthrough preset (an edit list makes a mid-keyframe start play from the exact frame); a
+  passthrough preset (an edit list makes a mid-keyframe start play from the exact frame). A
   re-encode sets a video composition that turns the frames as recorded and scales them to the
   level's short side, with the highest-quality preset — which chooses the bit rate for the size,
   so iOS sizes are the estimate's rougher case. An `AVAssetWriter` pipeline with an exact bit rate
@@ -103,17 +104,17 @@ and its estimated size, the trim strip, a line of help and Done. While the video
 loading, the screen shows `MetoLoadingIndicator`. The strip (`VideoTrimStrip`) is built on
 `MetoRangeSlider` (`core:designsystem`, [ADR 0026](0026-meto-slider.md)): its `trackContent` holds
 the row of frames edge to edge (`MetoShimmer` while frames load, then `VideoFrame` cells separated
-by subtle 1dp filmstrip dividers), the cut parts dimmed outside the kept range, the kept part
+by subtle 1dp filmstrip dividers). The cut parts are dimmed outside the kept range, and the kept part is
 framed inside a liquid-glass bracket (`glassFill(litContent = true)`) lit from behind by dual radial
 and linear beams, with start and end handles that swell into `MetoPressLens` when held and a
 spring-driven playhead. Above the strip, a floating glass loupe (`TrimTimeBubble`,
 `MetoGlassSurface`) tracks the active handle, playhead or panned window with tenth-of-a-second
 timestamps. A handle drags the trim's bound (`VideoTrimState`: never closer than a second,
 `MIN_VIDEO_DURATION`, or the whole of a shorter video) and pauses the video on the frame under
-it through the live scrub of ADR 0027, so the cut is made by eye; a long press inside a trimmed
+it through the live scrub of ADR 0027, so the cut is made by eye. A long press inside a trimmed
 window slides the whole range together while preserving its duration; the kept part scrubs and
-seeks; releasing commits the snapshot to the undo/redo stack; reaching a bound is a haptic. A size
-over the file limit animates the strip's light, the readout and the help to the error colour, fires
+seeks; releasing commits the snapshot to the undo/redo stack; and reaching a bound is a haptic. A size
+over the file limit animates the strip's light, the readout and the help to the error color, fires
 an error haptic once, and disables Done until the selection fits: keep less, or send in standard
 quality. Back asks before changes are thrown away. The preview's top bar holds the one-tap video
 tools — HD, sound, trim — and their toasts say about how large the video will be.
@@ -140,11 +141,11 @@ tools — HD, sound, trim — and their toasts say about how large the video wil
   videos up to the source limit and refuses trims under a second.
 - `core:data` gains `VideoTranscoder` with Android (Media3 Transformer) and iOS (AVFoundation)
   implementations, `VideoToolkit` implementations, the shared `AndroidVideoReader`, and the
-  preparer's transcoding step with progress; Android adds `media3-transformer`, `media3-effect`,
+  preparer's transcoding step with progress. Android adds `media3-transformer`, `media3-effect`, and
   `media3-common` at the player's Media3 version.
 - `feature:chat:impl` gains `VideoEditsUi`, `VideoPreviewUi`, `VideoFrameUi`, the view model's
-  previews, the `SetVideoEdits` and `LoadVideoPreview` actions, the trim screen
-  (`VideoTrimScreen`, `VideoTrimChrome`, `VideoTrimStrip`, `VideoTrimState`), the video tools in
+  previews, the `SetVideoEdits` and `LoadVideoPreview` actions, and the trim screen
+  (`VideoTrimScreen`, `VideoTrimChrome`, `VideoTrimStrip`, `VideoTrimState`). It also adds the video tools in
   the preview's top bar, posters and kept lengths on the video tiles, and `VideoPlayback`'s window;
-  `core:designsystem` three icons (`ContentCut`, `VolumeOff`, `VolumeUp`).
+  `core:designsystem` adds three icons (`ContentCut`, `VolumeOff`, `VolumeUp`).
 - A video message's bubble shows the transcoding progress (`uploadProgress` covers both phases).

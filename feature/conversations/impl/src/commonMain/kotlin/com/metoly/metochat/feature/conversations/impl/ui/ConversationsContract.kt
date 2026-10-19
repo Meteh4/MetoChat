@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 @file:UseSerializers(ImmutableListSerializer::class)
 
 package com.metoly.metochat.feature.conversations.impl.ui
@@ -13,7 +15,7 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
 
 /**
- * @property isLoading true until the list is known (stored or fetched); afterwards the last list
+ * @property isLoading true until the list is known (stored or fetched); afterward, the last list
  * stays visible while it is refreshed in the background.
  * @property canLoadMore more conversations can be shown (stored, or on the server while online).
  * @property isOffline the device has no connection: stored data is shown, changes wait.

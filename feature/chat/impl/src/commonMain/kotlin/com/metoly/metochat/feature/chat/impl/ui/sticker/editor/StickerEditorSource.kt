@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.sticker.editor
 
 import androidx.compose.runtime.Composable
@@ -16,7 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Turns each automatic cut-out into a mask over the editor's canvas. The cut-out was made from
+ * Turns each automatic cutout into a mask over the editor's canvas. The cutout was made from
  * the stored pixels, so it is turned the way the photo was decoded before it is sampled.
  */
 @Composable
@@ -47,7 +49,7 @@ internal fun ApplyAutoCutout(
 }
 
 /**
- * Whether a cut-out still has the photo's stored (un-turned) pixels and needs the same turn as
+ * Whether a cutout still has the photo's stored (un-turned) pixels and needs the same turn as
  * the decoded photo. A turn that swaps the axes shows in the proportions; one that does not
  * (a half turn, a flip) cannot be told apart, and the stored pixels are assumed.
  */
@@ -62,7 +64,7 @@ private fun KiteBitmap.needsTurn(source: StickerDecodeState.Ready): Boolean {
 /** Decodes the picked photo once, at the editor's working size, with its EXIF turn applied. */
 @Composable
 internal fun rememberDecodedStickerSource(sourceBytes: ByteArray?): State<StickerDecodeState> =
-    produceState<StickerDecodeState>(
+    produceState(
         initialValue = if (sourceBytes == null) StickerDecodeState.Failed else StickerDecodeState.Loading,
         key1 = sourceBytes,
     ) {

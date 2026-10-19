@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.sticker
 
 import co.touchlab.kermit.Logger
@@ -15,12 +17,12 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * Reconciles the signed-in user's local sticker library with their private Supabase backup.
@@ -51,7 +53,7 @@ internal class StickerLibraryBackupSynchronizer(
                 var retryDelayMillis = INITIAL_RETRY_DELAY_MILLIS
                 while (isCurrent(userId)) {
                     if (synchronizeOnce(userId)) break
-                    delay(retryDelayMillis)
+                    delay(retryDelayMillis.milliseconds)
                     retryDelayMillis = (retryDelayMillis * 2).coerceAtMost(MAX_RETRY_DELAY_MILLIS)
                 }
             }
@@ -134,11 +136,12 @@ internal class StickerLibraryBackupSynchronizer(
             local?.let { item ->
                 val parent = packs[item.packId]
                 if (parent?.isDeleted == true && !item.isDeleted) {
-                    local = item.copy(
+                    val deletedItem = item.copy(
                         isDeleted = true,
                         updatedAtMillis = maxOf(item.updatedAtMillis, parent.updatedAtMillis),
                     )
-                    dao.upsertItem(checkNotNull(local))
+                    local = deletedItem
+                    dao.upsertItem(deletedItem)
                 }
             }
             cloud?.let { item ->
@@ -164,7 +167,7 @@ internal class StickerLibraryBackupSynchronizer(
                         log.w { "Skipped orphan sticker backup row ${remoteItem.id}" }
                     }
                 }
-                currentCloud == null -> pushLocalItem(userId, checkNotNull(currentLocal), null)
+                currentCloud == null -> pushLocalItem(userId, currentLocal, null)
                 currentLocal.preferredTo(currentCloud) -> pushLocalItem(userId, currentLocal, currentCloud)
                 else -> applyRemoteItem(userId, currentLocal, currentCloud)
             }
@@ -195,7 +198,7 @@ internal class StickerLibraryBackupSynchronizer(
             require(
                 restoredBytes.isNotEmpty() &&
                     restoredBytes.size <= MAX_STICKER_BYTES &&
-                    restoredBytes.size.toLong() == cloud?.sizeBytes,
+                    restoredBytes.size.toLong() == cloud.sizeBytes,
             ) { "Sticker backup object does not match its metadata" }
             val localUri = writeLocalFile(local.packId, local.id, local.mimeType, restoredBytes)
             if (!isCurrent(userId)) {

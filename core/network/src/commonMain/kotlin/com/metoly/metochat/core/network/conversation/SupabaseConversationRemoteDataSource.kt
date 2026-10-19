@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.network.conversation
 
 import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto

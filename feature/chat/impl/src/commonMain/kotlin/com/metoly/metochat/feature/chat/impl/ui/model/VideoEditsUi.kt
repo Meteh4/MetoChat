@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.model
 
 import androidx.compose.runtime.Immutable
@@ -14,7 +16,7 @@ import kotlinx.serialization.Transient
  * Nothing is rendered on the device until the message is sent: the edits travel in the draft and
  * the data layer applies them.
  *
- * @property trimStartMillis where the sent video starts in the picked one.
+ * @property trimStartMillis where the outgoing video starts in the picked one.
  * @property trimEndMillis where it ends; `null` keeps it to the end.
  * @property muted the sound is left out.
  */
@@ -30,7 +32,7 @@ internal data class VideoEditsUi(
     /** Nothing was changed: the video goes out whole, with its sound. */
     val isIdentity: Boolean get() = !isTrimmed && !muted
 
-    /** The length of the sent video when the picked one is [sourceDurationMillis] long. */
+    /** The length of the outgoing video when the picked one is [sourceDurationMillis] long. */
     fun keptDurationMillis(sourceDurationMillis: Long): Long =
         ((trimEndMillis ?: sourceDurationMillis).coerceAtMost(sourceDurationMillis) - trimStartMillis).coerceAtLeast(0L)
 

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat
 
 import androidx.navigation3.runtime.NavKey
@@ -15,7 +17,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * A notification tap is the main caller: it arrives while the app is closed, while the session is
  * still being restored or while the user is somewhere else entirely, so the stack cannot be pushed
  * immediately. [pending] holds it until the shell has a back stack of the main graph, which then
- * applies it in one go — the user lands in the chat with the app's own stack behind it, and Back
+ * applies it in one go. The user lands in the chat with the app's own stack behind it, and Back
  * leaves the chat instead of closing the app.
  *
  * URLs that are not navigation deep links (the auth callbacks, for instance) are ignored here, so

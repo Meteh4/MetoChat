@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.animateFloatAsState
@@ -49,7 +51,7 @@ import org.jetbrains.compose.resources.DrawableResource
  * @property loading The action runs: the button shows a spinner in place of its label, and the
  *   dialog can neither be dismissed nor asked again until it ends (R-FB-6).
  * @property isDestructive The action takes something away: the button is drawn in the error
- *   colour, as the tiles of such actions are.
+ *   color, as the tiles of such actions are.
  */
 @Immutable
 public class MetoDialogAction(
@@ -64,20 +66,20 @@ public class MetoDialogAction(
  * The app's dialog (R-COMP-52): a glass card over the screen — Material 3 liquid glass of the
  * whole graph's capture, as the modal sheets and menus in their own windows wear it, frosted
  * where that cannot be drawn, opaque without a backdrop — never Material's `AlertDialog`. In
- * the card, the subject's [icon] in its lit disc ([MetoIconDisc], in [tint]: the error colour
- * for something taken away, a subject's own colour otherwise), the question as the [title], what
- * it means as the [body], whatever the dialog asks for ([content]: a field, a list of choices),
- * and the answers as the app's full-width buttons stacked: the [confirm] filled (in [tint]'s
- * family: error when destructive), [alternatives] tonal, and [dismiss] quiet and last, so the
- * safe way out is always the same button in the same place.
+ * the card, the subject's [icon] sits in its lit disc ([MetoIconDisc], in [tint]: the error color
+ * for something taken away, or a subject's own color otherwise) above the question as the [title],
+ * what it means as the [body], and whatever the dialog asks for ([content]: a field or choices).
+ * Below that, the answers are the app's full-width buttons stacked: the [confirm] filled (in
+ * [tint]'s family, or error when destructive), [alternatives] tonal, and [dismiss] quiet and last,
+ * so the safe way out is always the same button in the same place.
  *
- * The card grows out of the centre on the motion scheme's spatial spring when it appears
+ * The card grows out of the center on the motion scheme's spatial spring when it appears
  * (R-COMP-24). A tap outside the card and the back gesture dismiss it; both are refused while an
  * action [MetoDialogAction.loading] runs. The dialog is another window over the layer that opened
  * it, so it hosts that layer's toasts ([LocalMetoToastState]) over its bottom edge, as the modal
  * sheet does (R-COMP-43), and its content is one toast layer deeper.
  *
- * @param tint The subject's colour: the disc's light and, when [confirm] is not destructive, the
+ * @param tint The subject's color: the disc's light and, when [confirm] is not destructive, the
  *   confirm button's.
  * @param confirm The action the dialog is for; `null` for a dialog whose choices are its [content].
  * @param alternatives Further answers between [confirm] and [dismiss] (a second way to delete).
@@ -170,7 +172,7 @@ internal fun MetoAlertDialogCard(
     }
 }
 
-/** The glass card, grown out of the centre as it appears; taps on it stay on it. */
+/** The glass card, grown out of the center as it appears; taps on it stay on it. */
 @Composable
 private fun DialogCard(title: String, modifier: Modifier, content: @Composable () -> Unit) {
     var isShown by remember { mutableStateOf(false) }
@@ -259,5 +261,5 @@ private val DialogMaxWidth: Dp = 360.dp
 /** The header disc: larger than a tile's, as the Profile header's avatar is larger than a row's. */
 private val DialogDiscSize: Dp = 56.dp
 
-/** The card starts a little smaller than it ends, growing out of the centre. */
+/** The card starts a little smaller than it ends, growing out of the center. */
 private const val APPEARANCE_START_SCALE = 0.92f

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.media
 
 import co.touchlab.kermit.Logger
@@ -75,7 +77,7 @@ internal class SupabaseMediaRepository(
         return withContext(ioDispatcher) {
             suspendRunCatching {
                 val size = files.size(localPath)
-                if (size <= 0 || size > MAX_STICKER_RENDER_BYTES) throw StickerImageSizeException()
+                if (size !in 1..MAX_STICKER_RENDER_BYTES) throw StickerImageSizeException()
                 files.readBytes(localPath).takeIf { it.size <= MAX_STICKER_RENDER_BYTES }
                     ?: throw StickerImageSizeException()
             }.fold(

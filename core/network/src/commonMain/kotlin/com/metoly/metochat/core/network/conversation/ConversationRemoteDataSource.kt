@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.network.conversation
 
 import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
@@ -20,7 +22,7 @@ public interface ConversationRemoteDataSource {
     public suspend fun createDirectConversation(friendId: String): String
 
     /**
-     * Deletes the conversation for the signed-in user only: its messages so far disappear for them
+     * Deletes the conversation for the signed-in user only: its messages so far disappear for them,
      * and it leaves their list until a new message arrives.
      */
     public suspend fun deleteConversation(conversationId: String)

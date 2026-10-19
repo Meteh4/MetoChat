@@ -1,9 +1,10 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.media
 
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.domain.media.video.VideoPreview
 import com.metoly.metochat.core.domain.media.video.VideoToolkit
-import kotlin.coroutines.coroutineContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
 import kotlinx.cinterop.ExperimentalForeignApi
@@ -11,6 +12,7 @@ import kotlinx.cinterop.addressOf
 import kotlinx.cinterop.useContents
 import kotlinx.cinterop.usePinned
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 // Wildcards: Objective-C category members (e.g. AVAsset.tracksWithMediaType) are Kotlin extensions.
@@ -60,7 +62,7 @@ internal class IosVideoToolkit(private val ioDispatcher: CoroutineDispatcher) : 
             // Each frame from the middle of its slice, so the strip spans the whole video; the
             // generator's default tolerance takes the nearest keyframe, which keeps a strip quick.
             for (index in 0 until frameCount) {
-                coroutineContext.ensureActive()
+                currentCoroutineContext().ensureActive()
                 val time = seconds * (2 * index + 1) / (2 * frameCount)
                 frameJpeg(generator, time)?.let(frames::add)
             }

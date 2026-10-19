@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0002: Messaging architecture
 
 - **Status:** Accepted
@@ -35,7 +36,7 @@ capped at 100 by `get_my_conversations`.
 Triggers call `realtime.send(..., private => true)`:
 
 | Topic | Event | Sent by | Meaning |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `conversation:<id>` | `messages_changed` | database (new message) | Refresh the open chat |
 | `conversation:<id>` | `typing` | clients (`{ user_id, is_typing }`) | Typing indicator |
 | `inbox:<user_id>` | `conversations_changed` | database (new message, new membership, read cursor moved) | Refresh the chat list / the open chat's header |
@@ -60,9 +61,9 @@ down each other's subscription. `SharedRealtimeChannels` (core:network) referenc
 Broadcast channels:
 - The first collector holds the topic; it is left 15 s after the last one stops.
 - Holding, joining and replacing lost channels belong to `RealtimeChannelSupervisor`, so
-  cancelling one collector never interrupts a join that another collector is waiting for
+  canceling one collector never interrupts a join that another collector is waiting for
   (superseded in detail by [ADR 0007](0007-self-healing-realtime.md)).
-- `broadcastIfJoined` only sends while the channel is `SUBSCRIBED`. Otherwise supabase-kt would fall
+- `broadcastIfJoined` only sends while the channel is `SUBSCRIBED`. Otherwise, supabase-kt would fall
   back to a REST call for every typing event.
 
 The chat list and the chat header share the `inbox:<uid>` channel and filter signals by `conversation_id`.
@@ -71,9 +72,9 @@ The chat list and the chat header share the `inbox:<uid>` channel and filter sig
 `SupabaseMessageRepository` keeps one store per `(user, conversation)` on the application scope:
 - **Remote and outgoing messages:** the store holds the remote pages plus the outgoing messages
   (`Sending` / `Failed`).
-- **Ordering:** messages are sent in order (an `UNDISPATCHED` start plus a send mutex). A message
+- **Ordering:** messages are sent in order (an `UNDISPATCHED` start plus a sending mutex). A message
   that fails stays visible and can be retried or discarded.
-- **Refreshing:** happens after every (re)join and on `messages_changed`. On failure it backs off
+- **Refreshing:** happens after every (re)join and on `messages_changed`. On failure, it backs off
   `2 s · 2^n`, up to 30 s.
 - **Cache size:** when nobody observes a conversation, its cache shrinks to the newest 50 messages.
   Returning to the chat then shows content instantly without keeping long histories in memory.
@@ -98,7 +99,7 @@ The ViewModel turns composer edits into signals (`toTypingSignals`):
 ## Deviations from PROJECT_RULES.md
 
 | Rule | Deviation | Reason |
-|---|---|---|
+| --- | --- | --- |
 | §8.3 core tables include `message_reads` | Read cursor `conversation_participants.last_read_at` | Decision 2: constant-size, one write per read, same features for 1:1 chats. |
 | §8.5 "new messages use Postgres Changes" | Database Broadcast (`realtime.send`) on private channels | Decision 3: Postgres Changes runs an RLS check per subscriber per change and cannot filter on membership. Broadcast is the documented approach for scale. |
 | §8.5 "every Postgres Changes collection uses a unique topic" | Broadcast topics are fixed (`conversation:<id>`, `inbox:<uid>`) and reference-counted | Private Broadcast authorization is per topic name, so topics cannot be random. Decision 4 handles the sharing. |

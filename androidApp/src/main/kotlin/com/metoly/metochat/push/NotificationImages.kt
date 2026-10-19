@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.push
 
 import android.content.Context
@@ -45,7 +47,7 @@ internal object NotificationImages {
         return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, options)
     }
 
-    /** The centre square of [bitmap] clipped to a circle, [size] pixels across. */
+    /** The center square of [bitmap] clipped to a circle, [size] pixels across. */
     fun circle(bitmap: Bitmap, size: Int): Bitmap {
         val output = createBitmap(size, size)
         val canvas = Canvas(output)
@@ -59,7 +61,7 @@ internal object NotificationImages {
         return output
     }
 
-    /** A disc in a colour drawn from [name] with its first letter, as the app's avatars fall back. */
+    /** A disc in a color drawn from [name] with its first letter, as the app's avatars fall back. */
     fun letterAvatar(name: String, size: Int): Bitmap {
         val output = createBitmap(size, size)
         val canvas = Canvas(output)
@@ -82,8 +84,19 @@ internal object NotificationImages {
 
     /** Writes [bitmap] as PNG into the notification cache and returns the file. */
     fun write(context: Context, name: String, bitmap: Bitmap): File {
-        val file = File(directory(context), "$name.png")
-        FileOutputStream(file).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+        val dir = directory(context)
+        val file = File(dir, "$name.png")
+        val temp = File.createTempFile("$name.", ".tmp", dir)
+        try {
+            FileOutputStream(temp).use { bitmap.compress(Bitmap.CompressFormat.PNG, 100, it) }
+            if (!temp.renameTo(file)) {
+                temp.copyTo(file, overwrite = true)
+                temp.delete()
+            }
+        } catch (error: Throwable) {
+            temp.delete()
+            throw error
+        }
         return file
     }
 

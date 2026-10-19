@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.profile.impl.ui
 
 import androidx.compose.foundation.layout.Arrangement
@@ -9,11 +11,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
@@ -27,13 +29,13 @@ import org.jetbrains.compose.resources.stringResource
 
 /**
  * What to do with the profile photo: choose a new one from the library, or remove the current
- * one — two tiles (R-COMP-47), the second in the error colour. Opened only while there is a
+ * one, as two tiles (R-COMP-47) with the second in the error color. Opened only while there is a
  * photo; without one the picker opens right away.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProfilePhotoSheet(onAction: (ProfileAction) -> Unit) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberMetoModalBottomSheetState(skipPartiallyExpanded = true)
     val colors = MaterialTheme.colorScheme
     MetoGlassModalBottomSheet(
         onDismissRequest = { onAction(ProfileAction.SheetDismissed) },

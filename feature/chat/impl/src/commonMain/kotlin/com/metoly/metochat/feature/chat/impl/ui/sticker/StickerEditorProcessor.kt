@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.sticker
 
 import androidx.compose.ui.geometry.Offset
@@ -61,7 +63,7 @@ internal fun applyStickerLasso(
                 for (x in startX until endX) {
                     for (sampleX in 0 until subSamples) {
                         val sample = x + (sampleX + 0.5f) / subSamples
-                        if (sample >= left && sample < right) coverage[x]++
+                        if (sample in left..<right) coverage[x]++
                     }
                 }
                 pair += 2

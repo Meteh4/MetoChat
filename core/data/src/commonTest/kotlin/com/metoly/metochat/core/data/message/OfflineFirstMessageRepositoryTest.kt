@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.common.AppResult
@@ -78,7 +80,7 @@ class OfflineFirstMessageRepositoryTest {
     /** A rejection that is not a network failure, so it is not retried. */
     private val rejected = IllegalStateException("Rejected by the server")
 
-    /** [scope] is the "application": cancelling it is like the app being killed. */
+    /** [scope] is the "application": canceling it is like the app being killed. */
     private fun TestScope.repository(
         scope: CoroutineScope = backgroundScope,
         imageCompressor: ImageCompressor = PassThroughImageCompressor,
@@ -93,7 +95,7 @@ class OfflineFirstMessageRepositoryTest {
                 files = files,
                 imageCompressor = imageCompressor,
                 videoInspector = videoInspector,
-                audioInspector = { AUDIO_DURATION_MILLIS },
+                audioInspector = { uri -> if (uri.isEmpty()) null else AUDIO_DURATION_MILLIS },
                 ioDispatcher = StandardTestDispatcher(testScheduler),
                 videoTranscoder = videoTranscoder,
             ),
@@ -595,7 +597,7 @@ class OfflineFirstMessageRepositoryTest {
         runCurrent()
         val id = latest.messages.single().id
 
-        val result = repository.editMessage(conversationId, id, "Hello")
+        val result = repository.editMessage(id, "Hello")
         runCurrent()
 
         assertEquals(AppResult.Success(Unit), result)
@@ -613,7 +615,7 @@ class OfflineFirstMessageRepositoryTest {
         val message = latest.messages.single()
         val uploaded = remote.stored.single().attachments.map { it.storagePath }
 
-        val result = repository.deleteMessageForEveryone(conversationId, message.id)
+        val result = repository.deleteMessageForEveryone(message.id)
         runCurrent()
 
         assertEquals(AppResult.Success(Unit), result)
@@ -629,7 +631,7 @@ class OfflineFirstMessageRepositoryTest {
         observe(repository)
         val one = latest.messages.last().id
 
-        val result = repository.deleteMessagesForMe(conversationId, listOf(one))
+        val result = repository.deleteMessagesForMe(listOf(one))
         runCurrent()
 
         assertEquals(AppResult.Success(Unit), result)
@@ -644,10 +646,15 @@ class OfflineFirstMessageRepositoryTest {
         observe(repository)
         val id = latest.messages.single().id
 
-        repository.setReaction(conversationId, id, "👍")
+        repository.setReaction(id, "👍")
         runCurrent()
 
         assertEquals(listOf(MessageReaction(UserId(ME), "👍")), latest.messages.single().reactions)
+
+        repository.setReaction(id, null)
+        runCurrent()
+
+        assertEquals(emptyList(), latest.messages.single().reactions)
     }
 
     @Test
@@ -658,8 +665,8 @@ class OfflineFirstMessageRepositoryTest {
         val id = latest.messages.single().id
         network.isOnline.value = false
 
-        assertEquals(AppResult.Failure(MessageError.Network), repository.setReaction(conversationId, id, "👍"))
-        assertEquals(AppResult.Failure(MessageError.Network), repository.deleteMessagesForMe(conversationId, listOf(id)))
+        assertEquals(AppResult.Failure(MessageError.Network), repository.setReaction(id, "👍"))
+        assertEquals(AppResult.Failure(MessageError.Network), repository.deleteMessagesForMe(listOf(id)))
     }
 
     @Test
@@ -670,7 +677,7 @@ class OfflineFirstMessageRepositoryTest {
         runCurrent()
         remote.actionError = rejected
 
-        val result = repository.editMessage(conversationId, latest.messages.single().id, "Changed")
+        val result = repository.editMessage(latest.messages.single().id, "Changed")
         runCurrent()
 
         assertEquals(AppResult.Failure(MessageError.Unknown), result)

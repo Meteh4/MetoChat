@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.domain.connectivity.usecase
 
 import com.metoly.metochat.core.domain.connectivity.repository.ConnectivityRepository

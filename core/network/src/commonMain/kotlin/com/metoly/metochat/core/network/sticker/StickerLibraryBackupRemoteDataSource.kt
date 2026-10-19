@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.network.sticker
 
 /** Private Supabase database rows and Storage objects for each signed-in user's sticker library. */

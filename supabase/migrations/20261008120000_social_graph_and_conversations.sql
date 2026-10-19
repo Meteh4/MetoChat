@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- Social graph (usernames, friendships), direct conversations and online presence.
 --
 -- Design notes:
@@ -18,7 +19,7 @@
 alter table public.profiles add column username text;
 
 -- Turns any text (display name, e-mail local part, ...) into a valid username base:
--- "Ömer Çelik" -> "omer_celik", "jane.doe-92" -> "jane_doe_92". At most 15 characters, so a
+-- "René Claire" -> "rene_claire", "jane.doe-92" -> "jane_doe_92". At most 15 characters, so a
 -- "_1234" suffix still fits the 20-character limit. Returns null when fewer than 3 characters remain.
 create function public.username_base(seed text)
 returns text

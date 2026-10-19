@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.profile.impl.ui
 
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +17,6 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -27,6 +28,7 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -53,7 +55,7 @@ internal fun ProfileBioSheet(
     onAction: (ProfileAction) -> Unit,
 ) {
     val isSavingState = rememberUpdatedState(sheet.isSaving)
-    val sheetState = rememberModalBottomSheetState(
+    val sheetState = rememberMetoModalBottomSheetState(
         skipPartiallyExpanded = true,
         confirmValueChange = { target -> !isSavingState.value || target != SheetValue.Hidden },
     )
@@ -91,7 +93,7 @@ internal fun ProfileBioSheet(
                 state = bioState,
                 label = stringResource(Res.string.profile_field_bio),
                 enabled = !sheet.isSaving,
-                errorText = sheet.error?.let { stringResource(it.bioMessage()) },
+                errorText = sheet.error?.let { stringResource(bioErrorMessage()) },
                 supportingText = stringResource(Res.string.profile_bio_counter, bioState.text.length, BioValidator.MAX_LENGTH),
                 leadingIcon = MetoIcons.Notes,
                 keyboardOptions = KeyboardOptions(

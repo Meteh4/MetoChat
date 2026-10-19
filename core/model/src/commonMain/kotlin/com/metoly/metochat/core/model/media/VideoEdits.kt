@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.model.media
 
 import kotlinx.serialization.Serializable
@@ -7,7 +9,7 @@ import kotlinx.serialization.Serializable
  * by the data layer when the message is prepared: the part that is kept, whether the sound goes
  * with it and how much it is reduced.
  *
- * @property trimStartMillis where the sent video starts in the picked one.
+ * @property trimStartMillis where the outgoing video starts in the picked one.
  * @property trimEndMillis where it ends; `null` keeps it to the end.
  * @property muted the sound is left out.
  * @property quality how much the picture is reduced ([MediaQuality.Standard] fits a phone
@@ -27,7 +29,7 @@ public data class VideoEdits(
     /** Nothing but the quality level: the video is sent whole, with its sound. */
     val isIdentity: Boolean get() = !isTrimmed && !muted
 
-    /** The length of the sent video when the picked one is [sourceDurationMillis] long. */
+    /** The length of the outgoing video when the picked one is [sourceDurationMillis] long. */
     public fun keptDurationMillis(sourceDurationMillis: Long): Long =
         ((trimEndMillis ?: sourceDurationMillis).coerceAtMost(sourceDurationMillis) - trimStartMillis).coerceAtLeast(0L)
 

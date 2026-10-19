@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.domain.media.video
 
 /**
@@ -15,6 +17,7 @@ public interface VideoToolkit {
      * over it, each at most [frameMaxDimension] px on its longer side. Never throws: a video that
      * cannot be read comes back with what could be read, possibly nothing.
      */
+    @Suppress("unused") // Used by platform implementations in androidMain and iosMain.
     public suspend fun preview(uri: String, frameCount: Int, frameMaxDimension: Int): VideoPreview
 }
 

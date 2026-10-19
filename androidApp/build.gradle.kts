@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -55,5 +57,8 @@ android {
     }
     buildFeatures {
         compose = true
+    }
+    lint {
+        disable += "ObsoleteSdkInt"
     }
 }

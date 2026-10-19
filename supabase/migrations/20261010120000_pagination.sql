@@ -1,3 +1,4 @@
+-- Copyright MetoChat contributors.
 -- =============================================================================================
 -- Pagination of every list that can grow without bound (PROJECT_RULES §8.4, ADR 0004).
 --
@@ -19,8 +20,8 @@
 -- ---------------------------------------------------------------------------------------------
 
 -- Display name (or username), lower-cased, with common accented Latin letters (Turkish included)
--- folded to their base letter, so that byte order is close to alphabetical order: "Çağla" sorts
--- with "c", not after "z". Clients never compute it: they store the value the server returns.
+-- folded to their base letter, so that byte order is close to alphabetical order: "Élodie" sorts
+-- with "e", not after "z". Clients never compute it: they store the value the server returns.
 create function public.profile_sort_key(p_display_name text, p_username text)
 returns text
 language sql

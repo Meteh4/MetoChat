@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0013: Notifications (push and in-app)
 
 - **Status:** Accepted
@@ -60,22 +61,22 @@ preference rows, their devices, the wording, the badge count, the deep link — 
 project that does not use push behaves exactly as before.
 
 Consequences of that split: the client never talks to `functions-kt` for notifications (the function
-is server-to-server, `verify_jwt = false` plus the shared secret — `supabase/config.toml`), the
+is server-to-server, `verify_jwt = false` plus the shared secret — `supabase/config.toml`). The
 secret never reaches a device, and a trigger can never be trusted to render a sentence.
 
-### 2. Delivering a notification must never break the write that caused it
+### 2. Delivering a notification must never break the database write that caused it
 
-The trigger functions swallow every error (`begin … exception when others then raise warning`), the
-function answers **200 for every well-formed event** (`{ "delivered": n }` or `{ "ignored": reason }`)
-so `pg_net` does not retry a notification that no longer makes sense, and delivery per device is
+The trigger functions swallow every error (`begin … exception when others then raise warning`), and
+the function answers **200 for every well-formed event** (`{ "delivered": n }` or `{ "ignored": reason }`)
+so `pg_net` does not retry a notification that no longer makes sense. Delivery per device is
 independent: one rejected device does not stop the others. `401` (wrong secret), `400` (unparsable
 JSON) and `500` (own environment secrets missing) are the only failures the caller can do anything
 about. Sending a message must not fail because a push provider was down.
 
 The function is idempotent in the sense that matters: it re-reads the row it is about (`message`,
 `friendship`, membership) and drops the notification when the world moved on (`deleted_at` set,
-request no longer `pending`, sender already unmounted, chat gone) or when it is stale (a message or
-request older than 10 minutes; a device nobody refreshed for 180 days).
+request no longer `pending`, sender already unmounted, chat gone). It also drops stale events (a
+message or request older than 10 minutes, or a device nobody refreshed for 180 days).
 
 ### 3. Android is targeted by the Firebase Installation ID, without the Google Services plugin
 
@@ -88,13 +89,13 @@ FID mode needs the FCM HTTP v1 `fid` field of the `message` object (never `token
 
 The SDK is configured by hand from four BuildKonfig values (`FIREBASE_ANDROID_APP_ID`,
 `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, `FIREBASE_SENDER_ID`, read from `local.properties`), so
-the build needs **neither `google-services.json` nor the Google Services Gradle plugin**: an
+the build needs **neither `google-services.json` nor the Google Services Gradle plugin**. An
 incomplete configuration simply means `isSupported = false` and the settings screen says so, instead
 of a silent no-op or a build that fails for people without a Firebase project.
 
 The default app is created by the app itself — `AndroidFirebaseApp`, called from
 `MetoChatApplication.onCreate` — and not by the SDK's startup provider, which is removed from the
-merged manifest: the `google_app_id` resource it reads only exists with the plugin, so on its own it
+merged manifest. The `google_app_id` resource it reads only exists with the plugin, so on its own it
 could do nothing but log *"Default FirebaseApp failed to initialize because no default options were
 found"* and leave the process without a default app. Which process matters: a push starts the app
 without a screen and hands the message straight to the messaging service, which resolves the default
@@ -108,10 +109,10 @@ telling the user.
 
 **Amendment (2026-10-15): the notification became a conversation.** [ADR 0023](0023-conversation-notifications.md)
 keeps everything above — data only, the app draws, the foreground stays silent — and makes the
-drawing a `MessagingStyle` thread with Reply and Mark-as-read actions, the picture of a message, three
-channels (`messages`, `groups`, `friend_requests`), conversation shortcuts, and a panel that follows
-the app (a chat opened or read anywhere drops its notification through a silent `conversation_read`
-push). The payload grew the parts it needs; `title` and `body` stay for older builds.
+drawing a `MessagingStyle` thread with Reply and Mark-as-read actions, the picture of a message, and
+three channels (`messages`, `groups`, `friend_requests`). It also adds conversation shortcuts and a
+panel that follows the app (a chat opened or read anywhere drops its notification through a silent
+`conversation_read` push). The payload grew the parts it needs; `title` and `body` stay for older builds.
 
 ### 4. iOS uses APNs directly, and the foreground stays silent
 
@@ -121,7 +122,7 @@ and the wording is in the APNs alert (`apns-topic` = bundle id, `apns-priority` 
 bridge (`iosApp/iosApp/Push/PushBridge.swift`, `PushAppDelegate`) reports the permission and the
 token to Kotlin through `IosPushBridge`, because Kotlin cannot subclass `UIApplicationDelegate`.
 
-`PushBridge` is the notification-centre delegate and returns **no presentation options** in
+`PushBridge` is the notification-center delegate and returns **no presentation options** in
 `willPresent`: a push that arrives while the app is on screen is not shown, the in-app banner takes
 over. Tapping a notification forwards the payload's `deep_link` to `handleDeepLink`, i.e. the same
 path an outside link takes.
@@ -156,7 +157,7 @@ text, attachment count) and the UI words it (R-LANG-3) — the same way the chat
 Both already answer a message through a surface of their own, and two surfaces answering one message
 at once was judged worse than either alone, so `AppNotificationLayer` (`shared/App.kt`) draws the
 banner only when `PushMessaging.platform` is `PushPlatform.Desktop`. It is a suspension, not a
-removal: the notification centre, the decider, the state and the deep link are untouched, and nothing
+removal: the notification center, the decider, the state and the deep link are untouched, and nothing
 is collected while the banner is off — switching it back on is that one condition.
 
 The cost is accepted knowingly and is worth restating, because it is the opposite of what this
@@ -186,7 +187,7 @@ Devices are the third piece: `device_tokens` holds one row per installation (uni
 `platform, token`, so re-registering moves ownership), written by `register_device_token` /
 `unregister_device_token`. The row is removed on **sign-out** and whenever the permission is revoked
 or the platform retires the target, so a second account on the same device never receives the first
-one's messages; the sender also drops tokens the provider rejects (FCM 404/`UNREGISTERED`, APNs 410
+one's messages. The sender also drops tokens the provider rejects (FCM 404/`UNREGISTERED`, APNs 410
 / `BadDeviceToken` / `Unregistered`) and rows nobody refreshed for 180 days.
 
 The client side of that is `PushRegistrationRepository.sync()`: signed in, push supported, permission
@@ -236,7 +237,7 @@ those hosts, iOS needs no extra configuration (`CFBundleURLTypes` already covers
   Android, the `APNS_*` secrets plus the entitlement enable iOS, and a project may use only one of
   them. `supabase/README.md` documents the steps; `send-push` skips a provider whose secrets are
   absent.
-- **Push is best effort by design.** A drop (provider outage, missing configuration, Vault secret
+- **Push is a best-effort channel by design.** A drop (provider outage, missing configuration, Vault secret
   missing, device without a token) is invisible to the user: the message is in the chat list, which
   is the source of truth. Delivery diagnostics live in the function log and in `net._http_response`.
 - **The notification wording lives in one place** (`supabase/functions/_shared/content.ts`), while

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.profile.impl.ui.storage
 
 import androidx.compose.runtime.Composable
@@ -34,7 +36,7 @@ private val PreviewFiles = persistentListOf(
     ),
     StoredFileUi(
         path = "c/u/4/0.pdf",
-        fileName = "Karadeniz Akşamları — café menu.pdf",
+        fileName = "Midnight Jazz — café menu.pdf",
         kind = MediaFileKind.Document,
         size = "1.2 MB",
         downloadedAt = DateLabel.Text("3 Oct"),

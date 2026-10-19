@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "UnstableApiUsage", "SpellCheckingInspection")
+
 rootProject.name = "MetoChat"
 
 pluginManagement {

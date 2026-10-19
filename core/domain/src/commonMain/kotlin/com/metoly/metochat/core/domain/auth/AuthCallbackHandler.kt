@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.domain.auth
 
 /** Handles auth redirect URLs (`metochat://auth-callback?...`) delivered by the platform. */

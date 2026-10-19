@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.decoration
 
 import androidx.compose.runtime.Immutable
@@ -16,7 +18,7 @@ import androidx.compose.ui.unit.LayoutDirection
  * scaled to fill the requested size.
  *
  * Uses the multiplatform Compose [PathParser] (not Android's `PathParser`/`android.graphics.Matrix`),
- * so it works in `commonMain` on every target. The path is parsed once and normalised to the
+ * so it works in `commonMain` on every target. The path is parsed once and normalized to the
  * origin; each outline only copies and scales it.
  */
 @Immutable
@@ -30,6 +32,7 @@ public object RoundedStarShape : Shape {
 
     private val pathSize: Size by lazy { normalizedPath.getBounds().size }
 
+    @Suppress("unused") // Shape contract requires layoutDirection and density.
     override fun createOutline(size: Size, layoutDirection: LayoutDirection, density: Density): Outline {
         val scale = Matrix().apply {
             scale(x = size.width / pathSize.width, y = size.height / pathSize.height)

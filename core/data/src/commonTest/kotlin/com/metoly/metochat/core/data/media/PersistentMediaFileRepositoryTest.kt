@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.media
 
 import com.metoly.metochat.core.common.AppResult
@@ -20,7 +22,7 @@ import kotlinx.coroutines.test.runTest
 
 /**
  * The store of the message files a device downloaded and kept. What it promises is what is on
- * disk: a file is fetched once and served from the device afterwards, a record of a file that is
+ * disk: a file is fetched once and served from the device afterward, a record of a file that is
  * gone is forgotten, a copy that lost its record is adopted, and a failed download leaves nothing
  * behind.
  */
@@ -83,7 +85,7 @@ class PersistentMediaFileRepositoryTest {
         store.ensureDownloaded(VOICE, "voice.m4a", MediaFileKind.Audio, sizeBytes = null) { progress += it }
 
         // Nothing is invented: the UI waits indeterminately instead of showing a made-up fraction.
-        assertEquals(listOf<Float?>(null, null, 1f), progress)
+        assertEquals(listOf(null, null, 1f), progress)
     }
 
     @Test
@@ -149,7 +151,7 @@ class PersistentMediaFileRepositoryTest {
         assertEquals(listOf(4L), stored.map { it.sizeBytes })
         assertEquals(listOf(DOWNLOADED_AT_MICROS), stored.map { it.downloadedAtMicros })
         assertEquals(listOf(false), stored.map { it.savedToDevice })
-        assertTrue(records.rows.value[CLIP]?.savedToDevice == true)
+        assertEquals(true, records.rows.value[CLIP]?.savedToDevice)
     }
 
     @Test

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.profile.impl.ui
 
 import com.metoly.metochat.core.model.user.ProfileError
@@ -61,4 +63,4 @@ internal fun ProfileFieldError.usernameMessage(): StringResource = when (this) {
     ProfileFieldError.Taken -> Res.string.profile_error_username_taken
 }
 
-internal fun ProfileFieldError.bioMessage(): StringResource = Res.string.profile_error_bio_too_long
+internal fun bioErrorMessage(): StringResource = Res.string.profile_error_bio_too_long

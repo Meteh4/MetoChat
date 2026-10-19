@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.buildlogic
 
 import com.android.build.api.dsl.KotlinMultiplatformAndroidLibraryTarget
@@ -26,6 +28,10 @@ internal fun Project.configureKotlinMultiplatform() {
         jvm()
         iosArm64()
         iosSimulatorArm64()
+
+        compilerOptions {
+            freeCompilerArgs.add("-Xexpect-actual-classes")
+        }
 
         // kotlin.time.Instant (R-DC-10) and kotlin.uuid.Uuid are used project-wide.
         sourceSets.configureEach {

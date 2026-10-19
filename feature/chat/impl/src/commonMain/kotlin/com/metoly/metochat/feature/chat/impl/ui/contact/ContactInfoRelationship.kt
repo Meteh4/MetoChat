@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.contact
 
 import androidx.compose.foundation.layout.Arrangement
@@ -150,7 +152,7 @@ internal fun ContactPrivacySection(
     }
 }
 
-/** A tile for an action that takes something away: named and lit in the error colour. */
+/** A tile for an action that takes something away: named and lit in the error color. */
 @Composable
 private fun DestructiveTile(
     title: String,

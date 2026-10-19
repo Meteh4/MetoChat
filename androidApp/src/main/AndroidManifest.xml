@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--suppress SpellCheckingInspection -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
@@ -96,20 +97,21 @@
 
         <!--
             Firebase Cloud Messaging. The installation is registered under its Firebase Installation
-            ID (the meta-data flag below), never under the deprecated registration token, and the app
+            ID (the meta-data flag below), never under the deprecated registration token. The app
             initializes Firebase itself from the values of `local.properties`
             (see `FirebaseAndroidConfig`), so no google-services.json and no Google Services plugin
             are needed.
         -->
         <!--
             The SDK's startup provider initializes the default app from the `google_app_id` resource,
-            which only the Google Services plugin writes; this build has none (ADR 0013), so the
+            which only the Google Services plugin writes. This build has none (ADR 0013), so the
             provider could only log "no default options were found" and leave the process without a
             Firebase app until the app made one. `MetoChatApplication` initializes Firebase itself,
             before any component of the process can run, so the provider is removed from the merge.
         -->
         <provider
             android:name="com.google.firebase.provider.FirebaseInitProvider"
+            android:authorities="${applicationId}.firebaseinitprovider"
             tools:node="remove" />
 
         <meta-data

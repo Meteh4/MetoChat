@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.media
 
 import kotlinx.serialization.Serializable
@@ -6,6 +8,7 @@ import kotlinx.serialization.Serializable
 internal interface VideoInspector {
 
     /** Never throws: unknown values are `null` (the bubble then shows a placeholder). */
+    @Suppress("unused") // Used by platform implementations in androidMain and iosMain.
     suspend fun inspect(uri: String): VideoDetails
 }
 

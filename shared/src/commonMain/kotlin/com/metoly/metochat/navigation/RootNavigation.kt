@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.navigation
 
 import androidx.compose.foundation.layout.Box
@@ -49,7 +51,7 @@ internal fun RootNavigation(root: RootState, appViewModel: AppViewModel) {
     val backStack = rememberNavBackStack(NavSavedStateConfiguration, root.startDestination())
     val navigator = remember(backStack) { Navigator(backStack) }
     val entryProvider = remember(navigator, installers) {
-        entryProvider<NavKey> {
+        entryProvider {
             installers.forEach { installer -> with(installer) { install(navigator) } }
         }
     }
@@ -79,8 +81,8 @@ internal fun RootNavigation(root: RootState, appViewModel: AppViewModel) {
                 onBack = { navigator.goBack() },
                 contentAlignment = contentAlignment,
                 entryDecorators = listOf(
-                    rememberSaveableStateHolderNavEntryDecorator<NavKey>(),
-                    rememberViewModelStoreNavEntryDecorator<NavKey>(),
+                    rememberSaveableStateHolderNavEntryDecorator(),
+                    rememberViewModelStoreNavEntryDecorator(),
                 ),
                 sceneStrategies = sceneStrategies,
                 sizeTransform = transitions.sizeTransform,

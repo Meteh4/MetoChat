@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.model.sticker
 
 import kotlinx.serialization.Serializable
@@ -50,7 +52,7 @@ public sealed interface StickerRef {
     public data class Bundled(val id: String) : StickerRef
 }
 
-/** A sticker the user sent lately; the library lists them newest first. */
+/** A sticker the user sent lately; the library lists the newest ones first. */
 @Serializable
 public data class RecentSticker(
     public val ref: StickerRef,

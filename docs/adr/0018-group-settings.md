@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0018: Group settings — one overview sheet, pages for each change
 
 - **Status:** Accepted
@@ -8,10 +9,10 @@
 The group management sheet (Groups tab → a group's menu → "Group settings") was a single tall form:
 a photo header, an always-editable name field with its own Save button, a members list with role
 menus, a friend picker that unfolded in place, and a text-button to leave. It did everything the
-group RPCs allow, but in none of the app's own language — no tiles, no lit discs, no glass pencil,
-Material rows divided by lines — and it had none of what a member expects of a group's settings in a
-chat app: no way to silence the group, no confirmation before removing somebody, no way to take a
-photo away again.
+group RPCs allow, but in none of the app's own language (no tiles, no lit discs, no glass pencil,
+Material rows divided by lines). It also lacked what a member expects of a group's settings in a
+chat app: no way to silence the group, no confirmation before removing somebody, and no way to take
+a photo away again.
 
 The profile tab had meanwhile settled the app's settings language ([ADR 0017](0017-profile-editing.md),
 `MetoSettingTile` / `MetoDisclosureRow`, R-COMP-47): an editable avatar, captioned groups of tiles
@@ -25,11 +26,10 @@ mute (`set_conversation_muted`, [ADR 0013](0013-notifications.md)) that the chat
 `GroupDialogUi.Manage` is one dialog with a `page` (`Overview`, `Photo`, `Name`, `Members`). The
 overview (`GroupSettingsSheet`) is the profile tab in miniature: the group photo in a
 `MetoEditableAvatar` (administrators; a plain photo for members), the name and "N members · M
-administrators", then captioned tiles — *Group*: name (administrators), members; *For you*:
-notifications — and, apart from them, "Leave group" in the error colour. Each tile that changes
-something opens a sheet of its own **over** the overview (`GroupNameSheet`, `GroupPhotoSheet`,
-`GroupMembersSheet`), exactly as the profile does, so a change is one task on one sheet with one
-button, and the overview is still there when it is done.
+administrators", then captioned tiles (*Group*: name and members; *For you*: notifications) and,
+apart from them, "Leave group" in the error color. Each tile that changes something opens a sheet of
+its own **over** the overview (`GroupNameSheet`, `GroupPhotoSheet`, `GroupMembersSheet`), as the
+profile does, so a change is one task on one sheet with one button and the overview stays underneath.
 
 The name is no longer edited in place: the sheet keeps its own draft (`rememberTextFieldState`)
 and sends `SaveTitle(title)` once; `ManageTitleChanged` is gone from the contract. Saving closes the
@@ -61,20 +61,20 @@ The notifications tile carries a `MetoGlassToggle` meaning "notifications on". S
 the app's menu (`MetoDropdownMenu`, anchored at the switch) with the chat's four durations
 (`MuteDuration`); switching on unmutes without a question. The tile's second line says what is in
 force ("On", "Muted until 18:30", "Muted until Tomorrow, 09:00", "Muted until you turn them back
-on"); the end time is formatted in the view model with `MetoDateTimeFormatter` into a `MuteEndUi`
+on"). The end time is formatted in the view model with `MetoDateTimeFormatter` into a `MuteEndUi`
 (`Today(time)` / `OnDay(day, time)`), so the composable only prints. `SetConversationMutedUseCase`
 is reused unchanged; its errors arrive as `GroupsEffect.ShowMuteError`.
 
 While here, `MuteDuration.endsAt` was fixed: `Always` returned `null`, which `set_conversation_muted`
 reads as *unmute*, so "mute until further notice" silently did nothing. It now returns
-`MuteDuration.Forever` (`9999-12-31T23:59:59Z`), and `isForever` recognises it on the way back.
+`MuteDuration.Forever` (`9999-12-31T23:59:59Z`), and `isForever` recognizes it on the way back.
 
 ### 5. Removing a group photo is a server function
 
 `set_group_photo` only accepts a freshly uploaded object, so a photo could be replaced but never
 taken away. `remove_group_photo(p_conversation_id)` (`20261020120000_group_photo_removal.sql`,
 administrators only, `security definer` like its siblings) clears `group_photo_path` and returns
-the old path, which the client deletes from the bucket afterwards; a failed storage delete leaves
+the old path, which the client deletes from the bucket afterward; a failed storage delete leaves
 only an orphan object, never a dangling reference. `GroupRepository.removeGroupPhoto` and
 `RemoveGroupPhotoUseCase` complete the stack. The photo sheet offers it only while there is a photo;
 without one the pencil opens the library directly.
@@ -100,7 +100,7 @@ page motion) with a back arrow, rather than unfolding inside it.
   sheets dim the tab. System back closes the topmost sheet only.
 - Feedback belongs to the sheet it concerns. A modal sheet covers the screen's toast host, so each
   group sheet hosts the shared `MetoToastState` itself (`GroupSheetToast`), only the sheet on top at
-  a time; the one message that arrives after the sheets are gone — a new group whose photo did not
+  a time. The one message that arrives after the sheets are gone — a new group whose photo did not
   upload — goes to the app-wide `LocalMetoToaster`, over the chat that just opened.
 
 ## Addendum: the photo that was never shown (migration `20261021120000`)
@@ -109,7 +109,7 @@ page motion) with a back arrow, rather than unfolding inside it.
 from an older copy of the function, without the `group_photo_path` column that
 `20261015120800` had added. Uploads and `set_group_photo` succeeded, but every refreshed row came
 back without the path, so no client ever showed a group photo and changing one looked like a
-no-op (its error, when there was one, was hidden behind the sheet — see the consequence above).
+no-op (its error, when there was one, was hidden behind the sheet — see the preceding consequence).
 The migration restores the column; the chat's top bar now shows the photo too
 (`ChatPeerUi.groupPhotoPath`). Lesson for later return-type changes: recreate a function from its
 *latest* definition in the migrations, not from the version that introduced it.

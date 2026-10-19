@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.haptics
 
 import androidx.compose.runtime.Composable
@@ -37,7 +39,7 @@ public class MetoHaptics internal constructor(private val feedback: HapticFeedba
         feedback.performHapticFeedback(HapticFeedbackType.LongPress)
     }
 
-    /** Something the user started was thrown away, e.g. a cancelled recording. */
+    /** Something the user started was thrown away, e.g. a canceled recording. */
     public fun discarded() {
         feedback.performHapticFeedback(HapticFeedbackType.ToggleOff)
     }
@@ -96,7 +98,7 @@ public fun HapticOnNewValue(value: Any?, perform: MetoHaptics.() -> Unit) {
     // Plain holder: what was last seen, never read by composition.
     val lastSeen = remember { arrayOf(value) }
     LaunchedEffect(value) {
-        if (value != null && value != lastSeen[0]) haptics.perform()
+        if (value != null && value != lastSeen[0]) perform(haptics)
         lastSeen[0] = value
     }
 }

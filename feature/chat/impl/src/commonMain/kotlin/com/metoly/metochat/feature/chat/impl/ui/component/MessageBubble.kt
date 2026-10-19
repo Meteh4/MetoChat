@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.component
 
 import androidx.compose.animation.AnimatedVisibility
@@ -110,7 +112,7 @@ private val MediaInset = MetoSpacing.xxs
  * - Long press (anywhere, also on photos) starts or extends multi-selection; swiping towards the
  *   end replies (stored messages only) when selection mode is inactive.
  * - Outside selection mode, a failed own message opens Retry / Delete when tapped, and a sending
- *   one with files can be cancelled.
+ *   one with files can be canceled.
  *
  * Motion: the bubble resizes smoothly when it is edited or deleted, reactions and the failure
  * note expand in, and a long press briefly presses the bubble in. Nothing animates when a row

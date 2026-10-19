@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.profile.impl.ui.storage
 
 import com.metoly.metochat.core.common.AppResult
@@ -175,6 +177,40 @@ class StorageViewModelTest {
         assertEquals(1, store.deleteAllCount)
         assertTrue(viewModel.state.value.files.isEmpty())
         assertFalse(viewModel.state.value.isDeleteAllConfirmationVisible)
+    }
+
+    @Test
+    fun duplicateDeleteSelectedActionsRunOnlyOnceWhileDeletionIsInFlight() = runTest(dispatcher) {
+        val viewModel = createViewModel()
+        store.files.value = listOf(file("c/u/1/0.jpg", 486_000))
+        advanceUntilIdle()
+
+        viewModel.onAction(StorageAction.EnterSelectionMode("c/u/1/0.jpg"))
+        advanceUntilIdle()
+
+        viewModel.onAction(StorageAction.DeleteSelected)
+        viewModel.onAction(StorageAction.DeleteSelected)
+        advanceUntilIdle()
+
+        assertEquals(listOf("c/u/1/0.jpg"), store.deleted)
+        assertFalse(viewModel.state.value.isDeleting)
+    }
+
+    @Test
+    fun selectedPathsArePrunedWhenStoreRemovesFileExternally() = runTest(dispatcher) {
+        val viewModel = createViewModel()
+        store.files.value = listOf(file("c/u/1/0.jpg", 1_000), file("c/u/2/0.jpg", 2_000))
+        advanceUntilIdle()
+
+        viewModel.onAction(StorageAction.EnterSelectionMode())
+        viewModel.onAction(StorageAction.SelectAll)
+        advanceUntilIdle()
+        assertEquals(listOf("c/u/1/0.jpg", "c/u/2/0.jpg"), viewModel.state.value.selectedPaths)
+
+        store.files.value = listOf(file("c/u/2/0.jpg", 2_000))
+        advanceUntilIdle()
+
+        assertEquals(listOf("c/u/2/0.jpg"), viewModel.state.value.selectedPaths)
     }
 }
 

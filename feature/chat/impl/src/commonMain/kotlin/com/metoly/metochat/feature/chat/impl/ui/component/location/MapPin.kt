@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.component.location
 
 import androidx.compose.animation.core.animateFloatAsState
@@ -27,7 +29,7 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.location_pin_description
 import org.jetbrains.compose.resources.stringResource
 
-/** The pin's head radius; the pin is two of these wide and three tall, its tip two below the head's centre. */
+/** The pin's head radius; the pin is two of these wide and three tall, its tip two below the head's center. */
 private val PinHeadRadius = 12.dp
 private val PinWidth = PinHeadRadius * 2
 private val PinHeight = PinHeadRadius * 3
@@ -50,10 +52,10 @@ private val PinOutlineColor = Color.Black.copy(alpha = 0.22f)
 private val ShadowColor = Color.Black.copy(alpha = 0.32f)
 
 /**
- * A map pin drawn with its tip at the centre of its own box, so a box centred on the map (or an
- * `OsmMapMarker`) points exactly at the spot. While [lifted] (the map is moving under it) the pin
- * rises and its shadow shrinks, and it drops back when the map rests — the pick-and-drop of every
- * maps app (R-MOT-1). The values are read in the draw phase only (R-MOT-4).
+ * A map pin drawn with its tip at the center of its own box, so a box centered on the map (or an
+ * `OsmMapMarker`) points at the spot. While [lifted] (the map is moving under it) the pin rises
+ * and its shadow shrinks, and it drops back when the map rests — the pick-and-drop of every maps
+ * app (R-MOT-1). The values are read in the draw phase only (R-MOT-4).
  */
 @Composable
 internal fun MapPin(modifier: Modifier = Modifier, lifted: Boolean = false) {

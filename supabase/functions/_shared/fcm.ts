@@ -1,3 +1,4 @@
+// Copyright MetoChat contributors.
 // Firebase Cloud Messaging HTTP v1.
 //
 // Android installations are targeted by their **Firebase Installation ID** (FID), the identifier the

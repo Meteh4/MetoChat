@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.foundation.layout.Arrangement
@@ -16,7 +18,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.takeOrElse
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 
-/** The answers, stacked: the confirm filled, the alternatives tonal, the way out quiet and last. */
+/** The answers, stacked: the confirmation filled, the alternatives tonal, the way out quiet and last. */
 @Composable
 internal fun DialogButtons(
     confirm: MetoDialogAction?,

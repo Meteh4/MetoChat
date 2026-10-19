@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.model.auth
 
 import kotlinx.serialization.Serializable
@@ -18,7 +20,7 @@ public sealed interface AuthState {
 
     /**
      * The user verified a password recovery code and holds a temporary session.
-     * Only the "set new password" screen may be shown until recovery is completed or cancelled.
+     * Only the "set new password" screen may be shown until recovery is completed or canceled.
      */
     @Serializable
     public data class PasswordRecovery(val user: AuthUser) : AuthState

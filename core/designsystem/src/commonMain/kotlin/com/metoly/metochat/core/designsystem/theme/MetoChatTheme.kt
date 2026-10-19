@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.theme
 
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -35,4 +37,5 @@ public fun MetoChatTheme(
 
 /** Returns the platform dynamic color scheme, or `null` when unsupported. */
 @Composable
+@Suppress("unused") // Used by the Android actual implementation.
 internal expect fun platformDynamicColorScheme(darkTheme: Boolean): ColorScheme?

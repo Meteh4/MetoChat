@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.attachment.editor
 
 import androidx.compose.ui.geometry.Offset
@@ -72,12 +74,11 @@ internal fun StickerOrientation.toCanvas(point: Offset, footprint: Rect): Offset
     return Offset(footprint.left + shown.x * footprint.width, footprint.top + shown.y * footprint.height)
 }
 
-/** The inverse of [toCanvas]; [clamp] pins points outside the photo to its edge instead of returning `null`. */
-internal fun StickerOrientation.toSource(position: Offset, footprint: Rect, clamp: Boolean): Offset? {
+/** The inverse of [toCanvas]; pins points outside the photo to its edge. */
+internal fun StickerOrientation.toSource(position: Offset, footprint: Rect): Offset? {
     if (footprint.width <= 0f || footprint.height <= 0f) return null
     val u = (position.x - footprint.left) / footprint.width
     val v = (position.y - footprint.top) / footprint.height
-    if (!clamp && (u < 0f || u > 1f || v < 0f || v > 1f)) return null
     return toSource(Offset(u.coerceIn(0f, 1f), v.coerceIn(0f, 1f)))
 }
 
@@ -94,7 +95,7 @@ internal fun StickerOrientation.sourceRotationDelta(shownDelta: Float): Float =
 /** The shorter side of a footprint, which widths and font sizes are fractions of. */
 internal val Rect.shorterSide: Float get() = min(width, height)
 
-/** The largest rectangle of [aspect] (width / height) centred in [bounds]; the whole of [bounds] when `null`. */
+/** The largest rectangle of [aspect] (width / height) centered in [bounds]; the whole of [bounds] when `null`. */
 internal fun EditRectUi.centredWithAspect(aspect: Float?, shownSize: IntSize): EditRectUi {
     if (aspect == null || aspect <= 0f || shownSize.width <= 0 || shownSize.height <= 0) return this
     val boundsWidth = width * shownSize.width

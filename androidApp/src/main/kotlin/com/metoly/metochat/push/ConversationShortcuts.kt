@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.push
 
 import android.content.Context
@@ -42,11 +44,6 @@ internal object ConversationShortcuts {
             }
             .build()
         runCatching { ShortcutManagerCompat.pushDynamicShortcut(context, shortcut) }
-    }
-
-    /** Forgets one conversation's shortcut (the user left the chat, or it was deleted). */
-    fun remove(context: Context, conversationId: String) {
-        runCatching { ShortcutManagerCompat.removeLongLivedShortcuts(context, listOf(conversationId)) }
     }
 
     /** Forgets every shortcut: nothing of an account may outlive its sign-out. */

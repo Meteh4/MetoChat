@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
 import androidx.compose.animation.AnimatedContent
@@ -74,7 +76,7 @@ private enum class AudioControlKind { Upload, Busy, Downloading, Download, Play 
 
 /**
  * The leading control of a voice or audio bubble, built in the app's lit-disc language
- * ([MetoIconDisc], R-COMP-24, R-COMP-49, R-COMP-50): a circular disc lit from the centre outward in
+ * ([MetoIconDisc], R-COMP-24, R-COMP-49, R-COMP-50): a circular disc lit from the center outward in
  * its subject [tint], shrinking on press and popping on activation without a Material ripple.
  */
 @Composable
@@ -106,7 +108,7 @@ internal fun AudioControlButton(
         label = "audioControlTint",
     )
     val baseIntensity by animateFloatAsState(
-        targetValue = if ((isPressed && canClick) || isPlaying) MetoIconDiscDefaults.PressedLight else MetoIconDiscDefaults.IdleLight,
+        targetValue = if ((isPressed && canClick) || isPlaying) MetoIconDiscDefaults.PRESSED_LIGHT else MetoIconDiscDefaults.IDLE_LIGHT,
         animationSpec = motion.fastEffectsSpec(),
         label = "audioControlLight",
     )

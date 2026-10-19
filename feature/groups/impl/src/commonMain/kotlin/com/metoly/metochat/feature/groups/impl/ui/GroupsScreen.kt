@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.groups.impl.ui
 
 import androidx.compose.foundation.layout.Box
@@ -9,7 +11,6 @@ import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -145,7 +146,7 @@ internal fun GroupsScreen(
                 )
             }
             // Glass blurs what is drawn behind it, so the button sits here beside the list, as
-            // ChatScreen draws its glass, instead of in the Scaffold's FAB slot: that slot is a
+            // ChatScreen draws its glass, instead of in the Scaffold's FAB slot. That slot is a
             // separate subcomposition outside the backdrop source's subtree.
             CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
                 MetoGlassFab(
@@ -156,7 +157,7 @@ internal fun GroupsScreen(
                     shape = CircleShape,
                     size = MetoSpacing.floatingActionButtonSize,
                     // MetoGlassFab's glass is the message field's by default; only the icon
-                    // colour is the brand accent here.
+                    // color is the brand accent here.
                     contentColor = MaterialTheme.colorScheme.primary,
                 ) {
                     Icon(

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.attachment.editor
 
 import androidx.compose.ui.geometry.Rect
@@ -35,10 +37,10 @@ import kotlinx.coroutines.IO
 import kotlinx.coroutines.withContext
 
 /**
- * Bakes a photo's edits into a new file in the app's cache: the photo is decoded at the size the
+ * Bakes a photo's edits into a new file in the app's cache. The photo is decoded at the size the
  * app sends (so an edited photo is capped at [MessageLimits.MAX_IMAGE_DIMENSION]), drawn through
- * the same [drawEditedPhoto] the editor shows, and encoded as JPEG — or PNG when the original was
- * one, so transparency and sharp graphics survive. Returns `null` when anything fails; the caller
+ * the same [drawEditedPhoto] the editor shows, and encoded as JPEG or PNG when the original was
+ * one so transparency and sharp graphics survive. Returns `null` when anything fails; the caller
  * tells the user and keeps the original.
  */
 internal suspend fun renderEditedPhoto(

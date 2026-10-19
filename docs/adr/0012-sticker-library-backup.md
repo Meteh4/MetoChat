@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0012: Offline-first sticker library with private account backup
 
 - **Status:** Accepted

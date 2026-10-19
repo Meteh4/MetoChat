@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.conversations.impl.ui.model
 
 import androidx.compose.runtime.Immutable
@@ -31,10 +33,10 @@ internal data class ConversationItemUi(
 )
 
 /**
- * The newest message of a chat, summarised for one line: the text (or caption / place name) and,
+ * The newest message of a chat, summarized for one line: the text (or caption / place name) and,
  * for media, what kind it is so the row can show an icon and a label such as "Photo".
  *
- * @property text on a single line; empty when the message has none (e.g. a photo without caption).
+ * @property text on a single line; empty when the message has none (e.g., a photo without caption).
  * @property attachmentCount photos of an album.
  * @property detail the file name of a document or the length of a voice message or video ("0:07").
  */

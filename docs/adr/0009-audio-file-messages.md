@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0009: Audio file messages and sound in the media viewer
 
 - **Status:** Accepted
@@ -42,7 +43,7 @@ there.
     - Desktop: Java Sound, which reads fewer formats; when it cannot read a file, the file is
       sent without a length.
   - When the platform reports an odd type (`application/ogg`), the file name decides.
-- **Picking.** The attach panel has an **Audio** entry. It opens FileKit's file picker filtered
+- **Picking.** The attachment panel has an **Audio** entry. It opens FileKit's file picker filtered
   to `MessageLimits.AUDIO_FILE_EXTENSIONS`, so no permission is needed. Some platforms let
   other files through this picker; those files are sent as documents (`AttachSource.Audio`,
   `audioKindOf`).

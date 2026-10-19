@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.data.connectivity
 
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository

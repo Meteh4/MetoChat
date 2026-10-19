@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0004: Pagination of every growing list, offline first
 
 - **Status:** Accepted
@@ -28,7 +29,7 @@ defaults to 50 and is clamped to 1–100. Without a cursor the RPC returns the f
 app versions keep working.
 
 | List | RPC | Order (total) |
-|---|---|---|
+| --- | --- | --- |
 | Messages | `get_messages` (M3/M4) | `created_at desc, id desc` |
 | Conversations | `get_my_conversations` | `coalesce(last_message_at, created_at) desc, id desc` |
 | Friends | `get_friends` | `profile_sort_key(display_name, username) collate "C", id` |
@@ -43,7 +44,7 @@ app versions keep working.
 
 ### 2. Room 3 as the device database (`core:database`)
 - **Room 3** (`androidx.room3`), stable and multiplatform, runs on the **bundled SQLite driver**.
-  Every platform therefore gets the same SQLite version and the same behaviour.
+  Every platform therefore gets the same SQLite version and the same behavior.
   - Rejected: SQLDelight (SQL-first, more boilerplate for observing queries) and a hand-made file
     cache (no queries, no transactions).
 - **Tables:** `conversations`, `messages`, `outbox`, `friends`, `friend_requests`, `profiles`,

@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # Supabase backend
 
 MetoChat uses Supabase for its whole backend: authentication, database, RPCs and Realtime. Everything here is versioned;
@@ -48,7 +49,7 @@ applies only the missing ones, in file-name order. Check first with `supabase mi
 If you prefer the dashboard, apply the same values by hand:
 
 | Setting | Where | Value |
-|---|---|---|
+| --- | --- | --- |
 | Site URL | Authentication > URL Configuration | `metochat://auth-callback` |
 | Redirect URLs | Authentication > URL Configuration | `metochat://auth-callback`, `http://localhost:*`, `http://localhost:*/**` |
 | Email provider | Authentication > Sign In / Providers > Email | Enabled, **Confirm email** on |
@@ -71,7 +72,7 @@ the built-in sender is heavily rate-limited, only delivers to members of your Su
 and meant for testing only. Example with [Resend](https://resend.com):
 
 | Field | Value |
-|---|---|
+| --- | --- |
 | Host | `smtp.resend.com` |
 | Port | `465` |
 | Username | `resend` |
@@ -85,7 +86,7 @@ After saving, raise the email limit under Authentication > Rate Limits and paste
 [App Password](https://support.google.com/accounts/answer/185833) (never the normal account password).
 
 | Field | Value |
-|---|---|
+| --- | --- |
 | Host | `smtp.gmail.com` |
 | Port | `587` (465 often fails for personal Gmail accounts) |
 | Username | Your Gmail address |
@@ -107,7 +108,7 @@ Supabase session (`id_token` grant, with a hashed nonce). The browser OAuth flow
 fallback where no native option exists or a native provider is not configured:
 
 | Platform | Google | Apple |
-|---|---|---|
+| --- | --- | --- |
 | Android | Native (Credential Manager bottom sheet) | Browser (Custom Tabs), Apple has no Android SDK |
 | iOS | Native (GoogleSignIn SDK) | Native (Sign in with Apple sheet) |
 | Desktop | System browser, redirect to `http://localhost:<port>` | Same |
@@ -165,7 +166,7 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 ## 4. Schema
 
 | Table | Purpose | RLS |
-|---|---|---|
+| --- | --- | --- |
 | `profiles` | Public profile per user (`username`, `display_name`, `avatar_url`, and since `20261019120000_profile_details.sql` `first_name` 2–32, `last_name` ≤32, `bio` ≤140). Created by the `on_auth_user_created` trigger from the sign-up metadata (`display_name`, or `full_name` / `name` from OAuth), which also generates a unique `username` (`^[a-z0-9_]{3,20}$`). Once a user entered a first name, the `profiles_sync_display_name` trigger keeps `display_name` = `first_name last_name` (≤65), so every RPC keeps reading `display_name`. | Select: signed-in users. Update: own row only (the app edits names, username, bio and `avatar_url` through it; a taken username is refused by `profiles_username_key`). No client inserts/deletes. |
 | `friendships` | One row per pair: `requester_id`, `addressee_id`, `status` (`pending` / `accepted` / `declined`). | Select: own rows only. No direct writes. |
 | `conversations` | A chat (`kind` direct / group, `created_at`, `last_message_at`). | Select: participants only. No direct writes. |
@@ -180,7 +181,7 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 Social-graph and chat writes go through `security definer` RPCs that enforce the rules atomically (no self-friendship, chats only between friends, one direct chat per pair). Sticker backups use authenticated table upserts protected by the RLS policies below:
 
 | RPC | Used by |
-|---|---|
+| --- | --- |
 | `send_friend_request(p_addressee_id)` | Add friend sheet. Returns `accepted` when the other user had already asked you. |
 | `respond_to_friend_request(p_request_id, p_accept)` | Add friend sheet, incoming requests |
 | `get_incoming_friend_requests(p_before_sent_at?, p_before_id?, p_limit = 50)` | Add friend sheet, keyset pagination (newest first) |
@@ -215,7 +216,7 @@ Group photos and server-persisted join / leave events are added by `202610151207
 **Storage.** Photos, videos, voice messages and documents are stored in the **private** bucket `chat-media` (50 MB per file, the free-plan limit), created by `20261009120000_media_messages.sql`:
 
 | Path | Who may read | Who may upload | Who may delete |
-|---|---|---|---|
+| --- | --- | --- | --- |
 | `<conversation_id>/<sender_id>/<client_id>/<index>.<ext>` | Participants of the conversation | The user `<sender_id>`, if they are a participant | The sender, while no message references the file |
 | `<conversation_id>/<admin_user_id>/<photo_id>/group-photo.jpg` | Participants of the group | A participant may upload into their own folder; only an administrator can set the current photo path | The uploader, while no message references the file |
 
@@ -244,7 +245,7 @@ so avatar URLs can be cached forever. See [ADR 0017](../docs/adr/0017-profile-ed
 **Realtime.** Everything runs on **private** channels authorized by RLS policies on `realtime.messages` (Realtime Authorization):
 
 | Channel | Events | Who may join |
-|---|---|---|
+| --- | --- | --- |
 | `online-users` | Presence (online status) | Signed-in users |
 | `conversation:<id>` | `messages_changed` (sent by a trigger via `realtime.send`), `typing` (sent by clients) | Participants |
 | `inbox:<user_id>` | `conversations_changed` (new message, new chat, read cursor moved) | That user only |
@@ -328,7 +329,7 @@ none of which are shared between Android and iOS.
 ### 5.1 Where each value comes from
 
 | Value | Where it comes from |
-|---|---|
+| --- | --- |
 | `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Injected by the platform into every Edge Function, nothing to set. Manually: Dashboard > Project Settings > API (project URL) and API keys (the `service_role` / secret key — server side only, it must never reach the app). |
 | `PUSH_WEBHOOK_SECRET` | Invented here; nobody issues it: `openssl rand -hex 32`. The database trigger sends it as `x-metochat-push-secret`, so the same value goes into the Vault secret `notification_push_secret`, otherwise the function answers `401` to the triggers. |
 | Vault `notification_push_url` | `https://<project-ref>.supabase.co/functions/v1/send-push`; `<project-ref>` is the one in the dashboard URL (`supabase projects list`). Local stack: `http://kong:8000/functions/v1/send-push`. |
@@ -411,7 +412,7 @@ PY
 (`local.properties` also needs `sdk.dir=$HOME/Library/Android/sdk` when the build runs outside Android
 Studio.) iOS: write the git-ignored `iosApp/Configuration/Local.xcconfig` and open the project:
 
-```bash
+```
 cat > iosApp/Configuration/Local.xcconfig <<'EOF'
 TEAM_ID=<TEAM_ID>
 GOOGLE_IOS_CLIENT_ID_PREFIX=<the part before .apps.googleusercontent.com>
@@ -448,7 +449,7 @@ select * from public.device_tokens where user_id = '<user>';      -- what is reg
 ## 6. Auth flows implemented in the app
 
 | Flow | Supabase calls |
-|---|---|
+| --- | --- |
 | Email sign-up | `signUpWith(Email)` with `display_name` metadata, then `verifyEmailOtp(SIGNUP)`; resend with `resendEmail(SIGNUP)` |
 | Email sign-in | `signInWith(Email)`; an unconfirmed account is sent to the code screen |
 | Forgot password | `resetPasswordForEmail`, then `verifyEmailOtp(RECOVERY)` + `updateUser { password }` |
@@ -459,7 +460,7 @@ select * from public.device_tokens where user_id = '<user>';      -- what is reg
 ## 7. Troubleshooting
 
 | Symptom | Cause | Fix |
-|---|---|---|
+| --- | --- | --- |
 | Chats / friends never load; Logcat shows `PGRST202 Could not find the function public.get_…` or "Database schema is out of date" | The `20261008120000_social_graph_and_conversations.sql` migration has not been applied | Run `supabase db push`, or open Dashboard > SQL Editor > New query, paste the **whole** file and click Run. If it still fails right after applying, run `notify pgrst, 'reload schema';` once. |
 | After updating the app, Chats / friends / friend requests stop loading; Logcat shows `PGRST202 … get_my_conversations`, `get_friends` or `get_incoming_friend_requests` with `p_limit` | The `20261010120000_pagination.sql` migration has not been applied | Run `supabase db push` (or paste the whole file into the SQL Editor and run it). |
 | After updating the app, the friend list is empty everywhere and searching finds nobody; Logcat shows `PGRST202 Could not find the function public.get_friends(text, text, uuid, integer)` (or `PGRST203` "could not choose the best candidate function") | The client now always sends `p_query`, so it needs the `20261018120000_friend_search.sql` migration: without it the old three-argument `get_friends` rejects the call, and the search box has nothing to answer it | Run `supabase db push`. Client and migration belong to the same commit — the migration alone is harmless, the client alone breaks friend fetching (R-PAGE-8). The search field itself degrades to matching the stored friends while the server refuses. |
@@ -486,7 +487,7 @@ select * from public.device_tokens where user_id = '<user>';      -- what is reg
 | The function log says `Unauthorized` and `net._http_response` shows `401` | `PUSH_WEBHOOK_SECRET` and the Vault secret `notification_push_secret` differ (or one is missing) | Set both to the same value: `supabase secrets set PUSH_WEBHOOK_SECRET=…` and `select vault.update_secret((select id from vault.secrets where name = 'notification_push_secret'), '<same value>');` |
 | Uploads fail with `new row violates row-level security policy` | The Storage policies of `chat-media` are missing, or the user is not a participant of the chat | Apply the media migration. Storage > Policies must list the three `chat-media` policies on `storage.objects`. |
 | Uploading a large video fails with `Payload too large` / 413 | The file is larger than 50 MB (bucket and free-plan limit) | Expected. The app rejects files over 50 MB before uploading; send a shorter video. |
-| Maps stay grey / place names never load | No internet access, or OpenStreetMap blocked the request (policy violation or rate limit) | Check the connection. The app sends an identifying User-Agent and at most one geocoding request per second; do not change `AppHttpIdentity` to a generic value. |
+| Maps stay gray / place names never load | No internet access, or OpenStreetMap blocked the request (policy violation or rate limit) | Check the connection. The app sends an identifying User-Agent and at most one geocoding request per second; do not change `AppHttpIdentity` to a generic value. |
 | Nobody is ever shown online | Realtime Authorization policies missing, or "Allow public access" rejects private channels | Apply the migration (it creates the `online-users` policies). Realtime > Settings: private channels must be allowed. |
 | The sign-up email contains a **link instead of a code** | The "Confirm signup" template still uses the default `{{ .ConfirmationURL }}`. On free-tier projects created after 3 June 2026 the template cannot be edited without custom SMTP. | Set up custom SMTP (section 2), then Authentication > Emails > **Confirm signup**: replace the body with `templates/confirmation.html` (must contain `{{ .Token }}`). Do the same for **Reset password** with `templates/recovery.html`. |
 | Clicking the link confirms the account, but the page does not open | Verification happens on Supabase before the redirect. The redirect to `metochat://auth-callback` only opens on a phone with the app installed, not in a desktop browser. | Nothing is broken: the account is confirmed and sign-in works. Switch to codes as described above. |

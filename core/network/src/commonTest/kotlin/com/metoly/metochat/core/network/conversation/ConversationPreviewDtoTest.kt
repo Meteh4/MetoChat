@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.network.conversation
 
 import com.metoly.metochat.core.network.SupabaseJson
@@ -6,7 +8,6 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlinx.serialization.decodeFromString
 
 class ConversationPreviewDtoTest {
 

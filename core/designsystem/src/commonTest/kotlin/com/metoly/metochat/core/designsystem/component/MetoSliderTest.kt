@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.SpringSpec
@@ -50,8 +52,9 @@ class MetoSliderTest {
         val thumb = thumbSpring(scheme) as SpringSpec<Float>
         assertEquals(0.8f, thumb.dampingRatio)
         assertEquals(380f, thumb.stiffness)
-        assertEquals(THUMB_SETTLE_THRESHOLD, thumb.visibilityThreshold)
-        assertTrue(THUMB_SETTLE_THRESHOLD < 0.001f, "a playing video's tick must be well above the threshold")
+        val threshold = checkNotNull(thumb.visibilityThreshold)
+        assertEquals(THUMB_SETTLE_THRESHOLD, threshold)
+        assertTrue(threshold < 0.001f, "a playing video's tick must be well above the threshold")
         // A scheme that is not a spring is used as it is.
         val other = tween<Float>()
         assertEquals(other, thumbSpring(other))
@@ -77,10 +80,10 @@ class MetoSliderTest {
         val inset = thumbInset(trackHeight = height, thumbHeight = thumb.height)
         val center = thumbCenterX(0f, width = 300f, inset = inset, mirrored = false)
         assertEquals(height / 2f, center - (thumb.width - thumb.height) / 2f, 0.001f)
-        // The margin round the thumb's end is the one above and below it: none, the thumb is as tall
+        // The margin around the thumb's end is the one above and below it: none, the thumb is as tall
         // as the track, so its end lies on the track's end.
         assertEquals(0f, center - thumb.width / 2f, 0.001f)
-        // A shorter thumb keeps the ring's width round its end too.
+        // A shorter thumb keeps the ring's width around its end too.
         val short = thumbInset(trackHeight = height, thumbHeight = 12f)
         val shortCenter = thumbCenterX(0f, width = 300f, inset = short, mirrored = false)
         assertEquals(2f, shortCenter - 12f * THUMB_ASPECT / 2f, 0.001f)
@@ -163,8 +166,8 @@ class MetoSliderTest {
         val borderSize = outsetBorderSize(trackSize, borderWidth)
         val corner = outsetBorderCornerRadius(trackSize.height / 2f, borderWidth)
 
-        // A stroke centered on topLeft..borderSize extends half its width inward and half outward:
-        // its inner edge lies at (0, 0)..(300, 16) and its outer edge at (-2, -2)..(302, 18).
+        // A stroke centered on topLeft to borderSize extends half its width inward and half outward:
+        // its inner edge lies at (0, 0) to (300, 16) and its outer edge at (-2, -2) to (302, 18).
         assertEquals(-1f, topLeft.x, 0.001f)
         assertEquals(-1f, topLeft.y, 0.001f)
         assertEquals(302f, borderSize.width, 0.001f)

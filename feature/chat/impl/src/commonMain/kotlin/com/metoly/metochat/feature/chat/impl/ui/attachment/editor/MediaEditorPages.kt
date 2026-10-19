@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.attachment.editor
 
 import androidx.compose.foundation.background
@@ -28,9 +30,9 @@ import com.metoly.metochat.feature.chat.impl.ui.model.VideoFrameUi
 import org.jetbrains.compose.resources.painterResource
 
 /**
- * One page of the media editor's pager: the photo as it will be sent (edits rendered), zoomable
- * like the media viewer's, or the video playing while it is the settled page — the part of it
- * that is sent, with or without its sound, as its [StagedAttachmentUi.videoEdits] say. Both
+ * One page of the media editor's pager. It shows the photo as it will be sent (edits rendered),
+ * zoomable like the media viewer's, or the video playing while it is the settled page: the part
+ * of it that is sent, with or without its sound, as its [StagedAttachmentUi.videoEdits] say. Both
  * come from the media viewer, so what is about to be sent looks like what was sent.
  */
 @Composable
@@ -64,7 +66,7 @@ internal val VideoEditsUi.playbackWindow: PlaybackWindow?
     get() = if (isTrimmed) PlaybackWindow(trimStartMillis, trimEndMillis) else null
 
 /**
- * A staged photo or video as a small cover-cropped tile. A video shows the frame where the sent
+ * A staged photo or video as a small cover-cropped tile. A video shows the frame where the kept
  * part starts ([poster]) under the play glyph, or the glyph on a dark tile until it is read.
  */
 @Composable

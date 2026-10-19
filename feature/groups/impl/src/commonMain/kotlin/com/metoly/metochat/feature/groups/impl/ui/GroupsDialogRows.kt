@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.groups.impl.ui
 
 import androidx.compose.foundation.layout.Arrangement
@@ -65,7 +67,7 @@ internal fun GroupPhotoAvatar(
     )
 }
 
-/** A friend who can be picked for the group: a person tile that is a check box, lit when chosen. */
+/** A friend who can be picked for the group: a person tile that is a checkbox, lit when chosen. */
 @Composable
 internal fun GroupFriendSelectionRow(
     friend: GroupFriendUi,

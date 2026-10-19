@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.groups.impl.ui
 
 import androidx.compose.animation.AnimatedVisibility
@@ -50,7 +52,7 @@ private val RemoveBadgeSize = 20.dp
  * exists so a choice stays visible (and undoable) while the list below shows search results or
  * another page; each chip is a button that removes its friend. The row grows in when the first
  * friend is picked and folds away after the last one is removed, taking its own top spacing with
- * it — so place it in a plain `Column` right under the part it belongs to, not as one more child
+ * it. Place it in a plain `Column` right under the part it belongs to, not as one more child
  * of a `spacedBy` column, which would keep a gap for the empty strip.
  */
 @Composable

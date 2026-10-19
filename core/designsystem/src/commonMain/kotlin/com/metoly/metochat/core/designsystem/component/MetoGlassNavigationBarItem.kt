@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.foundation.layout.Arrangement
@@ -35,7 +37,7 @@ private val ICON_TEXT_GAP: Dp = 2.dp
  * One destination of a [MetoGlassNavigationBar].
  *
  * Shows an icon above a label. The bar paints the item twice (unselected, and in the primary
- * colour under the lens), so the item only lays out and describes itself: its colour comes from
+ * color under the lens), so the item only lays out and describes itself: its color comes from
  * the bar. It has no pointer input; the bar handles taps and drags. Its semantics expose it to
  * accessibility services as a tab that can be selected through [onSelect].
  *
@@ -69,7 +71,7 @@ public fun RowScope.MetoGlassNavigationBarItem(
     }
 }
 
-/** The icon above the label; both take the colour of the layer that draws them. */
+/** The icon above the label; both take the color of the layer that draws them. */
 @Composable
 private fun TabIconAndLabel(icon: DrawableResource, label: String) {
     Icon(

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.media
 
 import androidx.compose.runtime.Composable
@@ -22,7 +24,7 @@ import kotlinx.coroutines.withContext
 private const val TAG = "SaveFileAs"
 
 /**
- * "Save as" for a local file: the system's save dialog lets the user choose the folder and the
+ * "Save as" for a local file: the system's file-saving dialog lets the user choose the folder and the
  * name (suggested: the file's own), then the file is copied there off the main thread. Returns
  * the function that starts it with the local path and the suggested name.
  *
@@ -46,7 +48,7 @@ internal fun rememberSaveFileAs(onSaved: () -> Unit, onFailed: () -> Unit): (pat
     ) { destination ->
         val source = pendingPath
         pendingPath = null
-        // Cancelled by the user: nothing to report.
+        // Canceled by the user: nothing to report.
         if (destination == null || source == null) return@rememberFileSaverLauncher
         scope.launch {
             if (copyFile(source, destination)) currentOnSaved() else currentOnFailed()

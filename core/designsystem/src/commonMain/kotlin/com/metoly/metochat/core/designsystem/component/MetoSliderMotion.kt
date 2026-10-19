@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.component
 
 import androidx.compose.animation.core.Animatable
@@ -27,19 +29,19 @@ import kotlinx.coroutines.launch
 /**
  * Motion of a [MetoSlider]'s thumb: **one** place along the track — a fraction, 0 at the range's
  * start and 1 at its end — that never jumps. When the caller's value changes (a tap, a key, a
- * player's position ticks, a change from outside) the thumb springs to the new place on the motion
- * scheme's spatial spring, from wherever it is and with the velocity it has, so rapid changes
- * retarget one animation — and a value that creeps a fraction of a percent at a time, at whatever
- * rate a player reports it, is smoothed into one continuous glide rather than shown tick by tick
- * ([thumbSpring]). When a finger takes hold of the track the thumb glides from where it is to the
- * finger on the same spring and from then on moves 1:1 with it: the finger is followed exactly,
- * and only the distance the thumb had to make up is sprung ([catchUp]). When the finger lifts, the
- * spring takes over again exactly where the finger left the thumb. [fraction] is read in draw and
- * layout lambdas only, so a moving thumb never recomposes the slider (R-MOT-4).
+ * player's position tick, or a change from outside) the thumb springs to the new place on the
+ * motion scheme's spatial spring, from wherever it is and with the velocity it has. Rapid changes
+ * retarget one animation, and a value that creeps a fraction of a percent at a time is smoothed
+ * into one continuous glide rather than shown tick by tick ([thumbSpring]). When a finger takes
+ * hold of the track the thumb glides from where it is to the finger on the same spring and from
+ * then on moves 1:1 with it: the finger is followed exactly, and only the remaining distance to the
+ * thumb is sprung ([catchUp]). When the finger lifts, the spring takes over again exactly where the
+ * finger left the thumb. [fraction] is read in draw and layout lambdas only, so a moving thumb
+ * never recomposes the slider (R-MOT-4).
  *
  * Every hand-over — [hold], [release] — happens **synchronously**, in the caller's frame: who owns
  * the thumb and where it is are plain snapshot writes made before any coroutine runs, and the
- * springs are started afterwards. Nothing waits on an `Animatable`, which would let a release
+ * springs are started afterward. Nothing waits on an `Animatable`, which would let a release
  * overtake a hold still pending and leave the thumb in a finger's hold for good.
  */
 @Stable
@@ -143,10 +145,9 @@ internal fun rememberMetoSliderMotion(fraction: Float): MetoSliderMotion {
  * The motion scheme's spatial spring ([scheme]) in the thumb's units. A spring counts as settled
  * once it is within its visibility threshold of the target, and the threshold a spec carries by
  * default is a hundredth of the value's unit — here a hundredth of the *whole track*. A value
- * that moves less than that per change — a playing video's position, which advances a fraction
- * of a percent per frame — would then finish each retarget on its first frame and snap to the new
- * value, and the thumb would move in ticks at whatever rate the player reports. The thumb's spring
- * is therefore the scheme's spring, its feel untouched (R-MOT-1), with a threshold of
+ * that moves less than that per change (such as a playing video's position advancing a fraction
+ * of a percent per frame) would finish each retarget on its first frame and snap in ticks. The
+ * thumb's spring is therefore the scheme's spring, its feel untouched (R-MOT-1), with a threshold of
  * [THUMB_SETTLE_THRESHOLD] — under a pixel on any track — so every retarget, however small, is
  * a continuous motion that carries its velocity into the next.
  */
@@ -160,18 +161,18 @@ internal fun thumbSpring(scheme: FiniteAnimationSpec<Float>): FiniteAnimationSpe
 }
 
 /**
- * The track of a [MetoSlider] as a touch and the thumb see it, in pixels: its height, the resting
- * thumb's height — the track's own — from which the thumb's travel follows (the thumb's centre
+ * The track of a [MetoSlider] as a touch and the thumb see it, in pixels. It holds the track
+ * height, the resting thumb's height (from which the thumb's travel follows as the thumb's center
  * moves from [inset] in from one end to [inset] in from the other), and whether it reads right to
- * left, so the range's start is at the right.
+ * left.
  */
 @Immutable
 internal class SliderGeometry(val trackHeightPx: Float, val thumbHeightPx: Float, val mirrored: Boolean) {
 
-    /** The resting thumb's centre at either end of the range, in from the track's end. */
+    /** The resting thumb's center at either end of the range, in from the track's end. */
     val inset: Float = thumbInset(trackHeightPx, thumbHeightPx)
 
-    /** The thumb's centre on a track [width] px wide when the value is at [fraction]. */
+    /** The thumb's center on a track [width] px wide when the value is at [fraction]. */
     fun thumbCenterX(fraction: Float, width: Float): Float =
         thumbCenterX(fraction, width, inset, mirrored)
 
@@ -208,16 +209,16 @@ internal fun valueOf(fraction: Float, range: ClosedFloatingPointRange<Float>): F
 internal fun thumbSizeFor(thumbHeight: Float): Size = Size(width = thumbHeight * THUMB_ASPECT, height = thumbHeight)
 
 /**
- * The resting thumb's centre at either end of the range, in from the track's end, on a track
- * [trackHeight] px tall with a thumb [thumbHeight] px tall: the margin between the thumb's end
- * cap and the track's is the one above and below the thumb — none for a thumb as tall as the
- * track — so the two caps are concentric, as the toggle's disc sits in its track.
+ * The resting thumb's center at either end of the range, in from the track's end, on a track
+ * [trackHeight] px tall with a thumb [thumbHeight] px tall. The margin between the thumb's end
+ * cap and the track's is the one above and below the thumb (none for a thumb as tall as the
+ * track), so the two caps are concentric, as the toggle's disc sits in its track.
  */
 internal fun thumbInset(trackHeight: Float, thumbHeight: Float): Float =
     (trackHeight - thumbHeight) / 2f + thumbHeight * THUMB_ASPECT / 2f
 
 /**
- * The thumb's centre for [fraction] on a track [width] px wide whose thumb rests [inset] px in from
+ * The thumb's center for [fraction] on a track [width] px wide whose thumb rests [inset] px in from
  * either end ([thumbInset]), so the thumb never leaves the pill; [mirrored], the start is the
  * right end.
  */
@@ -236,7 +237,7 @@ internal fun fractionAt(x: Float, width: Float, inset: Float, mirrored: Boolean)
 
 /**
  * How strongly the light is cast at [fraction]: nothing at the start of the range, full once the
- * thumb has travelled [BEAM_FADE_IN] of the track, so an empty slider shows no light under its
+ * thumb has traveled [BEAM_FADE_IN] of the track, so an empty slider shows no light under its
  * thumb and the light does not blink on at the first pixel.
  */
 internal fun beamAlpha(fraction: Float): Float = (fraction / BEAM_FADE_IN).coerceIn(0f, 1f)

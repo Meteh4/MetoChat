@@ -1,3 +1,4 @@
+<!--suppress SpellCheckingInspection -->
 # ADR 0016: The tab bar's lens as press feedback for selection controls
 
 - **Status:** Accepted
@@ -19,18 +20,18 @@ swells while the finger holds it and shrinks back when it lifts.
 
 1. **The lens is press feedback, not a state.** On touch a disc of the tab bar's clear glass
    (`glassLens`: `GlassStyle.clear`, edge refraction, no specular, no edge shadow) grows out of the
-   control's centre, past its ring, to 1.5× its 24dp, and stays while the finger holds it; on
-   release it shrinks back into the centre and is gone, while the control plays the press it
+   control's center, past its ring, to 1.5× its 24dp, and stays while the finger holds it. On
+   release it shrinks back into the center and is gone, while the control plays the press it
    already had (shrink under the finger, pop on release). A tap that lets go before the lens has
    grown still gets the whole motion — the lens finishes growing, then shrinks — because a press
    that only showed the glass on a hold would hide it from nearly every tap. The control's checked
    state stays a solid light (R-COMP-22) and is untouched.
 2. **One composable, one animation.** `MetoPressLens` (internal, `BoxScope`) holds the whole
-   behaviour; the controls place it after their disc and pass their own interaction source
+   behavior; the controls place it after their disc and pass their own interaction source
    (R-COMP-17), so the lens, the shrink and the wash describe the same touch. The lens' size, as a
    multiple of the control's, is a single `Animatable` on the motion scheme's fast spatial spring
-   (the tab bar's swell spring): a press animates it to 1.5, a release to 1.5 and then to 0, a
-   cancelled touch to 0, each new touch event retargeting it. There is no separate fade: the lens
+   (the tab bar's swell spring): a press animates it to 1.5, a release to 1.5 and then to 0, and a
+   canceled touch to 0, with each new touch event retargeting it. There is no separate fade: the lens
    appears by growing and leaves by shrinking, so nothing animated is read in composition. It is
    composed only while the size is above zero (`derivedStateOf`), so an idle control composes no
    glass and demands no captured layer; a display-only or disabled control never shows it.
@@ -46,7 +47,7 @@ swells while the finger holds it and shrinks back when it lifts.
    edge at every size, the sampled disc and the one on screen coincide, and only the rim bends it.
 5. **Tinted.** A 24dp disc gives the lens little to refract, so the control's lens wears a body:
    `glassLens` gained a `tint`, laid behind what the glass refracts (`backgroundColor`), set to the
-   control's lit colour at 15% — the opacity the tab bar's lens has at rest. Where liquid glass
+   control's lit color at 15% — the opacity the tab bar's lens has at rest. Where liquid glass
    cannot be drawn (Android below 13) the lens is that tinted disc alone, swelling and fading the
    same way, as the tab bar falls back to its tinted disc.
 

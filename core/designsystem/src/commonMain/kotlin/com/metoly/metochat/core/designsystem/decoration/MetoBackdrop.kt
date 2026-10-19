@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.core.designsystem.decoration
 
 import androidx.compose.foundation.background
@@ -35,7 +37,7 @@ public fun rememberMetoBackdropState(): MetoBackdropState = remember { MetoBackd
 
 /**
  * Captures everything this element draws as the blur source of [state], so glass surfaces drawn
- * *above* it (siblings later in z-order, e.g. a floating navigation bar) can blur it.
+ * *above* it (siblings later in z-order, such as a floating navigation bar) can blur it.
  */
 public fun Modifier.metoBackdropSource(state: MetoBackdropState): Modifier = hazeSource(state.hazeState)
 
@@ -53,8 +55,8 @@ public val LocalMetoBackdropState: ProvidableCompositionLocal<MetoBackdropState?
  * an opaque color.
  *
  * It is a backdrop for glass drawn **outside** the captured screen only. Glass drawn *inside* it
- * (a toast or a bar within a screen of the graph) is part of what this source records, and the
- * blur engine excludes a source that encloses the effect — such glass draws nothing but its
+ * (a toast or a bar within a screen of the graph) is part of what this source records. Because the
+ * blur engine excludes a source that encloses the effect, such glass draws nothing but its
  * content. A layer inside the graph that wants glass over its content owns a backdrop for that
  * content (R-COMP-42): the content first as the source, the glass after it as a sibling.
  */
@@ -81,33 +83,30 @@ public fun MetoStarBackdrop(
     ) {
         AnimatedRoundedStar(
             brush = starBrush,
-            modifier = Modifier.bleedingDecoration(
-                sizeFraction = 1.3f,
-                centerFractionX = 0.12f,
-                centerFractionY = 0.14f,
-            ),
+            modifier = Modifier.bleedingDecoration(),
         )
     }
 }
 
+private const val STAR_SIZE_FRACTION = 1.3f
+private const val STAR_CENTER_X_FRACTION = 0.12f
+private const val STAR_CENTER_Y_FRACTION = 0.14f
+
 /**
- * Lays out a square decoration whose side is [sizeFraction] of the parent's shorter side and whose
- * center sits at the given fractions of the parent size, so it may extend past the parent bounds.
- * Pure layout math: works on every window size without platform configuration APIs.
+ * Lays out a square decoration whose side is [STAR_SIZE_FRACTION] of the parent's shorter side and
+ * whose center sits at [STAR_CENTER_X_FRACTION] / [STAR_CENTER_Y_FRACTION] of the parent size, so
+ * it may extend past the parent bounds. Pure layout math: works on every window size without
+ * platform configuration APIs.
  */
-private fun Modifier.bleedingDecoration(
-    sizeFraction: Float,
-    centerFractionX: Float,
-    centerFractionY: Float,
-): Modifier = layout { measurable, constraints ->
+private fun Modifier.bleedingDecoration(): Modifier = layout { measurable, constraints ->
     val width = constraints.maxWidth
     val height = constraints.maxHeight
-    val side = (min(width, height) * sizeFraction).roundToInt()
+    val side = (min(width, height) * STAR_SIZE_FRACTION).roundToInt()
     val placeable = measurable.measure(Constraints.fixed(side, side))
     layout(width, height) {
         placeable.place(
-            x = (width * centerFractionX).roundToInt() - side / 2,
-            y = (height * centerFractionY).roundToInt() - side / 2,
+            x = (width * STAR_CENTER_X_FRACTION).roundToInt() - side / 2,
+            y = (height * STAR_CENTER_Y_FRACTION).roundToInt() - side / 2,
         )
     }
 }

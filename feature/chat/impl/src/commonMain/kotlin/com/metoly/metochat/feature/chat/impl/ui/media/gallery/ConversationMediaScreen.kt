@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.chat.impl.ui.media.gallery
 
 import androidx.compose.foundation.background
@@ -64,7 +66,7 @@ internal fun ConversationMediaDestination(
 
 /**
  * The gallery of a conversation (ADR 0029): a three-wide grid of its photos and videos, newest
- * first, with a heading per month; a tap opens the media viewer on that one, and nearing the
+ * first, with a heading per month. A tap opens the media viewer on that item, and nearing the
  * end fetches older messages for more.
  */
 @OptIn(ExperimentalMaterial3Api::class)

@@ -1,3 +1,5 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
 package com.metoly.metochat.feature.profile.impl.ui
 
 import androidx.lifecycle.ViewModel
@@ -41,6 +43,7 @@ import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
 /**
  * The signed-in user's own profile — photo, names, username, bio (ADR 0017) — and the
@@ -195,11 +198,11 @@ internal class ProfileViewModel(
     }
 
     private inline fun updateDetailsSheet(transform: ProfileSheet.Details.() -> ProfileSheet.Details) {
-        sheet.update { open -> if (open is ProfileSheet.Details) open.transform() else open }
+        sheet.update { open -> if (open is ProfileSheet.Details) transform(open) else open }
     }
 
     private inline fun updateBioSheet(transform: ProfileSheet.Bio.() -> ProfileSheet.Bio) {
-        sheet.update { open -> if (open is ProfileSheet.Bio) open.transform() else open }
+        sheet.update { open -> if (open is ProfileSheet.Bio) transform(open) else open }
     }
 
     // Photo
@@ -245,7 +248,7 @@ internal class ProfileViewModel(
     @OptIn(FlowPreview::class)
     private suspend fun observeTypedUsername() {
         typedUsername
-            .debounce(USERNAME_LOOKUP_DEBOUNCE_MILLIS)
+            .debounce(USERNAME_LOOKUP_DEBOUNCE_MILLIS.milliseconds)
             .distinctUntilChanged()
             .collectLatest { typed ->
                 if (sheet.value !is ProfileSheet.Details) return@collectLatest
