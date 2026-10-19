@@ -49,7 +49,6 @@ import platform.CoreVideo.CVPixelBufferLockBaseAddress
 import platform.CoreVideo.CVPixelBufferRef
 import platform.CoreVideo.CVPixelBufferUnlockBaseAddress
 import platform.CoreVideo.kCVPixelBufferLock_ReadOnly
-import platform.CoreVideo.kCVPixelBufferPixelFormatTypeKey
 import platform.CoreVideo.kCVPixelFormatType_32BGRA
 import platform.posix.memcpy
 import kotlin.math.roundToInt
@@ -195,12 +194,16 @@ private class FrameBitmaps {
     private var next = 0
     private var width = 0
     private var height = 0
+    private var warnedFormat = false
 
     /** Copies [buffer]'s BGRA rows into the free bitmap and returns its Compose wrapper. */
     fun copyFrom(buffer: CVPixelBufferRef): ImageBitmap? {
         val format = CVPixelBufferGetPixelFormatType(buffer)
         if (format != kCVPixelFormatType_32BGRA) {
-            println("[MetoVideoFrames] unexpected pixel format $format")
+            if (!warnedFormat) {
+                warnedFormat = true
+                println("[MetoVideoFrames] unexpected pixel format $format")
+            }
             return null
         }
         if (CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) != 0) {
