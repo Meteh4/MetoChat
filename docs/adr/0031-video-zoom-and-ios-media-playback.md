@@ -86,6 +86,17 @@ the position at the monotonic clock's 1x pace and takes the player's samples onl
 `AudioProgressClockTest` covers the iOS whole-second clock (the regression), seeks, pauses, a
 stall the player does not report, and drift over ten minutes.
 
+## Glass over a platform player
+
+The chrome's glass blurs what the pager's `hazeSource` captures, and a capture holds only what
+the composition draws. The platform player draws **outside** it — an `AVPlayerLayer`'s
+`UIKitView` on iOS, Media3's `PlayerView` on Android (desktop draws its frames into a Compose
+`Canvas` and is captured as-is) — so behind a playing video the blur saw the page's black and the
+glass lost its frosted look. The video's still frame is now always drawn into the capture behind
+the player (and over it until the video first plays, as before): under frosted glass the still
+reads as the video itself. Without a thumbnail there is nothing to stand in, and the blur shows
+black as it did.
+
 ## Consequences
 
 - Videos zoom everywhere they play: the viewer and the media editor's preview. The zoom is
@@ -94,6 +105,8 @@ stall the player does not report, and drift over ten minutes.
   bypassed there (its subtitles and PiP are unused by the app).
 - Voice and audio progress is smooth on every platform and seeks hold their target. Position
   accuracy is bounded by the platform's own clock (whole seconds on iOS).
+- The glass chrome frosts the video again on every platform: the blur samples the video's still
+  frame, the only part of a playing video the composition can capture.
 - When a ComposeMediaPlayer release fixes `aspectRatio` (iOS) and `currentPosition()` (iOS),
   `VideoCanvas`'s iOS actual can go back to the library surface and `AudioProgressClock` can be
   re-evaluated; until then the workarounds are covered by `VideoCanvasTest` and

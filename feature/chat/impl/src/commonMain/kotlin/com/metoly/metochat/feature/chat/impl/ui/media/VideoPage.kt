@@ -59,7 +59,9 @@ private const val LOADING_INDICATOR_DELAY_MS = 400L
  * reports its [VideoPlayback] through [onActiveChange] while it is current, and the chrome above
  * the pager shows them, so the glass blurs the video instead of blurring itself. [quarterTurns]
  * rotates it, like photos. The poster frame covers the player only until the video has first
- * played. A seek (especially a live scrub's seeks, every hundred milliseconds) loads briefly and
+ * played, and stands in for it behind the player always: the platform player draws outside the
+ * composition, so it is the poster the glass chrome's blur source captures (see [VideoPoster]).
+ * A seek (especially a live scrub's seeks, every hundred milliseconds) loads briefly and
  * must never flash the poster or the spinner over the frame being chosen. The media editor
  * previews a trim through [window] and a mute through [muted] (ADR 0028).
  */
@@ -125,6 +127,8 @@ internal fun VideoPage(
                         scaleY = scale
                     },
             ) {
+                // The blur stand-in: what the composition draws where the player's frames are.
+                VideoPoster(video, decorative = true)
                 VideoCanvas(playerState = player, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
                 // The poster frame until the video first plays; never again over a seek.
                 if (!hasPlayed) VideoPoster(video)
@@ -159,12 +163,21 @@ private fun PlayWhileCurrent(playback: VideoPlayback, streamUri: String?, isCurr
     LifecycleEventEffect(Lifecycle.Event.ON_PAUSE) { playback.pause() }
 }
 
+/**
+ * The video's still frame as Compose content. Drawn over the player until the video first plays,
+ * and — always, [decorative] — behind it: the glass chrome blurs what the pager's `hazeSource`
+ * captures, and the platform player draws **outside** the composition (a `UIKitView` on iOS, an
+ * `AndroidView` on Android), so its frames never reach that capture and the blur would see the
+ * black page behind a playing video. The still stands in for the frame there; under frosted glass
+ * it reads as the video itself. Without a thumbnail there is nothing to draw and the blur sees
+ * black, as before.
+ */
 @Composable
-private fun VideoPoster(video: MediaContentUi.Video) {
+private fun VideoPoster(video: MediaContentUi.Video, decorative: Boolean = false) {
     val thumbnail = video.thumbnail ?: return
     AsyncImage(
         model = thumbnail,
-        contentDescription = stringResource(Res.string.chat_media_video),
+        contentDescription = if (decorative) null else stringResource(Res.string.chat_media_video),
         contentScale = ContentScale.Fit,
         modifier = Modifier.fillMaxSize(),
     )
