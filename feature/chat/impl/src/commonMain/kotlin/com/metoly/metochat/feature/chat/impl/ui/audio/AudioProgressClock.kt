@@ -102,9 +102,9 @@ internal class AudioProgressClock {
     }
 
     private fun absorbSample(sampleMillis: Long, nowMillis: Long) {
-        if (awaitingLanding) {
+        if (awaitsLanding) {
             if (sampleMillis == staleSampleMillis) return
-            awaitingLanding = false
+            awaitsLanding = false
             staleSampleMillis = null
             this.sampleMillis = sampleMillis
             sampleAtMillis = nowMillis

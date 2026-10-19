@@ -32,6 +32,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.feature.chat.impl.platform.VideoCanvas
 import com.metoly.metochat.feature.chat.impl.platform.playableUri
 import com.metoly.metochat.feature.chat.impl.platform.videoZoomContentSize
 import com.metoly.metochat.feature.chat.impl.resources.Res
@@ -111,7 +112,7 @@ internal fun VideoPage(
             modifier = Modifier
                 .fillMaxSize()
                 .onSizeChanged { viewport = it.toSize() }
-                .zoomable(state = zoomState, onClick = onTap),
+                .zoomable(state = zoomState, onClick = { onTap() }),
             contentAlignment = Alignment.Center,
         ) {
             Box(
