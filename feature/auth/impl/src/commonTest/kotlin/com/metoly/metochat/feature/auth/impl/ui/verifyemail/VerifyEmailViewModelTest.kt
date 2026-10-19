@@ -22,6 +22,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class VerifyEmailViewModelTest {
@@ -82,7 +83,7 @@ class VerifyEmailViewModelTest {
         assertFalse(viewModel.state.value.codeResent)
         assertEquals(RESEND_COOLDOWN_SECONDS, viewModel.state.value.resendCooldownSeconds)
 
-        advanceTimeBy(RESEND_COOLDOWN_SECONDS * 1_000L + 1)
+        advanceTimeBy((RESEND_COOLDOWN_SECONDS * 1_000L + 1).milliseconds)
         assertEquals(0, viewModel.state.value.resendCooldownSeconds)
     }
 }

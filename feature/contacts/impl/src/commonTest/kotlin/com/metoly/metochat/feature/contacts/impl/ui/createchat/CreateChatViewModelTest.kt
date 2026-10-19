@@ -229,7 +229,7 @@ class CreateChatViewModelTest {
         // and the failure is not worth a toast while the fallback is showing them.
         assertEquals(listOf("@jane"), viewModel.state.value.friends.map { it.contact.nickname })
         assertEquals(LoadMoreStatus.Failed, viewModel.state.value.loadMoreStatus)
-        assertEquals(emptyList<CreateChatEffect>(), effects)
+        assertEquals(emptyList(), effects)
     }
 
     @Test

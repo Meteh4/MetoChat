@@ -244,7 +244,7 @@ internal class SupabaseAuthRepository(
             }
     }
 
-    private suspend inline fun <T> runAuth(operation: String, block: () -> T): AppResult<T, AuthError> =
+    private inline fun <T> runAuth(operation: String, block: () -> T): AppResult<T, AuthError> =
         suspendRunCatching(block).fold(
             onSuccess = { AppResult.Success(it) },
             onFailure = { throwable ->

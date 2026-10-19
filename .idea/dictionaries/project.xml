@@ -3,6 +3,7 @@
     <words>
       <w>aarch</w>
       <w>abandoned</w>
+      <w>abc</w>
       <w>abcde</w>
       <w>abcdef</w>
       <w>about</w>
@@ -19,6 +20,7 @@
       <w>accepting</w>
       <w>accepts</w>
       <w>access</w>
+      <w>accessed</w>
       <w>accesstoken</w>
       <w>accesstokenfor</w>
       <w>account</w>
@@ -26,11 +28,16 @@
       <w>accuracy</w>
       <w>accurate</w>
       <w>accurately</w>
+      <w>acee</w>
       <w>action</w>
       <w>actions</w>
+      <w>activated</w>
       <w>activation</w>
       <w>activationstate</w>
       <w>active</w>
+      <w>activerundestination</w>
+      <w>activescheme</w>
+      <w>activi</w>
       <w>activity</w>
       <w>actor</w>
       <w>actorid</w>
@@ -64,6 +71,7 @@
       <w>agg</w>
       <w>aggressive</w>
       <w>agreed</w>
+      <w>aijklmswx</w>
       <w>aizasy</w>
       <w>album</w>
       <w>albums</w>
@@ -77,6 +85,7 @@
       <w>allow</w>
       <w>allowed</w>
       <w>allowedbyswitch</w>
+      <w>allowlocationsimulation</w>
       <w>allows</w>
       <w>alone</w>
       <w>alphabetical</w>
@@ -88,10 +97,14 @@
       <w>always</w>
       <w>alwaysoutofdate</w>
       <w>analysis</w>
+      <w>analyze</w>
+      <w>analyzeaction</w>
       <w>analyzer</w>
+      <w>analyzing</w>
       <w>anchor</w>
       <w>and</w>
       <w>android</w>
+      <w>androidstudioprojects</w>
       <w>animated</w>
       <w>animations</w>
       <w>announces</w>
@@ -126,6 +139,7 @@
       <w>applecoordinator</w>
       <w>applesignin</w>
       <w>applesignincoordinator</w>
+      <w>applesystemuifontbold</w>
       <w>applicable</w>
       <w>application</w>
       <w>applies</w>
@@ -134,8 +148,16 @@
       <w>appname</w>
       <w>apps</w>
       <w>aps</w>
+      <w>arc</w>
       <w>arch</w>
+      <w>architecture</w>
+      <w>architectures</w>
+      <w>archivable</w>
       <w>archive</w>
+      <w>archiveaction</w>
+      <w>archived</w>
+      <w>archiver</w>
+      <w>archivert</w>
       <w>archiveversion</w>
       <w>archiving</w>
       <w>archs</w>
@@ -143,7 +165,9 @@
       <w>area</w>
       <w>args</w>
       <w>argument</w>
+      <w>arm</w>
       <w>around</w>
+      <w>arrangement</w>
       <w>array</w>
       <w>arrived</w>
       <w>arrives</w>
@@ -151,6 +175,8 @@
       <w>asauthorizationappleidcredential</w>
       <w>asauthorizationappleidprovider</w>
       <w>asauthorizationcontroller</w>
+      <w>asauthorizationcontrollerdelegate</w>
+      <w>asauthorizationcontrollerpresentationcon</w>
       <w>asauthorizationerror</w>
       <w>ask</w>
       <w>asked</w>
@@ -169,12 +195,15 @@
       <w>async</w>
       <w>asynchronous</w>
       <w>atakum</w>
+      <w>ate</w>
       <w>atob</w>
       <w>atomically</w>
       <w>attachment</w>
       <w>attachmentrow</w>
       <w>attachments</w>
       <w>attempt</w>
+      <w>attribute</w>
+      <w>attributed</w>
       <w>attributes</w>
       <w>aud</w>
       <w>audio</w>
@@ -193,10 +222,12 @@
       <w>authorized</w>
       <w>authorizes</w>
       <w>authors</w>
+      <w>autocreate</w>
       <w>automatic</w>
       <w>automatically</w>
       <w>autoreleasing</w>
       <w>autos</w>
+      <w>auxiliary</w>
       <w>availability</w>
       <w>available</w>
       <w>avatar</w>
@@ -206,6 +237,7 @@
       <w>await</w>
       <w>awake</w>
       <w>away</w>
+      <w>aws</w>
       <w>azul</w>
       <w>back</w>
       <w>backend</w>
@@ -218,19 +250,24 @@
       <w>baddevicetoken</w>
       <w>badge</w>
       <w>badges</w>
+      <w>bae</w>
       <w>banner</w>
       <w>bar</w>
       <w>base</w>
       <w>baseconfigurationreferenceanchor</w>
+      <w>baseconfigurationreferencerelativepath</w>
       <w>based</w>
       <w>basis</w>
       <w>bbba</w>
+      <w>bcea</w>
+      <w>bdc</w>
       <w>bearer</w>
       <w>because</w>
       <w>become</w>
       <w>becomes</w>
       <w>been</w>
       <w>before</w>
+      <w>beforecomparisonmode</w>
       <w>begin</w>
       <w>being</w>
       <w>belong</w>
@@ -238,9 +275,13 @@
       <w>below</w>
       <w>best</w>
       <w>between</w>
+      <w>bfa</w>
+      <w>bfc</w>
       <w>bfdbcd</w>
       <w>bfdc</w>
+      <w>bff</w>
       <w>bigint</w>
+      <w>bin</w>
       <w>binary</w>
       <w>bio</w>
       <w>bit</w>
@@ -250,6 +291,9 @@
       <w>blocker</w>
       <w>blocking</w>
       <w>blocks</w>
+      <w>blueprint</w>
+      <w>blueprintidentifier</w>
+      <w>blueprintname</w>
       <w>bodies</w>
       <w>body</w>
       <w>bold</w>
@@ -260,8 +304,11 @@
       <w>bound</w>
       <w>boundary</w>
       <w>bounded</w>
+      <w>bplist</w>
       <w>break</w>
       <w>breaking</w>
+      <w>breakpoints</w>
+      <w>breakpointsactivated</w>
       <w>bridge</w>
       <w>briefly</w>
       <w>brings</w>
@@ -272,6 +319,7 @@
       <w>browser</w>
       <w>btoa</w>
       <w>btrim</w>
+      <w>btrj</w>
       <w>bubble</w>
       <w>bucket</w>
       <w>bucketid</w>
@@ -280,9 +328,26 @@
       <w>buffer</w>
       <w>bug</w>
       <w>build</w>
+      <w>buildable</w>
+      <w>buildableidentifier</w>
+      <w>buildablename</w>
+      <w>buildableproductrunnable</w>
+      <w>buildablereference</w>
+      <w>buildables</w>
+      <w>buildaction</w>
+      <w>buildactionentries</w>
+      <w>buildactionentry</w>
       <w>buildactionmask</w>
+      <w>buildconfiguration</w>
       <w>buildconfigurationlist</w>
       <w>buildconfigurations</w>
+      <w>buildforanalyzing</w>
+      <w>buildforarchiving</w>
+      <w>buildforprofiling</w>
+      <w>buildforrunning</w>
+      <w>buildfortesting</w>
+      <w>buildimplicitdependencies</w>
+      <w>buildindependenttargetsinparallel</w>
       <w>building</w>
       <w>buildphases</w>
       <w>buildrules</w>
@@ -303,10 +368,12 @@
       <w>byte</w>
       <w>bytecount</w>
       <w>bytes</w>
+      <w>cab</w>
       <w>cache</w>
       <w>cached</w>
       <w>cachedtoken</w>
       <w>caches</w>
+      <w>cadisableminimumframedurationonphone</w>
       <w>cagla</w>
       <w>call</w>
       <w>callback</w>
@@ -341,7 +408,13 @@
       <w>catalogs</w>
       <w>catch</w>
       <w>catches</w>
+      <w>category</w>
       <w>cause</w>
+      <w>cba</w>
+      <w>cbb</w>
+      <w>cca</w>
+      <w>ccac</w>
+      <w>cce</w>
       <w>celik</w>
       <w>center</w>
       <w>central</w>
@@ -349,6 +422,7 @@
       <w>cfbundleurlname</w>
       <w>cfbundleurlschemes</w>
       <w>cfbundleurltypes</w>
+      <w>cff</w>
       <w>cgiiosuaeiouaeiouaeiouaei</w>
       <w>cgiiosuaiueeeeaaaiiiooouu</w>
       <w>chain</w>
@@ -381,6 +455,9 @@
       <w>clang</w>
       <w>class</w>
       <w>classes</w>
+      <w>classesunsurl</w>
+      <w>classname</w>
+      <w>classnamex</w>
       <w>clean</w>
       <w>cleanup</w>
       <w>clear</w>
@@ -400,10 +477,13 @@
       <w>cloud</w>
       <w>cmtime</w>
       <w>coalesce</w>
+      <w>codable</w>
+      <w>codableplistrepresentation</w>
       <w>code</w>
       <w>codes</w>
       <w>collapse</w>
       <w>collapsed</w>
+      <w>collapsedidentifiers</w>
       <w>collapsekey</w>
       <w>collate</w>
       <w>collation</w>
@@ -426,6 +506,7 @@
       <w>compare</w>
       <w>compared</w>
       <w>compares</w>
+      <w>comparison</w>
       <w>comparisons</w>
       <w>compilation</w>
       <w>compile</w>
@@ -445,9 +526,11 @@
       <w>compresses</w>
       <w>compute</w>
       <w>comspec</w>
+      <w>con</w>
       <w>concat</w>
       <w>concatbytes</w>
       <w>concatenation</w>
+      <w>concrete</w>
       <w>condition</w>
       <w>conditions</w>
       <w>confetti</w>
@@ -467,6 +550,7 @@
       <w>constructor</w>
       <w>consumer</w>
       <w>contact</w>
+      <w>container</w>
       <w>containing</w>
       <w>contains</w>
       <w>content</w>
@@ -477,6 +561,7 @@
       <w>continuewithauthorization</w>
       <w>contract</w>
       <w>contributors</w>
+      <w>control</w>
       <w>controller</w>
       <w>conversation</w>
       <w>conversationid</w>
@@ -514,6 +599,9 @@
       <w>crypto</w>
       <w>cryptographically</w>
       <w>cryptokit</w>
+      <w>ctfeatureselectoridentifier</w>
+      <w>ctfeaturetypeidentifier</w>
+      <w>ctfontboldusage</w>
       <w>current</w>
       <w>currentdevicetoken</w>
       <w>currentitem</w>
@@ -523,17 +611,32 @@
       <w>curve</w>
       <w>custom</w>
       <w>cut</w>
+      <w>cxx</w>
+      <w>daac</w>
       <w>daemon</w>
       <w>dark</w>
       <w>dashboard</w>
       <w>dashes</w>
       <w>data</w>
       <w>database</w>
+      <w>datad</w>
       <w>datatype</w>
       <w>date</w>
       <w>datetime</w>
       <w>day</w>
+      <w>dbc</w>
+      <w>dcb</w>
+      <w>dcd</w>
+      <w>ddac</w>
+      <w>ddc</w>
+      <w>ddd</w>
       <w>debug</w>
+      <w>debugdocumentversioning</w>
+      <w>debugger</w>
+      <w>debuggerfoundation</w>
+      <w>debuggersplitviewzeditormode</w>
+      <w>debugging</w>
+      <w>debugserviceextension</w>
       <w>decide</w>
       <w>decided</w>
       <w>decides</w>
@@ -551,9 +654,12 @@
       <w>deep</w>
       <w>deeplink</w>
       <w>deeplinkskt</w>
+      <w>def</w>
       <w>default</w>
       <w>defaultconfigurationisvisible</w>
       <w>defaultconfigurationname</w>
+      <w>defaulteditorstatesforurls</w>
+      <w>defaultpersistentrepresentations</w>
       <w>defaults</w>
       <w>defer</w>
       <w>defined</w>
@@ -582,14 +688,20 @@
       <w>dertorawsignature</w>
       <w>desc</w>
       <w>description</w>
+      <w>descriptor</w>
+      <w>descriptors</w>
       <w>design</w>
       <w>designsystem</w>
       <w>desired</w>
       <w>desiredaccuracy</w>
       <w>desktop</w>
+      <w>destinati</w>
+      <w>destination</w>
+      <w>destinations</w>
       <w>detail</w>
       <w>details</w>
       <w>determined</w>
+      <w>dev</w>
       <w>developer</w>
       <w>development</w>
       <w>developmentregion</w>
@@ -604,13 +716,18 @@
       <w>didbecomeactivenotification</w>
       <w>didcompletewithauthorization</w>
       <w>didcompletewitherror</w>
+      <w>didfailtoregisterforremotenotifications</w>
+      <w>didfailtoregisterforremotenotificationsw</w>
       <w>didfailwitherror</w>
       <w>didreceive</w>
       <w>didreceiveremotenotification</w>
+      <w>didregisterforremotenotifications</w>
+      <w>didregisterforremotenotificationswithdev</w>
       <w>didupdatelocations</w>
       <w>differs</w>
       <w>digit</w>
       <w>digits</w>
+      <w>dir</w>
       <w>direct</w>
       <w>directional</w>
       <w>directly</w>
@@ -638,12 +755,18 @@
       <w>doctype</w>
       <w>document</w>
       <w>documentation</w>
+      <w>documentextensionidentifier</w>
+      <w>documentlocation</w>
+      <w>documentnavigableitemname</w>
       <w>documents</w>
+      <w>documenturl</w>
+      <w>documentwindows</w>
       <w>doe</w>
       <w>does</w>
       <w>doesn</w>
       <w>doinitkoin</w>
       <w>domain</w>
+      <w>domainidentifier</w>
       <w>done</w>
       <w>dorg</w>
       <w>dots</w>
@@ -658,11 +781,22 @@
       <w>dropping</w>
       <w>drops</w>
       <w>dsym</w>
+      <w>dtd</w>
       <w>dtds</w>
+      <w>due</w>
       <w>duplicate</w>
       <w>duplicates</w>
       <w>durable</w>
       <w>duration</w>
+      <w>dvt</w>
+      <w>dvtcoredevice</w>
+      <w>dvtdocumentlocation</w>
+      <w>dvtexplorablekit</w>
+      <w>dvtfilepath</w>
+      <w>dvtidentifier</w>
+      <w>dvtisvisible</w>
+      <w>dvtsplitviewitems</w>
+      <w>dvtviewmagnitudeyideeditor</w>
       <w>dwarf</w>
       <w>dynamic</w>
       <w>eaaff</w>
@@ -671,29 +805,44 @@
       <w>earliest</w>
       <w>ecdsa</w>
       <w>echo</w>
+      <w>edata</w>
       <w>edge</w>
       <w>edit</w>
       <w>editable</w>
       <w>edited</w>
       <w>editing</w>
+      <w>editor</w>
+      <w>editorareasplitstates</w>
+      <w>editordocument</w>
+      <w>editormode</w>
+      <w>editormultiplesplitprimarylayout</w>
+      <w>editortabbarstate</w>
+      <w>editortabidentifier</w>
       <w>edits</w>
+      <w>edstate</w>
+      <w>eea</w>
+      <w>eec</w>
       <w>effect</w>
       <w>efficient</w>
       <w>effort</w>
       <w>either</w>
       <w>elements</w>
+      <w>eligible</w>
       <w>elodie</w>
       <w>else</w>
       <w>elsif</w>
       <w>email</w>
       <w>embed</w>
+      <w>embedandsignappleframeworkforxcode</w>
       <w>emit</w>
       <w>emoji</w>
       <w>empty</w>
+      <w>enabl</w>
       <w>enable</w>
       <w>enabled</w>
       <w>enableextensions</w>
       <w>enables</w>
+      <w>enablethreadgallery</w>
       <w>encode</w>
       <w>encoded</w>
       <w>encoder</w>
@@ -712,17 +861,20 @@
       <w>enforces</w>
       <w>english</w>
       <w>enough</w>
+      <w>enqz</w>
       <w>ensure</w>
       <w>entered</w>
       <w>entitlement</w>
       <w>entitlements</w>
       <w>entries</w>
+      <w>entry</w>
       <w>enum</w>
       <w>env</w>
       <w>environment</w>
       <w>ephemeral</w>
       <w>equal</w>
       <w>equals</w>
+      <w>err</w>
       <w>errcode</w>
       <w>error</w>
       <w>errorlevel</w>
@@ -757,7 +909,12 @@
       <w>exitwitherrorlevel</w>
       <w>exoplayer</w>
       <w>exp</w>
+      <w>expand</w>
       <w>expanded</w>
+      <w>expandedidentifiers</w>
+      <w>expandtranscriptyindexpath</w>
+      <w>expansion</w>
+      <w>expansionstate</w>
       <w>expected</w>
       <w>expects</w>
       <w>expiration</w>
@@ -766,6 +923,10 @@
       <w>expiresat</w>
       <w>explicit</w>
       <w>explicitfiletype</w>
+      <w>explorable</w>
+      <w>explorableoutlineviewarchivableuistate</w>
+      <w>explorableoutlineviewtypes</w>
+      <w>explorablestatesavingidentifier</w>
       <w>export</w>
       <w>express</w>
       <w>extends</w>
@@ -774,6 +935,7 @@
       <w>external</w>
       <w>extname</w>
       <w>extra</w>
+      <w>faf</w>
       <w>fail</w>
       <w>failed</w>
       <w>failing</w>
@@ -786,11 +948,18 @@
       <w>far</w>
       <w>fast</w>
       <w>fcbc</w>
+      <w>fcc</w>
+      <w>fcd</w>
+      <w>fce</w>
       <w>fcm</w>
       <w>fcmconfig</w>
+      <w>fdbfe</w>
+      <w>fde</w>
       <w>feature</w>
+      <w>fed</w>
       <w>fetch</w>
       <w>fetchcompletionhandler</w>
+      <w>fetcher</w>
       <w>few</w>
       <w>fewer</w>
       <w>ffff</w>
@@ -801,6 +970,7 @@
       <w>field</w>
       <w>fields</w>
       <w>file</w>
+      <w>filedatatype</w>
       <w>filename</w>
       <w>fileref</w>
       <w>files</w>
@@ -808,7 +978,9 @@
       <w>fill</w>
       <w>filter</w>
       <w>filtered</w>
+      <w>filtereduistatebymodekey</w>
       <w>filters</w>
+      <w>filterstatebymodekey</w>
       <w>final</w>
       <w>find</w>
       <w>findjavafromjavahome</w>
@@ -835,10 +1007,13 @@
       <w>foldername</w>
       <w>follow</w>
       <w>follows</w>
+      <w>font</w>
       <w>foojay</w>
       <w>footage</w>
       <w>for</w>
       <w>forbids</w>
+      <w>force</w>
+      <w>forcebuildforallarchitecturesifneeded</w>
       <w>foreach</w>
       <w>foreground</w>
       <w>foregroundactive</w>
@@ -883,7 +1058,10 @@
       <w>future</w>
       <w>gain</w>
       <w>gains</w>
+      <w>gallery</w>
       <w>gateway</w>
+      <w>gcc</w>
+      <w>gcv</w>
       <w>gen</w>
       <w>generate</w>
       <w>generated</w>
@@ -891,15 +1069,19 @@
       <w>gestures</w>
       <w>get</w>
       <w>getnotificationsettings</w>
+      <w>gid</w>
       <w>gidclientid</w>
       <w>gidsignin</w>
       <w>gidsigninerror</w>
       <w>gif</w>
       <w>gin</w>
+      <w>git</w>
       <w>github</w>
       <w>give</w>
       <w>given</w>
       <w>global</w>
+      <w>gmail</w>
+      <w>gnu</w>
       <w>goes</w>
       <w>gone</w>
       <w>good</w>
@@ -908,6 +1090,7 @@
       <w>googleclientidsuffix</w>
       <w>googlesignin</w>
       <w>googleusercontent</w>
+      <w>googleutilities</w>
       <w>goto</w>
       <w>governing</w>
       <w>grace</w>
@@ -921,8 +1104,10 @@
       <w>group</w>
       <w>groupmemberaddednotification</w>
       <w>groups</w>
+      <w>groupselections</w>
       <w>grouptitle</w>
       <w>grow</w>
+      <w>gtm</w>
       <w>gtmappauth</w>
       <w>gtmsessionfetcher</w>
       <w>guarantees</w>
@@ -984,15 +1169,72 @@
       <w>http</w>
       <w>https</w>
       <w>iat</w>
+      <w>ice</w>
+      <w>icetoken</w>
       <w>icon</w>
+      <w>ide</w>
+      <w>ideactiveworkspacetabcontroller</w>
+      <w>ideactivityreportcompletionsummarystring</w>
+      <w>ideactivityreportoptions</w>
+      <w>ideactivityreportstringsegmentbacksepara</w>
+      <w>ideactivityreportstringsegmentdate</w>
+      <w>ideactivityreportstringsegmentdatestyle</w>
+      <w>ideactivityreportstringsegmentpriority</w>
+      <w>ideactivityreportstringsegmentstringvalu</w>
+      <w>ideactivityreportstringsegmenttimestyle</w>
+      <w>ideactivityreportstringsegmenttype</w>
+      <w>ideactivityreporttitle</w>
+      <w>ideactivityreportversion</w>
+      <w>idearchivablestringindexpair</w>
+      <w>idedebuggerarea</w>
+      <w>idedefaultdebugarea</w>
+      <w>ideeditorarea</w>
+      <w>ideeditorhistoryitem</w>
+      <w>idehasmigratedvaluesfromnsrestorablestat</w>
+      <w>ideinspectorarea</w>
+      <w>idekit</w>
+      <w>idelogdocumentlocation</w>
+      <w>idelognavigatorgroupbykey</w>
+      <w>idelognavigatorrecentfilterstatekey</w>
+      <w>idelognavigatorvisiblerectstatekey</w>
       <w>idempotent</w>
       <w>idempotently</w>
+      <w>idenamestringviosapp</w>
+      <w>idenavigableitemarchivablerepresentation</w>
+      <w>idenavigableitemdomain</w>
+      <w>idenavigatorarea</w>
+      <w>idenavigatormodesolitary</w>
+      <w>idenavigatorwidth</w>
+      <w>idenoticeskit</w>
       <w>identical</w>
       <w>identified</w>
       <w>identifier</w>
+      <w>identifierpath</w>
       <w>identifiers</w>
       <w>identity</w>
       <w>identitytoken</w>
+      <w>ideruncontextrecentslastusedrundestinati</w>
+      <w>ideruncontextrecentsrundestinationskey</w>
+      <w>ideruncontextrecentsschemeskey</w>
+      <w>ideshownavigator</w>
+      <w>ideshowutilities</w>
+      <w>idesplitviewdebugareazlayoutmodeyrightvi</w>
+      <w>idestructuredconsoleareacategoryenableds</w>
+      <w>idestructuredconsolearealibraryenabledst</w>
+      <w>idestructuredconsoleareametadataenableds</w>
+      <w>idestructuredconsoleareapidtidenabledsta</w>
+      <w>idestructuredconsoleareaprocessnameenabl</w>
+      <w>idestructuredconsoleareasubsystemenabled</w>
+      <w>idestructuredconsoleareatimestampenabled</w>
+      <w>idestructuredconsoleareatypeenabledstate</w>
+      <w>ideutilitieswidth</w>
+      <w>idewindowframe</w>
+      <w>idewindowisfullscreen</w>
+      <w>idewindowtabbarisvisible</w>
+      <w>idewindowtabbarwasvisiblewithsingletab</w>
+      <w>idewindowtoolbarisvisible</w>
+      <w>ideworkspacedocument</w>
+      <w>ideworkspacetabcontroller</w>
       <w>idiom</w>
       <w>ids</w>
       <w>idtoken</w>
@@ -1000,6 +1242,7 @@
       <w>ietf</w>
       <w>ignored</w>
       <w>ignores</w>
+      <w>ignorespersistentstateonlaunch</w>
       <w>ignoressafearea</w>
       <w>ignoring</w>
       <w>ilike</w>
@@ -1029,6 +1272,7 @@
       <w>independent</w>
       <w>index</w>
       <w>indexes</w>
+      <w>indexofdocumentidentifier</w>
       <w>indirect</w>
       <w>inexact</w>
       <w>infilter</w>
@@ -1038,6 +1282,8 @@
       <w>information</w>
       <w>inherited</w>
       <w>init</w>
+      <w>initial</w>
+      <w>initialeditordocument</w>
       <w>initializer</w>
       <w>injected</w>
       <w>input</w>
@@ -1049,6 +1295,7 @@
       <w>inserted</w>
       <w>inside</w>
       <w>inspection</w>
+      <w>inspector</w>
       <w>install</w>
       <w>installation</w>
       <w>installationid</w>
@@ -1061,6 +1308,8 @@
       <w>integer</w>
       <w>integers</w>
       <w>interface</w>
+      <w>internal</w>
+      <w>interop</w>
       <w>interval</w>
       <w>into</w>
       <w>invalid</w>
@@ -1069,6 +1318,8 @@
       <w>invocation</w>
       <w>invoker</w>
       <w>involved</w>
+      <w>ion</w>
+      <w>ionset</w>
       <w>ios</w>
       <w>iosapp</w>
       <w>ioskoininitializerkt</w>
@@ -1084,6 +1335,8 @@
       <w>ipad</w>
       <w>iphone</w>
       <w>iphoneos</w>
+      <w>iphonesimulator</w>
+      <w>isa</w>
       <w>isapplesigninavailable</w>
       <w>isempty</w>
       <w>isgooglesigninavailable</w>
@@ -1099,14 +1352,22 @@
       <w>iss</w>
       <w>issued</w>
       <w>issuedat</w>
+      <w>issues</w>
+      <w>istabbarvisible</w>
       <w>item</w>
+      <w>itemkind</w>
+      <w>itemkindkeyzeditormode</w>
       <w>items</w>
       <w>itemtimefordisplay</w>
+      <w>ith</w>
+      <w>itherror</w>
       <w>its</w>
       <w>itself</w>
+      <w>iwns</w>
       <w>jamie</w>
       <w>jane</w>
       <w>java</w>
+      <w>jfile</w>
       <w>job</w>
       <w>join</w>
       <w>joined</w>
@@ -1122,6 +1383,7 @@
       <w>jws</w>
       <w>jwt</w>
       <w>jwtalgorithm</w>
+      <w>kcllocationaccuracynearesttenmeters</w>
       <w>kdroidfilter</w>
       <w>keep</w>
       <w>keeps</w>
@@ -1133,10 +1395,12 @@
       <w>keyp</w>
       <w>keys</w>
       <w>keyset</w>
+      <w>keyszns</w>
       <w>keywindow</w>
       <w>kid</w>
       <w>kind</w>
       <w>kinds</w>
+      <w>kit</w>
       <w>kizilay</w>
       <w>know</w>
       <w>known</w>
@@ -1147,6 +1411,7 @@
       <w>kotlin</w>
       <w>kotlinx</w>
       <w>ksecrandomdefault</w>
+      <w>ktuvy</w>
       <w>kızılay</w>
       <w>label</w>
       <w>land</w>
@@ -1157,6 +1422,9 @@
       <w>language</w>
       <w>larger</w>
       <w>last</w>
+      <w>lastaccesseddateyitemstate</w>
+      <w>lastcompletedpersistentschemebasedactivi</w>
+      <w>lastnavigatormode</w>
       <w>lastswiftupdatecheck</w>
       <w>lastupgradecheck</w>
       <w>late</w>
@@ -1167,13 +1435,18 @@
       <w>latitude</w>
       <w>latm</w>
       <w>launch</w>
+      <w>launchaction</w>
+      <w>launcher</w>
       <w>launching</w>
+      <w>launchstyle</w>
+      <w>layout</w>
       <w>leading</w>
       <w>learns</w>
       <w>least</w>
       <w>leave</w>
       <w>leaves</w>
       <w>left</w>
+      <w>lefttoright</w>
       <w>length</w>
       <w>lengthbytes</w>
       <w>let</w>
@@ -1210,10 +1483,12 @@
       <w>literals</w>
       <w>live</w>
       <w>lives</w>
+      <w>lldb</w>
       <w>load</w>
       <w>loaddevices</w>
       <w>loaded</w>
       <w>loadfirstattachment</w>
+      <w>loc</w>
       <w>local</w>
       <w>localization</w>
       <w>localized</w>
@@ -1223,12 +1498,14 @@
       <w>locationbridge</w>
       <w>locationerror</w>
       <w>locationmanager</w>
+      <w>locationmanagerdidchangeauthorization</w>
       <w>locations</w>
       <w>locationunknown</w>
       <w>lock</w>
       <w>locked</w>
       <w>lodie</w>
       <w>log</w>
+      <w>logdocument</w>
       <w>logs</w>
       <w>long</w>
       <w>longer</w>
@@ -1249,6 +1526,7 @@
       <w>luminosity</w>
       <w>macos</w>
       <w>made</w>
+      <w>magnitude</w>
       <w>mail</w>
       <w>main</w>
       <w>maingroup</w>
@@ -1281,6 +1559,8 @@
       <w>math</w>
       <w>matters</w>
       <w>max</w>
+      <w>maximized</w>
+      <w>maximizedstate</w>
       <w>maximum</w>
       <w>maxlength</w>
       <w>may</w>
@@ -1307,6 +1587,7 @@
       <w>meta</w>
       <w>metadata</w>
       <w>mete</w>
+      <w>metehan</w>
       <w>meters</w>
       <w>method</w>
       <w>meto</w>
@@ -1316,6 +1597,7 @@
       <w>mib</w>
       <w>microphone</w>
       <w>microseconds</w>
+      <w>migrated</w>
       <w>migration</w>
       <w>migrations</w>
       <w>millis</w>
@@ -1338,6 +1620,7 @@
       <w>model</w>
       <w>models</w>
       <w>moderators</w>
+      <w>modern</w>
       <w>modes</w>
       <w>modified</w>
       <w>modify</w>
@@ -1350,15 +1633,20 @@
       <w>moved</w>
       <w>moves</w>
       <w>msgsend</w>
+      <w>mtl</w>
       <w>multi</w>
       <w>multiple</w>
       <w>music</w>
       <w>must</w>
+      <w>mutable</w>
       <w>mute</w>
       <w>muted</w>
       <w>muteduntil</w>
       <w>mutes</w>
       <w>muting</w>
+      <w>mxleftview</w>
+      <w>myrightview</w>
+      <w>mziseligible</w>
       <w>name</w>
       <w>named</w>
       <w>namedcurve</w>
@@ -1368,9 +1656,14 @@
       <w>nativesigninbridge</w>
       <w>nativevideoplayer</w>
       <w>nav</w>
+      <w>navigable</w>
+      <w>navigableitemname</w>
+      <w>navigableitemrepresentation</w>
       <w>navigation</w>
       <w>navigator</w>
+      <w>navigatorgroup</w>
       <w>nbreak</w>
+      <w>ncd</w>
       <w>ncgiosuaeiouaeiouaeiouaein</w>
       <w>ncgiosuaiueeeeaaaiiiooouuns</w>
       <w>nearest</w>
@@ -1388,20 +1681,27 @@
       <w>newest</w>
       <w>newtime</w>
       <w>next</w>
+      <w>nfi</w>
+      <w>nil</w>
       <w>nobody</w>
       <w>nodata</w>
       <w>non</w>
       <w>nonce</w>
       <w>none</w>
       <w>nonnull</w>
+      <w>nopqz</w>
       <w>nor</w>
       <w>normal</w>
       <w>normalized</w>
       <w>normally</w>
+      <w>northeast</w>
       <w>not</w>
       <w>notdetermined</w>
       <w>notes</w>
       <w>nothing</w>
+      <w>notice</w>
+      <w>noticenavigator</w>
+      <w>notices</w>
       <w>notification</w>
       <w>notificationattachment</w>
       <w>notificationcenter</w>
@@ -1409,11 +1709,35 @@
       <w>notifications</w>
       <w>notifies</w>
       <w>notify</w>
+      <w>notu</w>
       <w>now</w>
+      <w>noyz</w>
+      <w>nsattributedstring</w>
+      <w>nsattributes</w>
       <w>nscamerausagedescription</w>
+      <w>nsct</w>
+      <w>nsctfontfeaturesettingsattribute</w>
+      <w>nsctfontuiusageattribute</w>
+      <w>nsdescriptorznshaswidthvnsname</w>
+      <w>nsdictionary</w>
+      <w>nsfontdescriptor</w>
+      <w>nsfontdescriptorattributes</w>
+      <w>nsfontdescriptoroptions</w>
+      <w>nsfontsizeattribute</w>
+      <w>nsindexpath</w>
+      <w>nsindexpathdata</w>
+      <w>nsindexpathlength</w>
+      <w>nsindexpathvalue</w>
+      <w>nskeyedarchiver</w>
+      <w>nslocationwheninuseusagedescription</w>
       <w>nslog</w>
       <w>nsmicrophoneusagedescription</w>
+      <w>nsmutablearray</w>
+      <w>nsmutabledata</w>
+      <w>nsmutabledictionary</w>
+      <w>nsmutablestring</w>
       <w>nsobject</w>
+      <w>nsphotolibraryaddusagedescription</w>
       <w>null</w>
       <w>nullable</w>
       <w>nullif</w>
@@ -1426,6 +1750,7 @@
       <w>objc</w>
       <w>object</w>
       <w>objects</w>
+      <w>objectsv</w>
       <w>objectversion</w>
       <w>objname</w>
       <w>observer</w>
@@ -1440,6 +1765,7 @@
       <w>oldest</w>
       <w>omit</w>
       <w>omits</w>
+      <w>onbyschemekey</w>
       <w>oncancel</w>
       <w>once</w>
       <w>ondevicetokenchanged</w>
@@ -1460,6 +1786,7 @@
       <w>onunavailable</w>
       <w>open</w>
       <w>opened</w>
+      <w>openid</w>
       <w>opening</w>
       <w>opens</w>
       <w>operators</w>
@@ -1473,18 +1800,24 @@
       <w>opts</w>
       <w>order</w>
       <w>ordered</w>
+      <w>orderhint</w>
       <w>ordinality</w>
       <w>ordinary</w>
+      <w>organization</w>
+      <w>organizer</w>
       <w>orientation</w>
       <w>orientations</w>
+      <w>origin</w>
       <w>original</w>
       <w>originallocation</w>
+      <w>originhash</w>
       <w>orphan</w>
       <w>other</w>
       <w>others</w>
       <w>otherwise</w>
       <w>out</w>
       <w>outage</w>
+      <w>outline</w>
       <w>output</w>
       <w>outputfilelistpaths</w>
       <w>outputpaths</w>
@@ -1499,6 +1832,8 @@
       <w>package</w>
       <w>packageproductdependencies</w>
       <w>packagereferences</w>
+      <w>packed</w>
+      <w>packedpathentry</w>
       <w>packs</w>
       <w>pad</w>
       <w>padcoordinate</w>
@@ -1514,6 +1849,8 @@
       <w>pairs</w>
       <w>panel</w>
       <w>parallel</w>
+      <w>parallelize</w>
+      <w>parallelizebuildables</w>
       <w>param</w>
       <w>params</w>
       <w>park</w>
@@ -1535,8 +1872,11 @@
       <w>paused</w>
       <w>payload</w>
       <w>payloads</w>
+      <w>pbx</w>
       <w>pbxbuildfile</w>
       <w>pbxfilereference</w>
+      <w>pbxfilesystemsynchronizedbuildfileexcept</w>
+      <w>pbxfilesystemsynchronizedrootgroup</w>
       <w>pbxframeworksbuildphase</w>
       <w>pbxgroup</w>
       <w>pbxnativetarget</w>
@@ -1555,6 +1895,7 @@
       <w>performrequests</w>
       <w>permission</w>
       <w>permissions</w>
+      <w>persistent</w>
       <w>person</w>
       <w>personal</w>
       <w>personname</w>
@@ -1567,11 +1908,15 @@
       <w>phone</w>
       <w>photo</w>
       <w>photos</w>
+      <w>pic</w>
       <w>pick</w>
       <w>picked</w>
       <w>picks</w>
       <w>picture</w>
+      <w>pidtid</w>
       <w>pinned</w>
+      <w>pinnedtabidentifiers</w>
+      <w>pins</w>
       <w>pixel</w>
       <w>pixelbuffer</w>
       <w>pkcs</w>
@@ -1594,6 +1939,7 @@
       <w>poll</w>
       <w>polled</w>
       <w>polls</w>
+      <w>pooler</w>
       <w>portrait</w>
       <w>position</w>
       <w>positions</w>
@@ -1637,6 +1983,7 @@
       <w>previews</w>
       <w>previous</w>
       <w>primary</w>
+      <w>primaryeditorarchivedrepresentation</w>
       <w>priority</w>
       <w>private</w>
       <w>privatekey</w>
@@ -1653,15 +2000,23 @@
       <w>products</w>
       <w>producttype</w>
       <w>profile</w>
+      <w>profileaction</w>
       <w>profilerow</w>
       <w>profiles</w>
+      <w>profiling</w>
       <w>program</w>
       <w>project</w>
       <w>projectdirpath</w>
+      <w>projectdocumentlocation</w>
+      <w>projecteditor</w>
+      <w>projecteditorprevioustargeteditorclass</w>
+      <w>projecteditorselecteddocumentlocations</w>
       <w>projectid</w>
       <w>projectroot</w>
       <w>projects</w>
+      <w>projectsupport</w>
       <w>promise</w>
+      <w>promises</w>
       <w>promoted</w>
       <w>prompt</w>
       <w>properly</w>
@@ -1680,9 +2035,12 @@
       <w>providing</w>
       <w>provisional</w>
       <w>proxies</w>
+      <w>prxns</w>
+      <w>prxnsobject</w>
       <w>public</w>
       <w>publication</w>
       <w>publishable</w>
+      <w>pull</w>
       <w>pure</w>
       <w>push</w>
       <w>pushappdelegate</w>
@@ -1692,6 +2050,7 @@
       <w>pushnotification</w>
       <w>pushresult</w>
       <w>puts</w>
+      <w>qbplist</w>
       <w>query</w>
       <w>question</w>
       <w>queue</w>
@@ -1739,6 +2098,8 @@
       <w>receives</w>
       <w>receiving</w>
       <w>recent</w>
+      <w>recenteditordocumenturls</w>
+      <w>recents</w>
       <w>recipient</w>
       <w>recipientids</w>
       <w>recipients</w>
@@ -1749,6 +2110,7 @@
       <w>recoverable</w>
       <w>recreated</w>
       <w>recreating</w>
+      <w>rect</w>
       <w>recursing</w>
       <w>recursion</w>
       <w>redefined</w>
@@ -1758,6 +2120,7 @@
       <w>ref</w>
       <w>reference</w>
       <w>referenced</w>
+      <w>referencedcontainer</w>
       <w>references</w>
       <w>referencing</w>
       <w>refers</w>
@@ -1824,6 +2187,7 @@
       <w>repositoryurl</w>
       <w>representable</w>
       <w>representation</w>
+      <w>representations</w>
       <w>reproduce</w>
       <w>request</w>
       <w>requestcurrentlocation</w>
@@ -1848,6 +2212,7 @@
       <w>response</w>
       <w>rest</w>
       <w>restclient</w>
+      <w>restorable</w>
       <w>restore</w>
       <w>restoring</w>
       <w>restricted</w>
@@ -1870,8 +2235,11 @@
       <w>reuse</w>
       <w>reused</w>
       <w>reuses</w>
+      <w>reveal</w>
+      <w>revealarchiveinorganizer</w>
       <w>revealed</w>
       <w>reviewing</w>
+      <w>revision</w>
       <w>revoke</w>
       <w>revoked</w>
       <w>rfc</w>
@@ -1899,9 +2267,15 @@
       <w>rule</w>
       <w>rules</w>
       <w>run</w>
+      <w>runcontextrecents</w>
+      <w>rundestinationarchitecturevisibility</w>
+      <w>runnable</w>
+      <w>runnabledebuggingmode</w>
       <w>running</w>
+      <w>runonlyfordeploymentpostprocessing</w>
       <w>runpath</w>
       <w>runs</w>
+      <w>rwns</w>
       <w>safe</w>
       <w>same</w>
       <w>sample</w>
@@ -1912,7 +2286,9 @@
       <w>save</w>
       <w>saveable</w>
       <w>saved</w>
+      <w>savedtoolidentifier</w>
       <w>saves</w>
+      <w>saving</w>
       <w>say</w>
       <w>saying</w>
       <w>says</w>
@@ -1923,6 +2299,7 @@
       <w>schema</w>
       <w>scheme</w>
       <w>schemes</w>
+      <w>schemeuserstate</w>
       <w>scope</w>
       <w>scoped</w>
       <w>scopes</w>
@@ -1930,11 +2307,15 @@
       <w>screens</w>
       <w>script</w>
       <w>scripts</w>
+      <w>scroll</w>
+      <w>scrollposition</w>
       <w>sdk</w>
       <w>sdkroot</w>
+      <w>sdks</w>
       <w>search</w>
       <w>searches</w>
       <w>searching</w>
+      <w>sec</w>
       <w>second</w>
       <w>seconds</w>
       <w>secrandomcopybytes</w>
@@ -1954,8 +2335,19 @@
       <w>seen</w>
       <w>sees</w>
       <w>segment</w>
+      <w>segments</w>
+      <w>segmentsubuildv</w>
       <w>select</w>
       <w>selected</w>
+      <w>selecteddebuggeridentifier</w>
+      <w>selecteddocumentlocations</w>
+      <w>selectededitorareasplitindexpath</w>
+      <w>selecteditems</w>
+      <w>selectedlauncheridentifier</w>
+      <w>selectednavigator</w>
+      <w>selectedtabidentifier</w>
+      <w>selectedwindows</w>
+      <w>selections</w>
       <w>selector</w>
       <w>self</w>
       <w>semaphore</w>
@@ -1971,6 +2363,7 @@
       <w>sendwithfcm</w>
       <w>sense</w>
       <w>sent</w>
+      <w>separa</w>
       <w>separate</w>
       <w>separately</w>
       <w>sequence</w>
@@ -2007,6 +2400,9 @@
       <w>shorter</w>
       <w>shot</w>
       <w>should</w>
+      <w>shouldautocreatetestplan</w>
+      <w>shouldshowpullrequestcomments</w>
+      <w>shoulduselaunchschemeargsenv</w>
       <w>show</w>
       <w>showed</w>
       <w>shown</w>
@@ -2022,6 +2418,7 @@
       <w>signin</w>
       <w>signinerror</w>
       <w>signing</w>
+      <w>signingeditor</w>
       <w>signinginput</w>
       <w>signinwithapple</w>
       <w>signinwithgoogle</w>
@@ -2033,6 +2430,7 @@
       <w>silently</w>
       <w>simple</w>
       <w>simply</w>
+      <w>simulation</w>
       <w>simultaneous</w>
       <w>since</w>
       <w>single</w>
@@ -2050,12 +2448,14 @@
       <w>slider</w>
       <w>sliderpos</w>
       <w>slower</w>
+      <w>slug</w>
       <w>small</w>
       <w>smaller</w>
       <w>smallint</w>
       <w>snapshots</w>
       <w>social</w>
       <w>software</w>
+      <w>solitary</w>
       <w>some</w>
       <w>someone</w>
       <w>something</w>
@@ -2065,6 +2465,7 @@
       <w>source</w>
       <w>sources</w>
       <w>sourcetree</w>
+      <w>soydan</w>
       <w>space</w>
       <w>spaces</w>
       <w>spam</w>
@@ -2081,6 +2482,7 @@
       <w>sqlite</w>
       <w>sqlstate</w>
       <w>srcroot</w>
+      <w>sta</w>
       <w>stability</w>
       <w>stable</w>
       <w>stack</w>
@@ -2099,9 +2501,12 @@
       <w>starts</w>
       <w>startswith</w>
       <w>startup</w>
+      <w>stat</w>
       <w>state</w>
+      <w>statedictionary</w>
       <w>statement</w>
       <w>statements</w>
+      <w>states</w>
       <w>static</w>
       <w>status</w>
       <w>stay</w>
@@ -2123,10 +2528,14 @@
       <w>strictly</w>
       <w>string</w>
       <w>stringify</w>
+      <w>stringrepresentation</w>
       <w>strings</w>
       <w>strip</w>
       <w>stripped</w>
       <w>struct</w>
+      <w>structure</w>
+      <w>structured</w>
+      <w>structuredconsoleeditordocument</w>
       <w>studio</w>
       <w>style</w>
       <w>subclass</w>
@@ -2134,16 +2543,21 @@
       <w>subset</w>
       <w>substr</w>
       <w>substring</w>
+      <w>subsystem</w>
       <w>subtle</w>
       <w>succeeded</w>
       <w>succeeds</w>
       <w>success</w>
       <w>such</w>
       <w>suffix</w>
+      <w>suggested</w>
+      <w>suggestedcontent</w>
       <w>sum</w>
+      <w>summary</w>
       <w>supabase</w>
       <w>supabase&apos;s</w>
       <w>super</w>
+      <w>support</w>
       <w>supported</w>
       <w>supports</w>
       <w>suppress</w>
@@ -2162,9 +2576,12 @@
       <w>sync</w>
       <w>synchronized</w>
       <w>system</w>
+      <w>tab</w>
       <w>table</w>
       <w>tables</w>
       <w>tablet</w>
+      <w>tabs</w>
+      <w>tabsashistoryitems</w>
       <w>take</w>
       <w>takes</w>
       <w>talk</w>
@@ -2173,23 +2590,36 @@
       <w>tapped</w>
       <w>taps</w>
       <w>target</w>
+      <w>targetarchitectureytargetsdk</w>
       <w>targetattributes</w>
+      <w>targetdeviceisconcretexiphoneos</w>
+      <w>targetdeviceiswireless</w>
+      <w>targetdevicelocation</w>
+      <w>targetdevicemodelcode</w>
+      <w>targetdeviceplatform</w>
       <w>targeted</w>
+      <w>targeteditor</w>
       <w>targets</w>
+      <w>targetsdkvariant</w>
       <w>task</w>
+      <w>tate</w>
       <w>teaches</w>
       <w>team</w>
       <w>teamid</w>
       <w>tell</w>
       <w>tells</w>
       <w>temporary</w>
+      <w>ten</w>
       <w>term</w>
       <w>test</w>
       <w>testability</w>
+      <w>testaction</w>
       <w>tested</w>
       <w>testflight</w>
+      <w>testing</w>
       <w>text</w>
       <w>textencoder</w>
+      <w>textproviding</w>
       <w>than</w>
       <w>that</w>
       <w>the</w>
@@ -2215,6 +2645,7 @@
       <w>timer</w>
       <w>times</w>
       <w>timescale</w>
+      <w>timestamp</w>
       <w>timestamptz</w>
       <w>tinted</w>
       <w>title</w>
@@ -2234,18 +2665,26 @@
       <w>tombstone</w>
       <w>tones</w>
       <w>too</w>
+      <w>tool</w>
+      <w>toolbar</w>
       <w>toolchain</w>
       <w>toolchainurl</w>
       <w>toolchainvendor</w>
       <w>toolchainversion</w>
       <w>tools</w>
+      <w>top</w>
       <w>topic</w>
       <w>topviewcontroller</w>
+      <w>topx</w>
+      <w>tor</w>
       <w>tostring</w>
       <w>total</w>
       <w>touch</w>
+      <w>tpath</w>
+      <w>tpathyindexhint</w>
       <w>trace</w>
       <w>transaction</w>
+      <w>transcript</w>
       <w>translate</w>
       <w>travel</w>
       <w>travels</w>
@@ -2261,15 +2700,19 @@
       <w>trimend</w>
       <w>trimmed</w>
       <w>trip</w>
+      <w>troot</w>
       <w>true</w>
       <w>truncate</w>
       <w>truth</w>
       <w>try</w>
       <w>trying</w>
+      <w>ttgcv</w>
       <w>ttl</w>
       <w>turkish</w>
       <w>turnedness</w>
       <w>turns</w>
+      <w>tvrwns</w>
+      <w>tvrwnsarray</w>
       <w>twice</w>
       <w>two</w>
       <w>typ</w>
@@ -2278,17 +2721,24 @@
       <w>typeof</w>
       <w>types</w>
       <w>typing</w>
+      <w>tyreport</w>
+      <w>uarm</w>
       <w>uiapplication</w>
       <w>uiapplicationdelegate</w>
       <w>uiapplicationdelegateadaptor</w>
       <w>uiapplicationscenemanifest</w>
+      <w>uiapplicationsupportsindirectinputevents</w>
       <w>uibackgroundfetchresult</w>
       <w>uibackgroundmodes</w>
       <w>uid</w>
+      <w>uiinterfaceorientationlandscapeleft</w>
+      <w>uiinterfaceorientationlandscaperight</w>
       <w>uiinterfaceorientationportrait</w>
+      <w>uiinterfaceorientationportraitupsidedown</w>
       <w>uikit</w>
       <w>uilaunchscreen</w>
       <w>uint</w>
+      <w>uistate</w>
       <w>uisupportedinterfaceorientations</w>
       <w>uiviewcontroller</w>
       <w>uiviewcontrollerrepresentable</w>
@@ -2307,6 +2757,8 @@
       <w>under</w>
       <w>underscore</w>
       <w>unexpected</w>
+      <w>unfilter</w>
+      <w>unfilterstatebymodekey</w>
       <w>unfriending</w>
       <w>unguarded</w>
       <w>uninitialized</w>
@@ -2322,6 +2774,7 @@
       <w>unmutes</w>
       <w>unnest</w>
       <w>unnotification</w>
+      <w>unnotificationpresentationoptions</w>
       <w>unnotificationresponse</w>
       <w>unordered</w>
       <w>unreachable</w>
@@ -2337,6 +2790,7 @@
       <w>unstarring</w>
       <w>unstars</w>
       <w>unsupported</w>
+      <w>unsurl</w>
       <w>until</w>
       <w>unused</w>
       <w>unusernotificationcenter</w>
@@ -2366,6 +2820,7 @@
       <w>urn</w>
       <w>usage</w>
       <w>use</w>
+      <w>usecustomworkingdirectory</w>
       <w>used</w>
       <w>user</w>
       <w>userid</w>
@@ -2375,26 +2830,42 @@
       <w>usernames</w>
       <w>usernotificationcenter</w>
       <w>usernotifications</w>
+      <w>userpreferredcategoryextensionids</w>
+      <w>userpreferredinspectorgroupextensionids</w>
       <w>users</w>
+      <w>uservisibleeditormode</w>
       <w>uses</w>
       <w>ushr</w>
       <w>using</w>
       <w>usleep</w>
+      <w>ustate</w>
+      <w>utf</w>
+      <w>utilities</w>
       <w>uuid</w>
       <w>uuids</w>
+      <w>uwnsarray</w>
       <w>valid</w>
       <w>validate</w>
       <w>validates</w>
+      <w>valu</w>
       <w>value</w>
       <w>values</w>
+      <w>var</w>
       <w>variable</w>
       <w>variables</w>
+      <w>variablesviewselectedscope</w>
+      <w>variablesviewshowsrawvalues</w>
+      <w>variablesviewshowstype</w>
+      <w>variablesviewviewsortdescriptors</w>
+      <w>variant</w>
       <w>vault</w>
       <w>vendor</w>
       <w>verified</w>
       <w>verify</w>
       <w>version</w>
+      <w>versioning</w>
       <w>versions</w>
+      <w>versiony</w>
       <w>video</w>
       <w>videooutput</w>
       <w>videos</w>
@@ -2402,8 +2873,14 @@
       <w>violated</w>
       <w>violates</w>
       <w>violation</w>
+      <w>vios</w>
+      <w>viosapp</w>
       <w>visibility</w>
       <w>visible</w>
+      <w>vns</w>
+      <w>vnsdate</w>
+      <w>vnsfont</w>
+      <w>vnssizexnsfflags</w>
       <w>voice</w>
       <w>void</w>
       <w>volatile</w>
@@ -2453,9 +2930,11 @@
       <w>will</w>
       <w>willpresent</w>
       <w>window</w>
+      <w>windowarrangementdebuginfo</w>
       <w>windowgroup</w>
       <w>windows</w>
       <w>winner</w>
+      <w>wireless</w>
       <w>wise</w>
       <w>with</w>
       <w>withcompletionhandler</w>
@@ -2465,11 +2944,14 @@
       <w>without</w>
       <w>withoutempty</w>
       <w>withpresenting</w>
+      <w>wns</w>
       <w>woken</w>
       <w>wording</w>
       <w>work</w>
       <w>working</w>
       <w>workspace</w>
+      <w>workspacerootfilepath</w>
+      <w>workspacestructure</w>
       <w>worse</w>
       <w>would</w>
       <w>wrapper</w>
@@ -2479,19 +2961,48 @@
       <w>written</w>
       <w>wrong</w>
       <w>wrote</w>
+      <w>wtargetsveditor</w>
       <w>www</w>
       <w>xcbuildconfiguration</w>
       <w>xcconfig</w>
       <w>xcconfigurationlist</w>
       <w>xcode</w>
+      <w>xcodeproj</w>
       <w>xcremoteswiftpackagereference</w>
+      <w>xcscheme</w>
       <w>xcswiftpackageproductdependency</w>
+      <w>xiphoneos</w>
+      <w>xleftview</w>
+      <w>xml</w>
+      <w>xns</w>
+      <w>xnsstringv</w>
       <w>xxxxxxxxxxxxxxxx</w>
       <w>xxxxxxxxxxxxxxxxxxxxxxxx</w>
+      <w>yes</w>
       <w>yet</w>
+      <w>yide</w>
+      <w>yindex</w>
+      <w>yitem</w>
+      <w>yns</w>
       <w>you</w>
       <w>your</w>
+      <w>yselection</w>
+      <w>yselectionytimestamp</w>
+      <w>ysucceeded</w>
+      <w>ytarget</w>
+      <w>ytimestamp</w>
+      <w>yvns</w>
+      <w>yvnsdata</w>
+      <w>yxns</w>
+      <w>yxnsobject</w>
+      <w>yxnsstring</w>
       <w>zero</w>
+      <w>zidentifieruindex</w>
+      <w>ziphone</w>
+      <w>zis</w>
+      <w>zns</w>
+      <w>zpath</w>
+      <w>zpathstring</w>
       <w>zwj</w>
       <w>çağla</w>
       <w>çelik</w>

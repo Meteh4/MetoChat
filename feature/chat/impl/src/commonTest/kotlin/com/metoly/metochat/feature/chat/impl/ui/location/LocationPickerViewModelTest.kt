@@ -31,6 +31,7 @@ import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class LocationPickerViewModelTest {
@@ -94,10 +95,10 @@ class LocationPickerViewModelTest {
         val (viewModel, _) = createViewModel()
 
         viewModel.onAction(LocationPickerAction.CenterChanged(GeoPoint(1.0, 1.0)))
-        advanceTimeBy(500)
+        advanceTimeBy(500.milliseconds)
         viewModel.onAction(LocationPickerAction.CenterChanged(samsun))
         assertTrue(viewModel.state.value.isResolving)
-        advanceTimeBy(1_001)
+        advanceTimeBy(1_001.milliseconds)
         runCurrent()
 
         assertEquals(listOf(samsun), location.described)
@@ -116,7 +117,7 @@ class LocationPickerViewModelTest {
 
         viewModel.onAction(LocationPickerAction.SelectPlace(port))
         viewModel.onAction(LocationPickerAction.CenterChanged(port.point))
-        advanceTimeBy(2_000)
+        advanceTimeBy(2_000.milliseconds)
         runCurrent()
 
         assertTrue(location.described.isEmpty())
@@ -200,7 +201,7 @@ class LocationPickerViewModelTest {
         location.describeResult = AppResult.Success(port)
         val (viewModel, effects) = createViewModel()
         viewModel.onAction(LocationPickerAction.CenterChanged(samsun))
-        advanceTimeBy(1_001)
+        advanceTimeBy(1_001.milliseconds)
         runCurrent()
 
         viewModel.onAction(LocationPickerAction.Send(samsun))
@@ -226,7 +227,7 @@ class LocationPickerViewModelTest {
     fun locationWithoutANameIsSentAsCoordinates() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
         viewModel.onAction(LocationPickerAction.CenterChanged(samsun))
-        advanceTimeBy(1_001)
+        advanceTimeBy(1_001.milliseconds)
         runCurrent()
         assertNull(viewModel.state.value.place)
 

@@ -101,7 +101,7 @@ run {
         if (workspaceFile.exists()) {
             val wsOriginal = workspaceFile.readText()
             val spellCheckerComponent =
-                "  <component name=\"SpellCheckerSettings\" RuntimeDictionaries=\"0\" Folders=\"1\" Folder0=\"\$PROJECT_DIR\$/.idea/dictionaries\" CustomDictionaries=\"1\" CustomDictionary0=\"\$PROJECT_DIR\$/.idea/dictionaries/metochat.dic\" DefaultDictionary=\"project-level\" UseSingleDictionary=\"true\" transferred=\"true\" />"
+                "  <component name=\"SpellCheckerSettings\" RuntimeDictionaries=\"0\" Folders=\"1\" Folder0=\"\$PROJECT_DIR$/.idea/dictionaries\" CustomDictionaries=\"1\" CustomDictionary0=\"\$PROJECT_DIR$/.idea/dictionaries/metochat.dic\" DefaultDictionary=\"project-level\" UseSingleDictionary=\"true\" transferred=\"true\" />"
             val existingComponentRegex = Regex("""[ \t]*<component name="SpellCheckerSettings"[^>]*(?:/>|>[\s\S]*?</component>)""")
             val wsUpdated = when {
                 existingComponentRegex.containsMatchIn(wsOriginal) ->

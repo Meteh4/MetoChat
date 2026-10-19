@@ -66,15 +66,15 @@ internal class SignInViewModel(
         }
         _state.update { it.copy(isSubmitting = true, error = null) }
         viewModelScope.launch {
-            val result = signInWithEmail(email, password)
-            when {
-                result is AppResult.Failure && result.error == AuthError.EmailNotConfirmed -> {
+            when (val result = signInWithEmail(email, password)) {
+                is AppResult.Failure if result.error == AuthError.EmailNotConfirmed -> {
                     // No automatic resend: it would silently spend the project's email quota.
                     // The verification screen lets the user request a code and shows the outcome.
                     _state.update { it.copy(isSubmitting = false) }
                     _effects.send(SignInEffect.NavigateToVerifyEmail(EmailValidator.normalize(email)))
                 }
-                result is AppResult.Failure -> _state.update { it.copy(isSubmitting = false, error = result.error) }
+
+                is AppResult.Failure -> _state.update { it.copy(isSubmitting = false, error = result.error) }
                 else -> _state.update { it.copy(isSubmitting = false) }
             }
         }

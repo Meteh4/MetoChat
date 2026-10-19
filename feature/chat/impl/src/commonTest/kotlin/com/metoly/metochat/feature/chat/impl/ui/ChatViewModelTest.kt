@@ -128,6 +128,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 import kotlinx.datetime.TimeZone
+import kotlin.time.Duration.Companion.milliseconds
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatViewModelTest {
@@ -292,7 +293,7 @@ class ChatViewModelTest {
 
         // The media viewer (or another app) was in front long enough for the streams to stop.
         screen.cancel()
-        advanceTimeBy(STOPPED_FOR_MILLIS)
+        advanceTimeBy(STOPPED_FOR_MILLIS.milliseconds)
         runCurrent()
         val seen = mutableListOf<ChatUiState>()
         backgroundScope.launch { viewModel.state.collect { seen += it } }
@@ -426,7 +427,7 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         // Newest first; the message itself went out as before.
-        assertEquals(listOf<StickerRef>(StickerRef.Bundled("wave"), firstRef), viewModel.state.value.recentStickers)
+        assertEquals(listOf(StickerRef.Bundled("wave"), firstRef), viewModel.state.value.recentStickers)
         assertEquals(2, messages.sent.size)
 
         // A sticker removed from its pack leaves the recent ones with it.
@@ -1323,7 +1324,7 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         assertEquals(
-            listOf<Pair<String, MessageCursor?>>("Message 1" to null, "Message 1" to cursor),
+            listOf("Message 1" to null, "Message 1" to cursor),
             messages.searches,
         )
         assertEquals(listOf(match.id.value, older.id.value), viewModel.state.value.search.results.map { it.messageId })
