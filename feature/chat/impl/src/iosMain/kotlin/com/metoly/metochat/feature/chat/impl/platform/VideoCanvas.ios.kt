@@ -26,7 +26,11 @@ import androidx.compose.ui.unit.IntSize
 import io.github.kdroidfilter.composemediaplayer.DefaultVideoPlayerState
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.CPointerVar
+import kotlinx.cinterop.alloc
 import kotlinx.cinterop.interpretCPointer
+import kotlinx.cinterop.memScoped
 import kotlinx.cinterop.reinterpret
 import kotlinx.coroutines.isActive
 import org.jetbrains.skia.Bitmap
@@ -40,6 +44,7 @@ import platform.AVFoundation.currentTime
 import platform.AVFoundation.removeOutput
 import platform.CoreFoundation.CFRelease
 import platform.CoreMedia.CMTimeGetSeconds
+import platform.CoreVideo.CVPixelBufferCreate
 import platform.CoreVideo.CVPixelBufferGetBaseAddress
 import platform.CoreVideo.CVPixelBufferGetBytesPerRow
 import platform.CoreVideo.CVPixelBufferGetHeight
@@ -50,6 +55,9 @@ import platform.CoreVideo.CVPixelBufferRef
 import platform.CoreVideo.CVPixelBufferUnlockBaseAddress
 import platform.CoreVideo.kCVPixelBufferLock_ReadOnly
 import platform.CoreVideo.kCVPixelFormatType_32BGRA
+import platform.VideoToolbox.VTPixelTransferSessionCreate
+import platform.VideoToolbox.VTPixelTransferSessionInvalidate
+import platform.VideoToolbox.VTPixelTransferSessionTransferImage
 import platform.posix.memcpy
 import kotlin.math.roundToInt
 
@@ -177,6 +185,7 @@ private fun rememberVideoFrame(playerState: VideoPlayerState): State<ImageBitmap
             }
         } finally {
             attached?.removeOutput(output)
+            buffers.close()
         }
     }
     return frame
@@ -187,35 +196,41 @@ private fun pixelBufferAttributes(): Map<Any?, *> = mapOf(
     kCVPixelBufferPixelFormatTypeKey to kCVPixelFormatType_32BGRA.toInt(),
 )
 
-/** Two Skia bitmaps the pump alternates between: one is always safe for Compose to draw. */
+/**
+ * Two Skia bitmaps the pump alternates between: one is always safe for Compose to draw. Frames
+ * whose pixels are not BGRA — the pipeline keeps vending the decoder's native 420v YUV; the
+ * BGRA request does not survive the Map -> NSDictionary bridge — are converted first, in
+ * hardware, into a scratch buffer through VTPixelTransferSession (plain C API, no bridging).
+ */
 private class FrameBitmaps {
     private val bitmaps = arrayOfNulls<Bitmap>(2)
     private val images = arrayOfNulls<ImageBitmap>(2)
     private var next = 0
     private var width = 0
     private var height = 0
-    private var warnedFormat = false
 
-    /** Copies [buffer]'s BGRA rows into the free bitmap and returns its Compose wrapper. */
+    private var transferSession: CPointer<ByteVar>? = null
+    private var scratch: CVPixelBufferRef? = null
+    private var scratchWidth = 0
+    private var scratchHeight = 0
+
+    /** Copies [buffer]'s rows — converted to BGRA first if needed — and returns the bitmap. */
     fun copyFrom(buffer: CVPixelBufferRef): ImageBitmap? {
-        val format = CVPixelBufferGetPixelFormatType(buffer)
-        if (format != kCVPixelFormatType_32BGRA) {
-            if (!warnedFormat) {
-                warnedFormat = true
-                println("[MetoVideoFrames] unexpected pixel format $format")
-            }
-            return null
+        val width = CVPixelBufferGetWidth(buffer).toInt()
+        val height = CVPixelBufferGetHeight(buffer).toInt()
+        if (width <= 0 || height <= 0) return null
+        val source = if (CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA) {
+            buffer
+        } else {
+            convertToBgra(buffer, width, height) ?: return null
         }
-        if (CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) != 0) {
+        if (CVPixelBufferLockBaseAddress(source, kCVPixelBufferLock_ReadOnly) != 0) {
             println("[MetoVideoFrames] pixel buffer lock failed")
             return null
         }
         try {
-            val width = CVPixelBufferGetWidth(buffer).toInt()
-            val height = CVPixelBufferGetHeight(buffer).toInt()
-            if (width <= 0 || height <= 0) return null
-            val srcAddr = CVPixelBufferGetBaseAddress(buffer)?.rawValue ?: return null
-            val srcStride = CVPixelBufferGetBytesPerRow(buffer).toInt()
+            val srcAddr = CVPixelBufferGetBaseAddress(source)?.rawValue ?: return null
+            val srcStride = CVPixelBufferGetBytesPerRow(source).toInt()
             if (width != this.width || height != this.height) {
                 this.width = width
                 this.height = height
@@ -244,7 +259,61 @@ private class FrameBitmaps {
             }
             return images[index]
         } finally {
-            CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
+            CVPixelBufferUnlockBaseAddress(source, kCVPixelBufferLock_ReadOnly)
         }
+    }
+
+    /** Converts [buffer] to BGRA in [scratch] (hardware), or returns null. */
+    private fun convertToBgra(buffer: CVPixelBufferRef, width: Int, height: Int): CVPixelBufferRef? {
+        if (transferSession == null) {
+            memScoped {
+                val slot = alloc<CPointerVar<ByteVar>>()
+                if (VTPixelTransferSessionCreate(null, slot.ptr.reinterpret()) != 0) {
+                    println("[MetoVideoFrames] pixel transfer session create failed")
+                    return null
+                }
+                transferSession = slot.value
+            }
+            println("[MetoVideoFrames] converting frames via VTPixelTransfer")
+        }
+        val session = transferSession ?: return null
+        if (scratch == null || scratchWidth != width || scratchHeight != height) {
+            scratch?.let { CFRelease(it.reinterpret()) }
+            scratch = null
+            memScoped {
+                val slot = alloc<CPointerVar<ByteVar>>()
+                val created = CVPixelBufferCreate(
+                    null,
+                    width.toULong(),
+                    height.toULong(),
+                    kCVPixelFormatType_32BGRA,
+                    null,
+                    slot.ptr.reinterpret(),
+                )
+                if (created != 0) {
+                    println("[MetoVideoFrames] scratch buffer create failed ($created)")
+                    return null
+                }
+                scratch = slot.value?.reinterpret()
+            }
+            scratchWidth = width
+            scratchHeight = height
+        }
+        val destination = scratch ?: return null
+        if (VTPixelTransferSessionTransferImage(session.reinterpret(), buffer, destination) != 0) {
+            println("[MetoVideoFrames] pixel transfer failed")
+            return null
+        }
+        return destination
+    }
+
+    fun close() {
+        scratch?.let { CFRelease(it.reinterpret()) }
+        scratch = null
+        transferSession?.let {
+            VTPixelTransferSessionInvalidate(it.reinterpret())
+            CFRelease(it.reinterpret())
+        }
+        transferSession = null
     }
 }
