@@ -165,11 +165,10 @@ private fun PlayWhileCurrent(playback: VideoPlayback, streamUri: String?, isCurr
 
 /**
  * The video's still frame as Compose content. Drawn over the player until the video first plays,
- * and — always, [decorative] — behind it: the glass chrome blurs what the pager's `hazeSource`
- * captures, and the platform player draws **outside** the composition (a `UIKitView` on iOS, an
- * `AndroidView` on Android), so its frames never reach that capture and the blur would see the
- * black page behind a playing video. The still stands in for the frame there; under frosted glass
- * it reads as the video itself. Without a thumbnail there is nothing to draw and the blur sees
+ * and — always, [decorative] — behind it as the pre-first-frame fill: the iOS canvas draws the
+ * video's frames into the composition (`AVPlayerItemVideoOutput`) and is transparent until the
+ * first one lands, so the still is what shows — and what the glass chrome's backdrop has to
+ * blur — while the video loads. Without a thumbnail there is nothing to draw and the blur sees
  * black, as before.
  */
 @Composable

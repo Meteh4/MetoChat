@@ -89,20 +89,28 @@ stall the player does not report, and drift over ten minutes.
 ## Glass over a platform player
 
 The chrome's glass blurs what the pager's `hazeSource` captures, and a capture holds only what
-the composition draws. The platform player draws **outside** it — an `AVPlayerLayer`'s
-`UIKitView` on iOS, Media3's `PlayerView` on Android (desktop draws its frames into a Compose
-`Canvas` and is captured as-is) — so behind a playing video the blur saw the page's black and the
-glass lost its frosted look. The video's still frame is now always drawn into the capture behind
-the player (and over it until the video first plays, as before): under frosted glass the still
-reads as the video itself. Without a thumbnail there is nothing to stand in, and the blur shows
-black as it did.
+the composition draws. A UIKit interop view (`UIKitView` + `AVPlayerLayer`) is composited
+**outside** that layer — Compose punches a transparent cut-out where the view sits (Haze's own
+UIKit interop guide) — so an iOS `UIKitView` player can never be a glass source: behind a playing
+video the capture is empty and the glass loses its frosted look exactly when the user notices it.
+(An earlier attempt — a still-frame stand-in behind the player — could not work: the interop
+cut-out erases everything Compose draws under the view. A stand-in above it would cover the
+video.) The fix is the rendering path Haze prescribes: `VideoCanvas`'s iOS actual draws the video
+**into** the composition (`AVPlayerItemVideoOutput` → Skia bitmap → `Canvas`), so the glass
+blurs the live picture like any other content. Android's player surface is a `TextureView`
+(drawn into the same layer; a `SurfaceView` would not be capturable) and the desktop surfaces are
+Compose `Canvas`es; the video's still frame sits behind the canvas only as the pre-first-frame
+fill. Without a thumbnail and before the first frame there is nothing to blur, and the glass
+shows the page's black as it did.
 
 ## Consequences
 
 - Videos zoom everywhere they play: the viewer and the media editor's preview. The zoom is
   capped at 3x the video's pixel size, like photos.
 - iOS video playback no longer depends on the library's `aspectRatio`; the library surface is
-  bypassed there (its subtitles and PiP are unused by the app).
+  bypassed there (its subtitles and PiP are unused by the app). The custom canvas renders frames
+  through `AVPlayerItemVideoOutput`; if the library later draws its iOS frames into the
+  composition itself, `VideoCanvas`'s iOS actual can go back to the library surface.
 - Voice and audio progress is smooth on every platform and seeks hold their target. Position
   accuracy is bounded by the platform's own clock (whole seconds on iOS).
 - The glass chrome frosts the video again on every platform: the blur samples the video's still

@@ -1,106 +1,206 @@
 @file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 
 package com.metoly.metochat.feature.chat.impl.platform
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.drawImage
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.viewinterop.UIKitInteropProperties
-import androidx.compose.ui.viewinterop.UIKitView
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import com.metoly.metochat.core.designsystem.utils.liveVideoAspectRatio
 import io.github.kdroidfilter.composemediaplayer.DefaultVideoPlayerState
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
-import kotlinx.cinterop.BetaInteropApi
-import kotlinx.cinterop.CValue
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.ObjCClass
-import kotlinx.cinterop.cValue
-import platform.AVFoundation.AVLayerVideoGravityResize
-import platform.AVFoundation.AVLayerVideoGravityResizeAspect
-import platform.AVFoundation.AVLayerVideoGravityResizeAspectFill
-import platform.AVFoundation.AVPlayer
-import platform.AVFoundation.AVPlayerLayer
-import platform.CoreGraphics.CGRect
-import platform.Foundation.NSCoder
-import platform.UIKit.UIColor
-import platform.UIKit.UIView
-import platform.UIKit.UIViewMeta
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.interpretCPointer
+import kotlinx.cinterop.reinterpret
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withFrameNanos
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.ImageInfo
+import platform.AVFoundation.AVPlayerItem
+import platform.AVFoundation.AVPlayerItemVideoOutput
+import platform.CoreFoundation.CFRelease
+import platform.CoreVideo.CVPixelBufferGetBaseAddress
+import platform.CoreVideo.CVPixelBufferGetBytesPerRow
+import platform.CoreVideo.CVPixelBufferGetHeight
+import platform.CoreVideo.CVPixelBufferGetWidth
+import platform.CoreVideo.CVPixelBufferLockBaseAddress
+import platform.CoreVideo.CVPixelBufferRef
+import platform.CoreVideo.CVPixelBufferUnlockBaseAddress
+import platform.CoreVideo.kCVPixelBufferLock_ReadOnly
+import platform.CoreVideo.kCVPixelBufferPixelFormatTypeKey
+import platform.CoreVideo.kCVPixelFormatType_32BGRA
+import platform.posix.memcpy
+import kotlin.math.roundToInt
 
 /**
- * The iOS video canvas (ADR 0031). The library's `VideoPlayerSurface` sizes its canvas from
- * `VideoPlayerState.aspectRatio`, and its iOS state computes that **once** — a `val` initialized
- * from the 16:9 default — and never again when the video's size lands: every video that is not
- * 16:9 is drawn into a 16:9 canvas and letterboxed *inside it*, tiny in the middle of the screen.
- * This canvas sizes itself from the video's live ratio and lets `AVPlayerLayer` fit the frames
- * inside it (`AVLayerVideoGravityResizeAspect`), which is what the Android player does in its
- * canvas: the video's own box, as large as the screen allows.
+ * The iOS video canvas (ADR 0031).
  *
- * The view is a plain `AVPlayerLayer` host with `userInteractionEnabled` turned off
- * (`UIKitInteropProperties(isInteractive = false)`): it draws the video and nothing else, and
- * every touch — the tap that toggles the chrome, Telephoto's zoom — goes to Compose.
+ * The library's `VideoPlayerSurface` sizes its canvas from `VideoPlayerState.aspectRatio`, and
+ * its iOS state computes that **once** — a `val` initialized from the 16:9 default — and never
+ * again when the video's size lands: every video that is not 16:9 blows past its rectangle. This
+ * canvas sizes itself from [liveVideoAspectRatio] instead — the shared measure the chat screen
+ * already trusts — and keeps the source's aspect while `zoomable` reports 0 video size.
+ *
+ * It also **draws the video into the composition** (`AVPlayerItemVideoOutput` → Skia bitmap →
+ * [Canvas]) instead of hosting an `AVPlayerLayer` in a `UIKitView`. Haze captures the pixels
+ * Compose draws; a UIKit interop view is composited outside that layer and Compose punches a
+ * transparent cut-out where it sits, so an `AVPlayerLayer` can never be a glass source and the
+ * glass loses its subject the moment playback starts (ADR 0031, "Glass over a platform player").
+ * Frame pixels drawn by Compose are captured like any other content, so the glass over the video
+ * blurs the live picture. The library's `UIProgressIndicator` is dropped (unused: the caller draws
+ * the seek bar), and `player.controls` is never shown, exactly as before.
  */
-@OptIn(ExperimentalComposeUiApi::class, ExperimentalForeignApi::class)
 @Composable
 internal actual fun VideoCanvas(
     playerState: VideoPlayerState,
     modifier: Modifier,
     contentScale: ContentScale,
 ) {
-    Box(modifier = modifier, contentAlignment = Alignment.Center) {
-        if (playerState.hasMedia) {
-            UIKitView(
-                factory = {
-                    PlayerCanvasView(frame = cValue<CGRect>()).apply {
-                        backgroundColor = UIColor.blackColor
-                        clipsToBounds = true
+    val frame by rememberVideoFrame(playerState)
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .aspectRatio(liveVideoAspectRatio(playerState)),
+        ) {
+            val image = frame ?: return@Canvas
+            drawFittedImage(image, contentScale)
+        }
+    }
+}
+
+/** Draws [image] scaled and centered in this [DrawScope] the way [contentScale] maps its frames. */
+private fun DrawScope.drawFittedImage(image: ImageBitmap, contentScale: ContentScale) {
+    val srcW = image.width.toFloat()
+    val srcH = image.height.toFloat()
+    if (srcW <= 0f || srcH <= 0f || size.width <= 0f || size.height <= 0f) return
+    val scale = contentScale.computeScaleFactor(Size(srcW, srcH), size)
+    val dstW = srcW * scale.scaleX
+    val dstH = srcH * scale.scaleY
+    drawImage(
+        image = image,
+        srcSize = IntSize(image.width, image.height),
+        dstOffset = IntOffset(
+            ((size.width - dstW) / 2f).roundToInt(),
+            ((size.height - dstH) / 2f).roundToInt(),
+        ),
+        dstSize = IntSize(dstW.roundToInt(), dstH.roundToInt()),
+    )
+}
+
+/**
+ * Pulls the player's frames into Compose: one `AVPlayerItemVideoOutput` per player, sampled once
+ * per display tick and copied into a double-buffered Skia bitmap (one buffer is always safe for
+ * Compose to draw while the other fills). While paused, the output reports no new frame, so the
+ * last picture simply stays. Seeks while paused still update: the seek produces a new frame.
+ */
+@Composable
+private fun rememberVideoFrame(playerState: VideoPlayerState): State<ImageBitmap?> {
+    val frame = remember { mutableStateOf<ImageBitmap?>(null) }
+    val player = (playerState as? DefaultVideoPlayerState)?.player
+    LaunchedEffect(player) {
+        if (player == null) return@LaunchedEffect
+        val output = AVPlayerItemVideoOutput(pixelBufferAttributes = pixelBufferAttributes())
+        val buffers = FrameBitmaps()
+        var attached: AVPlayerItem? = null
+        try {
+            while (isActive) {
+                withFrameNanos { }
+                val item = player.currentItem
+                if (item !== attached) {
+                    attached?.removeOutput(output)
+                    item?.addOutput(output)
+                    attached = item
+                }
+                if (attached == null) continue
+                val time = player.currentTime()
+                if (!output.hasNewPixelBufferForItemTime(time)) continue
+                val buffer = output.copyPixelBufferForItemTime(time, null) ?: continue
+                try {
+                    buffers.copyFrom(buffer)?.let { image -> frame.value = image }
+                } finally {
+                    CFRelease(buffer.reinterpret())
+                }
+            }
+        } finally {
+            attached?.removeOutput(output)
+        }
+    }
+    return frame
+}
+
+/** Frames arrive as BGRA pixels — the same layout the desktop surfaces copy into Skia bitmaps. */
+private fun pixelBufferAttributes(): Map<Any?, *> = mapOf(
+    kCVPixelBufferPixelFormatTypeKey to kCVPixelFormatType_32BGRA.toInt(),
+)
+
+/** Two Skia bitmaps the pump alternates between: one is always safe for Compose to draw. */
+private class FrameBitmaps {
+    private val bitmaps = arrayOfNulls<Bitmap>(2)
+    private val images = arrayOfNulls<ImageBitmap>(2)
+    private var next = 0
+    private var width = 0
+    private var height = 0
+
+    /** Copies [buffer]'s BGRA rows into the free bitmap and returns its Compose wrapper. */
+    fun copyFrom(buffer: CVPixelBufferRef): ImageBitmap? {
+        if (CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) != 0) return null
+        try {
+            val width = CVPixelBufferGetWidth(buffer).toInt()
+            val height = CVPixelBufferGetHeight(buffer).toInt()
+            if (width <= 0 || height <= 0) return null
+            val src = CVPixelBufferGetBaseAddress(buffer)?.reinterpret<ByteVar>() ?: return null
+            val srcStride = CVPixelBufferGetBytesPerRow(buffer).toInt()
+            if (width != this.width || height != this.height) {
+                this.width = width
+                this.height = height
+                repeat(2) { i ->
+                    val bitmap = Bitmap().apply {
+                        allocPixels(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))
                     }
-                },
-                modifier = Modifier.aspectRatio(liveVideoAspectRatio(playerState)),
-                update = { view ->
-                    view.player = (playerState as? DefaultVideoPlayerState)?.player
-                    view.videoGravity = videoGravity(contentScale)
-                },
-                onRelease = { view -> view.player = null },
-                properties = UIKitInteropProperties(isInteractive = false, isNativeAccessibilityEnabled = false),
-            )
+                    bitmaps[i] = bitmap
+                    images[i] = bitmap.asComposeImageBitmap()
+                }
+                next = 0
+            }
+            val index = next
+            next = 1 - next
+            val bitmap = bitmaps[index] ?: return null
+            val pixmap = bitmap.peekPixels() ?: return null
+            val dst = interpretCPointer<ByteVar>(pixmap.addr) ?: return null
+            val dstStride = pixmap.rowBytes.toInt()
+            val rowBytes = width * 4
+            for (y in 0 until height) {
+                memcpy(
+                    dst + (y.toLong() * dstStride),
+                    src + (y.toLong() * srcStride),
+                    rowBytes.toULong(),
+                )
+            }
+            return images[index]
+        } finally {
+            CVPixelBufferUnlockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly)
         }
     }
-}
-
-/** How the layer fits its frames inside the canvas, mapped as the library maps [ContentScale]. */
-private fun videoGravity(contentScale: ContentScale): String? = when (contentScale) {
-    ContentScale.Crop,
-    ContentScale.FillHeight,
-    ContentScale.FillWidth,
-    -> AVLayerVideoGravityResizeAspectFill
-
-    ContentScale.FillBounds -> AVLayerVideoGravityResize
-    else -> AVLayerVideoGravityResizeAspect
-}
-
-/** The library's `PlayerUIView`, which it keeps to itself: an `AVPlayerLayer`'s own view. */
-@OptIn(ExperimentalForeignApi::class, BetaInteropApi::class)
-private class PlayerCanvasView : UIView {
-    companion object : UIViewMeta() {
-        override fun layerClass(): ObjCClass = AVPlayerLayer
-    }
-
-    constructor(frame: CValue<CGRect>) : super(frame)
-
-    constructor(coder: NSCoder) : super(coder)
-
-    var player: AVPlayer?
-        get() = (layer as? AVPlayerLayer)?.player
-        set(value) {
-            (layer as? AVPlayerLayer)?.player = value
-        }
-
-    var videoGravity: String?
-        get() = (layer as? AVPlayerLayer)?.videoGravity
-        set(value) {
-            (layer as? AVPlayerLayer)?.videoGravity = value
-        }
 }
