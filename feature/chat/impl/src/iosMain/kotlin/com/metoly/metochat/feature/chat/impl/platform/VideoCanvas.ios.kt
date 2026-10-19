@@ -39,9 +39,11 @@ import platform.AVFoundation.currentItem
 import platform.AVFoundation.currentTime
 import platform.AVFoundation.removeOutput
 import platform.CoreFoundation.CFRelease
+import platform.CoreMedia.CMTimeGetSeconds
 import platform.CoreVideo.CVPixelBufferGetBaseAddress
 import platform.CoreVideo.CVPixelBufferGetBytesPerRow
 import platform.CoreVideo.CVPixelBufferGetHeight
+import platform.CoreVideo.CVPixelBufferGetPixelFormatType
 import platform.CoreVideo.CVPixelBufferGetWidth
 import platform.CoreVideo.CVPixelBufferLockBaseAddress
 import platform.CoreVideo.CVPixelBufferRef
@@ -114,8 +116,11 @@ private fun DrawScope.drawFittedImage(image: ImageBitmap, contentScale: ContentS
 /**
  * Pulls the player's frames into Compose: one `AVPlayerItemVideoOutput` per player, sampled once
  * per display tick and copied into a double-buffered Skia bitmap (one buffer is always safe for
- * Compose to draw while the other fills). While paused, the output reports no new frame, so the
- * last picture simply stays. Seeks while paused still update: the seek produces a new frame.
+ * Compose to draw while the other fills). A pull happens while the video plays, before the first
+ * frame, and whenever the item time moves (a seek while paused); a steady pause pulls nothing.
+ * `hasNewPixelBufferForItemTime` is deliberately not consulted — it is documented to return
+ * `false` forever in some setups (Apple Radar-era bug reports), and `copyPixelBufferForItemTime`
+ * is the call that actually vends frames.
  */
 @Composable
 private fun rememberVideoFrame(playerState: VideoPlayerState): State<ImageBitmap?> {
@@ -126,23 +131,49 @@ private fun rememberVideoFrame(playerState: VideoPlayerState): State<ImageBitmap
         val output = AVPlayerItemVideoOutput(pixelBufferAttributes = pixelBufferAttributes())
         val buffers = FrameBitmaps()
         var attached: AVPlayerItem? = null
+        var lastSeconds = Double.NaN
+        var misses = 0
         try {
             while (isActive) {
                 withFrameNanos { }
-                val item = player.currentItem
-                if (item !== attached) {
-                    attached?.removeOutput(output)
-                    item?.addOutput(output)
-                    attached = item
-                }
-                if (attached == null) continue
-                val time = player.currentTime()
-                if (!output.hasNewPixelBufferForItemTime(time)) continue
-                val buffer = output.copyPixelBufferForItemTime(time, null) ?: continue
                 try {
-                    buffers.copyFrom(buffer)?.let { image -> frame.value = image }
-                } finally {
-                    CFRelease(buffer.reinterpret())
+                    val item = player.currentItem
+                    if (item == null) continue
+                    // equals (ObjC isEqual:), never reference identity: a Kotlin wrapper per
+                    // ObjC object need not be the same instance across calls, and a mismatch
+                    // would re-add the output every frame and starve it of frames.
+                    if (attached != item) {
+                        attached?.removeOutput(output)
+                        item.addOutput(output)
+                        attached = item
+                        println("[MetoVideoFrames] output attached to item")
+                    }
+                    val time = player.currentTime()
+                    val seconds = CMTimeGetSeconds(time)
+                    val needFrame = playerState.isPlaying || frame.value == null || seconds != lastSeconds
+                    lastSeconds = seconds
+                    if (!needFrame) continue
+                    val buffer = output.copyPixelBufferForItemTime(time, null)
+                    if (buffer == null) {
+                        misses++
+                        if (misses == 60 || misses % 600 == 0) {
+                            println("[MetoVideoFrames] no buffer yet after $misses tries")
+                        }
+                        continue
+                    }
+                    try {
+                        buffers.copyFrom(buffer)?.let { image ->
+                            if (frame.value == null) {
+                                println("[MetoVideoFrames] first frame ${image.width}x${image.height}")
+                            }
+                            frame.value = image
+                        }
+                    } finally {
+                        CFRelease(buffer.reinterpret())
+                    }
+                    misses = 0
+                } catch (t: Throwable) {
+                    println("[MetoVideoFrames] pump error: $t")
                 }
             }
         } finally {
@@ -167,7 +198,15 @@ private class FrameBitmaps {
 
     /** Copies [buffer]'s BGRA rows into the free bitmap and returns its Compose wrapper. */
     fun copyFrom(buffer: CVPixelBufferRef): ImageBitmap? {
-        if (CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) != 0) return null
+        val format = CVPixelBufferGetPixelFormatType(buffer)
+        if (format != kCVPixelFormatType_32BGRA) {
+            println("[MetoVideoFrames] unexpected pixel format $format")
+            return null
+        }
+        if (CVPixelBufferLockBaseAddress(buffer, kCVPixelBufferLock_ReadOnly) != 0) {
+            println("[MetoVideoFrames] pixel buffer lock failed")
+            return null
+        }
         try {
             val width = CVPixelBufferGetWidth(buffer).toInt()
             val height = CVPixelBufferGetHeight(buffer).toInt()
