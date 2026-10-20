@@ -38,6 +38,7 @@ internal fun ConversationPreview.toItemUi(
             else -> unreadCount.toString()
         },
         isMuted = mutedUntil != null && mutedUntil?.let { it > now } ?: false,
+        isPinned = this.isPinned,
     )
 }
 

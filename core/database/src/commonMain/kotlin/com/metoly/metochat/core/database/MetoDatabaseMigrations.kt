@@ -204,6 +204,15 @@ internal object MetoDatabaseMigrations {
         )
     }
 
+    /**
+     * 11 → 12, the pinned chats: each stored conversation carries when the signed-in user pinned it
+     * (ADR 0032). The chat list order reads it, so the column is added to the cache in place and
+     * nothing is dropped — the outbox must survive every schema change.
+     */
+    val MIGRATION_11_12: Migration = Migration(11, 12) { connection ->
+        connection.execSQL("ALTER TABLE `conversations` ADD COLUMN `pinned_at_micros` INTEGER")
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -215,6 +224,7 @@ internal object MetoDatabaseMigrations {
         MIGRATION_8_9,
         MIGRATION_9_10,
         MIGRATION_10_11,
+        MIGRATION_11_12,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

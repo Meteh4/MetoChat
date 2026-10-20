@@ -29,6 +29,7 @@ class ConversationItemUiMapperTest {
         lastMessage: LastMessagePreview? = null,
         unreadCount: Int = 0,
         mutedUntil: Instant? = null,
+        pinnedAt: Instant? = null,
     ) = ConversationPreview(
         id = ConversationId("conversation"),
         peer = jane,
@@ -36,6 +37,7 @@ class ConversationItemUiMapperTest {
         lastMessage = lastMessage,
         unreadCount = unreadCount,
         mutedUntil = mutedUntil,
+        pinnedAt = pinnedAt,
     )
 
     private fun lastMessage(
@@ -135,5 +137,12 @@ class ConversationItemUiMapperTest {
         assertFalse(preview(mutedUntil = Instant.parse("2026-10-08T13:00:00Z")).map().isMuted)
         assertTrue(preview(mutedUntil = Instant.parse("2026-10-08T15:00:00Z")).map().isMuted)
         assertTrue(preview(mutedUntil = Instant.parse("9999-12-31T23:59:59Z")).map().isMuted)
+    }
+
+    @Test
+    fun aPinnedConversationStaysPinned() {
+        assertFalse(preview().map().isPinned)
+        // A pin is an instant in the past that never expires: the row keeps its pin icon.
+        assertTrue(preview(pinnedAt = Instant.parse("2026-10-01T09:00:00Z")).map().isPinned)
     }
 }

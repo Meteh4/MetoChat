@@ -19,6 +19,7 @@ import com.metoly.metochat.core.domain.conversation.usecase.CreateDirectConversa
 import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.LoadMoreConversationsUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.SearchConversationsUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.SetConversationPinnedUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
@@ -174,6 +175,7 @@ public val domainModule: Module = module {
     factoryOf(::LoadStarredMessagesUseCase)
     factoryOf(::SearchMessagesUseCase)
     factoryOf(::DeleteConversationUseCase)
+    factoryOf(::SetConversationPinnedUseCase)
     factoryOf(::ObserveTypingUsersUseCase)
     factoryOf(::SetTypingUseCase)
 

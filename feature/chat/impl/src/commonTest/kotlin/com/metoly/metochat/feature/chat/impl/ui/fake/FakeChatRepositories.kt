@@ -69,6 +69,14 @@ class FakeConversationRepository : ConversationRepository {
         return AppResult.Success(Unit)
     }
 
+    val pinned = mutableListOf<Pair<ConversationId, Boolean>>()
+    var pinResult: EmptyResult<ConversationError> = AppResult.Success(Unit)
+
+    override suspend fun setConversationPinned(conversationId: ConversationId, pinned: Boolean): EmptyResult<ConversationError> {
+        this.pinned += conversationId to pinned
+        return pinResult
+    }
+
     val deleted = mutableListOf<ConversationId>()
     var deleteResult: EmptyResult<ConversationError> = AppResult.Success(Unit)
 
