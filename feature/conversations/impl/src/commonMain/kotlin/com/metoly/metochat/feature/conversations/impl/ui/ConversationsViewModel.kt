@@ -15,6 +15,8 @@ import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
+import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationListFilter
+import com.metoly.metochat.feature.conversations.impl.ui.model.filteredBy
 import com.metoly.metochat.feature.conversations.impl.ui.model.toItemUi
 import kotlin.time.Clock
 import kotlinx.collections.immutable.toImmutableList
@@ -52,6 +54,9 @@ internal class ConversationsViewModel(
     val effects: Flow<ConversationsEffect> = _effects.receiveAsFlow()
 
     private val deletion = MutableStateFlow(DeletionState())
+
+    /** What the search bar and the filter pills narrow the list to (R-COMP-53). */
+    private val listing = MutableStateFlow(ListingState())
 
     private val loadMore = LoadMoreController(
         scope = viewModelScope,
@@ -97,6 +102,15 @@ internal class ConversationsViewModel(
             pendingDeletion = deletionState.pending,
             isDeleting = deletionState.isDeleting,
         )
+    }.combine(listing) { base, listing ->
+        // The display list is the base list run through the search and the filter pills; the
+        // narrowings are pure (ConversationFilter), so this re-runs only when one of them changes.
+        base.copy(
+            conversations = base.conversations.filteredBy(listing.query, listing.filter).toImmutableList(),
+            query = listing.query,
+            filter = listing.filter,
+            isSearchOpen = listing.isSearchOpen,
+        )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ConversationsUiState())
 
     fun onAction(action: ConversationsAction) {
@@ -108,6 +122,11 @@ internal class ConversationsViewModel(
             }
             ConversationsAction.ConfirmDeletion -> delete()
             ConversationsAction.DismissDeletion -> deletion.update { current -> if (current.isDeleting) current else DeletionState() }
+            ConversationsAction.OpenSearch -> listing.update { current -> current.copy(isSearchOpen = true) }
+            ConversationsAction.CloseSearch -> listing.update { current -> current.copy(isSearchOpen = false, query = "") }
+            is ConversationsAction.SearchQueryChanged -> listing.update { current -> current.copy(query = action.query) }
+            is ConversationsAction.SelectFilter -> listing.update { current -> current.copy(filter = action.filter) }
+            ConversationsAction.ClearSearchAndFilters -> listing.update { ListingState() }
         }
     }
 
@@ -130,3 +149,11 @@ internal class ConversationsViewModel(
 
 @Serializable
 private data class DeletionState(val pending: ConversationDeletionUi? = null, val isDeleting: Boolean = false)
+
+/** The search bar's term and the chosen filter pill. */
+@Serializable
+private data class ListingState(
+    val query: String = "",
+    val filter: ConversationListFilter = ConversationListFilter.All,
+    val isSearchOpen: Boolean = false,
+)

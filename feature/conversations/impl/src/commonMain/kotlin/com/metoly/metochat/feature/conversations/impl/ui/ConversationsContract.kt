@@ -9,6 +9,7 @@ import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationItemUi
+import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationListFilter
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
@@ -21,6 +22,10 @@ import kotlinx.serialization.UseSerializers
  * @property isOffline the device has no connection: stored data is shown, changes wait.
  * @property pendingDeletion the chat the user long-pressed, asked to confirm its deletion.
  * @property isDeleting that chat is being deleted.
+ * @property query the term the typing settled on (R-PERF-10); already folded and matched against
+ *   the rows (R-COMP-53). The field's keystrokes live in the screen's `TextFieldState`.
+ * @property filter the filter pill that is chosen.
+ * @property isSearchOpen the search bar holds the top chrome's place.
  */
 @Immutable
 @Serializable
@@ -32,7 +37,17 @@ internal data class ConversationsUiState(
     val isOffline: Boolean = false,
     val pendingDeletion: ConversationDeletionUi? = null,
     val isDeleting: Boolean = false,
-)
+    val query: String = "",
+    val filter: ConversationListFilter = ConversationListFilter.All,
+    val isSearchOpen: Boolean = false,
+) {
+    /**
+     * The query or a filter pill narrows the list. Its empty state then answers "no chats match",
+     * with a way back to the plain list — never the "no chats yet" of a fresh account.
+     */
+    val isFiltering: Boolean
+        get() = filter != ConversationListFilter.All || query.isNotBlank()
+}
 
 /** A chat waiting for the user to confirm its deletion; [title] names the peer in the dialog. */
 @Immutable
@@ -59,6 +74,26 @@ internal sealed interface ConversationsAction {
 
     @Serializable
     data object DismissDeletion : ConversationsAction
+
+    /** The search button was tapped: the search bar takes the top chrome's place. */
+    @Serializable
+    data object OpenSearch : ConversationsAction
+
+    /** Search dismissed: the query is cleared with it; a filter pill the user chose stays. */
+    @Serializable
+    data object CloseSearch : ConversationsAction
+
+    /** The typing settled on a term (R-PERF-10). The list filters as it lands. */
+    @Serializable
+    data class SearchQueryChanged(val query: String) : ConversationsAction
+
+    /** A filter pill was chosen. */
+    @Serializable
+    data class SelectFilter(val filter: ConversationListFilter) : ConversationsAction
+
+    /** "Clear search and filters" on the empty result: back to the plain list. */
+    @Serializable
+    data object ClearSearchAndFilters : ConversationsAction
 }
 
 /** One-off events for the Chats tab. */

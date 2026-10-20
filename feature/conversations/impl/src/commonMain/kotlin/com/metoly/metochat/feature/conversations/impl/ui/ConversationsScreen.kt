@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -22,26 +23,33 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.toDp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
@@ -74,11 +82,14 @@ import com.metoly.metochat.feature.conversations.impl.resources.conversations_de
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_title
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_body
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search_body
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search_clear
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_network
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_session_expired
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_unknown
-import com.metoly.metochat.feature.conversations.impl.resources.conversations_title
 import com.metoly.metochat.feature.conversations.impl.ui.component.ConversationListItem
+import com.metoly.metochat.feature.conversations.impl.ui.component.ConversationsTopChrome
 import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationItemUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.launch
@@ -129,7 +140,6 @@ internal fun ConversationsDestination(
 }
 
 /** The "Chats" tab: the signed-in user's direct conversations with live online status. */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ConversationsScreen(
     state: ConversationsUiState,
@@ -142,75 +152,108 @@ internal fun ConversationsScreen(
 ) {
     val bottomBarInset = LocalMetoBottomBarInset.current
     val conversationsBackdrop = rememberMetoBackdropState()
+    // The search box's text lives here, not in the ViewModel (R-PERF-10).
+    val searchFieldState = rememberTextFieldState()
+    val searchFocus = remember { FocusRequester() }
+    // The keyboard comes up with the search bar.
+    LaunchedEffect(state.isSearchOpen) {
+        if (state.isSearchOpen) searchFocus.requestFocus()
+    }
     Scaffold(
         modifier = modifier,
-        topBar = {
-            Column {
-                ConversationsTopBar(onAddFriendClick = onAddFriendClick)
-                OfflineBanner(isOffline = state.isOffline)
-            }
-        },
+        // The glass chrome floats over the list instead of filling the top bar slot: glass blurs
+        // only what is drawn behind it (R-COMP-42).
         // The bottom inset is covered by Home's navigation bar (LocalMetoBottomBarInset).
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
     ) { innerPadding ->
-        val layoutDirection = LocalLayoutDirection.current
-        val contentPadding = PaddingValues(
-            start = innerPadding.calculateStartPadding(layoutDirection) + MetoSpacing.lg,
-            top = innerPadding.calculateTopPadding() + MetoSpacing.sm,
-            end = innerPadding.calculateEndPadding(layoutDirection) + MetoSpacing.lg,
-            bottom = bottomBarInset + MetoSpacing.lg,
-        )
-        Box(modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.fillMaxSize().metoBackdropSource(conversationsBackdrop)) {
-                if (!state.isLoading && state.conversations.isEmpty()) {
-                    EmptyConversations(
-                        onCreateChatClick = onCreateChatClick,
-                        onAddFriendClick = onAddFriendClick,
-                        modifier = Modifier.align(Alignment.Center).padding(contentPadding),
-                    )
-                } else {
-                    ConversationList(
-                        isLoading = state.isLoading,
-                        conversations = state.conversations,
-                        canLoadMore = state.canLoadMore,
-                        loadMoreStatus = state.loadMoreStatus,
-                        contentPadding = contentPadding,
-                        onConversationClick = onConversationClick,
-                        onAction = onAction,
-                    )
-                }
-            }
-            // Glass blurs what is drawn behind it, so the button and the toast sit here beside the
-            // list, as ChatScreen draws its glass, instead of in the Scaffold's FAB slot. That slot
-            // is a separate subcomposition outside the backdrop source's subtree. The list is the
-            // toast's backdrop too (R-COMP-43): the graph's own capture is not one a toast drawn
-            // inside the graph can blur.
-            CompositionLocalProvider(LocalMetoBackdropState provides conversationsBackdrop) {
-                MetoGlassFab(
-                    onClick = onCreateChatClick,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = MetoSpacing.lg, bottom = bottomBarInset + MetoSpacing.lg),
-                    shape = CircleShape,
-                    size = MetoSpacing.floatingActionButtonSize,
-                    // MetoGlassFab's glass is the message field's by default; only the icon
-                    // color is the brand accent here.
-                    contentColor = MaterialTheme.colorScheme.primary,
-                ) {
-                    Icon(
-                        painter = painterResource(MetoIcons.AddComment),
-                        contentDescription = stringResource(Res.string.conversations_action_create_chat),
-                    )
-                }
-
-                // Feedback on the whole screen, so it is drawn last: nothing covers a toast.
-                MetoToastHost(
-                    state = toastState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = bottomBarInset + MetoSpacing.md)
-                        .padding(horizontal = MetoSpacing.lg),
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
+            OfflineBanner(isOffline = state.isOffline)
+            // The list runs underneath the floating glass chrome, which blurs it; its padding
+            // follows the chrome's height in the layout phase only.
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                var topBarHeight by remember { mutableIntStateOf(0) }
+                val density = LocalDensity.current
+                val topBarInset = remember(density) { { with(density) { topBarHeight.toDp() } } }
+                val layoutDirection = LocalLayoutDirection.current
+                val contentPadding = PaddingValues(
+                    start = innerPadding.calculateStartPadding(layoutDirection) + MetoSpacing.lg,
+                    top = topBarInset() + MetoSpacing.sm,
+                    end = innerPadding.calculateEndPadding(layoutDirection) + MetoSpacing.lg,
+                    bottom = bottomBarInset + MetoSpacing.lg,
                 )
+                Box(modifier = Modifier.fillMaxSize().metoBackdropSource(conversationsBackdrop)) {
+                    when {
+                        // The search and filters came up empty: not "no chats yet".
+                        !state.isLoading && state.conversations.isEmpty() && state.isFiltering -> NoMatchingConversations(
+                            onClear = {
+                                searchFieldState.clearText()
+                                onAction(ConversationsAction.ClearSearchAndFilters)
+                            },
+                            modifier = Modifier.align(Alignment.Center).padding(contentPadding),
+                        )
+                        !state.isLoading && state.conversations.isEmpty() -> EmptyConversations(
+                            onCreateChatClick = onCreateChatClick,
+                            onAddFriendClick = onAddFriendClick,
+                            modifier = Modifier.align(Alignment.Center).padding(contentPadding),
+                        )
+                        else -> ConversationList(
+                            isLoading = state.isLoading,
+                            conversations = state.conversations,
+                            canLoadMore = state.canLoadMore,
+                            loadMoreStatus = state.loadMoreStatus,
+                            contentPadding = contentPadding,
+                            onConversationClick = onConversationClick,
+                            onAction = onAction,
+                        )
+                    }
+                }
+                // Glass blurs what is drawn behind it, so the chrome, the button and the toast sit
+                // here beside the list, as ChatScreen draws its glass, instead of in the Scaffold's
+                // slots. Those are separate subcompositions outside the backdrop source's subtree.
+                // The list is the toast's backdrop too (R-COMP-43): the graph's own capture is not
+                // one a toast drawn inside the graph can blur.
+                CompositionLocalProvider(LocalMetoBackdropState provides conversationsBackdrop) {
+                    ConversationsTopChrome(
+                        isSearching = state.isSearchOpen,
+                        filter = state.filter,
+                        searchFieldState = searchFieldState,
+                        searchFocus = searchFocus,
+                        onSearchQueryChange = { query -> onAction(ConversationsAction.SearchQueryChanged(query)) },
+                        onOpenSearch = { onAction(ConversationsAction.OpenSearch) },
+                        onCloseSearch = {
+                            searchFieldState.clearText()
+                            onAction(ConversationsAction.CloseSearch)
+                        },
+                        onFilterSelect = { filter -> onAction(ConversationsAction.SelectFilter(filter)) },
+                        onAddFriendClick = onAddFriendClick,
+                        modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { size -> topBarHeight = size.height },
+                    )
+                    MetoGlassFab(
+                        onClick = onCreateChatClick,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = MetoSpacing.lg, bottom = bottomBarInset + MetoSpacing.lg),
+                        shape = CircleShape,
+                        size = MetoSpacing.floatingActionButtonSize,
+                        // MetoGlassFab's glass is the message field's by default; only the icon
+                        // color is the brand accent here.
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ) {
+                        Icon(
+                            painter = painterResource(MetoIcons.AddComment),
+                            contentDescription = stringResource(Res.string.conversations_action_create_chat),
+                        )
+                    }
+
+                    // Feedback on the whole screen, so it is drawn last: nothing covers a toast.
+                    MetoToastHost(
+                        state = toastState,
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = bottomBarInset + MetoSpacing.md)
+                            .padding(horizontal = MetoSpacing.lg),
+                    )
+                }
             }
         }
     }
@@ -224,6 +267,8 @@ internal fun ConversationsScreen(
         )
     }
 }
+
+private val EmptyIconSize = 48.dp
 
 /** No chats yet: says what to do next instead of only that the list is empty. */
 @Composable
@@ -261,7 +306,41 @@ private fun EmptyConversations(onCreateChatClick: () -> Unit, onAddFriendClick: 
     }
 }
 
-private val EmptyIconSize = 48.dp
+/**
+ * The search and filters found nothing: answers "no chats match" — never "no chats yet", which
+ * would send a user who has chats looking for the way to make one — and offers the way back.
+ */
+@Composable
+private fun NoMatchingConversations(onClear: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.widthIn(max = MetoSpacing.formMaxWidth),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            painter = painterResource(MetoIcons.Search),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(EmptyIconSize),
+        )
+        Spacer(Modifier.height(MetoSpacing.lg))
+        Text(
+            text = stringResource(Res.string.conversations_empty_search),
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(MetoSpacing.xs))
+        Text(
+            text = stringResource(Res.string.conversations_empty_search_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(MetoSpacing.xl))
+        TextButton(onClick = onClear) {
+            Text(stringResource(Res.string.conversations_empty_search_clear))
+        }
+    }
+}
 
 /** Confirms deleting the chat with [title]; disabled while it runs. */
 @Composable
@@ -279,22 +358,6 @@ private fun DeleteConversationDialog(title: String, isDeleting: Boolean, onConfi
             isDestructive = true,
         ),
         dismiss = MetoDialogAction(text = stringResource(Res.string.conversations_delete_cancel), onClick = onDismiss),
-    )
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun ConversationsTopBar(onAddFriendClick: () -> Unit) {
-    TopAppBar(
-        title = { Text(stringResource(Res.string.conversations_title)) },
-        actions = {
-            IconButton(onClick = onAddFriendClick) {
-                Icon(
-                    painter = painterResource(MetoIcons.PersonAdd),
-                    contentDescription = stringResource(Res.string.conversations_action_add_friend),
-                )
-            }
-        },
     )
 }
 
