@@ -68,4 +68,7 @@ public data class ConversationEntity(
     /** Instant the user silenced this conversation until; `null` when it is not silenced. */
     @ColumnInfo(name = "muted_until_micros")
     val mutedUntilMicros: Long? = null,
+    /** Instant the user pinned this conversation; `null` when it is not pinned (ADR 0032). */
+    @ColumnInfo(name = "pinned_at_micros")
+    val pinnedAtMicros: Long? = null,
 )

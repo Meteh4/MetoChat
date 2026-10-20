@@ -16,6 +16,8 @@ Navigation 3, Koin and Supabase.
   - Live password requirements, field-level validation, persistent sessions with auto refresh
 - **Home**: Chats, Groups and Profile tabs (Navigation 3), friends (add friend, requests) and new chats
 - **Chats**: live chat list (last message preview, unread badge, typing, online status, seen ticks)
+  - Pinned chats lead the list, per participant; a long press on a chat pins or unpins it
+    ([ADR 0032](./docs/adr/0032-conversation-pinning.md))
 - **Messaging** ([ADR 0002](./docs/adr/0002-messaging-architecture.md), [ADR 0003](./docs/adr/0003-media-messages.md))
   - Text, photos and albums (up to 10), videos, voice messages (with waveform), documents, locations, polls and stickers
   - Sticker packs made on the device — cut out of photos in a full-screen editor, or imported as PNG, WebP and GIF — privately backed up to the account ([ADR 0022](./docs/adr/0022-stickers.md))

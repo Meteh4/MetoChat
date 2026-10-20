@@ -169,6 +169,9 @@ class FakeConversationRepository : ConversationRepository {
     override suspend fun markAsRead(conversationId: ConversationId, lastMessageId: MessageId): EmptyResult<ConversationError> =
         AppResult.Success(Unit)
 
+    override suspend fun setConversationPinned(conversationId: ConversationId, pinned: Boolean): EmptyResult<ConversationError> =
+        AppResult.Success(Unit)
+
     override suspend fun deleteConversation(conversationId: ConversationId): EmptyResult<ConversationError> = AppResult.Success(Unit)
 }
 

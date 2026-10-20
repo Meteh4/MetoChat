@@ -13,7 +13,7 @@ androidx-lifecycle = "2.11.0"
 buildkonfig = "0.23.0"
 coil = "3.6.3"
 composeMediaPlayer = "0.11.4"
-composeMultiplatform = "1.12.1"
+composeMultiplatform = "1.12.2"
 filekit = "0.16.0"
 firebase-messaging = "26.0.0"
 # Transcoding videos before they are sent (ADR 0028); the version ComposeMediaPlayer's Android player pulls in.

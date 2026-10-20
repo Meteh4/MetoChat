@@ -60,6 +60,16 @@ public interface ConversationRepository {
     public suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError>
 
     /**
+     * Pins the conversation for the signed-in user, or unpins it with `false` (ADR 0032). The stored
+     * chat list shows the change at once and moves the chat to the pinned group at its top; the
+     * server is told in the same call, and the previous state comes back when it refuses.
+     *
+     * A pin is a server fact like a mute, so it is online-only: offline it fails with
+     * [ConversationError.Network] instead of being queued (R-OFF-10).
+     */
+    public suspend fun setConversationPinned(conversationId: ConversationId, pinned: Boolean): EmptyResult<ConversationError>
+
+    /**
      * Marks every message up to and including [lastMessageId] as read by the signed-in user. The
      * unread badge clears at once; offline, the receipt is stored and sent when the connection
      * returns.

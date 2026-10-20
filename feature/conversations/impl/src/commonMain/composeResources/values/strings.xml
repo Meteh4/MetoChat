@@ -35,6 +35,11 @@
     <string name="conversations_preview_location">Location</string>
     <string name="conversations_preview_unsupported">Unsupported message</string>
     <string name="conversations_preview_deleted">Message deleted</string>
+    <string name="conversations_row_actions">Chat actions</string>
+    <string name="conversations_pin">Pin chat</string>
+    <string name="conversations_unpin">Unpin chat</string>
+    <string name="conversations_pinned">Pinned</string>
+    <string name="conversations_pin_failed">Couldn't update the pin. Check your connection and try again.</string>
     <string name="conversations_delete_chat">Delete chat</string>
     <string name="conversations_muted">Muted</string>
     <string name="conversations_delete_title">Delete chat with %1$s?</string>

@@ -49,7 +49,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.toDp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
@@ -89,6 +88,7 @@ import com.metoly.metochat.feature.conversations.impl.resources.conversations_em
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_network
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_session_expired
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_unknown
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_pin_failed
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_search_failed
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_search_failed_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_search_failed_retry
@@ -127,6 +127,7 @@ internal fun ConversationsDestination(
         when (effect) {
             is ConversationsEffect.ShowLoadError -> scope.launch { toastState.show(getString(effect.error.message()), MetoToastKind.Error) }
             is ConversationsEffect.ShowDeleteError -> scope.launch { toastState.show(getString(effect.error.message()), MetoToastKind.Error) }
+            is ConversationsEffect.ShowPinError -> scope.launch { toastState.show(getString(effect.error.pinMessage()), MetoToastKind.Error) }
         }
     }
 
@@ -465,7 +466,10 @@ private fun ConversationList(
                 ConversationListItem(
                     conversation = conversation,
                     onClick = { onConversationClick(conversation.id) },
-                    onLongClick = { onAction(ConversationsAction.RequestDeletion(conversation.id, conversation.fullName ?: conversation.nickname)) },
+                    onSetPinned = { pinned -> onAction(ConversationsAction.SetPinned(conversation.id, pinned)) },
+                    onDelete = {
+                        onAction(ConversationsAction.RequestDeletion(conversation.id, conversation.fullName ?: conversation.nickname))
+                    },
                     modifier = Modifier.fillMaxWidth().animateItem(),
                 )
             }
@@ -486,4 +490,11 @@ private fun ConversationError.message(): StringResource = when (this) {
     ConversationError.Network -> Res.string.conversations_error_network
     ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
     ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown -> Res.string.conversations_error_unknown
+}
+
+/** A pin that could not be stored is its own news, not a failed list load. */
+private fun ConversationError.pinMessage(): StringResource = when (this) {
+    ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
+    ConversationError.Network, ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown ->
+        Res.string.conversations_pin_failed
 }

@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.conversation
 
 import com.metoly.metochat.core.data.local.instantOfEpochMicros
 import com.metoly.metochat.core.data.local.toEpochMicros
+import com.metoly.metochat.core.data.paging.ConversationKey
 import com.metoly.metochat.core.data.paging.TimeKey
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.model.conversation.ConversationCursor
@@ -47,6 +48,7 @@ internal fun ConversationPreview.toEntity(): ConversationEntity = ConversationEn
     },
     groupPhotoPath = groupPhotoPath,
     mutedUntilMicros = mutedUntil?.toEpochMicros(),
+    pinnedAtMicros = pinnedAt?.toEpochMicros(),
 )
 
 internal fun ConversationEntity.toDomain(): ConversationPreview {
@@ -78,6 +80,7 @@ internal fun ConversationEntity.toDomain(): ConversationPreview {
         currentUserRole = currentUserRole?.let { ConversationRole.fromValue(it) },
         groupPhotoPath = groupPhotoPath,
         mutedUntil = mutedUntilMicros?.let(::instantOfEpochMicros),
+        pinnedAt = pinnedAtMicros?.let(::instantOfEpochMicros),
     )
 }
 
@@ -99,8 +102,15 @@ private fun ConversationEntity.lastMessagePreview(): LastMessagePreview? {
 
 internal fun ConversationEntity.timeKey(): TimeKey = TimeKey(lastActivityMicros, id)
 
+/** The chat list's own position of a stored conversation: pinned first, then newest (ADR 0032). */
+internal fun ConversationEntity.conversationKey(): ConversationKey =
+    ConversationKey(pinned = pinnedAtMicros != null, micros = lastActivityMicros, id = id)
+
 internal fun TimeKey.toConversationCursor(): ConversationCursorDto =
     ConversationCursorDto(lastActivityAt = instantOfEpochMicros(micros), id = id)
 
+internal fun ConversationKey.toConversationCursorDto(): ConversationCursorDto =
+    ConversationCursorDto(lastActivityAt = instantOfEpochMicros(micros), id = id, pinned = pinned)
+
 internal fun ConversationCursor.toCursorDto(): ConversationCursorDto =
-    ConversationCursorDto(lastActivityAt = lastActivityAt, id = id.value)
+    ConversationCursorDto(lastActivityAt = lastActivityAt, id = id.value, pinned = isPinned)

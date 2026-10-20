@@ -11,13 +11,14 @@ import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
+import com.metoly.metochat.core.data.local.toEpochMicros
 import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
+import com.metoly.metochat.core.data.paging.ConversationKey
 import com.metoly.metochat.core.data.paging.KeysetPager
-import com.metoly.metochat.core.data.paging.NewestFirst
 import com.metoly.metochat.core.data.paging.PagedLocalSource
 import com.metoly.metochat.core.data.paging.PagerConfig
+import com.metoly.metochat.core.data.paging.PinnedFirstNewest
 import com.metoly.metochat.core.data.paging.StoredKey
-import com.metoly.metochat.core.data.paging.TimeKey
 import com.metoly.metochat.core.data.paging.toResult
 import com.metoly.metochat.core.data.paging.toStoredKey
 import com.metoly.metochat.core.database.LocalTransactions
@@ -40,6 +41,7 @@ import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
+import kotlin.time.Clock
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.delay
@@ -73,17 +75,19 @@ internal class OfflineFirstConversationRepository(
     private val transactions: LocalTransactions,
     private val owner: LocalDataOwner,
     private val network: NetworkMonitor,
+    private val clock: Clock,
     private val applicationScope: CoroutineScope,
 ) : ConversationRepository {
 
     private val log = Logger.withTag("ConversationRepository")
 
-    private val localList = object : PagedLocalSource<ConversationEntity, TimeKey> {
+    // The chat list's own order: the pinned chats lead, then the newest activity (ADR 0032).
+    private val localList = object : PagedLocalSource<ConversationEntity, ConversationKey> {
         override fun observeFirst(limit: Int): Flow<List<ConversationEntity>> =
-            conversations.observeFirst(ConversationKind.Direct.value, limit)
+            conversations.observeFirstPinned(ConversationKind.Direct.value, limit)
 
-        override suspend fun storedKeys(): List<StoredKey<TimeKey>> =
-            conversations.sortKeys(ConversationKind.Direct.value).map { it.toStoredKey() }
+        override suspend fun storedKeys(): List<StoredKey<ConversationKey>> =
+            conversations.pinnedKeys(ConversationKind.Direct.value).map { it.toStoredKey() }
 
         override suspend fun upsert(items: List<ConversationEntity>) = conversations.upsert(items)
 
@@ -103,13 +107,13 @@ internal class OfflineFirstConversationRepository(
             local = localList,
             pagingStates = pagingStates,
             transactions = transactions,
-            keyOf = ConversationEntity::timeKey,
+            keyOf = ConversationEntity::conversationKey,
             idOf = ConversationEntity::id,
-            order = NewestFirst,
-            keySerializer = TimeKey.serializer(),
+            order = PinnedFirstNewest,
+            keySerializer = ConversationKey.serializer(),
             applicationScope = applicationScope,
         ) { after, limit ->
-            remote.fetchMyConversations(after?.toConversationCursor(), limit).map { it.toDomain().toEntity() }
+            remote.fetchMyConversations(after?.toConversationCursorDto(), limit).map { it.toDomain().toEntity() }
         }
     }
 
@@ -169,6 +173,7 @@ internal class OfflineFirstConversationRepository(
                     ConversationCursor(
                         lastActivityAt = row.lastMessageAt ?: row.createdAt,
                         id = ConversationId(row.conversationId),
+                        isPinned = row.pinnedAt != null,
                     )
                 },
                 hasMore = rows.size > page.size,
@@ -248,6 +253,37 @@ internal class OfflineFirstConversationRepository(
             onFailure = { error ->
                 log.w(error) { "Storing a read receipt failed" }
                 AppResult.Failure(ConversationError.Unknown)
+            },
+        )
+    }
+
+    override suspend fun setConversationPinned(
+        conversationId: ConversationId,
+        pinned: Boolean,
+    ): EmptyResult<ConversationError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(ConversationError.SessionExpired)
+        // A pin is a server fact, like a mute: online only, never queued (R-OFF-10).
+        if (!network.isOnline.value) return AppResult.Failure(ConversationError.Network)
+
+        val previous = conversations.pinnedAt(conversationId.value)
+        return suspendRunCatching {
+            // The list moves the chat while the request is on its way; the server's answer settles it.
+            conversations.setPinnedAt(conversationId.value, if (pinned) clock.now().toEpochMicros() else null)
+            remote.setConversationPinned(conversationId.value, pinned)
+        }.fold(
+            onSuccess = {
+                // The server owns the order: the first page carries the chat in its new place, which
+                // a pin made from a search result (a chat that may not be stored yet) needs as well.
+                // A failed refresh is not a failed pin.
+                suspendRunCatching { pagers[userId].refresh() }
+                    .onFailure { error -> log.w(error) { "Refreshing the chat list after a pin failed" } }
+                AppResult.Success(Unit)
+            },
+            onFailure = { error ->
+                log.w(error) { "Pinning the conversation failed" }
+                // Nothing was stored on the server: put the stored row back where it was.
+                suspendRunCatching { conversations.setPinnedAt(conversationId.value, previous) }
+                AppResult.Failure(error.toConversationError())
             },
         )
     }

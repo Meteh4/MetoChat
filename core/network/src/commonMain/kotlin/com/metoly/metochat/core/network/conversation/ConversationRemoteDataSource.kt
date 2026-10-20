@@ -10,16 +10,16 @@ import kotlinx.coroutines.flow.Flow
 public interface ConversationRemoteDataSource {
 
     /**
-     * One page of the user's conversations, most recent activity first: the first page, or the
-     * conversations after [before] (keyset pagination, PROJECT_RULES §8.4).
+     * One page of the user's conversations, pinned chats first and then most recent activity: the
+     * first page, or the conversations after [before] (keyset pagination, PROJECT_RULES §8.4).
      */
     public suspend fun fetchMyConversations(before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto>
 
     /**
      * One page of the user's conversations matching [query] — the peer's name or handle, or the
-     * newest message's text — most recent activity first: the first page, or the matches after
-     * [before] (R-PAGE-8; the device holds only the pages it has shown, so a search is the server's
-     * question).
+     * newest message's text — pinned chats first and then most recent activity: the first page, or
+     * the matches after [before] (R-PAGE-8; the device holds only the pages it has shown, so a
+     * search is the server's question).
      */
     public suspend fun searchMyConversations(query: String, before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto>
 
@@ -37,6 +37,12 @@ public interface ConversationRemoteDataSource {
 
     /** Moves the user's read cursor forward to [lastMessageId]. */
     public suspend fun markAsRead(conversationId: String, lastMessageId: String)
+
+    /**
+     * Pins the conversation for the signed-in user, or unpins it with `false` (ADR 0032). A pin is
+     * per participant: it changes nobody else's chat list.
+     */
+    public suspend fun setConversationPinned(conversationId: String, pinned: Boolean)
 
     /**
      * Emits whenever the chat list of [userId] changes (joined conversation, new message, read

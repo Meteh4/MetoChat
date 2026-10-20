@@ -30,6 +30,8 @@ internal data class ConversationItemUi(
     val unreadBadge: String? = null,
     /** Notifications of this chat are silenced right now (ADR 0013). */
     val isMuted: Boolean = false,
+    /** The user pinned this chat, so it leads the list (ADR 0032). */
+    val isPinned: Boolean = false,
 )
 
 /**

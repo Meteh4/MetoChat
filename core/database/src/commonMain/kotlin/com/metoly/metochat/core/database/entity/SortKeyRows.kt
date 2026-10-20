@@ -14,6 +14,20 @@ public data class TimeKeyRow(
     val micros: Long,
 )
 
+/**
+ * Id, pin instant and activity key of a conversation: the list order is the pinned chats first,
+ * then the newest activity, then the id (ADR 0032). A `null` pin instant means "not pinned".
+ */
+@Serializable
+public data class ConversationKeyRow(
+    @ColumnInfo(name = "id")
+    val id: String,
+    @ColumnInfo(name = "pinned_at_micros")
+    val pinnedAtMicros: Long?,
+    @ColumnInfo(name = "micros")
+    val micros: Long,
+)
+
 /** Id and name sort key of a friend. */
 @Serializable
 public data class NameKeyRow(

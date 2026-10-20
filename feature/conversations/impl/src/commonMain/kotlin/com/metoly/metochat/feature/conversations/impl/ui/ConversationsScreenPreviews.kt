@@ -23,6 +23,7 @@ private val PreviewConversations = persistentListOf(
         lastMessage = LastMessageUi(kind = MessageKind.Text, text = "See you at the café at 3!"),
         timestamp = DateLabel.Text("14:05"),
         unreadBadge = "2",
+        isPinned = true,
     ),
     ConversationItemUi(
         id = "2",
