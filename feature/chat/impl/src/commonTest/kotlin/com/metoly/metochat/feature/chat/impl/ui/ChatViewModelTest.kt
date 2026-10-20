@@ -55,7 +55,10 @@ import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationKind
+import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
@@ -73,6 +76,7 @@ import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
@@ -183,6 +187,16 @@ class ChatViewModelTest {
         lastActivityAt = now,
         unreadCount = unreadCount,
         mutedUntil = mutedUntil,
+    )
+
+    /** The same chat as a group with [jane] in it, so a quoted message can carry her name. */
+    private fun groupPreview(vararg others: UserProfile) = ConversationPreview(
+        id = conversationId,
+        peer = null,
+        lastActivityAt = now,
+        kind = ConversationKind.Group,
+        title = "Weekend plans",
+        participants = others.map { profile -> ConversationParticipant(profile = profile, role = ConversationRole.Member) },
     )
 
     private fun message(n: Int, sender: String = "jane") = Message(
@@ -384,6 +398,66 @@ class ChatViewModelTest {
 
         assertNull(composerDrafts.drafts[conversationId])
         assertEquals(listOf<ComposerDraft?>(ComposerDraft("Half a thought"), null), composerDrafts.writes.map { it.second })
+    }
+
+    @Test
+    fun theRestoredReplyNamesItsSenderInAGroup() = runTest(dispatcher) {
+        val quoted = message(1)
+        composerDrafts.drafts[conversationId] = ComposerDraft(text = "Half a thought", replyTo = quoted.toReplyPreview())
+        val (viewModel, _) = createViewModel()
+        messages.timeline.emit(timeline(quoted))
+        advanceUntilIdle()
+
+        // Once the group's members are known, the bar says who is quoted.
+        conversations.conversation.value = AppResult.Success(groupPreview(jane))
+        advanceUntilIdle()
+
+        val reply = (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply
+        assertEquals("Jane Doe", reply?.senderName)
+        assertEquals(quoted.id.value, reply?.messageId)
+    }
+
+    @Test
+    fun theRestoredReplyFollowsTheMessageItQuotes() = runTest(dispatcher) {
+        val quoted = message(1)
+        composerDrafts.drafts[conversationId] = ComposerDraft(text = "Half a thought", replyTo = quoted.toReplyPreview())
+        val (viewModel, _) = createViewModel()
+        messages.timeline.emit(timeline(quoted))
+        advanceUntilIdle()
+        assertEquals("Message 1", (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply?.text)
+
+        // The quoted message is edited: the bar above the field says what it says now.
+        val edited = quoted.copy(content = MessageContent.Text("Message 1, fixed"))
+        messages.timeline.emit(timeline(edited))
+        advanceUntilIdle()
+        assertEquals("Message 1, fixed", (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply?.text)
+
+        // …and is deleted for everyone: the bar says that instead of quoting text nobody can read.
+        val deleted = quoted.copy(content = MessageContent.Deleted)
+        messages.timeline.emit(timeline(deleted))
+        advanceUntilIdle()
+        assertEquals(MessageKind.Deleted, (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply?.kind)
+    }
+
+    @Test
+    fun cancellingAnEditGivesTheFieldBackToTheDraft() = runTest(dispatcher) {
+        val quoted = message(1)
+        val mine = message(2, sender = "me")
+        composerDrafts.drafts[conversationId] = ComposerDraft(text = "Half a thought", replyTo = quoted.toReplyPreview())
+        val (viewModel, effects) = createViewModel()
+        messages.timeline.emit(timeline(quoted, mine))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.StartEdit(mine.id.value))
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.CancelComposerMode)
+        advanceUntilIdle()
+
+        // The edited text was never a draft: the chat's own draft (and its quote) come back.
+        assertEquals(ChatEffect.RestoreComposerDraft("Half a thought"), effects.last())
+        val reply = (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply
+        assertEquals(quoted.id.value, reply?.messageId)
+        assertEquals(ComposerDraft(text = "Half a thought", replyTo = quoted.toReplyPreview()), composerDrafts.drafts[conversationId])
     }
 
     @Test
@@ -1155,7 +1229,7 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         viewModel.onAction(ChatAction.StartReply(key(quoted)))
-        runCurrent()
+        advanceUntilIdle()
         val mode = viewModel.state.value.composerMode as? ComposerModeUi.Replying
         assertEquals(quoted.id.value, mode?.reply?.messageId)
 

@@ -96,7 +96,6 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flow
@@ -136,7 +135,8 @@ private sealed interface ConversationState {
 /**
  * State that only this screen changes (composer, document opening, message and chat actions).
  *
- * @property replyTo what the next message quotes; set together with [ComposerModeUi.Replying].
+ * @property replyTo what the next message quotes. It is the source of truth for replying: the
+ *   [ComposerModeUi.Replying] the screen shows is built from it ([composerModeOf]).
  * @property search what the user is searching for in this chat, and what that found.
  * @property pendingJumpMessageId the message the timeline must scroll to after a search result was
  *   picked; `null` while there is nothing to jump to.
@@ -449,7 +449,7 @@ internal class ChatViewModel(
             videoPreviews = local.videoPreviews,
             openingDocumentKey = local.openingDocumentKey,
             isOffline = screen.isOffline,
-            composerMode = local.composerMode,
+            composerMode = composerModeOf(local, viewerId = messages.viewerId?.let(::UserId), names = groupSenderNames.value),
             messageActions = local.messageActions,
             messageDeletion = local.messageDeletion,
             isDeleteChatDialogVisible = local.isDeleteChatDialogVisible,
@@ -492,6 +492,10 @@ internal class ChatViewModel(
     /**
      * Puts back what this conversation's composer held when it was last left (ADR 0034): the text,
      * without opening the keyboard — the user came to read — and the reply it quoted.
+     *
+     * Only the [ComposerDraft.replyTo] is kept here: the quote's label is built where it is shown
+     * ([composerModeOf]), from the member names and the newest copy of the quoted message, so a
+     * draft restored before the group's members arrive still says who is quoted.
      */
     private fun restoreComposerDraft() {
         viewModelScope.launch {
@@ -503,18 +507,8 @@ internal class ChatViewModel(
                 emit(ChatEffect.RestoreComposerDraft(draft.text))
             }
             val reply = draft.replyTo ?: return@launch
-            // The quote is shown the way the message list shows one: it needs the signed-in user
-            // and the group's member names, which arrive with the first timeline.
-            val loaded = timeline.first()
             localState.update { local ->
-                if (local.replyTo != null || local.composerMode is ComposerModeUi.Editing) {
-                    local
-                } else {
-                    local.copy(
-                        composerMode = ComposerModeUi.Replying(reply.toReplyUi(loaded.viewerId, groupSenderNames.value)),
-                        replyTo = reply,
-                    )
-                }
+                if (local.replyTo != null || local.composerMode is ComposerModeUi.Editing) local else local.copy(replyTo = reply)
             }
         }
     }
@@ -562,6 +556,31 @@ internal class ChatViewModel(
 
     /** The draft as the composer shows it: [text] from the field with the reply it quotes. */
     private fun draftOf(text: String): ComposerDraft = ComposerDraft(text = text, replyTo = localState.value.replyTo)
+
+    /**
+     * The composer mode as the field shows it. Replying is **computed**, not stored: what the chat
+     * keeps is the [ReplyPreview] the next send uses ([LocalState.replyTo]), and the bar above the
+     * field is built from the newest data — the group's member names, and the quoted message
+     * itself when it is loaded, so a quote of an edited or deleted message says so (ADR 0034).
+     */
+    private fun composerModeOf(local: LocalState, viewerId: UserId?, names: Map<String, String>): ComposerModeUi {
+        val mode = local.composerMode
+        if (mode is ComposerModeUi.Editing) return mode
+        val reply = local.replyTo ?: return ComposerModeUi.Compose
+        val live = timeline.replayCache.lastOrNull()?.messages?.firstOrNull { it.id == reply.messageId }
+        val preview = live?.toReplyPreview() ?: reply
+        return ComposerModeUi.Replying(preview.toReplyUi(viewerId ?: preview.senderId, names))
+    }
+
+    /**
+     * Leaves edit mode the way the composer was before it: the chat's draft is back in the field
+     * (and empty when there was none), with the reply it quotes (ADR 0034).
+     */
+    private fun restoreDraftAfterEdit() {
+        val draft = pendingDraft ?: ComposerDraft()
+        localState.update { it.copy(replyTo = draft.replyTo) }
+        emit(ChatEffect.RestoreComposerDraft(draft.text))
+    }
 
     /** Whether the peer of a direct chat is blocked by the signed-in user, kept current (ADR 0029). */
     private fun followPeerRelationship() {
@@ -671,11 +690,13 @@ internal class ChatViewModel(
             is ChatAction.StartReply -> startReply(action.key)
             is ChatAction.StartEdit -> startEdit(action.messageId)
             ChatAction.CancelComposerMode -> {
-                // Cancelling an edit leaves the message in the field, which is not a draft; the one
-                // written before the edit stays as it was.
+                // Cancelling a reply keeps the text and drops the quote; leaving an edit puts the
+                // chat's draft back, with the reply it quotes (ADR 0034).
                 val wasEditing = localState.value.composerMode is ComposerModeUi.Editing
-                localState.update { it.copy(composerMode = ComposerModeUi.Compose, replyTo = null) }
-                if (!wasEditing) publishDraft(draftOf(pendingDraft?.text.orEmpty()))
+                val draft = if (wasEditing) pendingDraft else null
+                localState.update { it.copy(composerMode = ComposerModeUi.Compose, replyTo = draft?.replyTo) }
+                if (wasEditing) emit(ChatEffect.RestoreComposerDraft(draft?.text.orEmpty()))
+                publishDraft(draftOf(draft?.text ?: pendingDraft?.text.orEmpty()))
             }
             is ChatAction.RequestMessageDeletion -> requestMessageDeletion(action.key)
             is ChatAction.ConfirmMessageDeletion -> deleteMessage(forEveryone = action.forEveryone)
@@ -1008,14 +1029,22 @@ internal class ChatViewModel(
         localState.update { it.copy(composerMode = ComposerModeUi.Compose) }
         composerEdits.tryEmit(false)
         val message = storedMessage(MessageId(editing.messageId))
-        if (message != null && MessageActionPolicy.editableText(message) == text.trim()) return
+        if (message != null && MessageActionPolicy.editableText(message) == text.trim()) {
+            // Nothing changed: the edit is simply over, and the field goes back to the draft.
+            restoreDraftAfterEdit()
+            return
+        }
         viewModelScope.launch {
-            useCases.editMessage(MessageId(editing.messageId), text, editing.isCaption).onFailure { error ->
-                localState.update { local ->
-                    if (local.composerMode == ComposerModeUi.Compose) local.copy(composerMode = editing, replyTo = null) else local
+            when (val result = useCases.editMessage(MessageId(editing.messageId), text, editing.isCaption)) {
+                // Saved: the field is the composer's again, showing the chat's draft (ADR 0034).
+                is AppResult.Success -> restoreDraftAfterEdit()
+                is AppResult.Failure -> {
+                    localState.update { local ->
+                        if (local.composerMode == ComposerModeUi.Compose) local.copy(composerMode = editing, replyTo = null) else local
+                    }
+                    emit(ChatEffect.FillComposer(text))
+                    emit(ChatEffect.ShowMessageError(result.error))
                 }
-                emit(ChatEffect.FillComposer(text))
-                emit(ChatEffect.ShowMessageError(error))
             }
         }
     }
@@ -1128,14 +1157,13 @@ internal class ChatViewModel(
         val wasEditing = localState.value.composerMode is ComposerModeUi.Editing
         localState.update {
             it.copy(
-                composerMode = ComposerModeUi.Replying(preview.toReplyUi(current.viewerId, groupSenderNames.value)),
+                composerMode = ComposerModeUi.Compose,
                 replyTo = preview,
             )
         }
-        // The field held the edited text, which is not a reply.
-        if (wasEditing) emit(ChatEffect.FillComposer(""))
-        // A cleared field is not part of the draft; the reply is.
-        publishDraft(draftOf(if (wasEditing) "" else pendingDraft?.text.orEmpty()))
+        // An edit that turns into a reply gives the field back to the chat's draft.
+        if (wasEditing) emit(ChatEffect.RestoreComposerDraft(pendingDraft?.text.orEmpty()))
+        publishDraft(draftOf(pendingDraft?.text.orEmpty()))
     }
 
     private fun startEdit(messageId: String) {
