@@ -73,8 +73,15 @@ nothing, and neither does a process killed in the background.
 "the conversation changed". The text comes back through a new
 `ChatEffect.RestoreComposerDraft(text)`, which sets the field **without focusing it**: the user
 opened the chat (perhaps to read, perhaps from a notification), and a keyboard jumping up is not
-what a restored draft should do. The reply comes back as `ComposerModeUi.Replying` with the viewer
-and member names taken from the first timeline, so the quote bar looks exactly as it did.
+what a restored draft should do.
+
+The reply is restored as the `ReplyPreview` the next send uses — never as a rendered label. What
+the bar above the field shows is computed where the screen state is built (`composerModeOf`), from
+three things the restore cannot know yet: the signed-in user, the group's member names, and the
+newest copy of the quoted message. So a draft restored before the members arrive still ends up
+saying who is quoted, and a quote of a message that was edited or deleted meanwhile follows it
+(the bar says "Message deleted" instead of text nobody can read) instead of freezing what the
+message looked like when the draft was written.
 
 The restore is reported to the composer, which reports its new text back; that first report is
 recognized (it equals the restored text) and is neither typing nor a new draft.
@@ -83,7 +90,9 @@ recognized (it equals the restored text) and is neither typing nor a new draft.
 
 - While the composer is in *edit* mode the stored draft is left untouched: the text in the field
   is a message being corrected, not something to come back to. Ending the edit — saved or
-  cancelled — does not turn that message into a draft either.
+  cancelled — does not turn that message into a draft either: the field returns to the draft the
+  chat already had (an empty one when it had none), so the composer never holds text the chat
+  would not bring back.
 - A successful send clears the draft at once; deleting the chat (from the chat screen or the chat
   list) and leaving a group delete it with the rest of the stored conversation.
 - Cancelling a reply keeps the text and drops only the quote — the draft follows the composer.

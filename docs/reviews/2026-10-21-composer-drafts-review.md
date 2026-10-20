@@ -26,7 +26,7 @@ to block a merge — with the exception of F-04 (nothing was compiled here).
 | --- | --- |
 | Requirement coverage | 6 / 6 of the task's own definition (§2) |
 | Rule violations found | 0 open; 1 rule text amended on purpose (R-OFF-7, §4) |
-| Defects found | 2 code defects (both fixed); 0 open code defects; 1 open verification item (F-04, CI) |
+| Defects found | 5 findings fixed (2 P1 defects, 3 P2 polish items); 0 open code defects; 1 open verification item (F-04, CI) |
 | Test coverage of the new logic | write path, restore path, delete path, clear path — 5 tests; `onCleared` itself untestable through its protected API (F-03) |
 | Build confidence | medium until CI compiles (§7) |
 
@@ -95,10 +95,10 @@ except the edit cycle, which is intentionally excluded (F-08).
 | F-02 | **P1** | lifecycle | Back press or app background within the 400 ms debounce, then process death, lost the last keystrokes: only `onCleared` flushed | **Fixed** — `flushDraft()` also runs on `ChatAction.VisibilityChanged(false)` (`:711`), the last point before the OS may kill the process; test `leavingTheChatKeepsWhatWasJustTyped` |
 | F-03 | P1 | tests | The flush path was untested because `onCleared()` is protected and `ChatViewModel` is final | **Partially fixed** — both callers share `flushDraft()`, which is now covered through `VisibilityChanged(false)`; the `onCleared` call itself is a one-line delegation |
 | F-04 | **P1** | verification | Nothing was compiled, linted or executed in this environment (no JDK, no Maven access) | **Open — not a code defect**; gated by CI (§7) |
-| F-05 | P2 | UX | A restored **group** reply may show the quote without the sender's name: the label is built from `groupSenderNames.value`, which can still be empty when the first timeline arrives | Open — wait for the conversation to load, or derive the label when the state is built |
-| F-06 | P2 | correctness | The restored quote is a snapshot: if the quoted message was deleted or edited meanwhile, the bar shows stale text until the user re-quotes | Open — refresh the preview from the timeline when that message is loaded (the live path already does this through `toReplyPreview`) |
+| F-05 | P2 | UX | A restored **group** reply may show the quote without the sender's name: the label was built from `groupSenderNames.value`, which can still be empty when the first timeline arrives | **Fixed** — replying is no longer stored as a rendered label: `LocalState.replyTo` keeps the `ReplyPreview` and `composerModeOf` builds the bar in the state combiner, so the name appears as soon as the members do; test `theRestoredReplyNamesItsSenderInAGroup` |
+| F-06 | P2 | correctness | The restored quote is a snapshot: if the quoted message was deleted or edited meanwhile, the bar shows stale text until the user re-quotes | **Fixed** — `composerModeOf` prefers the loaded message (`Message.toReplyPreview()`), so an edit is shown and a deleted message says so; test `theRestoredReplyFollowsTheMessageItQuotes` |
 | F-07 | P2 | product | Drafts are **invisible until the chat is opened**: no "Draft: …" line in the chat list, so the user cannot see which chat is waiting for them | Open — a local preview in the chat list would need a read of `composer_drafts` in the conversations mapper; a product call, deliberately outside this P0 |
-| F-08 | P2 | pre-existing | Editing a message replaces the field; saving or cancelling the edit can leave field and stored draft out of step (the stored draft is untouched by design) | Open — pre-existing composer behaviour, unchanged by this PR; documented in ADR §4 |
+| F-08 | P2 | correctness | Editing a message replaced the field's contents; saving or cancelling the edit left the field holding the edited text while the chat's draft said something else (and cancelling an edit dropped the reply) | **Fixed** — `restoreDraftAfterEdit()` gives the field back to the chat's draft (text and quote) when an edit succeeds, is a no-op, or is cancelled; a failed edit still restores the edited text; test `cancellingAnEditGivesTheFieldBackToTheDraft` |
 | F-09 | P2 | data | `updated_at_micros` is written but never read (no TTL, no ordering guard) | Accepted — documented in ADR §4; deleting a user's text after N days is a product decision |
 | F-10 | P3 | concurrency | No ordering guard on the row: a late write would win. Safe today — `debounce` + `collectLatest` cancel the previous write and `Mutex` serializes the rest — but not enforced by the data layer | Accepted; noted if a second writer is ever added |
 | F-11 | P3 | UI text | A restored draft is announced to nobody (no toast, no banner) | Accepted — the loss is gone, so there is nothing to warn about; a note would be noise |
@@ -122,6 +122,9 @@ Added (all in `commonTest`, no device needed):
 | `…theStoredDraftComesBackWhenTheChatOpens` | restore effect + reply bar; the field's own report is not typing and not a new write |
 | `…cancellingTheRestoredReplyKeepsTheTextButForgetsTheQuote` | reply transition updates the row |
 | `OfflineFirstConversationRepositoryTest.deletingAChatForgetsItsComposerDraft` | the draft leaves with the chat (F-01), in the same transaction |
+| `…theRestoredReplyNamesItsSenderInAGroup` | the quote's label names the sender once the group's members arrive (F-05) |
+| `…theRestoredReplyFollowsTheMessageItQuotes` | an edited quote shows the new text, a deleted one says so (F-06) |
+| `…cancellingAnEditGivesTheFieldBackToTheDraft` | leaving an edit puts the draft (with its quote) back (F-08) |
 
 Gaps, ranked: `onCleared` (F-03), the migration (F-14), and a UI-level test of the composer
 reporting text (no Compose UI test infrastructure in the project yet).
@@ -156,12 +159,10 @@ Commands: `./gradlew spotlessCheck detekt`, then `./gradlew allTests` (or the pe
       the outbox and the sticker library.
 
 **Should follow soon (P2)**
-- [ ] Wait for the conversation before building the restored reply label (F-05).
-- [ ] Refresh the restored quote from the timeline when the message is loaded / deleted (F-06).
 - [ ] Decide whether the chat list shows `Draft: …` (F-07) — if yes, its own ADR, because it puts
-      draft text into the conversations mapper.
-- [ ] Add the migration test (F-14) — the "deleted chat has no draft" case is already covered.
-- [ ] Revisit the edit cycle so ending an edit restores the draft that was in the field (F-08).
+      draft text into the conversations mapper (see §10 for the shape of that change).
+- [ ] Add the migration test and commit the exported Room schemas (F-14) — the schemas need a Gradle
+      run, which this environment cannot do.
 
 **Explicitly out of scope, recorded so nobody re-derives them**
 - Server-side / cross-device drafts (ADR §Alternatives): needs schema, RLS, realtime and a conflict
@@ -182,3 +183,20 @@ What was verified by reading: every changed signature's call sites (`ComposerAct
 `ChatAction.InputChanged`, `ChatViewModel(applicationScope = …)`, the two repository constructors),
 the four `ChatEffect` `when` branches that must know the new effect, the DI graph, and that no new
 user-facing string was introduced.
+
+## 10. If the chat list should show the draft (F-07)
+
+Recorded here so the next change does not start from zero — this is a **screen** change, not a
+storage one, which is why it is not in this PR:
+
+1. `ComposerDraftDao.observeAll(): Flow<List<ComposerDraftEntity>>` (the table is one row per chat
+   that has unsent text, so it is small and needs no paging).
+2. `ComposerDraftRepository.observeDrafts(): Flow<Map<ConversationId, ComposerDraft>>` and a
+   `ObserveComposerDraftsUseCase`.
+3. `ConversationsViewModel` combines it into `ConversationsUiState` (a `Map<String, String>` of
+   conversation id → draft text) and `toItemUi` takes it, so the row can render
+   "Draft: …" instead of the last message — a new string resource in the feature's
+   `composeResources/values/strings.xml`.
+4. Product rules to decide first: does the draft line replace the last-message preview, does it
+   apply to the Archive and to search results, and does an archive/search row that is not stored
+   locally show its draft at all (it would, since the draft table is keyed by conversation id).
