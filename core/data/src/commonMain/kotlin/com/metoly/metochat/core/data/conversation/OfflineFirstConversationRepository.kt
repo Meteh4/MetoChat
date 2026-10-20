@@ -22,6 +22,7 @@ import com.metoly.metochat.core.data.paging.StoredKey
 import com.metoly.metochat.core.data.paging.toResult
 import com.metoly.metochat.core.data.paging.toStoredKey
 import com.metoly.metochat.core.database.LocalTransactions
+import com.metoly.metochat.core.database.dao.ComposerDraftDao
 import com.metoly.metochat.core.database.dao.ConversationDao
 import com.metoly.metochat.core.database.dao.MessageDao
 import com.metoly.metochat.core.database.dao.OutboxDao
@@ -71,6 +72,7 @@ internal class OfflineFirstConversationRepository(
     private val conversations: ConversationDao,
     private val messages: MessageDao,
     private val outbox: OutboxDao,
+    private val drafts: ComposerDraftDao,
     private val pendingReads: PendingReadDao,
     private val pagingStates: PagingStateDao,
     private val transactions: LocalTransactions,
@@ -403,12 +405,17 @@ internal class OfflineFirstConversationRepository(
         )
     }
 
-    /** Clears local history and pending sends when a conversation is hidden or membership is revoked. */
+    /**
+     * Clears local history and pending sends when a conversation is hidden or membership is
+     * revoked. The composer draft goes with them: a chat that comes back comes back empty, not
+     * with text written before it was deleted (ADR 0034).
+     */
     private suspend fun clearCachedConversation(conversationId: String) {
         transactions.write {
             conversations.delete(listOf(conversationId))
             messages.deleteConversation(conversationId)
             outbox.deleteConversation(conversationId)
+            drafts.delete(conversationId)
             pendingReads.deleteConversation(conversationId)
             pagingStates.delete(OfflineFirstMessageRepository.LIST_KEY_PREFIX + conversationId)
         }

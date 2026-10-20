@@ -531,6 +531,14 @@ internal class ChatViewModel(
         }
     }
 
+    /**
+     * Writes the draft now instead of waiting for the typing pause: the screen is going away (back
+     * press, another app, the process about to be killed) and this is the last chance to keep it.
+     */
+    private fun flushDraft() {
+        pendingDraft?.let { draft -> applicationScope.launch { writeDraft(draft) } }
+    }
+
     private suspend fun writeDraft(draft: ComposerDraft) {
         draftWriteLock.withLock {
             if (draft.isEmpty) {
@@ -600,7 +608,7 @@ internal class ChatViewModel(
         useCases.setActiveConversation(null)
         // The typing pause may not have elapsed when the screen closed: the last draft is written
         // in the scope that outlives it (ADR 0034).
-        pendingDraft?.let { draft -> applicationScope.launch { writeDraft(draft) } }
+        flushDraft()
         super.onCleared()
     }
 
@@ -698,6 +706,9 @@ internal class ChatViewModel(
                     composerEdits.tryEmit(false)
                     // Leaving the screen (or the app) never records or sends behind the user's back.
                     stopRecording(send = false)
+                    // The typing pause may still be running, and a background process may be killed:
+                    // what was written is kept now (ADR 0034).
+                    flushDraft()
                 }
             }
         }
@@ -1239,10 +1250,9 @@ internal class ChatViewModel(
             when (val result = useCases.deleteConversation(conversationId)) {
                 is AppResult.Success -> {
                     localState.update { it.copy(isDeletingChat = false, isDeleteChatDialogVisible = false) }
-                    // A chat that is gone comes back empty, without text written before it left.
-                    // Nothing is left to flush when the screen closes either.
+                    // The repository forgets the draft of the deleted chat with the rest of its
+                    // stored data (ADR 0034); nothing is left to flush here either.
                     pendingDraft = null
-                    useCases.composerDraft.clear(conversationId)
                     emit(ChatEffect.ChatDeleted)
                 }
                 is AppResult.Failure -> {

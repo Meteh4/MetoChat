@@ -387,6 +387,19 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun leavingTheChatKeepsWhatWasJustTyped() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.InputChanged(text = "Half a thought"))
+        // The screen goes away before the typing pause elapsed (back press, another app).
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = false))
+        advanceUntilIdle()
+
+        assertEquals(ComposerDraft("Half a thought"), composerDrafts.drafts[conversationId])
+    }
+
+    @Test
     fun theStoredDraftComesBackWhenTheChatOpens() = runTest(dispatcher) {
         val quoted = message(1)
         composerDrafts.drafts[conversationId] = ComposerDraft(text = "Half a thought", replyTo = quoted.toReplyPreview())
