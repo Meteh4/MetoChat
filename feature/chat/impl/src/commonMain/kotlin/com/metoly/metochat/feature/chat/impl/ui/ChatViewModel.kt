@@ -25,6 +25,7 @@ import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.sticker.StickerPack
 import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.ComposerDraft
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
@@ -90,10 +91,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flow
@@ -105,7 +108,9 @@ import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
@@ -222,7 +227,8 @@ private data class MessagesState(
  * message cache in the repository makes a return instant.
  *
  * Messages are marked as read only while the screen is visible, and the composer text never
- * enters the state (R-PERF-10): only "has text" edits arrive, to drive the typing indicator.
+ * enters the state (R-PERF-10): its edits arrive to drive the typing indicator and are written to
+ * the chat's draft after a pause, so that leaving the chat loses nothing (ADR 0034).
  *
  * Picked files wait in [ChatUiState.attachments] until sent. A voice recording in progress is
  * published separately in [recording] (it changes ten times per second and must not rebuild the
@@ -239,8 +245,11 @@ internal class ChatViewModel(
     private val clock: Clock,
     /** Where the files this conversation shows are for this device; the bubbles read it directly. */
     val downloads: MediaDownloads,
-    /** Outlives this screen: a download the user asked for is not thrown away by a back press. */
-    private val downloadScope: CoroutineScope,
+    /**
+     * Outlives this screen: a download the user asked for, and the last keystrokes of a draft, are
+     * not thrown away by a back press.
+     */
+    private val applicationScope: CoroutineScope,
     private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
     mappingDispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** What another screen asked of this chat (the contact info's "search in chat"). */
@@ -272,6 +281,20 @@ internal class ChatViewModel(
     /** The voice recording in progress, `null` when not recording. */
     val recording: StateFlow<RecordingUi?> = _recording.asStateFlow()
     private val composerEdits = MutableSharedFlow<Boolean>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+
+    /**
+     * The draft this chat keeps on the device (ADR 0034). Only its latest value is held — the text
+     * itself stays in the field (R-PERF-10) — so that leaving before the typing pause is over can
+     * still write it.
+     */
+    private var pendingDraft: ComposerDraft? = null
+
+    /** The text a restored draft put into the field, so that report is not taken for an edit. */
+    private var restoredDraftText: String? = null
+
+    /** The debounced draft writes; [draftWriteLock] keeps them and the final flush in order. */
+    private val draftUpdates = MutableSharedFlow<ComposerDraft>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private val draftWriteLock = Mutex()
 
     /** How many photos may be fetched at once; the rest of an album waits its turn. */
     private val automaticDownloads = Semaphore(AUTOMATIC_DOWNLOAD_CONCURRENCY)
@@ -462,7 +485,75 @@ internal class ChatViewModel(
         publishDownloadedFiles()
         followPeerRelationship()
         answerOpenIntents()
+        restoreComposerDraft()
+        writeDraftWhileTyping()
     }
+
+    /**
+     * Puts back what this conversation's composer held when it was last left (ADR 0034): the text,
+     * without opening the keyboard — the user came to read — and the reply it quoted.
+     */
+    private fun restoreComposerDraft() {
+        viewModelScope.launch {
+            val draft = useCases.composerDraft.read(conversationId) ?: return@launch
+            if (draft.isEmpty) return@launch
+            pendingDraft = draft
+            if (draft.text.isNotEmpty()) {
+                restoredDraftText = draft.text
+                emit(ChatEffect.RestoreComposerDraft(draft.text))
+            }
+            val reply = draft.replyTo ?: return@launch
+            // The quote is shown the way the message list shows one: it needs the signed-in user
+            // and the group's member names, which arrive with the first timeline.
+            val loaded = timeline.first()
+            localState.update { local ->
+                if (local.replyTo != null || local.composerMode is ComposerModeUi.Editing) {
+                    local
+                } else {
+                    local.copy(
+                        composerMode = ComposerModeUi.Replying(reply.toReplyUi(loaded.viewerId, groupSenderNames.value)),
+                        replyTo = reply,
+                    )
+                }
+            }
+        }
+    }
+
+    /**
+     * Writes the draft once the user stops typing; an emptied composer is cleared at once, and a
+     * write that is still running is superseded by the next one.
+     */
+    private fun writeDraftWhileTyping() {
+        viewModelScope.launch {
+            draftUpdates
+                .debounce { draft -> if (draft.isEmpty) 0L else DRAFT_DEBOUNCE_MILLIS }
+                .collectLatest { draft -> writeDraft(draft) }
+        }
+    }
+
+    private suspend fun writeDraft(draft: ComposerDraft) {
+        draftWriteLock.withLock {
+            if (draft.isEmpty) {
+                useCases.composerDraft.clear(conversationId)
+            } else {
+                useCases.composerDraft.save(conversationId, draft)
+            }
+        }
+    }
+
+    /**
+     * Remembers [draft] as what this chat comes back to. Nothing is written while a message is
+     * being edited: an edit is not a draft, and the stored one stays as it was.
+     */
+    private fun publishDraft(draft: ComposerDraft) {
+        if (localState.value.composerMode is ComposerModeUi.Editing) return
+        if (pendingDraft == draft) return
+        pendingDraft = draft
+        draftUpdates.tryEmit(draft)
+    }
+
+    /** The draft as the composer shows it: [text] from the field with the reply it quotes. */
+    private fun draftOf(text: String): ComposerDraft = ComposerDraft(text = text, replyTo = localState.value.replyTo)
 
     /** Whether the peer of a direct chat is blocked by the signed-in user, kept current (ADR 0029). */
     private fun followPeerRelationship() {
@@ -507,6 +598,9 @@ internal class ChatViewModel(
     override fun onCleared() {
         // The user is no longer reading this conversation: it may be announced again.
         useCases.setActiveConversation(null)
+        // The typing pause may not have elapsed when the screen closed: the last draft is written
+        // in the scope that outlives it (ADR 0034).
+        pendingDraft?.let { draft -> applicationScope.launch { writeDraft(draft) } }
         super.onCleared()
     }
 
@@ -529,7 +623,16 @@ internal class ChatViewModel(
             ChatAction.CancelStickerEditor -> localState.update { it.copy(stickerEditor = null) }
             is ChatAction.SendPoll -> sendOne(action.draft)
             is ChatAction.VoteOnPoll -> votePoll(action.messageId, action.optionIds)
-            is ChatAction.InputChanged -> composerEdits.tryEmit(action.hasText)
+            is ChatAction.InputChanged -> {
+                // A restored draft is put into the field once: that report is no edit, and there is
+                // nothing new to save.
+                val isRestored = action.text == restoredDraftText
+                restoredDraftText = null
+                if (!isRestored) {
+                    composerEdits.tryEmit(action.text.isNotBlank())
+                    publishDraft(draftOf(action.text))
+                }
+            }
             is ChatAction.AttachFiles -> attach(action.files, action.source, action.unreadableCount)
             is ChatAction.RemoveAttachment -> removeAttachment(action.key)
             is ChatAction.MoveAttachment -> moveAttachment(action.key, action.toIndex)
@@ -559,7 +662,13 @@ internal class ChatViewModel(
             is ChatAction.ToggleStar -> toggleStar(action.messageId, action.starred)
             is ChatAction.StartReply -> startReply(action.key)
             is ChatAction.StartEdit -> startEdit(action.messageId)
-            ChatAction.CancelComposerMode -> localState.update { it.copy(composerMode = ComposerModeUi.Compose, replyTo = null) }
+            ChatAction.CancelComposerMode -> {
+                // Cancelling an edit leaves the message in the field, which is not a draft; the one
+                // written before the edit stays as it was.
+                val wasEditing = localState.value.composerMode is ComposerModeUi.Editing
+                localState.update { it.copy(composerMode = ComposerModeUi.Compose, replyTo = null) }
+                if (!wasEditing) publishDraft(draftOf(pendingDraft?.text.orEmpty()))
+            }
             is ChatAction.RequestMessageDeletion -> requestMessageDeletion(action.key)
             is ChatAction.ConfirmMessageDeletion -> deleteMessage(forEveryone = action.forEveryone)
             ChatAction.DismissMessageDeletion -> localState.update { it.copy(messageDeletion = null) }
@@ -604,6 +713,8 @@ internal class ChatViewModel(
         useCases.sendMessage(conversationId, normalized, replyTo = localState.value.replyTo)
             .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
         localState.update { it.copy(replyTo = null) }
+        // The reply is used up; what is left in the field is the draft.
+        publishDraft(draftOf(pendingDraft?.text.orEmpty()))
     }
 
     /** A picked sticker goes out at once and is remembered among the recent ones. */
@@ -877,6 +988,8 @@ internal class ChatViewModel(
             )
         }
         composerEdits.tryEmit(false)
+        // Sent: what the composer held is no longer a draft.
+        publishDraft(draftOf(""))
     }
 
     /** Saves an edit; when it fails the edit (and its text) come back, so nothing typed is lost. */
@@ -1010,6 +1123,8 @@ internal class ChatViewModel(
         }
         // The field held the edited text, which is not a reply.
         if (wasEditing) emit(ChatEffect.FillComposer(""))
+        // A cleared field is not part of the draft; the reply is.
+        publishDraft(draftOf(if (wasEditing) "" else pendingDraft?.text.orEmpty()))
     }
 
     private fun startEdit(messageId: String) {
@@ -1124,6 +1239,10 @@ internal class ChatViewModel(
             when (val result = useCases.deleteConversation(conversationId)) {
                 is AppResult.Success -> {
                     localState.update { it.copy(isDeletingChat = false, isDeleteChatDialogVisible = false) }
+                    // A chat that is gone comes back empty, without text written before it left.
+                    // Nothing is left to flush when the screen closes either.
+                    pendingDraft = null
+                    useCases.composerDraft.clear(conversationId)
                     emit(ChatEffect.ChatDeleted)
                 }
                 is AppResult.Failure -> {
@@ -1358,7 +1477,7 @@ internal class ChatViewModel(
 
     /**
      * Fetches a message's file onto this device, so it plays, opens and shows offline. The work
-     * runs in [downloadScope] rather than this screen's: leaving the chat does not throw away a
+     * runs in [applicationScope] rather than this screen's: leaving the chat does not throw away a
      * download the user asked for, and the state that outlives it lives in [downloads] with it.
      *
      * A file that is here, or already arriving, is ignored: a bubble recomposing, an album
@@ -1370,7 +1489,7 @@ internal class ChatViewModel(
         val key = source.fileKey
         if (downloads.isBusy(key) || downloads.stateOf(source) is MediaDownloadUi.Downloaded) return
         downloads.begin(key)
-        downloadScope.launch {
+        applicationScope.launch {
             var settled = false
             try {
                 val result = if (isAutomatic) automaticDownloads.withPermit { fetch(source, file) } else fetch(source, file)
@@ -1677,6 +1796,9 @@ internal class ChatViewModel(
 
         val QuickReactions: ImmutableList<String> = MessageActionPolicy.QUICK_REACTIONS.toImmutableList()
         const val MARK_READ_DEBOUNCE_MILLIS = 300L
+
+        /** How long the user must stop typing before the draft of this chat is written (ADR 0034). */
+        private const val DRAFT_DEBOUNCE_MILLIS = 400L
 
         /** The server searches at most this much of a term; the box is capped the same way. */
         private const val SEARCH_QUERY_MAX_LENGTH = 64

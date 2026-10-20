@@ -316,9 +316,13 @@ internal sealed interface ChatAction {
     /** Votes on a poll: [optionIds] replace the earlier choices; an empty list withdraws the vote. */
     data class VoteOnPoll(val messageId: String, val optionIds: List<String>) : ChatAction
 
-    /** The composer text changed (not stored: R-PERF-10); drives the typing indicator. */
+    /**
+     * The composer text changed (not held in the state: R-PERF-10). It drives the typing indicator
+     * and, after a pause, the stored draft of the chat ([ChatEffect.RestoreComposerDraft] brings it
+     * back — ADR 0034).
+     */
     @Serializable
-    data class InputChanged(val hasText: Boolean) : ChatAction
+    data class InputChanged(val text: String) : ChatAction
 
     /**
      * Files picked by the user from [source] (which decides how they are sent).
@@ -598,6 +602,13 @@ internal sealed interface ChatEffect {
     /** Put [text] into the message field and focus it (editing starts, or a failed edit is kept). */
     @Serializable
     data class FillComposer(val text: String) : ChatEffect
+
+    /**
+     * Put [text] into the message field without focusing it: the draft this conversation kept is
+     * back, and the field waits for the user's next tap (ADR 0034).
+     */
+    @Serializable
+    data class RestoreComposerDraft(val text: String) : ChatEffect
 
     /** Forward the message with [messageId]: the picker shows (ADR 0005 §8). */
     @Serializable

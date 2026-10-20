@@ -6,6 +6,7 @@ import androidx.room3.ConstructedBy
 import androidx.room3.Database
 import androidx.room3.RoomDatabase
 import androidx.room3.RoomDatabaseConstructor
+import com.metoly.metochat.core.database.dao.ComposerDraftDao
 import com.metoly.metochat.core.database.dao.ConversationDao
 import com.metoly.metochat.core.database.dao.FriendDao
 import com.metoly.metochat.core.database.dao.FriendRequestDao
@@ -17,6 +18,7 @@ import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.dao.PendingReadDao
 import com.metoly.metochat.core.database.dao.StickerLibraryDao
 import com.metoly.metochat.core.database.dao.ProfileDao
+import com.metoly.metochat.core.database.entity.ComposerDraftEntity
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.FriendEntity
 import com.metoly.metochat.core.database.entity.FriendRequestEntity
@@ -33,7 +35,8 @@ import com.metoly.metochat.core.database.entity.StickerRecentUseEntity
 
 /**
  * The app's single local database: an offline cache of what the server returned for the
- * signed-in user, plus the work waiting for the network (outbox, read receipts).
+ * signed-in user, the work waiting for the network (outbox, read receipts), and the local data the
+ * user wrote (the sticker library and the composer drafts).
  *
  * Holds the data of one user at a time (`MetadataEntity.OWNER_USER_ID`); everything is erased on
  * sign-out and before another user's data is written. See docs/adr/0004-offline-first-pagination.md.
@@ -54,6 +57,7 @@ import com.metoly.metochat.core.database.entity.StickerRecentUseEntity
         StickerPackItemEntity::class,
         StickerRecentUseEntity::class,
         MediaFileEntity::class,
+        ComposerDraftEntity::class,
     ],
     version = MetoDatabase.VERSION,
     exportSchema = true,
@@ -83,8 +87,10 @@ public abstract class MetoDatabase : RoomDatabase() {
 
     public abstract fun mediaFileDao(): MediaFileDao
 
+    public abstract fun composerDraftDao(): ComposerDraftDao
+
     internal companion object {
-        const val VERSION: Int = 13
+        const val VERSION: Int = 14
         const val FILE_NAME: String = "metochat.db"
     }
 }

@@ -21,6 +21,7 @@ import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.video.NoVideoToolkit
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
+import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
@@ -28,7 +29,9 @@ import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
+import com.metoly.metochat.core.domain.message.usecase.ReadComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SaveComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
@@ -63,6 +66,7 @@ import com.metoly.metochat.core.model.media.StoredMediaFile
 import com.metoly.metochat.core.model.message.AudioAttachment
 import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.ComposerDraft
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
@@ -82,6 +86,7 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.DateLabel
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeComposerDraftRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConnectivityRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeFriendRepository
@@ -137,6 +142,9 @@ class ChatViewModelTest {
     private companion object {
         /** Longer than the view model's stop timeout. */
         const val STOPPED_FOR_MILLIS = 10_000L
+
+        /** Longer than the pause after which the composer draft is written (ADR 0034). */
+        const val DRAFT_PAUSE_MILLIS = 1_000L
     }
 
     private val dispatcher = StandardTestDispatcher()
@@ -157,6 +165,7 @@ class ChatViewModelTest {
     private val stickers = FakeStickerLibraryRepository()
     private val notifications = FakeNotificationRepository()
     private val notificationCenter = FakeInAppNotificationCenter()
+    private val composerDrafts = FakeComposerDraftRepository()
 
     @BeforeTest
     fun setUp() {
@@ -268,12 +277,17 @@ class ChatViewModelTest {
                     observeRelationship = ObserveUserRelationshipUseCase(friends),
                     blockUser = BlockUserUseCase(friends),
                 ),
+                composerDraft = ChatComposerDraftUseCases(
+                    read = ReadComposerDraftUseCase(composerDrafts),
+                    save = SaveComposerDraftUseCase(composerDrafts),
+                    clear = ClearComposerDraftUseCase(composerDrafts),
+                ),
             ),
             clock = object : Clock {
                 override fun now(): Instant = now
             },
             downloads = MediaDownloads(),
-            downloadScope = backgroundScope,
+            applicationScope = backgroundScope,
             timeZone = { TimeZone.UTC },
             mappingDispatcher = dispatcher,
         )
@@ -341,7 +355,7 @@ class ChatViewModelTest {
         val (viewModel, effects) = createViewModel()
         advanceUntilIdle()
 
-        viewModel.onAction(ChatAction.InputChanged(hasText = true))
+        viewModel.onAction(ChatAction.InputChanged(text = "Hello"))
         runCurrent()
         viewModel.onAction(ChatAction.SendMessage("  Hello  "))
         runCurrent()
@@ -349,6 +363,62 @@ class ChatViewModelTest {
         assertEquals(listOf<MessageDraft>(MessageDraft.Text("Hello")), messages.sent)
         assertEquals(listOf(true, false), typing.signals)
         assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun aDraftIsWrittenOnceTypingPausesAndClearedWhenItIsSent() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.InputChanged(text = "Half a thought"))
+        runCurrent()
+        // Still typing: nothing is written yet.
+        assertTrue(composerDrafts.writes.isEmpty())
+
+        advanceTimeBy(DRAFT_PAUSE_MILLIS.milliseconds)
+        runCurrent()
+        assertEquals(listOf<ComposerDraft?>(ComposerDraft("Half a thought")), composerDrafts.writes.map { it.second })
+
+        viewModel.onAction(ChatAction.SendMessage("Half a thought"))
+        advanceUntilIdle()
+
+        assertNull(composerDrafts.drafts[conversationId])
+        assertEquals(listOf<ComposerDraft?>(ComposerDraft("Half a thought"), null), composerDrafts.writes.map { it.second })
+    }
+
+    @Test
+    fun theStoredDraftComesBackWhenTheChatOpens() = runTest(dispatcher) {
+        val quoted = message(1)
+        composerDrafts.drafts[conversationId] = ComposerDraft(text = "Half a thought", replyTo = quoted.toReplyPreview())
+        val (viewModel, effects) = createViewModel()
+        messages.timeline.emit(timeline(quoted))
+        advanceUntilIdle()
+
+        assertEquals(listOf<ChatEffect>(ChatEffect.RestoreComposerDraft("Half a thought")), effects)
+        val mode = viewModel.state.value.composerMode as? ComposerModeUi.Replying
+        assertEquals(quoted.id.value, mode?.reply?.messageId)
+
+        // The field reports what it was given once: that is not typing and not a new draft.
+        viewModel.onAction(ChatAction.InputChanged(text = "Half a thought"))
+        advanceTimeBy(DRAFT_PAUSE_MILLIS.milliseconds)
+        runCurrent()
+        assertTrue(typing.signals.isEmpty())
+        assertTrue(composerDrafts.writes.isEmpty())
+    }
+
+    @Test
+    fun cancellingTheRestoredReplyKeepsTheTextButForgetsTheQuote() = runTest(dispatcher) {
+        val quoted = message(1)
+        composerDrafts.drafts[conversationId] = ComposerDraft(text = "Half a thought", replyTo = quoted.toReplyPreview())
+        val (viewModel, _) = createViewModel()
+        messages.timeline.emit(timeline(quoted))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.CancelComposerMode)
+        advanceTimeBy(DRAFT_PAUSE_MILLIS.milliseconds)
+        runCurrent()
+
+        assertEquals(ComposerDraft(text = "Half a thought", replyTo = null), composerDrafts.drafts[conversationId])
     }
 
     @Test

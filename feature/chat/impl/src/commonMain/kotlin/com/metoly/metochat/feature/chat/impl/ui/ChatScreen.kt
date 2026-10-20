@@ -238,6 +238,8 @@ internal fun ChatDestination(
                 composerState.setTextAndPlaceCursorAtEnd(effect.text)
                 if (effect.text.isNotEmpty()) composerFocus.requestFocusSafely()
             }
+            // A draft is back where it was left: the field waits, without taking the keyboard.
+            is ChatEffect.RestoreComposerDraft -> composerState.setTextAndPlaceCursorAtEnd(effect.text)
             is ChatEffect.ConversationMuteChanged -> scope.launch {
                 // Worded from the effect: the data of the chat list, the text of the screen (R-LANG-3).
                 val confirmations = if (effect.isMuted) {
@@ -528,7 +530,7 @@ internal fun ChatScreen(
     val composerActions = remember(onAction, requestMicrophone, playback, haptics, pickers, navigation) {
         ComposerActions(
             onSend = { text -> onAction(ChatAction.SendMessage(text)) },
-            onHasTextChanged = { hasText -> onAction(ChatAction.InputChanged(hasText)) },
+            onTextChanged = { text -> onAction(ChatAction.InputChanged(text)) },
             onRemoveAttachment = { key -> onAction(ChatAction.RemoveAttachment(key)) },
             onOpenAttachment = { key -> onAction(ChatAction.OpenMediaEditor(key)) },
             onRecordRequested = {
@@ -1021,10 +1023,10 @@ private suspend fun ChatEffect.message(): String = when (this) {
         StickerLibraryError.AnimationTooLong -> getString(Res.string.chat_sticker_error_animation_too_long)
     }
     // Handled by the screen, never shown as text.
-    is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer, ChatEffect.ChatDeleted,
-    is ChatEffect.ConversationMuteChanged, is ChatEffect.StickerSaved, is ChatEffect.StickerAddedToPack,
-    is ChatEffect.StickersImported, ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked,
-    is ChatEffect.RequestForward,
+    is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer,
+    is ChatEffect.RestoreComposerDraft, ChatEffect.ChatDeleted, is ChatEffect.ConversationMuteChanged,
+    is ChatEffect.StickerSaved, is ChatEffect.StickerAddedToPack, is ChatEffect.StickersImported,
+    ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked, is ChatEffect.RequestForward,
     -> ""
 }
 

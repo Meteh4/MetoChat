@@ -29,6 +29,8 @@ Navigation 3, Koin and Supabase.
   - Full-screen photo and video viewer with pinch zoom; documents open in the system's default app
   - Location picker and viewer on OpenStreetMap (free: no API key, no billing)
   - Typing indicator, read receipts
+  - Unsent text is kept per chat, with the reply it quotes, and is there again when the chat is
+    opened — even after the app was closed ([ADR 0034](./docs/adr/0034-composer-drafts.md))
 - **Pagination & offline first** ([ADR 0004](./docs/adr/0004-offline-first-pagination.md))
   - Chats, messages, friends and friend requests load page by page (keyset cursors) as you scroll
   - Everything loaded before is stored on the device (Room) and shown instantly, also offline
