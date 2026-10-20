@@ -327,6 +327,7 @@ feature/chat/impl/src/
 - A ViewModel exposes **exactly one** `StateFlow<XxxUiState>`. Multiple independent public state streams are **forbidden**.
 - UI → ViewModel communication goes through **a single** `fun onAction(action: XxxAction)` function.
 - One-off events (snackbar, navigation request) are exposed via `Channel<XxxEffect>(Channel.BUFFERED).receiveAsFlow()`.
+- **A ViewModel's `init` block is the last thing in the class** when it touches another field. Properties and `init` blocks are initialized where they are written, and `viewModelScope.launch` runs on the main dispatcher, which on iOS starts the body at once — a watcher written above the field it reads dereferences `null` and takes the app down on launch **without a Kotlin exception** (a segfault in the field's getter). Watch that ordering in review: the fields a side effect reads must be declared above it.
 - State is produced with `stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)`.
 - Composables obtain the ViewModel **only at the `…Screen` level**; passing a ViewModel to child composables is **forbidden**.
 

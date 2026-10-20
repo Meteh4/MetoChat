@@ -65,18 +65,6 @@ internal class ConversationsViewModel(
     /** The connection as the list last heard it; a field, because the search's routing needs it now. */
     private val isOnline = MutableStateFlow(false)
 
-    init {
-        viewModelScope.launch {
-            observeConnectivity().distinctUntilChanged().collect { online ->
-                isOnline.value = online
-                // A search that fell back to the stored pages asks the server again the moment it
-                // can, instead of waiting for the user to retype the term (R-PAGE-8).
-                val current = search.state.value
-                if (online && current.isActive && current.status == LoadMoreStatus.Failed) search.retry()
-            }
-        }
-    }
-
     private val deletion = MutableStateFlow(DeletionState())
 
     /**
@@ -227,6 +215,23 @@ internal class ConversationsViewModel(
             if (result is AppResult.Success) deletedIds.update { ids -> ids + pending.conversationId }
             deletion.value = DeletionState()
             if (result is AppResult.Failure) _effects.send(ConversationsEffect.ShowDeleteError(result.error))
+        }
+    }
+
+    /**
+     * Last in the class on purpose: an `init` block runs where it is written, and `viewModelScope`
+     * launches on the main dispatcher, which runs the body at once. Reading [search] from up there
+     * — before it is assigned — dereferenced a null field and killed the app on launch.
+     */
+    init {
+        viewModelScope.launch {
+            observeConnectivity().distinctUntilChanged().collect { online ->
+                isOnline.value = online
+                // A search that fell back to the stored pages asks the server again the moment it
+                // can, instead of waiting for the user to retype the term (R-PAGE-8).
+                val current = search.state.value
+                if (online && current.isActive && current.status == LoadMoreStatus.Failed) search.retry()
+            }
         }
     }
 
