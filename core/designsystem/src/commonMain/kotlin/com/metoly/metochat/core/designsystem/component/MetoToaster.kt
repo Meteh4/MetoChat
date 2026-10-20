@@ -16,6 +16,16 @@ import androidx.compose.ui.unit.dp
  */
 public fun interface MetoToaster {
     public fun show(message: String, kind: MetoToastKind)
+
+    /**
+     * The same toast with the one action its news invites (R-COMP-43), for the confirmations that
+     * outlive the screen that earned them: a sheet that closed after a forward can offer the way to
+     * the chat the message reached, and only this host is still there to draw it. Implementations
+     * that cannot carry an action fall back to reporting without one.
+     */
+    public fun show(message: String, kind: MetoToastKind, action: MetoToastAction) {
+        show(message, kind)
+    }
 }
 
 /** Shows a neutral [MetoToastKind.Info] toast. */

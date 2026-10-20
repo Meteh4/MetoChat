@@ -7,9 +7,11 @@ import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.core.navigation.Navigator
+import com.metoly.metochat.core.navigation.SceneMetadata
 import com.metoly.metochat.feature.chat.api.ChatRoute
 import com.metoly.metochat.feature.chat.api.ContactInfoRoute
 import com.metoly.metochat.feature.chat.api.ConversationMediaRoute
+import com.metoly.metochat.feature.chat.api.ForwardMessageRoute
 import com.metoly.metochat.feature.chat.api.LocationPickerRoute
 import com.metoly.metochat.feature.chat.api.LocationViewerRoute
 import com.metoly.metochat.feature.chat.api.MediaViewerRoute
@@ -19,6 +21,7 @@ import com.metoly.metochat.feature.chat.impl.ui.ChatDestination
 import com.metoly.metochat.feature.chat.impl.ui.ChatNavigation
 import com.metoly.metochat.feature.chat.impl.ui.contact.ContactInfoDestination
 import com.metoly.metochat.feature.chat.impl.ui.contact.ContactInfoNavigation
+import com.metoly.metochat.feature.chat.impl.ui.forward.ForwardMessagesDestination
 import com.metoly.metochat.feature.chat.impl.ui.location.LocationPickerDestination
 import com.metoly.metochat.feature.chat.impl.ui.location.LocationViewerScreen
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerDestination
@@ -47,6 +50,7 @@ internal class ChatEntryProviderInstaller : EntryProviderInstaller {
                     onOpenStarred = { navigator.navigate(StarredMessagesRoute) },
                     onOpenContact = { userId -> navigator.navigate(ContactInfoRoute(userId, route.conversationId)) },
                     onOpenGroup = { navigator.navigate(GroupInfoRoute(route.conversationId)) },
+                    onForwardMessage = { messageId -> navigator.navigate(ForwardMessageRoute(messageId)) },
                 )
             }
             ChatDestination(conversationId = route.conversationId, navigation = navigation)
@@ -79,6 +83,16 @@ internal class ChatEntryProviderInstaller : EntryProviderInstaller {
         }
         entry<LocationViewerRoute> { route ->
             LocationViewerScreen(route = route, onClose = goBack)
+        }
+        // A sheet over the chat, which stays composed under it: swiping it away pops the entry,
+        // and a forward that landed pops it by code (ADR 0005 §8). The confirmation outlives the
+        // sheet in the app-wide toaster, which is where the way to the target chat is offered.
+        entry<ForwardMessageRoute>(metadata = SceneMetadata.bottomSheet()) { route ->
+            ForwardMessagesDestination(
+                sourceMessageId = route.sourceMessageId,
+                onClose = goBack,
+                onOpenConversation = showConversation,
+            )
         }
     }
 

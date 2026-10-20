@@ -46,6 +46,13 @@ public data class ContactInfoRoute(val userId: String, val conversationId: Strin
 @Serializable
 public data class ConversationMediaRoute(val conversationId: String) : NavKey
 
+/**
+ * The picker that forwards the stored message [sourceMessageId] into a chat of the user's choice
+ * (ADR 0005 §8). It forwards and reports on its own, so nothing travels back to the chat screen.
+ */
+@Serializable
+public data class ForwardMessageRoute(val sourceMessageId: String) : NavKey
+
 public val chatNavKeySerializers: SerializersModule = SerializersModule {
     polymorphic(NavKey::class) {
         subclass(ChatRoute::class, ChatRoute.serializer())
@@ -55,5 +62,6 @@ public val chatNavKeySerializers: SerializersModule = SerializersModule {
         subclass(StarredMessagesRoute::class, StarredMessagesRoute.serializer())
         subclass(ContactInfoRoute::class, ContactInfoRoute.serializer())
         subclass(ConversationMediaRoute::class, ConversationMediaRoute.serializer())
+        subclass(ForwardMessageRoute::class, ForwardMessageRoute.serializer())
     }
 }

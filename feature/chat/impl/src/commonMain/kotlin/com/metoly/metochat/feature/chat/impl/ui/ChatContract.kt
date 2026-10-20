@@ -530,6 +530,14 @@ internal sealed interface ChatAction {
     /** The timeline reached the message the search jumped to (or the user was told it is gone). */
     @Serializable
     data object SearchJumpHandled : ChatAction
+
+    /**
+     * "Forward" in the actions sheet of message [key]: the picker opens (ADR 0005 §8). The picker
+     * itself forwards and reports — this screen only leads to it, like the location picker sends
+     * its own message.
+     */
+    @Serializable
+    data class RequestForward(val key: String) : ChatAction
 }
 
 @Serializable
@@ -590,6 +598,10 @@ internal sealed interface ChatEffect {
     /** Put [text] into the message field and focus it (editing starts, or a failed edit is kept). */
     @Serializable
     data class FillComposer(val text: String) : ChatEffect
+
+    /** Forward the message with [messageId]: the picker shows (ADR 0005 §8). */
+    @Serializable
+    data class RequestForward(val messageId: String) : ChatEffect
 
     /** The chat was deleted; the screen closes. */
     @Serializable

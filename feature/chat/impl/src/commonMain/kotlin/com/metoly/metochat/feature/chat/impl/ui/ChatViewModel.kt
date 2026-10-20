@@ -581,6 +581,7 @@ internal class ChatViewModel(
             ChatAction.RetrySearch -> retrySearch()
             is ChatAction.OpenSearchResult -> openSearchResult(action.messageId)
             ChatAction.SearchJumpHandled -> localState.update { it.copy(pendingJumpMessageId = null) }
+            is ChatAction.RequestForward -> requestForward(action.key)
             is ChatAction.VisibilityChanged -> {
                 isVisible.value = action.isVisible
                 if (!action.isVisible) {
@@ -907,6 +908,7 @@ internal class ChatViewModel(
                 reactions = if (MessageActionPolicy.canReact(stored)) QuickReactions else persistentListOf(),
                 selectedReaction = stored.reactions.firstOrNull { it.userId == viewer }?.emoji,
                 canReply = MessageActionPolicy.canReply(stored),
+                canForward = MessageActionPolicy.canForward(stored),
                 canEdit = MessageActionPolicy.canEdit(stored, viewer, clock.now()),
                 copyText = MessageActionPolicy.copyableText(stored),
                 canOpenInViewer = stored.content.isSound(),
@@ -1166,6 +1168,21 @@ internal class ChatViewModel(
         viewModelScope.launch {
             isVisible.collect { visible -> useCases.setActiveConversation(conversationId.takeIf { visible }) }
         }
+    }
+
+    /**
+     * Opens the forward picker for the stored message of [key] (ADR 0005 §8). The picker forwards
+     * and reports on its own; this screen only says which message it is about.
+     */
+    private fun requestForward(key: String) {
+        val current = timeline.replayCache.lastOrNull() ?: return
+        val stored = current.messages.firstOrNull { it.itemKey() == key } ?: return
+        if (!MessageActionPolicy.canForward(stored)) {
+            emit(ChatEffect.ShowMessageError(MessageError.ActionNotAllowed))
+            return
+        }
+        localState.update { it.copy(messageActions = null) }
+        emit(ChatEffect.RequestForward(stored.id.value))
     }
 
     private fun storedMessage(id: MessageId): Message? = timeline.replayCache.lastOrNull()?.messages?.firstOrNull { it.id == id }

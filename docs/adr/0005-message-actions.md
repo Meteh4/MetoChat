@@ -72,6 +72,163 @@ waiting for the next sync.
 - These transient menus and confirmations are UI state of the screen, not destinations
   (R-NAV-16).
 
+### 8. Forwarding a message into another conversation
+
+**Context (product & UX):** Copying text does not cover daily use: users want to pass photos,
+videos, voice notes, files, locations, stickers and polls to another chat without re-creating
+them, with the same fidelity as the original. Forwarding is a P0 "day-1" flow (product-manager):
+it is offered beside Reply/Copy/Edit, not as an afterthought.
+
+**Decision — policy:** `MessageActionPolicy.canForward(message)` returns `isActive` (not deleted,
+unsupported or system). Any participant can forward any active message they can read; no time
+window. System messages and tombstones cannot be forwarded; the server re-checks and may fail
+with `MC010`/`MC011`.
+
+**Decision — transport:** A forward is a message the forwarder sends into a conversation of their
+own: a fresh `client_id` and a copy of the source content, with none of the source's own history —
+no reply quote (the quoted message may not be readable in the target, so the copy stands alone),
+no edit time, no reactions, no star and no poll votes. Which of two paths runs is the content's
+decision, made in `forwardDraftOf` (`core:domain`), not the caller's:
+
+- **No file** — `text`, `location`, `poll`, `sticker(bundled)`: the server copies the stored row in
+  one round trip through `forward_message(p_source_message_id, p_target_conversation_id,
+  p_client_id)` (`20261029120000_forward_message.sql`). The copy is exact — a location keeps its
+  point and label, a poll its question (the body), its options in their order and its `multiple`,
+  a bundled sticker its id — and nothing is uploaded. The RPC validates that the caller is signed
+  in (`MC401`), that the ids are there and the `client_id` is not already used for another
+  conversation (`MC008`), that the caller is in the target (`MC007`) and in the source's
+  conversation (`MC011`), and that the source is not a tombstone, not a membership event and not a
+  message that carries a file (`MC010`). A blocked direct chat is refused by the
+  `messages_refuse_blocked` trigger on the insert (`MC017`), the way `send_message` is: blocks are
+  enforced by triggers, not by the code that writes the row (§8.3). Because the copy is a plain
+  `messages` row it also inherits everything a send inherits — `handle_message_inserted` moves the
+  conversation's last activity and signals its participants, and `handle_message_notification`
+  pushes it.
+- **A file** — `image`, `multi_image`, `video`, `audio`, `audio_file`, `document`,
+  `sticker(uploaded)`: the app reads the source bytes (`DownloadMediaUseCase`, which returns a file
+  the device already holds at once) and sends them again as a `MessageDraft` through
+  `SendMessageUseCase`, so the target conversation gets **its own object** in its own folder
+  (`<target>/<forwarder>/<client_id>/`). The caption, an album's order, a voice note's length and
+  waveform and the name a document or audio file was sent with all travel; a video's poster frame
+  is read again from the copy and a trim is not carried over.
+
+Three ways of moving a file were weighed (senior Kotlin & backend-architect perspective):
+
+1. *Same path + RLS* — reuse the original `storage_path` in the new `message_attachments` rows, so
+   one object serves both chats (one download, ADR 0014). **Rejected:** `message_attachments`
+   carries `unique (storage_path)` — "one row per file" (§8.3, ADR 0003) — so the copy violates it;
+   dropping the constraint would also change what "delete for everyone" means (the source's cleanup
+   could no longer remove bytes another conversation references), weaken `send_message`'s
+   reused-file refusal, and need the Storage read policy widened with a per-object reference lookup
+   that has no index to use. Too much schema and semantics for a first version.
+2. *Server-side Storage copy* — `storage.copy` into the target's folder. **Rejected:** the bytes
+   live in S3 behind the row, so a SQL-level copy is not something a `security definer` function can
+   do reliably, and the destination would still have to satisfy the upload policy's folder rule.
+3. *Client download → re-upload* — **chosen.** It reuses the send path whole: `verified_chat_media`
+   and the Storage policies stay as they are, one attachment row stays one file, the copy is queued
+   in the outbox when the device is offline (R-OFF-5), retries keep their `client_id`, and deleting
+   the source later deletes only the source's own bytes. The cost is bandwidth and storage — a
+   forwarded photo is uploaded once more — which is the price every messenger that treats a forward
+   as an independent copy pays.
+
+**Offline:** the two paths differ, and both follow the rules as written. A forward the server
+copies depends on the server's current state, so it is online-only and fails at once with
+`MessageError.Network` (R-OFF-10, like edit/delete/react). A forward that carries a file is a send,
+so it is queued in the outbox and delivered when the connection returns (R-OFF-5) — the picker says
+"Forwarded to <chat>" as soon as the copy is on its way, and the target chat shows its progress or
+its failure, exactly like a message composed there.
+
+**Provenance:** the copy carries no "Forwarded" marker and no `forwarded_from` column: it is a
+message the forwarder sent, with the same fidelity as one they composed. Adding a marker later is a
+nullable column plus a bubble label, and does not disturb anything decided here.
+
+**Decision — UI/UX (senior UI Designer & UX Engineer critique):**
+- *Discoverability:* "Forward" sits in `MessageActionsSheet` between Reply and Copy (top chunk
+  is reactions → Reply → Forward → Copy → Star → Edit → Open in viewer → Delete). Order follows
+  frequency (reply/forward are peer actions) and destructive Delete stays last. The icon is a
+  forward arrow (`ic_forward`, not `ic_share`, which implies sharing outside the app).
+- *Who acts:* the picker performs the forward itself and reports it, the way the location picker
+  sends its own message. Nothing has to travel back through the navigation stack, so the chat
+  screen keeps one job here: `ChatAction.RequestForward` → `ChatEffect.RequestForward(messageId)`
+  → `ForwardMessageRoute`. A forward is independent of the composer, so a reply/edit in progress
+  survives it untouched.
+- *Conversation picker:* a modal bottom sheet (`ForwardMessageRoute(sourceMessageId)`,
+  `SceneMetadata.bottomSheet()`, so the chat stays composed under it and swiping the sheet away
+  pops the entry). It speaks the contacts sheets' language without depending on `feature:contacts`
+  (R-MOD-2): 92 % height, form width, title + subtitle, search field, `OfflineBanner`, tiles. Rows
+  are the app's tile (`MetoSettingTile` + `MetoAvatar`, R-COMP-47) — a peer's avatar and handle for
+  a direct chat, the group photo (else the groups glyph) and its member count for a group. It lists
+  **existing conversations** (direct + groups, paged, offline-first). The list under the search box
+  is the chat list, so an archived chat is not in it — but a chat the user archived is a target like
+  any other, and a picker that could not reach one would answer "No chats found" for a name that
+  exists. A term therefore asks **both** lists the Chats tab has (`ConversationList.Chats` and
+  `ConversationList.Archive`, two `ConversationSearchController`s over the same debounced query,
+  ADR 0033): the chats' matches come first and the archived ones after them, each archived row
+  saying "Archived" in its second line. Only the chats' refusal of a term is reported — one
+  question is not answered with two toasts — and either refusal wears the retry footer. Presence
+  dots are deliberately left out: the picker answers "where to", not "who is around".
+- *Search:* the term is the server's question (`SearchConversationsUseCase` through
+  `ConversationSearchController`, R-PAGE-8), normalized and debounced by `MetoUserSearch`
+  (300 ms, keystrokes stay in the field, R-PERF-10). Offline — or when the server cannot be
+  reached — the stored pages are matched on the device (name and handle) and the sheet says so
+  ("Offline, only the chats on this device are searched"); a term the server could not answer
+  offers `LoadMoreFooter`'s retry instead of wearing "no chats found".
+- *Flow:* long press → Forward → sheet → tap a chat → the row's arrow becomes a spinner and the
+  list stops taking taps → on success the sheet closes (the shell plays the hide animation) and the
+  confirmation "Forwarded to <name>" is posted to the **app-wide** `LocalMetoToaster`, because a
+  toast in the sheet's own host would be gone with it; the toast host plays `haptics.success()`
+  (§11.7 — screens do not double-tick). That confirmation carries one action, **"Open"**
+  (`MetoToastAction`, R-COMP-43: feedback about a state change the row itself cannot show is a toast
+  with the way back), which opens the chat the message reached — `MetoToaster` grew an overload for
+  it, since the app-wide host is the only one still composed after the sheet closed. A refusal keeps
+  the sheet open, releases the row and is worded by `messageErrorText` in the sheet's own host.
+  Tapping twice forwards once (the ViewModel holds the target in flight, R-FB-6); the row is
+  released whichever way the forward ends, so a sheet that ever stayed open would not stay spinning
+  and deaf to taps. Forwarding into the *same* chat is allowed (notes to self).
+- *Empty states:* no chats yet → "No chats yet" + "Start a chat first, then forward to it from
+  here."; no match → "No chats found" + "Try a different name.". No "New chat" CTA: starting a chat
+  lives in `feature:contacts`, and reaching it from here would invert the module graph — the copy
+  says what to do instead.
+- *Accessibility:* the tile is the button (`Role.Button`) and names the chat, its second line says
+  the handle or the member count, and the arrow is decorative (`contentDescription = null`) so a
+  row is not announced twice; the avatar is 48 dp (`MetoSpacing.touchTarget`). An untitled group is
+  worded by the row (`chat_group_untitled`), never by the data (R-LANG-3).
+- *Compose & performance (senior CMP dev):* one `StateFlow<ForwardUiState>` (`ImmutableList`,
+  `WhileSubscribed(5s)`, `collectAsStateWithLifecycle`), built from four combined streams — the
+  stored chats and the two searches, plus one `Environment` (`combine` stops at five typed
+  parameters, so connectivity, pager status and the forward in flight are gathered into it, as the
+  chat list gathers its own). The lazy list has stable keys (`conversationId`) and `contentType` per
+  row kind, placeholders while the first page is unknown, `LoadMoreNearEnd` + `LoadMoreFooter` that
+  stop autoloading after `Failed` (R-PAGE-6), and — because a first page shorter than the sheet has
+  no end to scroll to — the prefetch `GroupFriendPickerEffects` uses: while fewer than
+  `LOAD_MORE_THRESHOLD` rows are listed and another page is there, it is asked for once. The
+  ViewModel holds no `Navigator` (R-NAV-5/6) and reads no `Clock`; connectivity reaches the state as
+  the **flow**, not as the field that would say "offline" for the first frames (the field is only
+  read imperatively, to route "more" and the retry).
+- *Edge cases:* an outgoing message that is not stored yet offers no Forward (no `messageId`);
+  unsupported/system messages offer none either; a message the device does not hold answers
+  `MessageNotFound` before the server is asked, and a tombstone that appeared since the sheet opened
+  is refused by the policy the same way. A concurrent delete answers `MC011` → "This message no
+  longer exists."; a blocked target answers `MC017` → the blocked copy; a file that cannot be read
+  any more answers `FileUnreadable` and sends nothing. Offline, a forward that carries a file waits
+  in the outbox like any send (R-OFF-5) and one the server copies fails at once with the network
+  copy (R-OFF-10) — see *Offline* above.
+
+**Decision — layering:** `ForwardMessageUseCase` (`core:domain`) has **one** call shape — the id the
+route carries — and owns what has to be true before anything is sent: it reads the stored message
+(`MessageRepository.storedMessage`, a device-database read, R-OFF-1), applies
+`MessageActionPolicy.canForward` to what the user actually sees, and then routes: `forwardDraftOf`
+answers `null` for a message with no file (the RPC copies it) or the `MessageDraft` for one that
+carries a file, downloading what is needed on the way. A second, `Message`-taking overload was
+dropped: nothing called it, and a policy that only runs on a path production does not take is not a
+policy. `MessageRepository.forwardMessage` (`core:data`) owns the RPC and the `client_id` — one id
+per forward, kept while its attempt fails so a retry asks for the message the first attempt stored
+instead of storing a second copy, and a new one for a forward the user genuinely asks for again —
+and writes the server's answer into the target's stored timeline **only while this device watches
+that conversation**; otherwise the copy arrives with the page that opens it, because a lone row of a
+timeline the device never paged would leave a gap in it (§8.8). Feature modules inject only use
+cases (R-MOD-3/4); DTOs stay in `core:network`.
+
 ## Consequences
 
 - A deleted message keeps a row forever (until the conversation is deleted); the cost is tiny.

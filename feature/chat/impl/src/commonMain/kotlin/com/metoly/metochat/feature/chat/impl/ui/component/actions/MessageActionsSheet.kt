@@ -49,6 +49,7 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_copy
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_delete
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_edit
+import com.metoly.metochat.feature.chat.impl.resources.chat_actions_forward
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_open_in_viewer
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_react
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_remove_reaction
@@ -75,9 +76,10 @@ private const val EMOJI_SELECTED_SCALE = 1.12f
 private const val EMOJI_PRESSED_SCALE = 0.85f
 
 /**
- * What can be done with one selected message: one-tap reactions on top, then Reply, Copy, Edit,
- * Open in full screen and Delete, each only when [MessageActionsUi] offers it. The sheet slides away before the
- * chosen action runs, so the composer or a dialog appears after it, not under it.
+ * What can be done with one selected message: one-tap reactions on top, then Reply, Forward, Copy,
+ * Star, Edit, Open in full screen and Delete, each only when [MessageActionsUi] offers it. The
+ * sheet slides away before the chosen action runs, so the composer or a dialog appears after it,
+ * not under it.
  *
  * This is a contextual menu of the chat screen's state, not a destination (R-NAV-16).
  */
@@ -130,6 +132,9 @@ internal fun MessageActionsSheet(
             }
             if (actions.canReply) {
                 ActionRow(MetoIcons.Reply, Res.string.chat_actions_reply) { closeThen(ChatAction.StartReply(actions.key)) }
+            }
+            if (actions.canForward && actions.messageId != null) {
+                ActionRow(MetoIcons.Forward, Res.string.chat_actions_forward) { closeThen(ChatAction.RequestForward(actions.key)) }
             }
             actions.copyText?.let { text ->
                 ActionRow(MetoIcons.ContentCopy, Res.string.chat_actions_copy) {

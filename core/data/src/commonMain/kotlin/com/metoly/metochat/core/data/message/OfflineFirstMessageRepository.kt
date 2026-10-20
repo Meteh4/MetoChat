@@ -182,6 +182,9 @@ internal class OfflineFirstMessageRepository(
     /** Shared by all conversations: a few uploads at a time use the connection best. */
     private val uploadPermits = Semaphore(MAX_PARALLEL_UPLOADS)
 
+    /** The forward whose attempt failed, so that its retry asks for the same message again. */
+    private val pendingForward = MutableStateFlow<PendingForward?>(null)
+
     init {
         applicationScope.launch {
             var resumedFor: String? = null
@@ -350,6 +353,33 @@ internal class OfflineFirstMessageRepository(
     /** Puts [original] back unless something newer than [preview] was stored meanwhile. */
     private suspend fun restoreUnlessChanged(preview: MessageEntity, original: MessageEntity) {
         transactions.write { if (messages.get(original.id) == preview) messages.upsert(listOf(original)) }
+    }
+
+    override suspend fun storedMessage(messageId: MessageId): Message? = messages.get(messageId.value)?.toDomain()
+
+    override suspend fun forwardMessage(sourceMessageId: MessageId, targetConversationId: ConversationId): EmptyResult<MessageError> =
+        runAction("Forwarding a message") {
+            val clientId = clientIdForForward(sourceMessageId, targetConversationId)
+            val forwarded = remote.forwardMessage(sourceMessageId.value, targetConversationId.value, clientId).toDomain()
+            pendingForward.value = null
+            // The copy belongs to the target conversation: it is written when this device watches
+            // that conversation, and otherwise arrives with the page that opens it. Storing a lone
+            // row of a timeline the device has never paged would leave a gap in it (§8.8).
+            val target = owner.userId.value?.let { userId -> stores.value[storeKey(userId, targetConversationId)] }
+            if (target != null) transactions.write { target.pager.insert(listOf(forwarded.toEntity())) }
+        }
+
+    /**
+     * The client id of this forward. A retry of the forward that failed last reuses its id, so the
+     * server answers with the message the first attempt stored instead of storing a second copy;
+     * any other forward — another message, another target, or one after a success — gets a new id.
+     */
+    private fun clientIdForForward(sourceMessageId: MessageId, targetConversationId: ConversationId): String {
+        val pending = pendingForward.value
+        if (pending != null && pending.matches(sourceMessageId, targetConversationId)) return pending.clientId
+        val attempt = PendingForward(sourceMessageId.value, targetConversationId.value, newClientId())
+        pendingForward.value = attempt
+        return attempt.clientId
     }
 
     override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> {
@@ -707,6 +737,12 @@ internal class OfflineFirstMessageRepository(
     private fun isFatal(error: Throwable): Boolean {
         val reason = error.toMessageError()
         return reason == MessageError.ConversationNotFound || reason == MessageError.SessionExpired
+    }
+
+    /** One forward the user asked for: what it copies, where to, and the id it is stored under. */
+    private class PendingForward(val sourceId: String, val targetId: String, val clientId: String) {
+        fun matches(sourceMessageId: MessageId, targetConversationId: ConversationId): Boolean =
+            sourceId == sourceMessageId.value && targetId == targetConversationId.value
     }
 
     internal companion object {

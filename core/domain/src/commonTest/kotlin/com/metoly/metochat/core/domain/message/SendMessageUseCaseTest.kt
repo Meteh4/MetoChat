@@ -65,6 +65,13 @@ class SendMessageUseCaseTest {
             optionIds: List<String>,
         ): EmptyResult<MessageError> = AppResult.Success(Unit)
 
+        override suspend fun storedMessage(messageId: MessageId): Message? = null
+
+        override suspend fun forwardMessage(
+            sourceMessageId: MessageId,
+            targetConversationId: ConversationId,
+        ): EmptyResult<MessageError> = AppResult.Success(Unit)
+
         override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> =
             AppResult.Success(emptyList())
 

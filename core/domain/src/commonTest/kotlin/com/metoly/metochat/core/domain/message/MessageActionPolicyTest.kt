@@ -86,4 +86,24 @@ class MessageActionPolicyTest {
         assertEquals("Hi", MessageActionPolicy.copyableText(message()))
         assertEquals("Hi", MessageActionPolicy.editableText(message()))
     }
+
+    @Test
+    fun forwardingMirrorsActiveCheck() {
+        assertTrue(MessageActionPolicy.canForward(message()))
+        assertTrue(MessageActionPolicy.canForward(message(MessageContent.Location(GeoPoint(41.0, 36.0)))))
+        assertFalse(MessageActionPolicy.canForward(message(MessageContent.Deleted)))
+        assertFalse(
+            MessageActionPolicy.canForward(
+                message(
+                    MessageContent.System(
+                        GroupMembershipEvent(
+                            kind = GroupMembershipEvent.Kind.MemberAdded,
+                            actorName = "Alex",
+                            memberName = "Sana",
+                        ),
+                    ),
+                ),
+            ),
+        )
+    }
 }

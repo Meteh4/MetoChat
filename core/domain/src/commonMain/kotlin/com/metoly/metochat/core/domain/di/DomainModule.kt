@@ -74,6 +74,7 @@ import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneU
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.ForwardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadStarredMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveConversationMediaUseCase
@@ -177,6 +178,7 @@ public val domainModule: Module = module {
     factoryOf(::VoteOnPollUseCase)
     factoryOf(::LoadStarredMessagesUseCase)
     factoryOf(::SearchMessagesUseCase)
+    factoryOf(::ForwardMessageUseCase)
     factoryOf(::DeleteConversationUseCase)
     factoryOf(::SetConversationPinnedUseCase)
     factoryOf(::SetConversationArchivedUseCase)

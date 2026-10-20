@@ -97,6 +97,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_too_
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsupported
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
+import com.metoly.metochat.feature.chat.impl.resources.chat_forward_success
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_unmuted
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_animation_too_long
@@ -184,6 +185,8 @@ internal class ChatNavigation(
     val onOpenContact: (userId: String) -> Unit,
     /** The info of a group chat: its photo, name, members, notifications (ADR 0029). */
     val onOpenGroup: () -> Unit,
+    /** Pick the conversation to forward a message into (ADR 0005 §8). */
+    val onForwardMessage: (sourceMessageId: String) -> Unit = {},
 )
 
 @Composable
@@ -244,6 +247,7 @@ internal fun ChatDestination(
                 }
                 toastState.show(getString(confirmations))
             }
+            is ChatEffect.RequestForward -> navigation.onForwardMessage(effect.messageId)
             ChatEffect.ChatDeleted -> navigation.onBack()
             ChatEffect.PeerUnblocked -> scope.launch {
                 toastState.show(getString(Res.string.chat_contact_toast_unblocked), MetoToastKind.Success)
@@ -1020,6 +1024,7 @@ private suspend fun ChatEffect.message(): String = when (this) {
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer, ChatEffect.ChatDeleted,
     is ChatEffect.ConversationMuteChanged, is ChatEffect.StickerSaved, is ChatEffect.StickerAddedToPack,
     is ChatEffect.StickersImported, ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked,
+    is ChatEffect.RequestForward,
     -> ""
 }
 
