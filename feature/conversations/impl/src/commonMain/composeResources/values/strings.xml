@@ -16,6 +16,7 @@
     <string name="conversations_empty_search">No chats found</string>
     <string name="conversations_empty_search_body">Try another name or message, or clear the search and filters.</string>
     <string name="conversations_empty_search_clear">Clear search and filters</string>
+    <string name="conversations_empty_search_offline_body">You're offline, so only the chats saved on this device were searched.</string>
     <string name="conversations_search_failed">Search didn't finish</string>
     <string name="conversations_search_failed_body">The chats couldn't be searched just now. Check your connection and try again.</string>
     <string name="conversations_search_failed_retry">Try again</string>

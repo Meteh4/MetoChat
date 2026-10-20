@@ -83,6 +83,7 @@ import com.metoly.metochat.feature.conversations.impl.resources.conversations_em
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search_body
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search_offline_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search_clear
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_network
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_session_expired
@@ -195,6 +196,9 @@ internal fun ConversationsScreen(
                         )
                         // The search and filters came up empty: not "no chats yet".
                         !state.isLoading && state.conversations.isEmpty() && state.isFiltering -> NoMatchingConversations(
+                            // Offline only the pages on the device could be searched, and saying
+                            // "no chats found" for that would be a lie the user cannot see.
+                            searchedOnDeviceOnly = state.isOffline && state.query.isNotBlank(),
                             onClear = {
                                 searchFieldState.clearText()
                                 onAction(ConversationsAction.ClearSearchAndFilters)
@@ -355,10 +359,16 @@ private fun SearchFailedConversations(onRetry: () -> Unit, modifier: Modifier = 
 
 /**
  * The search and filters found nothing: answers "no chats match" — never "no chats yet", which
- * would send a user who has chats looking for the way to make one — and offers the way back.
+ * would send a user who has chats looking for the way to make one — and offers the way back. With
+ * no connection it says that only the device's own chats were searched, because a term that is not
+ * on this device is not a chat that does not exist (R-PAGE-8, R-COMP-53).
  */
 @Composable
-private fun NoMatchingConversations(onClear: () -> Unit, modifier: Modifier = Modifier) {
+private fun NoMatchingConversations(
+    searchedOnDeviceOnly: Boolean,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     Column(
         modifier = modifier.widthIn(max = MetoSpacing.formMaxWidth),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -377,7 +387,13 @@ private fun NoMatchingConversations(onClear: () -> Unit, modifier: Modifier = Mo
         )
         Spacer(Modifier.height(MetoSpacing.xs))
         Text(
-            text = stringResource(Res.string.conversations_empty_search_body),
+            text = stringResource(
+                if (searchedOnDeviceOnly) {
+                    Res.string.conversations_empty_search_offline_body
+                } else {
+                    Res.string.conversations_empty_search_body
+                },
+            ),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,

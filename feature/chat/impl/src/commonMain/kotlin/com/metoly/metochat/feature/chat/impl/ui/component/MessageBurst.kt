@@ -147,6 +147,9 @@ internal class MessageBursts {
             )
             stagger++
         }
+        // Bounds of rows that are gone are of no use to a later burst, and a long scroll must not
+        // grow this map for the whole session.
+        bounds.keys.retainAll(currentKeys)
     }
 
     /** Removes a settled burst; called once its animation has run. */
