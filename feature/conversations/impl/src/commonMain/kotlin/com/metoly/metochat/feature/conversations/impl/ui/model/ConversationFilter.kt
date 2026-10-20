@@ -4,8 +4,8 @@ package com.metoly.metochat.feature.conversations.impl.ui.model
 
 /**
  * Which chats the Chats tab shows: everything, only the ones with unread messages, only the
- * silenced ones, or the Archive. The glass pills at the top of the list pick one — the tabs of the
- * list (R-COMP-53).
+ * silenced ones — or the Archive, which is not a narrowing of that list but a list of its own. The
+ * solid pills at the top of the list pick one — the tabs of the list (R-COMP-53, R-COMP-54).
  *
  * [Archived] is the one entry that is not a narrowing of the chat list but another list of the
  * repository (`observeConversations(archived = true)`, ADR 0033): an archived chat is in the
