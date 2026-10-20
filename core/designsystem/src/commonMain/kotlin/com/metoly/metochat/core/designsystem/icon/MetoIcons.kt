@@ -42,6 +42,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_hd
 import com.metoly.metochat.core.designsystem.resources.ic_history
 import com.metoly.metochat.core.designsystem.resources.ic_image
 import com.metoly.metochat.core.designsystem.resources.ic_keyboard_arrow_down
+import com.metoly.metochat.core.designsystem.resources.ic_keyboard_hide
 import com.metoly.metochat.core.designsystem.resources.ic_location_on
 import com.metoly.metochat.core.designsystem.resources.ic_lock
 import com.metoly.metochat.core.designsystem.resources.ic_logout
@@ -116,6 +117,7 @@ public object MetoIcons {
     public val Groups: DrawableResource get() = Res.drawable.ic_groups
     public val Image: DrawableResource get() = Res.drawable.ic_image
     public val KeyboardArrowDown: DrawableResource get() = Res.drawable.ic_keyboard_arrow_down
+    public val KeyboardHide: DrawableResource get() = Res.drawable.ic_keyboard_hide
     public val LocationOn: DrawableResource get() = Res.drawable.ic_location_on
     public val Lock: DrawableResource get() = Res.drawable.ic_lock
     public val Logout: DrawableResource get() = Res.drawable.ic_logout

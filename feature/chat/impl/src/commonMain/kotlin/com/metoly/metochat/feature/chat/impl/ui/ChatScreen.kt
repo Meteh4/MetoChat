@@ -80,7 +80,9 @@ import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.permission.AppPermission
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.feature.chat.api.LocationViewerRoute
+import com.metoly.metochat.feature.chat.impl.platform.showsHideKeyboardButton
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_action_hide_keyboard
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
@@ -136,6 +138,8 @@ import com.metoly.metochat.feature.chat.impl.ui.component.actions.SelectedMessag
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.BlockedPeerBar
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerActions
+import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerFloatingAction
+import com.metoly.metochat.feature.chat.impl.ui.component.composer.composerFloatingAction
 import com.metoly.metochat.feature.chat.impl.ui.component.rememberMessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
@@ -346,6 +350,8 @@ internal fun ChatScreen(
     // Recording starts after the permission prompt, so it is felt when it really begins.
     HapticOnNewValue(isRecording.takeIf { it }) { started() }
     var isAttachMenuOpen by rememberSaveable { mutableStateOf(false) }
+    // Whether the message field holds focus (the software keyboard is up with it).
+    var isComposerFocused by remember { mutableStateOf(false) }
     var isStickerSheetOpen by stickerSheetState
     var isPollSheetOpen by rememberSaveable { mutableStateOf(false) }
     var openedSticker by remember { mutableStateOf<OpenedSticker?>(null) }
@@ -559,8 +565,11 @@ internal fun ChatScreen(
                 isPollSheetOpen = true
             },
             onToggleAttachMenu = { isAttachMenuOpen = !isAttachMenuOpen },
-            // Typing is what the user turned to: the choices get out of the way.
-            onFieldFocused = { isAttachMenuOpen = false },
+            onFieldFocusChanged = { focused ->
+                isComposerFocused = focused
+                // Typing is what the user turned to: the choices get out of the way.
+                if (focused) isAttachMenuOpen = false
+            },
             onCancelMode = { onAction(ChatAction.CancelComposerMode) },
         )
     }
@@ -702,9 +711,31 @@ internal fun ChatScreen(
                         }
                         Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
                             Box(modifier = Modifier.fillMaxWidth()) {
+                                // One floating action over the list: the keyboard's own dismissal
+                                // while the field is being typed in (iOS), the jump to the latest
+                                // message otherwise (composerFloatingAction keeps them exclusive).
                                 if (!state.isUnavailable && !state.isLoading && !state.search.isActive) {
+                                    // Derived: recomposes only when visibility flips, not on every
+                                    // scroll pixel (R-PERF-6).
+                                    val isScrolledUp by remember(listState) {
+                                        derivedStateOf { listState.firstVisibleItemIndex > SCROLL_TO_BOTTOM_THRESHOLD }
+                                    }
+                                    val floatingAction = composerFloatingAction(
+                                        isFieldFocused = isComposerFocused && !isRecording,
+                                        canHideKeyboard = showsHideKeyboardButton,
+                                        isScrolledUp = isScrolledUp,
+                                    )
+                                    HideKeyboardButton(
+                                        visible = floatingAction == ComposerFloatingAction.HideKeyboard,
+                                        onHide = {
+                                            focusManager.clearFocus()
+                                            keyboard?.hide()
+                                        },
+                                        modifier = Modifier.align(Alignment.BottomEnd),
+                                    )
                                     ScrollToBottomButton(
                                         listState = listState,
+                                        isVisible = floatingAction == ComposerFloatingAction.ScrollToBottom,
                                         modifier = Modifier.align(Alignment.BottomEnd),
                                     )
                                 }
@@ -879,17 +910,19 @@ private fun FocusRequester.requestFocusSafely() {
     }
 }
 
+/**
+ * The round glass button that scrolls the message list to the latest message. [isVisible] is the
+ * [composerFloatingAction] decision: the keyboard's hide button takes the slot while the field is
+ * being typed in.
+ */
 @Composable
-private fun ScrollToBottomButton(listState: LazyListState, modifier: Modifier = Modifier) {
+private fun ScrollToBottomButton(listState: LazyListState, isVisible: Boolean, modifier: Modifier = Modifier) {
     val scope = rememberCoroutineScope()
-    // Derived: recomposes only when visibility flips, not on every scroll pixel (R-PERF-6).
-    val isVisible by remember(listState) {
-        derivedStateOf { listState.firstVisibleItemIndex > SCROLL_TO_BOTTOM_THRESHOLD }
-    }
+    val motion = MaterialTheme.motionScheme
     AnimatedVisibility(
         visible = isVisible,
-        enter = fadeIn() + scaleIn(),
-        exit = fadeOut() + scaleOut(),
+        enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec()),
+        exit = fadeOut(motion.defaultEffectsSpec()) + scaleOut(motion.defaultSpatialSpec()),
         modifier = modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm),
     ) {
         // Round colored glass: the messages scrolling under it show through.
@@ -897,6 +930,30 @@ private fun ScrollToBottomButton(listState: LazyListState, modifier: Modifier = 
             Icon(
                 painter = painterResource(MetoIcons.KeyboardArrowDown),
                 contentDescription = stringResource(Res.string.chat_action_scroll_to_bottom),
+            )
+        }
+    }
+}
+
+/**
+ * The round glass button that puts the software keyboard away where the system offers no
+ * dismissal of its own (iOS, [showsHideKeyboardButton]): tapping it clears the message field's
+ * focus and hides the keyboard. It shares the slot above the composer with [ScrollToBottomButton]
+ * through [composerFloatingAction].
+ */
+@Composable
+private fun HideKeyboardButton(visible: Boolean, onHide: () -> Unit, modifier: Modifier = Modifier) {
+    val motion = MaterialTheme.motionScheme
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec()),
+        exit = fadeOut(motion.defaultEffectsSpec()) + scaleOut(motion.defaultSpatialSpec()),
+        modifier = modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm),
+    ) {
+        MetoGlassFab(onClick = onHide, shape = CircleShape) {
+            Icon(
+                painter = painterResource(MetoIcons.KeyboardHide),
+                contentDescription = stringResource(Res.string.chat_action_hide_keyboard),
             )
         }
     }

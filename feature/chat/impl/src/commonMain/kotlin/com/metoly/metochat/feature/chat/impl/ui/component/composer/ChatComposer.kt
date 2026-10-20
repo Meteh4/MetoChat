@@ -207,7 +207,7 @@ internal fun ChatComposer(
         modifier = modifier
             .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)
             .focusRequester(focusRequester)
-            .onFocusChanged { focus -> if (focus.isFocused || focus.hasFocus) actions.onFieldFocused() }
+            .onFocusChanged { focus -> actions.onFieldFocusChanged(focus.isFocused || focus.hasFocus) }
             // Desktop: Enter sends, Shift+Enter is a new line (the field gets only the latter).
             .onPreviewKeyEvent { event ->
                 val isPlainEnter = (event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed
@@ -284,8 +284,8 @@ internal class ComposerActions(
     val onPickPoll: () -> Unit,
     /** Opens the attachment menu, or closes it when it is open. */
     val onToggleAttachMenu: () -> Unit,
-    /** The field took focus (the keyboard is coming). */
-    val onFieldFocused: () -> Unit,
+    /** The field took or left focus: the keyboard is coming, or going away. */
+    val onFieldFocusChanged: (isFocused: Boolean) -> Unit,
     /** Stops replying or editing. */
     val onCancelMode: () -> Unit,
 )

@@ -20,7 +20,7 @@ Navigation 3, Koin and Supabase.
   - Text, photos and albums (up to 10), videos, voice messages (with waveform), documents, locations, polls and stickers
   - Sticker packs made on the device — cut out of photos in a full-screen editor, or imported as PNG, WebP and GIF — privately backed up to the account ([ADR 0022](./docs/adr/0022-stickers.md))
   - Optimistic sending with upload progress, retry and discard; files in a private Supabase Storage bucket
-  - Full-screen photo and video viewer; documents open in the system's default app
+  - Full-screen photo and video viewer with pinch zoom; documents open in the system's default app
   - Location picker and viewer on OpenStreetMap (free: no API key, no billing)
   - Typing indicator, read receipts
 - **Pagination & offline first** ([ADR 0004](./docs/adr/0004-offline-first-pagination.md))

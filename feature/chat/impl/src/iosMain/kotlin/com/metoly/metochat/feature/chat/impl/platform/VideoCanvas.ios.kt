@@ -1,0 +1,323 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
+package com.metoly.metochat.feature.chat.impl.platform
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asComposeImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
+import io.github.kdroidfilter.composemediaplayer.DefaultVideoPlayerState
+import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
+import kotlinx.cinterop.ByteVar
+import kotlinx.cinterop.CPointer
+import kotlinx.cinterop.CPointerVar
+import kotlinx.cinterop.alloc
+import kotlinx.cinterop.interpretCPointer
+import kotlinx.cinterop.memScoped
+import kotlinx.cinterop.ptr
+import kotlinx.cinterop.reinterpret
+import kotlinx.cinterop.value
+import kotlinx.coroutines.isActive
+import org.jetbrains.skia.Bitmap
+import org.jetbrains.skia.ColorAlphaType
+import org.jetbrains.skia.ColorType
+import org.jetbrains.skia.ImageInfo
+import platform.AVFoundation.AVPlayerItem
+import platform.AVFoundation.AVPlayerItemVideoOutput
+import platform.AVFoundation.addOutput
+import platform.AVFoundation.currentItem
+import platform.AVFoundation.currentTime
+import platform.AVFoundation.removeOutput
+import platform.CoreFoundation.CFRelease
+import platform.CoreMedia.CMTimeGetSeconds
+import platform.CoreVideo.CVPixelBufferCreate
+import platform.CoreVideo.CVPixelBufferGetBaseAddress
+import platform.CoreVideo.CVPixelBufferGetBytesPerRow
+import platform.CoreVideo.CVPixelBufferGetHeight
+import platform.CoreVideo.CVPixelBufferGetPixelFormatType
+import platform.CoreVideo.CVPixelBufferGetWidth
+import platform.CoreVideo.CVPixelBufferLockBaseAddress
+import platform.CoreVideo.CVPixelBufferRef
+import platform.CoreVideo.CVPixelBufferUnlockBaseAddress
+import platform.CoreVideo.kCVPixelBufferLock_ReadOnly
+import platform.CoreVideo.kCVPixelBufferPixelFormatTypeKey
+import platform.CoreVideo.kCVPixelFormatType_32BGRA
+import platform.VideoToolbox.VTPixelTransferSessionCreate
+import platform.VideoToolbox.VTPixelTransferSessionInvalidate
+import platform.VideoToolbox.VTPixelTransferSessionTransferImage
+import platform.posix.memcpy
+import kotlin.math.roundToInt
+
+/**
+ * The iOS video canvas (ADR 0031).
+ *
+ * The library's `VideoPlayerSurface` sizes its canvas from `VideoPlayerState.aspectRatio`, and
+ * its iOS state computes that **once** — a `val` initialized from the 16:9 default — and never
+ * again when the video's size lands: every video that is not 16:9 blows past its rectangle. This
+ * canvas sizes itself from [liveVideoAspectRatio] instead — the shared measure the chat screen
+ * already trusts — and keeps the source's aspect while `zoomable` reports 0 video size.
+ *
+ * It also **draws the video into the composition** (`AVPlayerItemVideoOutput` → Skia bitmap →
+ * [Canvas]) instead of hosting an `AVPlayerLayer` in a `UIKitView`. Haze captures the pixels
+ * Compose draws; a UIKit interop view is composited outside that layer and Compose punches a
+ * transparent cut-out where it sits, so an `AVPlayerLayer` can never be a glass source and the
+ * glass loses its subject the moment playback starts (ADR 0031, "Glass over a platform player").
+ * Frame pixels drawn by Compose are captured like any other content, so the glass over the video
+ * blurs the live picture. The library's `UIProgressIndicator` is dropped (unused: the caller draws
+ * the seek bar), and `player.controls` is never shown, exactly as before.
+ */
+@Composable
+internal actual fun VideoCanvas(
+    playerState: VideoPlayerState,
+    modifier: Modifier,
+    contentScale: ContentScale,
+) {
+    val frame by rememberVideoFrame(playerState)
+    Box(
+        modifier = modifier,
+        contentAlignment = Alignment.Center,
+    ) {
+        Canvas(
+            Modifier
+                .fillMaxSize()
+                .aspectRatio(liveVideoAspectRatio(playerState)),
+        ) {
+            val image = frame ?: return@Canvas
+            drawFittedImage(image, contentScale)
+        }
+    }
+}
+
+/** Draws [image] scaled and centered in this [DrawScope] the way [contentScale] maps its frames. */
+private fun DrawScope.drawFittedImage(image: ImageBitmap, contentScale: ContentScale) {
+    val srcW = image.width.toFloat()
+    val srcH = image.height.toFloat()
+    if (srcW <= 0f || srcH <= 0f || size.width <= 0f || size.height <= 0f) return
+    val scale = contentScale.computeScaleFactor(Size(srcW, srcH), size)
+    val dstW = srcW * scale.scaleX
+    val dstH = srcH * scale.scaleY
+    drawImage(
+        image = image,
+        srcSize = IntSize(image.width, image.height),
+        dstOffset = IntOffset(
+            ((size.width - dstW) / 2f).roundToInt(),
+            ((size.height - dstH) / 2f).roundToInt(),
+        ),
+        dstSize = IntSize(dstW.roundToInt(), dstH.roundToInt()),
+    )
+}
+
+/**
+ * Pulls the player's frames into Compose: one `AVPlayerItemVideoOutput` per player, sampled once
+ * per display tick and copied into a double-buffered Skia bitmap (one buffer is always safe for
+ * Compose to draw while the other fills). A pull happens while the video plays, before the first
+ * frame, and whenever the item time moves (a seek while paused); a steady pause pulls nothing.
+ * `hasNewPixelBufferForItemTime` is deliberately not consulted — it is documented to return
+ * `false` forever in some setups (Apple Radar-era bug reports), and `copyPixelBufferForItemTime`
+ * is the call that actually vends frames.
+ */
+@Composable
+private fun rememberVideoFrame(playerState: VideoPlayerState): State<ImageBitmap?> {
+    val frame = remember { mutableStateOf<ImageBitmap?>(null) }
+    val player = (playerState as? DefaultVideoPlayerState)?.player
+    LaunchedEffect(player) {
+        if (player == null) return@LaunchedEffect
+        val output = AVPlayerItemVideoOutput(pixelBufferAttributes = pixelBufferAttributes())
+        val buffers = FrameBitmaps()
+        var attached: AVPlayerItem? = null
+        var lastSeconds = Double.NaN
+        var misses = 0
+        try {
+            while (isActive) {
+                withFrameNanos { }
+                try {
+                    val item = player.currentItem
+                    if (item == null) continue
+                    // equals (ObjC isEqual:), never reference identity: a Kotlin wrapper per
+                    // ObjC object need not be the same instance across calls, and a mismatch
+                    // would re-add the output every frame and starve it of frames.
+                    if (attached != item) {
+                        attached?.removeOutput(output)
+                        item.addOutput(output)
+                        attached = item
+                        println("[MetoVideoFrames] output attached to item")
+                    }
+                    val time = player.currentTime()
+                    val seconds = CMTimeGetSeconds(time)
+                    val needFrame = playerState.isPlaying || frame.value == null || seconds != lastSeconds
+                    lastSeconds = seconds
+                    if (!needFrame) continue
+                    val buffer = output.copyPixelBufferForItemTime(time, null)
+                    if (buffer == null) {
+                        misses++
+                        if (misses == 60 || misses % 600 == 0) {
+                            println("[MetoVideoFrames] no buffer yet after $misses tries")
+                        }
+                        continue
+                    }
+                    try {
+                        buffers.copyFrom(buffer)?.let { image ->
+                            if (frame.value == null) {
+                                println("[MetoVideoFrames] first frame ${image.width}x${image.height}")
+                            }
+                            frame.value = image
+                        }
+                    } finally {
+                        CFRelease(buffer.reinterpret())
+                    }
+                    misses = 0
+                } catch (t: Throwable) {
+                    println("[MetoVideoFrames] pump error: $t")
+                }
+            }
+        } finally {
+            attached?.removeOutput(output)
+            buffers.close()
+        }
+    }
+    return frame
+}
+
+/** Frames arrive as BGRA pixels — the same layout the desktop surfaces copy into Skia bitmaps. */
+private fun pixelBufferAttributes(): Map<Any?, *> = mapOf(
+    kCVPixelBufferPixelFormatTypeKey to kCVPixelFormatType_32BGRA.toInt(),
+)
+
+/**
+ * Two Skia bitmaps the pump alternates between: one is always safe for Compose to draw. Frames
+ * whose pixels are not BGRA — the pipeline keeps vending the decoder's native 420v YUV; the
+ * BGRA request does not survive the Map -> NSDictionary bridge — are converted first, in
+ * hardware, into a scratch buffer through VTPixelTransferSession (plain C API, no bridging).
+ */
+private class FrameBitmaps {
+    private val bitmaps = arrayOfNulls<Bitmap>(2)
+    private val images = arrayOfNulls<ImageBitmap>(2)
+    private var next = 0
+    private var width = 0
+    private var height = 0
+
+    private var transferSession: CPointer<ByteVar>? = null
+    private var scratch: CVPixelBufferRef? = null
+    private var scratchWidth = 0
+    private var scratchHeight = 0
+
+    /** Copies [buffer]'s rows — converted to BGRA first if needed — and returns the bitmap. */
+    fun copyFrom(buffer: CVPixelBufferRef): ImageBitmap? {
+        val width = CVPixelBufferGetWidth(buffer).toInt()
+        val height = CVPixelBufferGetHeight(buffer).toInt()
+        if (width <= 0 || height <= 0) return null
+        val source = if (CVPixelBufferGetPixelFormatType(buffer) == kCVPixelFormatType_32BGRA) {
+            buffer
+        } else {
+            convertToBgra(buffer, width, height) ?: return null
+        }
+        if (CVPixelBufferLockBaseAddress(source, kCVPixelBufferLock_ReadOnly) != 0) {
+            println("[MetoVideoFrames] pixel buffer lock failed")
+            return null
+        }
+        try {
+            val srcAddr = CVPixelBufferGetBaseAddress(source)?.rawValue ?: return null
+            val srcStride = CVPixelBufferGetBytesPerRow(source).toInt()
+            if (width != this.width || height != this.height) {
+                this.width = width
+                this.height = height
+                repeat(2) { i ->
+                    val bitmap = Bitmap().apply {
+                        allocPixels(ImageInfo(width, height, ColorType.BGRA_8888, ColorAlphaType.OPAQUE))
+                    }
+                    bitmaps[i] = bitmap
+                    images[i] = bitmap.asComposeImageBitmap()
+                }
+                next = 0
+            }
+            val index = next
+            next = 1 - next
+            val bitmap = bitmaps[index] ?: return null
+            val pixmap = bitmap.peekPixels() ?: return null
+            val dstAddr = pixmap.addr
+            val dstStride = pixmap.rowBytes.toInt()
+            val rowBytes = width * 4
+            for (y in 0 until height) {
+                memcpy(
+                    interpretCPointer<ByteVar>(dstAddr + y.toLong() * dstStride),
+                    interpretCPointer<ByteVar>(srcAddr + y.toLong() * srcStride),
+                    rowBytes.toULong(),
+                )
+            }
+            return images[index]
+        } finally {
+            CVPixelBufferUnlockBaseAddress(source, kCVPixelBufferLock_ReadOnly)
+        }
+    }
+
+    /** Converts [buffer] to BGRA in [scratch] (hardware), or returns null. */
+    private fun convertToBgra(buffer: CVPixelBufferRef, width: Int, height: Int): CVPixelBufferRef? {
+        if (transferSession == null) {
+            memScoped {
+                val slot = alloc<CPointerVar<ByteVar>>()
+                if (VTPixelTransferSessionCreate(null, slot.ptr.reinterpret()) != 0) {
+                    println("[MetoVideoFrames] pixel transfer session create failed")
+                    return null
+                }
+                transferSession = slot.value
+            }
+            println("[MetoVideoFrames] converting frames via VTPixelTransfer")
+        }
+        val session = transferSession ?: return null
+        if (scratch == null || scratchWidth != width || scratchHeight != height) {
+            scratch?.let { CFRelease(it.reinterpret()) }
+            scratch = null
+            memScoped {
+                val slot = alloc<CPointerVar<ByteVar>>()
+                val created = CVPixelBufferCreate(
+                    null,
+                    width.toULong(),
+                    height.toULong(),
+                    kCVPixelFormatType_32BGRA,
+                    null,
+                    slot.ptr.reinterpret(),
+                )
+                if (created != 0) {
+                    println("[MetoVideoFrames] scratch buffer create failed ($created)")
+                    return null
+                }
+                scratch = slot.value?.reinterpret()
+            }
+            scratchWidth = width
+            scratchHeight = height
+        }
+        val destination = scratch ?: return null
+        if (VTPixelTransferSessionTransferImage(session.reinterpret(), buffer, destination) != 0) {
+            println("[MetoVideoFrames] pixel transfer failed")
+            return null
+        }
+        return destination
+    }
+
+    fun close() {
+        scratch?.let { CFRelease(it.reinterpret()) }
+        scratch = null
+        transferSession?.let {
+            VTPixelTransferSessionInvalidate(it.reinterpret())
+            CFRelease(it.reinterpret())
+        }
+        transferSession = null
+    }
+}

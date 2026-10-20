@@ -76,8 +76,11 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
     private var pendingSeekFraction: Float? = null
     private var hasStarted = false
     private var waitingTicks = 0
-    private var lastRawPositionMillis = -1L
-    private var lastRawPositionMark: TimeSource.Monotonic.ValueTimeMark? = null
+
+    /** The smooth position: the players' own clocks are too coarse or too jumpy to show (ADR 0031). */
+    private val clock = AudioProgressClock()
+    private val tickSource = TimeSource.Monotonic.markNow()
+    private fun nowMillis(): Long = tickSource.elapsedNow().inWholeMilliseconds
 
     /** Whether message [key] has been started at least once during this session. */
     fun hasBeenPlayed(key: String): Boolean = playedKeys[key] == true
@@ -107,12 +110,11 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
         playedKeys[key] = true
         val initialFraction = pendingSeekFraction?.coerceIn(0f, 1f) ?: 0f
         progress = initialFraction
-        positionMillis = (knownDurationMillis * initialFraction).toLong()
         activeDurationMillis = knownDurationMillis
         hasStarted = false
         waitingTicks = 0
-        lastRawPositionMillis = positionMillis
-        lastRawPositionMark = TimeSource.Monotonic.markNow()
+        clock.reset(positionMillis = (knownDurationMillis * initialFraction).toLong(), nowMillis = nowMillis())
+        positionMillis = clock.positionMillis
         isPlaying = true
         player.play(playableUri(uri))
     }
@@ -131,7 +133,8 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
         if (key == preparingKey) {
             pendingSeekFraction = clamped
             progress = clamped
-            positionMillis = (knownDurationMillis * clamped).toLong()
+            clock.reset(positionMillis = (knownDurationMillis * clamped).toLong(), nowMillis = nowMillis())
+            positionMillis = clock.positionMillis
             return
         }
         if (key != activeKey) return
@@ -139,13 +142,14 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
         if (duration <= 0) {
             pendingSeekFraction = clamped
             progress = clamped
+            clock.reset(positionMillis = (knownDurationMillis * clamped).toLong(), nowMillis = nowMillis())
+            positionMillis = clock.positionMillis
             return
         }
         val target = (duration * clamped).toLong()
         player.seekTo(target)
-        positionMillis = target
-        lastRawPositionMillis = target
-        lastRawPositionMark = TimeSource.Monotonic.markNow()
+        clock.seekTo(targetMillis = target, nowMillis = nowMillis())
+        positionMillis = clock.positionMillis
         progress = clamped
     }
 
@@ -170,7 +174,7 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
         if (!isPlaying) return
         playerOrNull?.pause()
         isPlaying = false
-        lastRawPositionMark = null
+        clock.hold(nowMillis())
     }
 
     fun stop() {
@@ -178,16 +182,14 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
         activeKey = null
         isPlaying = false
         progress = 0f
-        positionMillis = 0L
         activeDurationMillis = 0L
         pendingSeekFraction = null
-        lastRawPositionMillis = -1L
-        lastRawPositionMark = null
+        clock.reset(positionMillis = 0L, nowMillis = nowMillis())
+        positionMillis = clock.positionMillis
     }
 
     private fun resume() {
-        lastRawPositionMillis = positionMillis
-        lastRawPositionMark = TimeSource.Monotonic.markNow()
+        clock.hold(nowMillis())
         player.play()
         isPlaying = true
     }
@@ -195,8 +197,9 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
     private fun currentDuration(): Long = player.currentDuration()?.takeIf { it > 0 } ?: knownDurationMillis
 
     /**
-     * Mirrors the player's position at ~60fps while playing; extrapolates smoothly with the
-     * monotonic clock between coarse native player position updates so waveforms glide continuously.
+     * Mirrors the player at ~60fps while playing: the position runs smoothly at 1x through
+     * [AudioProgressClock] (the players' own clocks are whole seconds on iOS and lag behind a
+     * seek on every platform), bounded by the player's samples.
      */
     suspend fun track() {
         while (true) {
@@ -214,16 +217,17 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
                     pendingSeekFraction = null
                     val target = (duration * queuedSeek).toLong()
                     player.seekTo(target)
-                    positionMillis = target
-                    lastRawPositionMillis = target
-                    lastRawPositionMark = TimeSource.Monotonic.markNow()
-                    progress = queuedSeek
-                    continue
+                    clock.seekTo(targetMillis = target, nowMillis = nowMillis())
+                } else {
+                    clock.tick(
+                        nowMillis = nowMillis(),
+                        sampleMillis = player.currentPosition(),
+                        isAdvancing = isActivelyPlaying,
+                        durationMillis = duration,
+                    )
                 }
-                val rawPosition = player.currentPosition() ?: 0L
-                val smoothPosition = interpolatePosition(rawPosition, duration, isActivelyPlaying)
-                positionMillis = smoothPosition
-                progress = if (duration > 0) (smoothPosition.toFloat() / duration).coerceIn(0f, 1f) else 0f
+                positionMillis = clock.positionMillis
+                progress = if (duration > 0) (positionMillis.toFloat() / duration).coerceIn(0f, 1f) else 0f
             } else if (hasStarted) {
                 stop()
             } else if (++waitingTicks > START_TIMEOUT_TICKS) {
@@ -231,21 +235,6 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
                 stop()
             }
         }
-    }
-
-    private fun interpolatePosition(rawPosition: Long, duration: Long, isActivelyPlaying: Boolean): Long {
-        if (rawPosition != lastRawPositionMillis) {
-            lastRawPositionMillis = rawPosition
-            lastRawPositionMark = TimeSource.Monotonic.markNow()
-            return if (duration > 0) rawPosition.coerceIn(0L, duration) else rawPosition.coerceAtLeast(0L)
-        }
-        if (!isActivelyPlaying) {
-            lastRawPositionMark = TimeSource.Monotonic.markNow()
-            return positionMillis
-        }
-        val elapsedMillis = lastRawPositionMark?.elapsedNow()?.inWholeMilliseconds?.coerceAtMost(MAX_EXTRAPOLATION_MILLIS) ?: 0L
-        val candidate = (lastRawPositionMillis.coerceAtLeast(0L) + elapsedMillis).coerceAtLeast(positionMillis)
-        return if (duration > 0) candidate.coerceIn(0L, duration) else candidate
     }
 
     /** Frees the native player; the instance cannot be used afterward. */
@@ -257,7 +246,6 @@ internal class AudioPlayback(private val createPlayer: () -> AudioPlayer) {
 
     private companion object {
         const val TICK_MILLIS = 16L
-        const val MAX_EXTRAPOLATION_MILLIS = 250L
         const val START_TIMEOUT_TICKS = 900
         const val TAG = "AudioPlayback"
     }

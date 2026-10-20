@@ -96,3 +96,10 @@ system dialog is open.
   bubbles show the length once the file is played.
 - A long-press is needed to open sound in the viewer. Users can discover it there, next to
   Reply and Copy.
+
+## Addendum (2026-10-19, [ADR 0031](0031-video-zoom-and-ios-media-playback.md))
+
+The played position shown by `AudioPlayback` is now `AudioProgressClock`'s: a smooth 1x run
+bounded by the player's own samples. The iOS player reports whole seconds once a second, and
+reading it tick by tick moved the waveform and the timestamp in visible ticks; the clock glides
+between those steps and holds a seek's target until the seek lands.

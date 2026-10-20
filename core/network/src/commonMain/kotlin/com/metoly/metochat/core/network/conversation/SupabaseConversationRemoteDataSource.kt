@@ -32,6 +32,23 @@ internal class SupabaseConversationRemoteDataSource(
             )
             .decodeList<ConversationPreviewDto>()
 
+    override suspend fun searchMyConversations(
+        query: String,
+        before: ConversationCursorDto?,
+        limit: Int,
+    ): List<ConversationPreviewDto> =
+        supabase.postgrest
+            .rpc(
+                "search_my_conversations",
+                buildJsonObject {
+                    put("p_query", query)
+                    put("p_before_activity_at", before?.lastActivityAt?.toString())
+                    put("p_before_id", before?.id)
+                    put("p_limit", limit)
+                },
+            )
+            .decodeList<ConversationPreviewDto>()
+
     override suspend fun fetchConversation(conversationId: String): ConversationPreviewDto? =
         supabase.postgrest
             .rpc("get_my_conversations", buildJsonObject { put("p_conversation_id", conversationId) })

@@ -18,6 +18,7 @@ import com.metoly.metochat.core.domain.connectivity.usecase.SetAppInForegroundUs
 import com.metoly.metochat.core.domain.conversation.usecase.CreateDirectConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.LoadMoreConversationsUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.SearchConversationsUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
@@ -150,6 +151,7 @@ public val domainModule: Module = module {
     factoryOf(::LeaveGroupUseCase)
     factoryOf(::ObserveConversationsUseCase)
     factoryOf(::LoadMoreConversationsUseCase)
+    factoryOf(::SearchConversationsUseCase)
     factoryOf(::CreateDirectConversationUseCase)
     factoryOf(::ObserveOnlineUsersUseCase)
     factoryOf(::ObserveConnectivityUseCase)

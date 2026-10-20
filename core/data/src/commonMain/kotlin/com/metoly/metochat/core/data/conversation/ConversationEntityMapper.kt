@@ -6,6 +6,7 @@ import com.metoly.metochat.core.data.local.instantOfEpochMicros
 import com.metoly.metochat.core.data.local.toEpochMicros
 import com.metoly.metochat.core.data.paging.TimeKey
 import com.metoly.metochat.core.database.entity.ConversationEntity
+import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationParticipant
@@ -100,3 +101,6 @@ internal fun ConversationEntity.timeKey(): TimeKey = TimeKey(lastActivityMicros,
 
 internal fun TimeKey.toConversationCursor(): ConversationCursorDto =
     ConversationCursorDto(lastActivityAt = instantOfEpochMicros(micros), id = id)
+
+internal fun ConversationCursor.toCursorDto(): ConversationCursorDto =
+    ConversationCursorDto(lastActivityAt = lastActivityAt, id = id.value)

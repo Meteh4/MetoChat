@@ -29,12 +29,14 @@ import com.metoly.metochat.core.database.dao.PendingReadDao
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.PendingReadEntity
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
+import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
@@ -138,6 +140,43 @@ internal class OfflineFirstConversationRepository(
             onSuccess = { AppResult.Success(Unit) },
             onFailure = { error ->
                 log.w(error) { "Loading more conversations failed" }
+                AppResult.Failure(error.toConversationError())
+            },
+        )
+    }
+
+    override suspend fun searchConversations(
+        query: String,
+        after: ConversationCursor?,
+    ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> {
+        // What the search field sends: trimmed, without the handle's `@`, never longer than the
+        // server reads.
+        val term = query.trim().removePrefix("@").trim().take(SEARCH_TERM_LIMIT)
+        // A blank search box is the list itself, not a query.
+        if (term.isEmpty()) return AppResult.Success(SearchPage(items = emptyList()))
+
+        // Nothing is stored for a search, so offline there is nothing to ask: the screens match the
+        // stored pages instead (R-PAGE-8, §8.8), and reporting Network is what tells them so.
+        if (!network.isOnline.value) return AppResult.Failure(ConversationError.Network)
+
+        // One row more than a page: getting it means there is another page (R-PAGE-1).
+        return suspendRunCatching {
+            val rows = remote.searchMyConversations(term, after?.toCursorDto(), SEARCH_PAGE_SIZE + 1)
+            val page = rows.take(SEARCH_PAGE_SIZE)
+            SearchPage(
+                items = page.map { it.toDomain() },
+                nextCursor = page.lastOrNull()?.let { row ->
+                    ConversationCursor(
+                        lastActivityAt = row.lastMessageAt ?: row.createdAt,
+                        id = ConversationId(row.conversationId),
+                    )
+                },
+                hasMore = rows.size > page.size,
+            )
+        }.fold(
+            onSuccess = { AppResult.Success(it) },
+            onFailure = { error ->
+                log.w(error) { "Searching conversations failed" }
                 AppResult.Failure(error.toConversationError())
             },
         )
@@ -283,6 +322,12 @@ internal class OfflineFirstConversationRepository(
 
         /** Kept on the device while the list is not shown. */
         const val MAX_STORED: Int = 500
+
+        /** A search page asks one row more than it shows, to know whether a next page exists. */
+        const val SEARCH_PAGE_SIZE: Int = 30
+
+        /** The server clamps the term to the same length; a longer name is not a thing. */
+        const val SEARCH_TERM_LIMIT: Int = 64
 
         private const val MAX_RETRY_ATTEMPT = Int.MAX_VALUE
     }

@@ -110,3 +110,10 @@ The alternatives were weaker:
   gets a new `Info.plist` key.
 - Opening a file far back in the history loads the messages in between. The chat shares this
   cache, so going back to the chat costs nothing.
+
+## Addendum (2026-10-19, [ADR 0031](0031-video-zoom-and-ios-media-playback.md))
+
+Videos now zoom like photos, through the shared `rememberMediaZoom` — the zoom bounds are the
+video's fit box — and the tap that toggles the chrome is `zoomable`'s click. On iOS the video
+canvas is the app's own (`VideoCanvas`), sized from the video's live size, because the library's
+surface sizes a 16:9 canvas from a state value that never updates.

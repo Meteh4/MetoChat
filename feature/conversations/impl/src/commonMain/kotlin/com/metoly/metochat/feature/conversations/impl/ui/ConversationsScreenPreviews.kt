@@ -9,6 +9,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationItemUi
+import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationListFilter
 import com.metoly.metochat.feature.conversations.impl.ui.model.LastMessageUi
 import kotlinx.collections.immutable.persistentListOf
 
@@ -89,4 +90,41 @@ private fun ConversationsLoadingPreview() {
 @Composable
 private fun ConversationsEmptyPreview() {
     ConversationsPreview(ConversationsUiState(isLoading = false), darkTheme = false)
+}
+
+@Preview
+@Composable
+private fun ConversationsSearchingPreview() {
+    ConversationsPreview(
+        ConversationsUiState(isLoading = false, conversations = PreviewConversations, query = "ma", isSearchOpen = true),
+        darkTheme = false,
+    )
+}
+
+@Preview
+@Composable
+private fun ConversationsNoMatchPreview() {
+    ConversationsPreview(
+        ConversationsUiState(isLoading = false, query = "zzz", isSearchOpen = true),
+        darkTheme = true,
+    )
+}
+
+/** A search the server could not answer: says so, with a retry — not the "no chats found" face. */
+@Preview
+@Composable
+private fun ConversationsSearchFailedPreview() {
+    ConversationsPreview(
+        ConversationsUiState(isLoading = false, query = "ma", isSearchOpen = true, isSearchFailed = true),
+        darkTheme = false,
+    )
+}
+
+@Preview
+@Composable
+private fun ConversationsUnreadFilterPreview() {
+    ConversationsPreview(
+        ConversationsUiState(isLoading = false, conversations = PreviewConversations, filter = ConversationListFilter.Unread),
+        darkTheme = false,
+    )
 }

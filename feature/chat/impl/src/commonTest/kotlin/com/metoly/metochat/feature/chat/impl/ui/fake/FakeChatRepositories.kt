@@ -13,6 +13,7 @@ import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
 import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.AuthorizedUrl
@@ -52,6 +53,11 @@ class FakeConversationRepository : ConversationRepository {
         conversations
 
     override suspend fun loadMoreConversations(): EmptyResult<ConversationError> = error("Not used")
+
+    override suspend fun searchConversations(
+        query: String,
+        after: ConversationCursor?,
+    ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> = error("Not used")
 
     override fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>> =
         conversation.filterNotNull()

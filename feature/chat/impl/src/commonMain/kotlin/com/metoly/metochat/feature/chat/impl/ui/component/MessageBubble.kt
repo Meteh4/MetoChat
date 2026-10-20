@@ -2,15 +2,17 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.component
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +30,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -114,9 +115,9 @@ private val MediaInset = MetoSpacing.xxs
  * - Outside selection mode, a failed own message opens Retry / Delete when tapped, and a sending
  *   one with files can be canceled.
  *
- * Motion: the bubble resizes smoothly when it is edited or deleted, reactions and the failure
- * note expand in, and a long press briefly presses the bubble in. Nothing animates when a row
- * merely scrolls into view.
+ * Motion: an edit or a deletion crossfades the body and resizes the bubble with it, reactions and
+ * the failure note expand in, and a long press briefly presses the bubble in. Nothing animates
+ * when a row merely scrolls into view.
  *
  * @param peerName fallback label shown when a quoted sender name is unavailable.
  * @param isHighlighted tinted while its actions are open, and briefly after jumping to it from a quote.
@@ -168,8 +169,6 @@ internal fun MessageBubble(
             Unit
         }
     }
-    // A message deleted while on screen fades to its placeholder; one already deleted is just shown.
-    val wasDeleted = remember { message.body is MessageBodyUi.Deleted }
     val onReply = remember(message.key, callbacks) { { callbacks.onReply(message.key) } }
     val longPressLabel = stringResource(
         if (isSelected) Res.string.chat_message_deselect_label else Res.string.chat_message_select_label,
@@ -231,7 +230,6 @@ internal fun MessageBubble(
                             scaleX = pressScale.value
                             scaleY = pressScale.value
                         }
-                        .animateContentSize(motion.defaultSpatialSpec())
                         .longPressAnywhere(enabled = isActive, onLongPress = onLongPress)
                         .semantics {
                             if (isActive) {
@@ -281,7 +279,6 @@ internal fun MessageBubble(
                             // A failed message only opens its menu.
                             interactive = !isFailed && !isSelectionMode,
                             contentColor = content,
-                            fadesInDeletion = !wasDeleted,
                         )
                     }
                 }
@@ -391,7 +388,6 @@ private fun BubbleBody(
     isOpeningDocument: Boolean,
     interactive: Boolean,
     contentColor: Color,
-    fadesInDeletion: Boolean,
 ) {
     val isSending = message.status == MessageStatusUi.Sending
     val mediaShape = BubbleShape
@@ -402,151 +398,179 @@ private fun BubbleBody(
         null
     }
 
-    when (val body = message.body) {
-        is MessageBodyUi.Text -> Column(modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)) {
-            Text(text = body.text, style = MaterialTheme.typography.bodyLarge)
-            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End), isStarred = message.isStarred)
-        }
+    val motion = MaterialTheme.motionScheme
 
-        is MessageBodyUi.Images -> MediaColumn(message, body.caption, contentColor) {
-            Box(contentAlignment = Alignment.Center) {
-                ImageAlbum(
-                    images = body.images,
+    // An edit or a deletion swaps the body: the old and the new crossfade while the bubble
+    // resizes with them. Every `MessageBodyUi` is a data class, so equal bodies (a caption
+    // edit over a photo, say) blend as one constant image instead of blinking.
+    AnimatedContent(
+        targetState = message.body,
+        transitionSpec = {
+            (fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.defaultEffectsSpec()))
+                .using(SizeTransform(clip = true) { _, _ -> motion.defaultSpatialSpec() })
+        },
+        label = "MessageBody",
+    ) { body ->
+        when (body) {
+            is MessageBodyUi.Text -> Column(modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)) {
+                Text(text = body.text, style = MaterialTheme.typography.bodyLarge)
+                MessageMeta(
+                    message.time,
+                    message.status,
+                    message.isEdited,
+                    contentColor,
+                    Modifier.align(Alignment.End),
+                    isStarred = message.isStarred,
+                )
+            }
+
+            is MessageBodyUi.Images -> MediaColumn(message, body.caption, contentColor) {
+                Box(contentAlignment = Alignment.Center) {
+                    ImageAlbum(
+                        images = body.images,
+                        downloads = downloads,
+                        // A photo of somebody else is fetched as soon as it is on screen; the user's own is on its way out.
+                        autoDownload = !message.isMine,
+                        enabled = interactive,
+                        onOpen = { index -> callbacks.onOpenMedia(message.clientId, index) },
+                        onDownload = { image, automatic -> callbacks.onDownloadMedia(image.source, image.file, automatic) },
+                        modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
+                    )
+                    uploadOverlay?.invoke()
+                }
+            }
+
+            is MessageBodyUi.Video -> MediaColumn(message, body.caption, contentColor) {
+                VideoPreview(
+                    video = body,
+                    download = downloads.stateOf(body.source),
+                    enabled = interactive && !isSending,
+                    onOpen = { callbacks.onOpenMedia(message.clientId, 0) },
+                    onDownload = { callbacks.onDownloadMedia(body.source, body.file, /* isAutomatic = */ false) },
+                    isOwn = message.isMine,
+                    modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
+                    overlay = uploadOverlay,
+                )
+            }
+
+            is MessageBodyUi.Audio -> Column(modifier = Modifier.padding(MediaInset)) {
+                VoiceMessage(
+                    messageKey = message.key,
+                    audio = body,
                     downloads = downloads,
-                    // A photo of somebody else is fetched as soon as it is on screen; the user's own is on its way out.
-                    autoDownload = !message.isMine,
+                    playback = playback,
+                    isSending = isSending,
+                    uploadProgress = message.uploadProgress,
+                    onDownload = { callbacks.onDownloadMedia(body.source, body.file, /* isAutomatic = */ false) },
+                    onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
+                    isOwn = message.isMine,
+                    shape = mediaShape,
                     enabled = interactive,
-                    onOpen = { index -> callbacks.onOpenMedia(message.clientId, index) },
-                    onDownload = { image, automatic -> callbacks.onDownloadMedia(image.source, image.file, automatic) },
+                )
+                MessageMeta(
+                    message.time,
+                    message.status,
+                    message.isEdited,
+                    contentColor,
+                    Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+                    isStarred = message.isStarred,
+                )
+            }
+
+            is MessageBodyUi.AudioFile -> Column(modifier = Modifier.padding(MediaInset)) {
+                AudioFileMessage(
+                    messageKey = message.key,
+                    audio = body,
+                    downloads = downloads,
+                    playback = playback,
+                    isSending = isSending,
+                    uploadProgress = message.uploadProgress,
+                    onDownload = { callbacks.onDownloadMedia(body.source, body.file, /* isAutomatic = */ false) },
+                    onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
+                    isOwn = message.isMine,
+                    shape = mediaShape,
+                    enabled = interactive,
+                )
+                Caption(body.caption)
+                MessageMeta(
+                    message.time,
+                    message.status,
+                    message.isEdited,
+                    contentColor,
+                    Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+                    isStarred = message.isStarred,
+                )
+            }
+
+            is MessageBodyUi.Document -> Column(modifier = Modifier.padding(MediaInset)) {
+                DocumentRow(
+                    document = body,
+                    isBusy = isOpeningDocument || (isSending && message.uploadProgress == null),
+                    uploadProgress = message.uploadProgress,
+                    enabled = interactive,
+                    onOpen = { callbacks.onOpenDocument(message.key, body.source, body.fileName) },
+                    shape = mediaShape,
+                )
+                Caption(body.caption)
+                MessageMeta(
+                    message.time,
+                    message.status,
+                    message.isEdited,
+                    contentColor,
+                    Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+                    isStarred = message.isStarred,
+                )
+            }
+
+            is MessageBodyUi.Sticker -> StickerBody(
+                message = message,
+                sticker = body.sticker,
+                contentColor = contentColor,
+                overlay = uploadOverlay,
+                stickerAsset = callbacks.stickerAssetForMessage(message.key),
+                isScreenVisible = callbacks.isScreenVisible(),
+                listState = listState,
+                onLoadStickerAsset = callbacks.onLoadStickerAsset,
+                onUnloadStickerAsset = callbacks.onUnloadStickerAsset,
+                enabled = interactive,
+                onOpen = { callbacks.onOpenSticker(message.key, body.sticker) },
+            )
+            is MessageBodyUi.Poll -> PollBody(
+                message = message,
+                poll = body.poll,
+                contentColor = contentColor,
+                interactive = interactive,
+                isVoting = message.messageId?.let(callbacks.isVotingOnPoll) ?: false,
+                onVote = { optionIds -> message.messageId?.let { callbacks.onVotePoll(it, optionIds) } },
+            )
+            is MessageBodyUi.System -> Unit
+
+            is MessageBodyUi.Location -> MediaColumn(message, caption = null, contentColor) {
+                LocationPreview(
+                    location = body,
+                    enabled = interactive,
+                    onOpen = { callbacks.onOpenLocation(body.latitude, body.longitude, body.label) },
                     modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
                 )
-                uploadOverlay?.invoke()
             }
-        }
 
-        is MessageBodyUi.Video -> MediaColumn(message, body.caption, contentColor) {
-            VideoPreview(
-                video = body,
-                download = downloads.stateOf(body.source),
-                enabled = interactive && !isSending,
-                onOpen = { callbacks.onOpenMedia(message.clientId, 0) },
-                onDownload = { callbacks.onDownloadMedia(body.source, body.file, /* isAutomatic = */ false) },
-                isOwn = message.isMine,
-                modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
-                overlay = uploadOverlay,
-            )
-        }
+            MessageBodyUi.Deleted -> DeletedBody(message.isMine, message.time, contentColor)
 
-        is MessageBodyUi.Audio -> Column(modifier = Modifier.padding(MediaInset)) {
-            VoiceMessage(
-                messageKey = message.key,
-                audio = body,
-                downloads = downloads,
-                playback = playback,
-                isSending = isSending,
-                uploadProgress = message.uploadProgress,
-                onDownload = { callbacks.onDownloadMedia(body.source, body.file, /* isAutomatic = */ false) },
-                onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
-                isOwn = message.isMine,
-                shape = mediaShape,
-                enabled = interactive,
-            )
-            MessageMeta(
-                message.time,
-                message.status,
-                message.isEdited,
-                contentColor,
-                Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
-                isStarred = message.isStarred,
-            )
-        }
-
-        is MessageBodyUi.AudioFile -> Column(modifier = Modifier.padding(MediaInset)) {
-            AudioFileMessage(
-                messageKey = message.key,
-                audio = body,
-                downloads = downloads,
-                playback = playback,
-                isSending = isSending,
-                uploadProgress = message.uploadProgress,
-                onDownload = { callbacks.onDownloadMedia(body.source, body.file, /* isAutomatic = */ false) },
-                onPrepare = { callbacks.onPrepareAudio(message.key, body.source) },
-                isOwn = message.isMine,
-                shape = mediaShape,
-                enabled = interactive,
-            )
-            Caption(body.caption)
-            MessageMeta(
-                message.time,
-                message.status,
-                message.isEdited,
-                contentColor,
-                Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
-                isStarred = message.isStarred,
-            )
-        }
-
-        is MessageBodyUi.Document -> Column(modifier = Modifier.padding(MediaInset)) {
-            DocumentRow(
-                document = body,
-                isBusy = isOpeningDocument || (isSending && message.uploadProgress == null),
-                uploadProgress = message.uploadProgress,
-                enabled = interactive,
-                onOpen = { callbacks.onOpenDocument(message.key, body.source, body.fileName) },
-                shape = mediaShape,
-            )
-            Caption(body.caption)
-            MessageMeta(
-                message.time,
-                message.status,
-                message.isEdited,
-                contentColor,
-                Modifier.align(Alignment.End).padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
-                isStarred = message.isStarred,
-            )
-        }
-
-        is MessageBodyUi.Sticker -> StickerBody(
-            message = message,
-            sticker = body.sticker,
-            contentColor = contentColor,
-            overlay = uploadOverlay,
-            stickerAsset = callbacks.stickerAssetForMessage(message.key),
-            isScreenVisible = callbacks.isScreenVisible(),
-            listState = listState,
-            onLoadStickerAsset = callbacks.onLoadStickerAsset,
-            onUnloadStickerAsset = callbacks.onUnloadStickerAsset,
-            enabled = interactive,
-            onOpen = { callbacks.onOpenSticker(message.key, body.sticker) },
-        )
-        is MessageBodyUi.Poll -> PollBody(
-            message = message,
-            poll = body.poll,
-            contentColor = contentColor,
-            interactive = interactive,
-            isVoting = message.messageId?.let(callbacks.isVotingOnPoll) ?: false,
-            onVote = { optionIds -> message.messageId?.let { callbacks.onVotePoll(it, optionIds) } },
-        )
-        is MessageBodyUi.System -> Unit
-
-        is MessageBodyUi.Location -> MediaColumn(message, caption = null, contentColor) {
-            LocationPreview(
-                location = body,
-                enabled = interactive,
-                onOpen = { callbacks.onOpenLocation(body.latitude, body.longitude, body.label) },
-                modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
-            )
-        }
-
-        MessageBodyUi.Deleted -> DeletedBody(message.isMine, message.time, contentColor, fadesIn = fadesInDeletion)
-
-        MessageBodyUi.Unsupported -> Column(modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)) {
-            Text(
-                text = stringResource(Res.string.chat_message_unsupported),
-                style = MaterialTheme.typography.bodyMedium,
-                fontStyle = FontStyle.Italic,
-            )
-            MessageMeta(message.time, message.status, message.isEdited, contentColor, Modifier.align(Alignment.End), isStarred = message.isStarred)
+            MessageBodyUi.Unsupported -> Column(modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)) {
+                Text(
+                    text = stringResource(Res.string.chat_message_unsupported),
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontStyle = FontStyle.Italic,
+                )
+                MessageMeta(
+                    message.time,
+                    message.status,
+                    message.isEdited,
+                    contentColor,
+                    Modifier.align(Alignment.End),
+                    isStarred = message.isStarred,
+                )
+            }
         }
     }
 }
@@ -583,18 +607,11 @@ private fun Caption(caption: String?) {
     )
 }
 
-/** "This message was deleted"; [fadesIn] when the message was deleted while on screen (read once). */
+/** "This message was deleted", the tombstone an edited-in `AnimatedContent` crossfades into. */
 @Composable
-private fun DeletedBody(isMine: Boolean, time: String, contentColor: Color, fadesIn: Boolean) {
-    val alpha = remember { Animatable(if (fadesIn) 0f else 1f) }
-    val spec = MaterialTheme.motionScheme.defaultEffectsSpec<Float>()
-    LaunchedEffect(alpha) {
-        if (alpha.value < 1f) alpha.animateTo(1f, spec)
-    }
+private fun DeletedBody(isMine: Boolean, time: String, contentColor: Color) {
     Column(
-        modifier = Modifier
-            .graphicsLayer { this.alpha = alpha.value }
-            .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm),
+        modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs), verticalAlignment = Alignment.CenterVertically) {
             Icon(
