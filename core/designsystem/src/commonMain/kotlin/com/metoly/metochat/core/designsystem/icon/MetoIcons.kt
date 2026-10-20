@@ -68,6 +68,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_push_pin
 import com.metoly.metochat.core.designsystem.resources.ic_radio_unchecked
 import com.metoly.metochat.core.designsystem.resources.ic_redo
 import com.metoly.metochat.core.designsystem.resources.ic_remove
+import com.metoly.metochat.core.designsystem.resources.ic_forward
 import com.metoly.metochat.core.designsystem.resources.ic_reply
 import com.metoly.metochat.core.designsystem.resources.ic_rotate_right
 import com.metoly.metochat.core.designsystem.resources.ic_schedule
@@ -143,6 +144,7 @@ public object MetoIcons {
     public val RadioUnchecked: DrawableResource get() = Res.drawable.ic_radio_unchecked
     public val Remove: DrawableResource get() = Res.drawable.ic_remove
     public val Reply: DrawableResource get() = Res.drawable.ic_reply
+    public val Forward: DrawableResource get() = Res.drawable.ic_forward
     public val RotateRight: DrawableResource get() = Res.drawable.ic_rotate_right
     public val Schedule: DrawableResource get() = Res.drawable.ic_schedule
     public val Search: DrawableResource get() = Res.drawable.ic_search

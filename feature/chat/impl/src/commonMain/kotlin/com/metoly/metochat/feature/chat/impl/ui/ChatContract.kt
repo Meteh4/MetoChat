@@ -530,6 +530,14 @@ internal sealed interface ChatAction {
     /** The timeline reached the message the search jumped to (or the user was told it is gone). */
     @Serializable
     data object SearchJumpHandled : ChatAction
+
+    /** "Forward" in the actions sheet of message [key]: pick a chat to copy it into. */
+    @Serializable
+    data class RequestForward(val key: String) : ChatAction
+
+    /** The picker chose [targetConversationId] to forward the message with [messageId]. */
+    @Serializable
+    data class ForwardMessage(val messageId: String, val targetConversationId: String) : ChatAction
 }
 
 @Serializable
@@ -591,7 +599,15 @@ internal sealed interface ChatEffect {
     @Serializable
     data class FillComposer(val text: String) : ChatEffect
 
+    /** Forward the message with [messageId]: the picker shows. */
+    @Serializable
+    data class RequestForward(val messageId: String) : ChatEffect
+
     /** The chat was deleted; the screen closes. */
     @Serializable
     data object ChatDeleted : ChatEffect
+
+    /** The message was forwarded to [targetConversationId]; the app may show the target. */
+    @Serializable
+    data class MessageForwarded(val targetConversationId: String) : ChatEffect
 }

@@ -76,6 +76,24 @@ public interface MessageRepository {
     ): EmptyResult<MessageError>
 
     /**
+     * Forwards a stored message into another conversation (ADR 0005 §8).
+     *
+     * The source message's content is copied into [targetConversationId] with a fresh `client_id`;
+     * media reuses the same Storage path (one copy, two references). The call is online-only
+     * (like edit/delete/react) and fails with [MessageError.Network] when offline; the server
+     * validates membership and `canForward` semantics and may return [MessageError.ActionNotAllowed]
+     * or [MessageError.MessageNotFound].
+     *
+     * On success the repository writes the server's answer to the stored copy of the target
+     * conversation's newest page, so the forwarded message appears without waiting for the next
+     * sync.
+     */
+    public suspend fun forwardMessage(
+        sourceMessageId: MessageId,
+        targetConversationId: ConversationId,
+    ): EmptyResult<MessageError>
+
+    /**
      * One page of the signed-in user's starred messages, newest first. [before] is the send time of the
      * last message of the previous page, or `null` for the first page.
      */

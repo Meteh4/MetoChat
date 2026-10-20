@@ -352,6 +352,31 @@ internal class OfflineFirstMessageRepository(
         transactions.write { if (messages.get(original.id) == preview) messages.upsert(listOf(original)) }
     }
 
+    override suspend fun forwardMessage(sourceMessageId: MessageId, targetConversationId: ConversationId): EmptyResult<MessageError> =
+        runAction("Forwarding a message") {
+            val forwarded = remote.forwardMessage(sourceMessageId.value, targetConversationId.value, newClientId()).toDomain()
+            // The forwarded message belongs to the target conversation; store it optimistically.
+            // If the target's pager is active its newest page will be refreshed via realtime signal,
+            // but we also insert directly so the UI shows it without waiting.
+            try {
+                // Try to insert into the target's pager if it exists (may be not yet observed).
+                val userId = owner.userId.value
+                if (userId != null) {
+                    val targetStore = stores.value[storeKey(userId, targetConversationId)]
+                    if (targetStore != null) {
+                        targetStore.pager.insert(listOf(forwarded.toEntity()))
+                    } else {
+                        // No active pager for target – persist directly so next open sees it.
+                        messages.upsert(listOf(forwarded.toEntity()))
+                    }
+                }
+            } catch (e: Exception) {
+                // Fallback: just ensure the row is stored; the pager will fetch it on next refresh.
+                messages.upsert(listOf(forwarded.toEntity()))
+                log.w(e) { "Forwarded message stored directly (no pager)" }
+            }
+        }
+
     override suspend fun loadStarredMessages(before: Instant?): AppResult<List<Message>, MessageError> {
         if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)

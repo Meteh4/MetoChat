@@ -176,6 +176,28 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
 
     override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> = emptyList()
 
+    val forwarded = mutableListOf<Triple<String, String, String>>()
+
+    override suspend fun forwardMessage(sourceMessageId: String, targetConversationId: String, clientId: String): MessageDto {
+        forwarded += Triple(sourceMessageId, targetConversationId, clientId)
+        // Find source; if not found, behave like server (but keep simple)
+        val source = stored.firstOrNull { it.id == sourceMessageId } ?: error("No source $sourceMessageId")
+        return MessageDto(
+            id = uuid(stored.size + 1),
+            conversationId = targetConversationId,
+            senderId = ME,
+            clientId = clientId,
+            kind = source.kind,
+            body = source.body,
+            latitude = source.latitude,
+            longitude = source.longitude,
+            locationLabel = source.locationLabel,
+            createdAt = Instant.fromEpochSeconds(clock++),
+            attachments = source.attachments,
+            poll = source.poll,
+        ).also { stored += it }
+    }
+
     override suspend fun setReaction(messageId: String, emoji: String?): MessageDto {
         actionError?.let { throw it }
         return update(messageId) { message ->

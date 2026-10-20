@@ -581,6 +581,8 @@ internal class ChatViewModel(
             ChatAction.RetrySearch -> retrySearch()
             is ChatAction.OpenSearchResult -> openSearchResult(action.messageId)
             ChatAction.SearchJumpHandled -> localState.update { it.copy(pendingJumpMessageId = null) }
+            is ChatAction.RequestForward -> requestForward(action.key)
+            is ChatAction.ForwardMessage -> forwardMessage(action.messageId, action.targetConversationId)
             is ChatAction.VisibilityChanged -> {
                 isVisible.value = action.isVisible
                 if (!action.isVisible) {
@@ -907,6 +909,7 @@ internal class ChatViewModel(
                 reactions = if (MessageActionPolicy.canReact(stored)) QuickReactions else persistentListOf(),
                 selectedReaction = stored.reactions.firstOrNull { it.userId == viewer }?.emoji,
                 canReply = MessageActionPolicy.canReply(stored),
+                canForward = MessageActionPolicy.canForward(stored),
                 canEdit = MessageActionPolicy.canEdit(stored, viewer, clock.now()),
                 copyText = MessageActionPolicy.copyableText(stored),
                 canOpenInViewer = stored.content.isSound(),
@@ -1165,6 +1168,26 @@ internal class ChatViewModel(
     private fun trackActiveConversation() {
         viewModelScope.launch {
             isVisible.collect { visible -> useCases.setActiveConversation(conversationId.takeIf { visible }) }
+        }
+    }
+
+    private fun requestForward(key: String) {
+        val current = timeline.replayCache.lastOrNull() ?: return
+        val stored = current.messages.firstOrNull { it.itemKey() == key } ?: return
+        if (!MessageActionPolicy.canForward(stored)) {
+            emit(ChatEffect.ShowMessageError(MessageError.ActionNotAllowed))
+            return
+        }
+        localState.update { it.copy(messageActions = null) }
+        emit(ChatEffect.RequestForward(stored.id.value))
+    }
+
+    private fun forwardMessage(messageId: String, targetConversationId: String) {
+        viewModelScope.launch {
+            when (val result = useCases.forwardMessage(MessageId(messageId), ConversationId(targetConversationId))) {
+                is AppResult.Success -> emit(ChatEffect.MessageForwarded(targetConversationId))
+                is AppResult.Failure -> emit(ChatEffect.ShowMessageError(result.error))
+            }
         }
     }
 

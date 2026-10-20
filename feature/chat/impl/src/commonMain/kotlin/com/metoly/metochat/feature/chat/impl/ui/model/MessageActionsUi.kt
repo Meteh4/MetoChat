@@ -51,6 +51,7 @@ internal data class MessageActionsUi(
     val reactions: ImmutableList<String> = persistentListOf(),
     val selectedReaction: String? = null,
     val canReply: Boolean = false,
+    val canForward: Boolean = false,
     val canEdit: Boolean = false,
     val copyText: String? = null,
     val canOpenInViewer: Boolean = false,

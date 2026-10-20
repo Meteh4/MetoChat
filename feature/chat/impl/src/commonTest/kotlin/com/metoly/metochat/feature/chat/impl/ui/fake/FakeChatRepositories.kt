@@ -116,7 +116,13 @@ class FakeMessageRepository : MessageRepository {
     val deletedForMe = mutableListOf<List<MessageId>>()
     val reactions = mutableListOf<Pair<MessageId, String?>>()
     val starChanges = mutableListOf<Pair<MessageId, Boolean>>()
+    val forwarded = mutableListOf<Pair<MessageId, ConversationId>>()
     var actionResult: EmptyResult<MessageError> = AppResult.Success(Unit)
+
+    override suspend fun forwardMessage(sourceMessageId: MessageId, targetConversationId: ConversationId): EmptyResult<MessageError> {
+        forwarded += sourceMessageId to targetConversationId
+        return actionResult
+    }
 
     override fun sendMessage(conversationId: ConversationId, draft: MessageDraft, replyTo: ReplyPreview?) {
         sent += draft

@@ -65,6 +65,12 @@ public interface MessageRemoteDataSource {
     public suspend fun votePoll(messageId: String, optionIds: List<String>)
 
     /**
+     * Forwards a stored message into another conversation with a fresh `client_id`.
+     * Reuses the source's Storage paths (no re-upload) and returns the new row (ADR 0005 §8).
+     */
+    public suspend fun forwardMessage(sourceMessageId: String, targetConversationId: String, clientId: String): MessageDto
+
+    /**
      * The signed-in user's starred messages, newest first. [beforeCreatedAt] is the `createdAt`
      * of the last row of the previous page, or `null` for the first page.
      */

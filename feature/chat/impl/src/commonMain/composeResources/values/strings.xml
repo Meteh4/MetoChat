@@ -179,6 +179,17 @@
     <string name="location_error_unknown">Something went wrong. Please try again.</string>
     <string name="chat_actions_star">Star</string>
     <string name="chat_actions_unstar">Unstar</string>
+    <string name="chat_actions_forward">Forward</string>
+    <string name="chat_forward_title">Forward to</string>
+    <string name="chat_forward_search_placeholder">Search chats</string>
+    <string name="chat_forward_search_hint">Search for a chat or group. Results appear below.</string>
+    <string name="chat_forward_empty">No chats yet</string>
+    <string name="chat_forward_empty_hint">Start a new chat first, then forward here.</string>
+    <string name="chat_forward_no_results">No chats found</string>
+    <string name="chat_forward_no_match_hint">Try a different name.</string>
+    <string name="chat_forward_success">Forwarded to %1$s</string>
+    <string name="chat_forward_error">Could not forward the message.</string>
+    <string name="chat_forward_description">Forward \"%1$s\" to %2$s</string>
     <string name="chat_message_starred">Starred</string>
     <string name="chat_menu_starred">Starred messages</string>
     <string name="chat_menu_mute">Mute notifications</string>

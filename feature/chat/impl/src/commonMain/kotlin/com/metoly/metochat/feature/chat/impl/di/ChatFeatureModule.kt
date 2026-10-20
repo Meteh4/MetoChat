@@ -55,6 +55,7 @@ val chatFeatureModule: Module = module {
             setMessageReaction = get(),
             setMessageStar = get(),
             voteOnPoll = get(),
+            forwardMessage = get(),
             deleteConversation = get(),
             setConversationMuted = get(),
             setConversationArchived = get(),
@@ -122,6 +123,17 @@ val chatFeatureModule: Module = module {
             conversationId = ConversationId(conversationId),
             observeConversationMedia = get(),
             loadOlderMessages = get(),
+        )
+    }
+    viewModel { (sourceConversationId: String, sourceMessageId: String) ->
+        com.metoly.metochat.feature.chat.impl.ui.forward.ForwardViewModel(
+            sourceConversationId = sourceConversationId,
+            sourceMessageId = sourceMessageId,
+            observeConversations = get(),
+            loadMoreConversations = get(),
+            forwardMessage = get(),
+            observeConnectivity = get(),
+            clock = get(),
         )
     }
     single<EntryProviderInstaller>(named("chat")) { ChatEntryProviderInstaller() }

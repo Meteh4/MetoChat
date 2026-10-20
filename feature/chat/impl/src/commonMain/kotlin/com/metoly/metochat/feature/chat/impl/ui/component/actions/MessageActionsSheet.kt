@@ -49,6 +49,7 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_copy
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_delete
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_edit
+import com.metoly.metochat.feature.chat.impl.resources.chat_actions_forward
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_open_in_viewer
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_react
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_remove_reaction
@@ -130,6 +131,9 @@ internal fun MessageActionsSheet(
             }
             if (actions.canReply) {
                 ActionRow(MetoIcons.Reply, Res.string.chat_actions_reply) { closeThen(ChatAction.StartReply(actions.key)) }
+            }
+            if (actions.canForward && actions.messageId != null) {
+                ActionRow(MetoIcons.Forward, Res.string.chat_actions_forward) { closeThen(ChatAction.RequestForward(actions.key)) }
             }
             actions.copyText?.let { text ->
                 ActionRow(MetoIcons.ContentCopy, Res.string.chat_actions_copy) {

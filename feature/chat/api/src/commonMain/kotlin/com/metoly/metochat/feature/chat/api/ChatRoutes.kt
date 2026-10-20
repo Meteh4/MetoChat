@@ -46,6 +46,10 @@ public data class ContactInfoRoute(val userId: String, val conversationId: Strin
 @Serializable
 public data class ConversationMediaRoute(val conversationId: String) : NavKey
 
+/** Pick the conversation to forward a stored message into (ADR 0005 §8). */
+@Serializable
+public data class ForwardMessageRoute(val sourceConversationId: String, val sourceMessageId: String) : NavKey
+
 public val chatNavKeySerializers: SerializersModule = SerializersModule {
     polymorphic(NavKey::class) {
         subclass(ChatRoute::class, ChatRoute.serializer())
@@ -55,5 +59,6 @@ public val chatNavKeySerializers: SerializersModule = SerializersModule {
         subclass(StarredMessagesRoute::class, StarredMessagesRoute.serializer())
         subclass(ContactInfoRoute::class, ContactInfoRoute.serializer())
         subclass(ConversationMediaRoute::class, ConversationMediaRoute.serializer())
+        subclass(ForwardMessageRoute::class, ForwardMessageRoute.serializer())
     }
 }

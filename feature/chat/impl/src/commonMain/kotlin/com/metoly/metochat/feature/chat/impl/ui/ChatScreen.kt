@@ -184,6 +184,8 @@ internal class ChatNavigation(
     val onOpenContact: (userId: String) -> Unit,
     /** The info of a group chat: its photo, name, members, notifications (ADR 0029). */
     val onOpenGroup: () -> Unit,
+    /** Pick the conversation to forward a message into (ADR 0005 §8). */
+    val onForwardMessage: (sourceMessageId: String) -> Unit = {},
 )
 
 @Composable
@@ -243,6 +245,10 @@ internal fun ChatDestination(
                     Res.string.chat_notifications_unmuted
                 }
                 toastState.show(getString(confirmations))
+            }
+            is ChatEffect.RequestForward -> navigation.onForwardMessage(effect.messageId)
+            is ChatEffect.MessageForwarded -> scope.launch {
+                toastState.show(getString(Res.string.chat_forward_success, effect.targetConversationId), MetoToastKind.Success)
             }
             ChatEffect.ChatDeleted -> navigation.onBack()
             ChatEffect.PeerUnblocked -> scope.launch {

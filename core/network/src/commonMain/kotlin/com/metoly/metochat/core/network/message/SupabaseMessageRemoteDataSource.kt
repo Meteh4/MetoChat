@@ -178,6 +178,20 @@ internal class SupabaseMessageRemoteDataSource(
         )
     }
 
+    override suspend fun forwardMessage(sourceMessageId: String, targetConversationId: String, clientId: String): MessageDto {
+        val response = supabase.postgrest
+            .rpc(
+                "forward_message",
+                buildJsonObject {
+                    put("p_source_message_id", sourceMessageId)
+                    put("p_target_conversation_id", targetConversationId)
+                    put("p_client_id", clientId)
+                },
+            )
+            .decodeAs<JsonElement>()
+        return singleRow(response, "forward_message")
+    }
+
     override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> =
         supabase.postgrest
             .rpc(
