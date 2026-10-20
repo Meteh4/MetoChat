@@ -19,6 +19,7 @@ import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.CONVERSATION
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.ME
+import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.TARGET
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
@@ -42,6 +43,9 @@ import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
@@ -61,6 +65,7 @@ import kotlinx.coroutines.test.runTest
 class OfflineFirstMessageRepositoryTest {
 
     private val conversationId = ConversationId(CONVERSATION)
+    private val targetId = ConversationId(TARGET)
     private val remote = FakeMessageRemoteDataSource()
     private val media = FakeMediaRemoteDataSource()
     private val files = FakeLocalFileStore()
@@ -117,6 +122,12 @@ class OfflineFirstMessageRepositoryTest {
 
     private fun TestScope.observe(repository: OfflineFirstMessageRepository) {
         backgroundScope.launch { repository.observeMessages(conversationId).collect { results += it } }
+        runCurrent()
+    }
+
+    /** Watches another conversation of the same user, the way opening a second chat would. */
+    private fun TestScope.watch(repository: OfflineFirstMessageRepository, conversationId: ConversationId) {
+        backgroundScope.launch { repository.observeMessages(conversationId).collect { } }
         runCurrent()
     }
 
@@ -667,6 +678,96 @@ class OfflineFirstMessageRepositoryTest {
 
         assertEquals(AppResult.Failure(MessageError.Network), repository.setReaction(id, "👍"))
         assertEquals(AppResult.Failure(MessageError.Network), repository.deleteMessagesForMe(listOf(id)))
+        assertEquals(AppResult.Failure(MessageError.Network), repository.forwardMessage(id, targetId))
+    }
+
+    @Test
+    fun forwardStoresTheCopyInTheWatchedTargetConversation() = runTest {
+        remote.storeFromPeer("Look at this")
+        val repository = repository()
+        observe(repository)
+        watch(repository, targetId)
+        val source = latest.messages.single()
+
+        val result = repository.forwardMessage(source.id, targetId)
+        runCurrent()
+
+        assertEquals(AppResult.Success(Unit), result)
+        val copy = remote.stored.single { it.conversationId == TARGET }
+        assertEquals("Look at this", copy.body)
+        assertEquals(ME, copy.senderId)
+        // The device watches the target, so the copy is on it at once, not at the next refresh.
+        assertNotNull(messageDao.get(copy.id))
+    }
+
+    @Test
+    fun aForwardIntoAChatTheDeviceDoesNotWatchArrivesWithItsPage() = runTest {
+        remote.storeFromPeer("Look at this")
+        val repository = repository()
+        observe(repository)
+        val source = latest.messages.single()
+
+        assertEquals(AppResult.Success(Unit), repository.forwardMessage(source.id, targetId))
+        runCurrent()
+
+        // A lone row of a timeline the device has never paged would leave a gap in it: the copy
+        // arrives with the page that opens the chat (§8.8).
+        val copy = remote.stored.single { it.conversationId == TARGET }
+        assertNull(messageDao.get(copy.id))
+    }
+
+    @Test
+    fun aRetriedForwardAsksForTheSameMessageAgain() = runTest {
+        remote.storeFromPeer("Look at this")
+        val repository = repository()
+        observe(repository)
+        val source = latest.messages.single()
+        remote.actionError = rejected
+
+        assertEquals(AppResult.Failure(MessageError.Unknown), repository.forwardMessage(source.id, targetId))
+        remote.actionError = null
+
+        assertEquals(AppResult.Success(Unit), repository.forwardMessage(source.id, targetId))
+        runCurrent()
+
+        // One forward keeps its client id, so the server answers with the copy the first attempt
+        // stored instead of storing a second one.
+        val attempts = remote.forwarded.map { it.third }
+        assertEquals(2, attempts.size)
+        assertEquals(attempts.first(), attempts.last())
+        assertEquals(1, remote.stored.count { it.conversationId == TARGET })
+    }
+
+    @Test
+    fun forwardingTheSameMessageTwiceStoresTwoCopies() = runTest {
+        remote.storeFromPeer("Look at this")
+        val repository = repository()
+        observe(repository)
+        val source = latest.messages.single()
+
+        repository.forwardMessage(source.id, targetId)
+        repository.forwardMessage(source.id, targetId)
+        runCurrent()
+
+        // Two forwards are two messages: only the retry of one that failed reuses its id.
+        val attempts = remote.forwarded.map { it.third }
+        assertNotEquals(attempts.first(), attempts.last())
+        assertEquals(2, remote.stored.count { it.conversationId == TARGET })
+    }
+
+    @Test
+    fun aRefusedForwardLeavesTheStoredMessagesAlone() = runTest {
+        remote.storeFromPeer("Look at this")
+        val repository = repository()
+        observe(repository)
+        val source = latest.messages.single()
+        remote.actionError = rejected
+
+        assertEquals(AppResult.Failure(MessageError.Unknown), repository.forwardMessage(source.id, targetId))
+        runCurrent()
+
+        assertEquals(listOf("Look at this"), latest.texts())
+        assertTrue(remote.stored.none { it.conversationId == TARGET })
     }
 
     @Test

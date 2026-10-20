@@ -85,9 +85,14 @@ internal class ChatEntryProviderInstaller : EntryProviderInstaller {
             LocationViewerScreen(route = route, onClose = goBack)
         }
         // A sheet over the chat, which stays composed under it: swiping it away pops the entry,
-        // and a forward that landed pops it by code (ADR 0005 §8).
+        // and a forward that landed pops it by code (ADR 0005 §8). The confirmation outlives the
+        // sheet in the app-wide toaster, which is where the way to the target chat is offered.
         entry<ForwardMessageRoute>(metadata = SceneMetadata.bottomSheet()) { route ->
-            ForwardMessagesDestination(sourceMessageId = route.sourceMessageId, onClose = goBack)
+            ForwardMessagesDestination(
+                sourceMessageId = route.sourceMessageId,
+                onClose = goBack,
+                onOpenConversation = showConversation,
+            )
         }
     }
 

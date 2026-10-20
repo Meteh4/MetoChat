@@ -176,12 +176,23 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
 
     override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> = emptyList()
 
+    /** Every forward the RPC was asked for, as (source, target, client id). */
     val forwarded = mutableListOf<Triple<String, String, String>>()
 
+    /**
+     * Answers like `forward_message`: a repeated client id gets the copy the first attempt stored,
+     * and a source that is gone, deleted for everyone or carries a file is refused — a file goes
+     * through [sendMessage], which uploads a copy of its own into the target's folder.
+     */
     override suspend fun forwardMessage(sourceMessageId: String, targetConversationId: String, clientId: String): MessageDto {
+        actionError?.let { throw it }
         forwarded += Triple(sourceMessageId, targetConversationId, clientId)
-        // Find source; if not found, behave like server (but keep simple)
-        val source = stored.firstOrNull { it.id == sourceMessageId } ?: error("No source $sourceMessageId")
+        stored.firstOrNull { it.senderId == ME && it.clientId == clientId }?.let { return it }
+        val source = stored.firstOrNull { it.id == sourceMessageId }
+            ?: throw IllegalStateException("No message $sourceMessageId")
+        if (source.deletedAt != null || source.attachments.isNotEmpty()) {
+            throw IllegalStateException("Message $sourceMessageId cannot be forwarded")
+        }
         return MessageDto(
             id = uuid(stored.size + 1),
             conversationId = targetConversationId,
@@ -193,7 +204,6 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
             longitude = source.longitude,
             locationLabel = source.locationLabel,
             createdAt = Instant.fromEpochSeconds(clock++),
-            attachments = source.attachments,
             poll = source.poll,
         ).also { stored += it }
     }
@@ -216,6 +226,9 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
 
     companion object {
         const val CONVERSATION = "11111111-1111-1111-1111-111111111111"
+
+        /** A second conversation of the same user, which a forward copies a message into. */
+        const val TARGET = "22222222-2222-2222-2222-222222222222"
         const val ME = "me"
         const val PEER = "peer"
 

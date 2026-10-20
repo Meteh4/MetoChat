@@ -7,12 +7,17 @@ import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityU
 import com.metoly.metochat.core.domain.conversation.usecase.LoadMoreConversationsUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.SearchConversationsUseCase
+import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.message.usecase.ForwardMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.paging.PagedList
@@ -20,6 +25,7 @@ import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConnectivityRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaFileRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMessageRepository
 import kotlin.test.AfterTest
 import kotlin.test.BeforeTest
@@ -43,9 +49,10 @@ import kotlinx.coroutines.test.setMain
 class ForwardViewModelTest {
 
     private val dispatcher = StandardTestDispatcher()
-    private val sourceMessageId = MessageId("m1")
+    private val source = storedTextMessage()
     private lateinit var conversations: FakeConversationRepository
     private lateinit var messages: FakeMessageRepository
+    private lateinit var mediaFiles: FakeMediaFileRepository
     private lateinit var connectivity: FakeConnectivityRepository
 
     @BeforeTest
@@ -53,6 +60,7 @@ class ForwardViewModelTest {
         Dispatchers.setMain(dispatcher)
         conversations = FakeConversationRepository()
         messages = FakeMessageRepository()
+        mediaFiles = FakeMediaFileRepository()
         connectivity = FakeConnectivityRepository()
     }
 
@@ -63,16 +71,23 @@ class ForwardViewModelTest {
 
     private fun TestScope.createViewModel(
         stored: List<ConversationPreview> = listOf(directChat("c1"), groupChat("g1", title = "Team")),
+        source: Message = this@ForwardViewModelTest.source,
     ): Pair<ForwardViewModel, List<ForwardEffect>> {
         conversations.conversations.value =
             AppResult.Success(PagedList(items = stored, hasMore = true, isLoaded = true))
+        // The picker forwards a message the device holds, so the store has to hold it.
+        messages.stored[source.id] = source
         val viewModel = ForwardViewModel(
-            sourceMessageId = sourceMessageId.value,
+            sourceMessageId = source.id.value,
             observeConversations = ObserveConversationsUseCase(conversations),
             loadMoreConversations = LoadMoreConversationsUseCase(conversations),
             searchConversations = SearchConversationsUseCase(conversations),
             observeConnectivity = ObserveConnectivityUseCase(connectivity),
-            forwardMessage = ForwardMessageUseCase(messages),
+            forwardMessage = ForwardMessageUseCase(
+                repository = messages,
+                sendMessage = SendMessageUseCase(messages),
+                downloadMedia = DownloadMediaUseCase(mediaFiles),
+            ),
         )
         val effects = mutableListOf<ForwardEffect>()
         backgroundScope.launch { viewModel.state.collect {} }
@@ -101,10 +116,27 @@ class ForwardViewModelTest {
         viewModel.onAction(ForwardAction.QueryChanged("jane"))
         advanceUntilIdle()
 
-        assertEquals(listOf("jane"), conversations.searches)
+        // One term asks both lists the Chats tab has: an archived chat is a target too.
+        assertEquals(listOf("jane", "jane"), conversations.searches)
+        assertEquals(listOf(ConversationList.Chats, ConversationList.Archive), conversations.searchedLists)
         // The server answered, so the stored chats — which do match on the device — stay out of it.
         assertEquals(listOf("g9"), viewModel.state.value.targets.map { it.conversationId })
         assertEquals("jane", viewModel.state.value.query)
+    }
+
+    @Test
+    fun aTermFindsTheArchivedChatsAndSaysWhereTheyLive() = runTest(dispatcher) {
+        conversations.archivedSearchResult = AppResult.Success(SearchPage(items = listOf(directChat("a1", username = "jane"))))
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(ForwardAction.QueryChanged("jane"))
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals(listOf("a1"), state.targets.map { it.conversationId })
+        assertTrue(state.targets.single().isArchived)
+        assertFalse(state.isSearchFailed)
     }
 
     @Test
@@ -138,6 +170,7 @@ class ForwardViewModelTest {
         assertTrue(state.targets.isEmpty())
         assertTrue(state.isSearchFailed)
         assertEquals(LoadMoreStatus.Failed, state.loadMoreStatus)
+        // One question, one answer: the Archive's refusal of the same term is not reported twice.
         assertEquals(listOf(ForwardEffect.ShowListError(ConversationError.Unknown)), effects)
     }
 
@@ -149,10 +182,58 @@ class ForwardViewModelTest {
         viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
         advanceUntilIdle()
 
-        assertEquals(listOf(sourceMessageId to ConversationId("g1")), messages.forwarded)
-        assertEquals(listOf(ForwardEffect.Forwarded("Team")), effects)
-        // The sheet closes on the confirmation; the row keeps its spinner until it does.
-        assertEquals("g1", viewModel.state.value.forwardingTargetId)
+        assertEquals(listOf(source.id to ConversationId("g1")), messages.forwarded)
+        // The confirmation names the chat and carries it, so the toast can offer the way there.
+        assertEquals(listOf(ForwardEffect.Forwarded("g1", "Team")), effects)
+        // The row is released as the sheet closes: a row left spinning would take every later tap
+        // with it if the sheet ever stayed.
+        assertNull(viewModel.state.value.forwardingTargetId)
+    }
+
+    @Test
+    fun aMessageWithAFileIsForwardedAsACopyOfItsOwn() = runTest(dispatcher) {
+        val photo = storedPhotoMessage(caption = "Look")
+        val (viewModel, effects) = createViewModel(source = photo)
+        advanceUntilIdle()
+
+        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
+        advanceUntilIdle()
+
+        // The server copies rows that carry no file; a file is downloaded and sent again, so the
+        // target conversation holds a copy in its own folder (ADR 0005 §8).
+        assertTrue(messages.forwarded.isEmpty())
+        assertEquals(listOf("${FixturesSourceConversation}/peer/client-${photo.id.value}/0.jpg"), mediaFiles.downloads)
+        val draft = messages.sent.single() as MessageDraft.Images
+        assertEquals("Look", draft.caption)
+        assertEquals(1, draft.files.size)
+        assertEquals(listOf(ForwardEffect.Forwarded("g1", "Team")), effects)
+    }
+
+    @Test
+    fun aFileThatCannotBeReadFailsTheForwardInsteadOfSendingNothing() = runTest(dispatcher) {
+        mediaFiles.downloadResult = AppResult.Failure(MediaError.NotFound)
+        val (viewModel, effects) = createViewModel(source = storedPhotoMessage())
+        advanceUntilIdle()
+
+        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(ForwardEffect.ShowMessageError(MessageError.FileUnreadable)), effects)
+        assertTrue(messages.sent.isEmpty())
+        assertTrue(messages.forwarded.isEmpty())
+    }
+
+    @Test
+    fun aMessageTheDeviceDoesNotHoldIsNotFound() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+        messages.stored.clear()
+
+        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
+        advanceUntilIdle()
+
+        assertEquals(listOf(ForwardEffect.ShowMessageError(MessageError.MessageNotFound)), effects)
+        assertTrue(messages.forwarded.isEmpty())
     }
 
     @Test
@@ -165,11 +246,12 @@ class ForwardViewModelTest {
         viewModel.onAction(ForwardAction.SelectTarget("c1", "Jane Doe"))
         viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
         advanceUntilIdle()
+        assertEquals("c1", viewModel.state.value.forwardingTargetId)
         gate.complete(Unit)
         advanceUntilIdle()
 
-        assertEquals(listOf(sourceMessageId to ConversationId("c1")), messages.forwarded)
-        assertEquals(listOf(ForwardEffect.Forwarded("Jane Doe")), effects)
+        assertEquals(listOf(source.id to ConversationId("c1")), messages.forwarded)
+        assertEquals(listOf(ForwardEffect.Forwarded("c1", "Jane Doe")), effects)
     }
 
     @Test
@@ -211,9 +293,25 @@ class ForwardViewModelTest {
 
         viewModel.onAction(ForwardAction.LoadMore)
         advanceUntilIdle()
-        // The next page of matches is the search's question, asked with the cursor it answered with.
-        assertEquals(listOf("jane", "jane"), conversations.searches)
+        // The next page of matches is the search's question, asked with the cursor it answered with,
+        // and the chats' page comes before the archived ones'.
+        assertEquals(listOf("jane", "jane", "jane"), conversations.searches)
         assertEquals(listOf(ConversationList.Chats), conversations.loadedLists)
         assertEquals(2, viewModel.state.value.targets.size)
+    }
+
+    @Test
+    fun aMessageThatCannotBeForwardedIsRefusedBeforeTheServerIsAsked() = runTest(dispatcher) {
+        val tombstone = source.copy(content = MessageContent.Deleted)
+        val (viewModel, effects) = createViewModel(source = tombstone)
+        advanceUntilIdle()
+
+        viewModel.onAction(ForwardAction.SelectTarget("g1", "Team"))
+        advanceUntilIdle()
+
+        // The policy is checked against what the device holds, so a tombstone never reaches the RPC.
+        assertEquals(listOf(ForwardEffect.ShowMessageError(MessageError.ActionNotAllowed)), effects)
+        assertTrue(messages.forwarded.isEmpty())
+        assertTrue(messages.sent.isEmpty())
     }
 }

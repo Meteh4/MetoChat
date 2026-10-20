@@ -12,21 +12,22 @@ import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
-import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationCursor
-import com.metoly.metochat.core.model.conversation.ConversationList
+import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.AuthorizedUrl
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
-import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.MediaSaveError
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordedAudio
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
-import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageCursor
+import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
@@ -34,13 +35,12 @@ import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
+import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
-import com.metoly.metochat.core.model.message.Message
-import kotlin.time.Instant
 
 @Suppress("unused")
 class FakeConversationRepository : ConversationRepository {
@@ -65,7 +65,12 @@ class FakeConversationRepository : ConversationRepository {
     }
 
     val searches = mutableListOf<String>()
+    val searchedLists = mutableListOf<ConversationList>()
     var searchResult: AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> =
+        AppResult.Success(SearchPage(items = emptyList()))
+
+    /** What the Archive answers: it is a list of its own, so it has its own page (ADR 0033). */
+    var archivedSearchResult: AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> =
         AppResult.Success(SearchPage(items = emptyList()))
 
     override suspend fun searchConversations(
@@ -74,7 +79,8 @@ class FakeConversationRepository : ConversationRepository {
         list: ConversationList,
     ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> {
         searches += query
-        return searchResult
+        searchedLists += list
+        return if (list == ConversationList.Archive) archivedSearchResult else searchResult
     }
 
     override fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>> =
@@ -132,8 +138,13 @@ class FakeMessageRepository : MessageRepository {
     val forwarded = mutableListOf<Pair<MessageId, ConversationId>>()
     var actionResult: EmptyResult<MessageError> = AppResult.Success(Unit)
 
+    /** The messages this device holds, which is where a forward reads what it copies. */
+    val stored = mutableMapOf<MessageId, Message>()
+
     /** Held while set, so a test can tap twice before the first forward answers. */
     var forwardGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun storedMessage(messageId: MessageId): Message? = stored[messageId]
 
     override suspend fun forwardMessage(sourceMessageId: MessageId, targetConversationId: ConversationId): EmptyResult<MessageError> {
         forwardGate?.await()

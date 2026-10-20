@@ -197,6 +197,7 @@ Social-graph and chat writes go through `security definer` RPCs that enforce the
 | `leave_group_conversation(p_conversation_id)` | Leaves a group; records the membership event before changing membership. |
 | `get_my_conversations(p_conversation_id?, p_before_activity_at?, p_before_id?, p_before_pinned?, p_archived = false, p_limit = 50)` | Chats tab and its Archive (`p_archived = true`: the two lists are disjoint), and the chat header: peer, last message (with kind, attachment count, file name, duration), unread count (capped at 100), peer's read cursor, mute end, pin instant and archive instant |
 | `send_message(p_conversation_id, p_client_id, p_kind, p_body?, p_attachments = '[]', p_location?)` | Chat screen and location picker. Idempotent per client id. Verifies that every attachment was uploaded into the message's own folder. |
+| `forward_message(p_source_message_id, p_target_conversation_id, p_client_id)` | Forward sheet, for a message that carries no file (text, location, poll, bundled sticker): it copies the stored row and returns it as `setof message_details`, so the copy is written exactly the way `send_message` writes one and the message triggers run for it. Idempotent per client id, and it refuses a tombstone, a membership event or a message with attachments (`MC010`) — a forward of a file is a client upload through `send_message` instead (ADR 0005 §8). |
 | `get_messages(p_conversation_id, p_before_created_at?, p_before_id?, p_limit = 50)` | Chat screen, keyset pagination (newest first) |
 | `search_messages(p_conversation_id, p_query, p_before_created_at?, p_before_id?, p_limit = 30)` | Chat search bar: the messages of one conversation whose text contains `p_query`, newest first, with the same visibility rules and the same keyset as `get_messages` (R-PAGE-8) |
 | `mark_conversation_read(p_conversation_id, p_last_message_id)` | Chat screen, while visible. Never moves the cursor back. |
@@ -262,7 +263,7 @@ identifiers of a new message, friend request or group membership to the `send-pu
 [ADR 0013](../docs/adr/0013-notifications.md) for the design; the steps below make it work.
 
 ```
-send_message / send_friend_request / add_group_members / mark_conversation_read
+send_message / forward_message / send_friend_request / add_group_members / mark_conversation_read
         └── trigger → public.dispatch_notification_push(jsonb)      (20261016120000_notifications.sql,
                         │                                            20261023120000_read_receipt_push.sql)
                         └── net.http_post (x-metochat-push-secret)  →  send-push (Edge Function)

@@ -27,7 +27,9 @@ import com.metoly.metochat.app.RootState
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.LocalMetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoLoadingScreen
+import com.metoly.metochat.core.designsystem.component.MetoToastAction
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
+import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoToasterDefaults
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
@@ -90,7 +92,19 @@ fun App() {
 private fun AppToastLayer(content: @Composable () -> Unit) {
     val toastState = rememberMetoToastState()
     val scope = rememberCoroutineScope()
-    val toaster = remember(toastState, scope) { MetoToaster { message, kind -> scope.launch { toastState.show(message, kind) } } }
+    val toaster = remember(toastState, scope) {
+        object : MetoToaster {
+            override fun show(message: String, kind: MetoToastKind) {
+                scope.launch { toastState.show(message, kind) }
+            }
+
+            // The action rides along: a confirmation that outlives its sheet is the only place left
+            // to offer the way to what it reports (R-COMP-43).
+            override fun show(message: String, kind: MetoToastKind, action: MetoToastAction) {
+                scope.launch { toastState.show(message, kind, action) }
+            }
+        }
+    }
     val backdrop = rememberMetoBackdropState()
 
     Box(modifier = Modifier.fillMaxSize()) {

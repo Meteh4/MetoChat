@@ -41,6 +41,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.LocalMetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.MetoTextField
+import com.metoly.metochat.core.designsystem.component.MetoToastAction
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -51,16 +52,20 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.ui.paging.LOAD_MORE_THRESHOLD
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.user.MetoUserSearch
 import com.metoly.metochat.core.ui.user.UserTilePlaceholder
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_forward_archived
+import com.metoly.metochat.feature.chat.impl.resources.chat_forward_archived_supporting
 import com.metoly.metochat.feature.chat.impl.resources.chat_forward_empty
 import com.metoly.metochat.feature.chat.impl.resources.chat_forward_empty_hint
 import com.metoly.metochat.feature.chat.impl.resources.chat_forward_no_match_hint
 import com.metoly.metochat.feature.chat.impl.resources.chat_forward_no_results
+import com.metoly.metochat.feature.chat.impl.resources.chat_forward_open
 import com.metoly.metochat.feature.chat.impl.resources.chat_forward_search_on_device
 import com.metoly.metochat.feature.chat.impl.resources.chat_forward_search_placeholder
 import com.metoly.metochat.feature.chat.impl.resources.chat_forward_subtitle
@@ -75,6 +80,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
@@ -102,13 +108,15 @@ private const val KEY_FOOTER = "forward_footer"
  * The forward picker, opened as a bottom sheet over the chat (ADR 0005 §8).
  *
  * A tap forwards at once, so the confirmation is posted to the app-wide toaster before the sheet
- * closes — a toast in the sheet's own host would be gone with it. What fails keeps the sheet open
- * and is drawn inside it, because a modal sheet covers the screen's own host.
+ * closes — a toast in the sheet's own host would be gone with it, and only the app-wide one is
+ * still there to offer the way to the chat the message reached (R-COMP-43). What fails keeps the
+ * sheet open and is drawn inside it, because a modal sheet covers the screen's own host.
  */
 @Composable
 internal fun ForwardMessagesDestination(
     sourceMessageId: String,
     onClose: () -> Unit,
+    onOpenConversation: (conversationId: String) -> Unit,
     viewModel: ForwardViewModel = koinViewModel { parametersOf(sourceMessageId) },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -120,7 +128,13 @@ internal fun ForwardMessagesDestination(
     ObserveAsEvents(viewModel.effects) { effect ->
         when (effect) {
             is ForwardEffect.Forwarded -> scope.launch {
-                toaster.show(effect.message(), MetoToastKind.Success)
+                toaster.show(
+                    effect.message(),
+                    MetoToastKind.Success,
+                    MetoToastAction(getString(Res.string.chat_forward_open)) {
+                        onOpenConversation(effect.conversationId)
+                    },
+                )
                 onClose()
             }
             is ForwardEffect.ShowMessageError, is ForwardEffect.ShowListError -> scope.launch {
@@ -215,6 +229,17 @@ private fun ForwardTargetList(
         status = state.loadMoreStatus,
         onLoadMore = { onAction(ForwardAction.LoadMore) },
     )
+    // A page shorter than the sheet has no end to scroll to, so it asks for the next one itself —
+    // a chat list trimmed to what fits would otherwise never grow (R-PAGE-5, R-PAGE-6).
+    LaunchedEffect(state.targets.size, state.canLoadMore, state.loadMoreStatus, state.isLoading) {
+        if (!state.isLoading &&
+            state.canLoadMore &&
+            state.loadMoreStatus == LoadMoreStatus.Idle &&
+            state.targets.size < LOAD_MORE_THRESHOLD
+        ) {
+            onAction(ForwardAction.LoadMore)
+        }
+    }
     LazyColumn(
         modifier = modifier,
         state = listState,
@@ -297,11 +322,19 @@ private fun ForwardTargetRow(
     } else {
         target.handle
     }
+    // An archived chat is not in the list under the search box, so the row says where it came from.
+    val archivedSupporting = stringResource(Res.string.chat_forward_archived)
+    val secondLine = when {
+        supportingText != null && target.isArchived ->
+            stringResource(Res.string.chat_forward_archived_supporting, supportingText)
+        target.isArchived -> archivedSupporting
+        else -> supportingText
+    }
     MetoSettingTile(
         title = title,
         // The tap sends: it carries the name the row shows, which is what the confirmation says.
         onClick = { onSelect(title) },
-        supportingText = supportingText,
+        supportingText = secondLine,
         enabled = enabled,
         leading = {
             MetoAvatar(

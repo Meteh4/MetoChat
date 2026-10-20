@@ -189,6 +189,9 @@
     <string name="chat_forward_no_match_hint">Try a different name.</string>
     <string name="chat_forward_search_on_device">Offline, only the chats on this device are searched.</string>
     <string name="chat_forward_success">Forwarded to %1$s</string>
+    <string name="chat_forward_open">Open</string>
+    <string name="chat_forward_archived">Archived</string>
+    <string name="chat_forward_archived_supporting">%1$s · Archived</string>
     <string name="chat_message_starred">Starred</string>
     <string name="chat_menu_starred">Starred messages</string>
     <string name="chat_menu_mute">Mute notifications</string>

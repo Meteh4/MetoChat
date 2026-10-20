@@ -11,10 +11,12 @@ import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversations
 import com.metoly.metochat.core.domain.conversation.usecase.SearchConversationsUseCase
 import com.metoly.metochat.core.domain.message.usecase.ForwardMessageUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.ui.paging.ConversationSearchController
+import com.metoly.metochat.core.ui.paging.ConversationSearchState
 import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import kotlinx.collections.immutable.toImmutableList
@@ -40,7 +42,9 @@ import kotlinx.serialization.Serializable
  * forwards at once — the subtitle of the sheet says so before the list invites one.
  *
  * The chats come from the stored pages, refreshed in the background; a term is the server's
- * question (R-PAGE-8) and falls back to matching the stored pages while the network is gone.
+ * question (R-PAGE-8) and falls back to matching the stored pages while the network is gone. A term
+ * asks the Archive as well as the chat list, because a chat the user archived is a target like any
+ * other and would otherwise be unreachable from here (ADR 0033).
  */
 internal class ForwardViewModel(
     private val sourceMessageId: String,
@@ -81,6 +85,19 @@ internal class ForwardViewModel(
         onFailure = { error -> _effects.send(ForwardEffect.ShowListError(error)) },
     )
 
+    /**
+     * The same question asked of the Archive, which is a list of its own and never part of the one
+     * above (ADR 0033): without it an archived chat could not be forwarded to, and a term that only
+     * matches one would answer "no chats found".
+     *
+     * Its failure is not reported: one term is one question, and a server that refuses it refuses
+     * both lists, which would say the same thing twice. Either failure wears the retry footer.
+     */
+    private val archivedSearch = ConversationSearchController(
+        scope = viewModelScope,
+        search = { query, after -> searchConversations(query, after, ConversationList.Archive) },
+    )
+
     /** Keeps listing the last good page when a refresh fails: the picker reads, it does not write. */
     private val conversations: Flow<PagedList<ConversationPreview>> = flow {
         var lastLoaded: PagedList<ConversationPreview>? = null
@@ -98,7 +115,7 @@ internal class ForwardViewModel(
 
     /**
      * Everything about the device the picker needs, gathered so that the state stays one combine
-     * (`combine` reaches five typed flows, and this is three of them plus the two lists).
+     * (`combine` reaches five typed flows, and this is three of them plus the three lists).
      */
     private val environment: Flow<Environment> = combine(
         observeConnectivity(),
@@ -108,44 +125,55 @@ internal class ForwardViewModel(
         Environment(online, loadMoreStatus, forwardingTargetId)
     }
 
-    val state: StateFlow<ForwardUiState> = combine(conversations, search.state, environment) { stored, term, env ->
-        val shown = displayedForwardTargets(stored, term, env.isOnline)
-        ForwardUiState(
-            // Offline with nothing stored: the empty state with the banner, not placeholders — and
-            // while a term is in flight the empty list would read as "no chats match".
-            isLoading = !shown.isLoaded && (env.isOnline || term.isActive),
-            targets = shown.targets.toImmutableList(),
-            query = term.query,
-            canLoadMore = shown.canLoadMore,
-            // "More" is the next page of matches only while the matches are the server's; the
-            // stored pages keep the pager's own paging and its failures.
-            loadMoreStatus = if (shown.isServerAnswer) term.status else env.loadMoreStatus,
-            isSearchFailed = shown.isServerAnswer &&
-                term.status == LoadMoreStatus.Failed &&
-                shown.targets.isEmpty(),
-            isOffline = !env.isOnline,
-            forwardingTargetId = env.forwardingTargetId,
-        )
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ForwardUiState())
+    val state: StateFlow<ForwardUiState> =
+        combine(conversations, search.state, archivedSearch.state, environment) { stored, term, archived, env ->
+            val shown = displayedForwardTargets(stored, term, archived, env.isOnline)
+            ForwardUiState(
+                // Offline with nothing stored: the empty state with the banner, not placeholders — and
+                // while a term is in flight the empty list would read as "no chats match".
+                isLoading = !shown.isLoaded && (env.isOnline || term.isActive),
+                targets = shown.targets.toImmutableList(),
+                query = term.query,
+                canLoadMore = shown.canLoadMore,
+                // "More" is the next page of matches only while the matches are the server's; the
+                // stored pages keep the pager's own paging and its failures.
+                loadMoreStatus = if (shown.isServerAnswer) activeSearchStatus(term, archived) else env.loadMoreStatus,
+                isSearchFailed = shown.isServerAnswer &&
+                    shown.targets.isEmpty() &&
+                    (term.status == LoadMoreStatus.Failed || archived.status == LoadMoreStatus.Failed),
+                isOffline = !env.isOnline,
+                forwardingTargetId = env.forwardingTargetId,
+            )
+        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ForwardUiState())
 
     fun onAction(action: ForwardAction) {
         when (action) {
-            // The query arrives already normalized and debounced (R-PERF-10).
-            is ForwardAction.QueryChanged -> search.search(action.query)
+            // The query arrives already normalized and debounced (R-PERF-10). Both lists answer it.
+            is ForwardAction.QueryChanged -> {
+                search.search(action.query)
+                archivedSearch.search(action.query)
+            }
             is ForwardAction.SelectTarget -> forward(action.conversationId, action.title)
-            // While the rows are the server's answer, "more" means the next page of matches; while
-            // the search fell back to the device, it means the next stored page (R-PAGE-8).
-            ForwardAction.LoadMore ->
-                if (isSearchAnswering()) search.loadMore() else loadMore.loadMore()
-            ForwardAction.RetryLoadMore ->
-                if (isSearchAnswering()) search.retry() else loadMore.retry()
+            // While the rows are the server's answer, "more" means the next page of matches, the
+            // chats' before the archived ones'; while the search fell back to the device, it means
+            // the next stored page (R-PAGE-8).
+            ForwardAction.LoadMore -> when {
+                !isSearchAnswering() -> loadMore.loadMore()
+                search.state.value.hasMore -> search.loadMore()
+                else -> archivedSearch.loadMore()
+            }
+            ForwardAction.RetryLoadMore -> when {
+                !isSearchAnswering() -> loadMore.retry()
+                search.state.value.status == LoadMoreStatus.Failed -> search.retry()
+                else -> archivedSearch.retry()
+            }
         }
     }
 
     /**
      * Copies the message into [conversationId] at once. A second tap while one is running does
-     * nothing; after a success the sheet closes, so the row keeps its spinner until it does. A
-     * refusal puts the row back and is worded by the sheet (MC010, MC011, MC017 among them).
+     * nothing; the confirmation names the chat and offers the way to it, and a refusal puts the row
+     * back and is worded by the sheet (MC010, MC011, MC017 among them).
      */
     private fun forward(conversationId: String, title: String) {
         if (forwarding.value != null) return
@@ -155,18 +183,19 @@ internal class ForwardViewModel(
                 sourceId = MessageId(sourceMessageId),
                 targetConversationId = ConversationId(conversationId),
             )
+            // Whichever way it ends the row is released: on a success the sheet is closing anyway,
+            // and a row left spinning would take every later tap with it.
+            forwarding.value = null
             when (result) {
-                is AppResult.Success -> _effects.send(ForwardEffect.Forwarded(title))
-                is AppResult.Failure -> {
-                    forwarding.value = null
-                    _effects.send(ForwardEffect.ShowMessageError(result.error))
-                }
+                is AppResult.Success -> _effects.send(ForwardEffect.Forwarded(conversationId, title))
+                is AppResult.Failure -> _effects.send(ForwardEffect.ShowMessageError(result.error))
             }
         }
     }
 
     /** `true` while the rows on screen are the server's answer to the term (R-PAGE-8). */
-    private fun isSearchAnswering(): Boolean = isServerAnswering(search.state.value, isOnline.value)
+    private fun isSearchAnswering(): Boolean =
+        isServerAnswering(search.state.value, archivedSearch.state.value, isOnline.value)
 
     /**
      * Last in the class on purpose: an `init` block runs where it is written, and `viewModelScope`
@@ -179,16 +208,25 @@ internal class ForwardViewModel(
                 isOnline.value = online
                 // A search that fell back to the stored pages asks the server again the moment it
                 // can, instead of waiting for the user to retype the term (R-PAGE-8).
-                val current = search.state.value
-                if (online && current.isActive && current.status == LoadMoreStatus.Failed) search.retry()
+                if (online) retryFailedSearch(search)
+                if (online) retryFailedSearch(archivedSearch)
             }
         }
+    }
+
+    private fun retryFailedSearch(controller: ConversationSearchController) {
+        val current = controller.state.value
+        if (current.isActive && current.status == LoadMoreStatus.Failed) controller.retry()
     }
 
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L
     }
 }
+
+/** The status of the search that owns the next page of matches: the chats' before the archived ones'. */
+private fun activeSearchStatus(search: ConversationSearchState, archived: ConversationSearchState): LoadMoreStatus =
+    if (search.hasMore || search.status != LoadMoreStatus.Idle) search.status else archived.status
 
 /** Connectivity, the pager's status and the forward in flight. */
 @Serializable

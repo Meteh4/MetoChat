@@ -27,6 +27,8 @@ import kotlinx.serialization.UseSerializers
  * @property photoPath the private Storage path of the group's photo; `null` for a direct chat and
  *   for a group without a photo, which then wears the groups glyph.
  * @property isGroup a group chat: it wears the group photo (or the glyph) and its member count.
+ * @property isArchived a chat the user archived, which a term finds although the list under the
+ *   search box does not hold it: the row says so (ADR 0033).
  */
 @Immutable
 @Serializable
@@ -38,6 +40,7 @@ internal data class ForwardTargetUi(
     val avatarUrl: String? = null,
     val photoPath: String? = null,
     val isGroup: Boolean = false,
+    val isArchived: Boolean = false,
 )
 
 /**
@@ -53,8 +56,9 @@ internal data class ForwardTargetUi(
  * @property loadMoreStatus the state of that next page ([LoadMoreStatus]).
  * @property isSearchFailed the server could not answer the term (R-PAGE-8): the sheet offers the
  *   retry instead of wearing the empty result a real "nothing matches" wears.
- * @property isOffline the device has no connection: stored chats are listed, the search is matched
- *   on the device, and a forward waits in the outbox (§8.8).
+ * @property isOffline the device has no connection: stored chats are listed and the search is
+ *   matched on the device (§8.8). A forward that carries a file waits in the outbox like any send;
+ *   one the server copies needs a connection and says so (R-OFF-5, R-OFF-10).
  * @property forwardingTargetId the chat a tap is being forwarded into; `null` while none is.
  */
 @Immutable
@@ -100,11 +104,12 @@ internal sealed interface ForwardAction {
 internal sealed interface ForwardEffect {
 
     /**
-     * The message reached the chat named [targetTitle]: the sheet closes, and the confirmation is
-     * posted to the app-wide toaster, which outlives it.
+     * The message reached the chat [conversationId], which the row named [targetTitle]: the sheet
+     * closes, and the confirmation is posted to the app-wide toaster, which outlives it and offers
+     * the way there (ADR 0033 leaves no dead end).
      */
     @Serializable
-    data class Forwarded(val targetTitle: String) : ForwardEffect
+    data class Forwarded(val conversationId: String, val targetTitle: String) : ForwardEffect
 
     /** The forward itself was refused: the message is gone, the target blocks it, the network did. */
     @Serializable

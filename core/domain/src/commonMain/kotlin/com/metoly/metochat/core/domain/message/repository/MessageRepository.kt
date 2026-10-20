@@ -76,17 +76,28 @@ public interface MessageRepository {
     ): EmptyResult<MessageError>
 
     /**
-     * Forwards a stored message into another conversation (ADR 0005 §8).
+     * The stored copy of one message, or `null` when this device does not hold it. Reads the device
+     * database only (R-OFF-1): an action is offered on a message the user is looking at, which is a
+     * message this device has stored.
+     */
+    public suspend fun storedMessage(messageId: MessageId): Message?
+
+    /**
+     * Copies a message that carries **no file** into another conversation of the signed-in user
+     * (ADR 0005 §8): text, a location, a poll (without its votes) and a bundled sticker. The server
+     * writes the copy with a `client_id` of its own choosing, which makes a retried forward answer
+     * with the message the first attempt stored instead of storing a second one.
      *
-     * The source message's content is copied into [targetConversationId] with a fresh `client_id`;
-     * media reuses the same Storage path (one copy, two references). The call is online-only
-     * (like edit/delete/react) and fails with [MessageError.Network] when offline; the server
-     * validates membership and `canForward` semantics and may return [MessageError.ActionNotAllowed]
-     * or [MessageError.MessageNotFound].
+     * Like every action on a stored message this needs the server's answer, so it is online-only
+     * (R-OFF-10) and fails with [MessageError.Network] offline. The server refuses a target the
+     * caller is not in ([MessageError.ConversationNotFound]), a source that is gone, deleted for
+     * everyone or a membership event ([MessageError.MessageNotFound],
+     * [MessageError.ActionNotAllowed]), a direct chat where either side has blocked the other
+     * ([MessageError.Blocked]) and a message whose files it does not copy
+     * ([MessageError.ActionNotAllowed]) — that one is forwarded through [sendMessage] instead.
      *
-     * On success the repository writes the server's answer to the stored copy of the target
-     * conversation's newest page, so the forwarded message appears without waiting for the next
-     * sync.
+     * On success the server's answer is written to the target conversation's stored timeline when
+     * this device is watching it, so the copy appears without waiting for the next refresh.
      */
     public suspend fun forwardMessage(
         sourceMessageId: MessageId,

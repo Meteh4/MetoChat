@@ -1,68 +1,39 @@
 -- Copyright MetoChat contributors.
 -- =============================================================================================
--- Forwarding a message into another conversation (ADR 0005 §8).
+-- Forwarding a message into another conversation (ADR 0005 §8)
 --
--- Design notes:
--- * `forward_message(p_source_message_id, p_target_conversation_id, p_client_id)` copies the
---   source message's content into the target conversation with a fresh client id. Media attachments
---   reuse the same `storage_path` / `thumbnail_path` (same bytes, no re-upload). This keeps one
---   copy on disk (ADR 0014: `media_files` keyed by path, `MediaDownloads.fileKey`) and both
---   chats' bubbles in sync.
--- * The caller must be participant of both conversations; the source message must be active
---   (not deleted, unsupported or system) — mirrors `MessageActionPolicy.canForward`. The RPC
---   checks this again; the device clock may be off, so an offered action can still be refused
---   (MC010/MC011).
--- * `verified_chat_media` is NOT used here: it would reject a reused path whose first folder is
---   the source conversation, not the target. Forwarding trusts the existing attachment rows,
---   which themselves were verified at send time. Polls are forwarded via the poll tables.
--- * Storage RLS for `chat-media` is widened: a file is readable if it is in the caller's
---   conversation (existing rule) OR if it is referenced by a message in a conversation of the
---   caller (covers forwarded reuse). No object is duplicated.
--- * Poll votes are NOT carried over: the new poll starts at zero.
--- * New error codes: reuses MC010/MC011 and MC007/MC008; no new codes needed.
+-- A forward is a message the forwarder sends into a conversation of their own: a fresh client id
+-- (so a retried forward is stored once), the source's content copied verbatim, and none of the
+-- source's own history — no reply quote, no edit time, no reactions, no star, no poll votes.
+--
+-- Two paths, split by whether the message carries a file:
+--   * text, location, poll and a bundled sticker carry none, so this RPC copies the stored row in
+--     one round trip and the copy is exact (poll options keep their order, a location its point
+--     and label, a bundled sticker its id).
+--   * a message whose bytes live in Storage (photos, albums, videos, voice notes, audio files,
+--     documents, uploaded stickers) is forwarded by the app through the ordinary send path: it
+--     downloads the source file and uploads its own copy into the target's own folder
+--     (<target conversation>/<forwarder>/<client id>/). `message_attachments` therefore keeps one
+--     row per file (its `storage_path` stays unique), `verified_chat_media`, the Storage policies
+--     and "delete for everyone" stay exactly as they are, and a forwarded file is queued with
+--     every other send when the device is offline (R-OFF-5).
+--
+-- Checks, in the order they run: the caller is signed in (MC401); the three ids are there
+-- (MC008); the caller is in the target conversation (MC007); a repeated client id answers with the
+-- stored message, and with MC008 when that message belongs to another conversation; the source
+-- exists and is in a conversation of the caller (MC011); the source is not a tombstone, not a
+-- server-authored membership event and not a message with a file (MC010). A direct chat where
+-- either side has blocked the other is refused by the `messages_refuse_blocked` trigger on the
+-- insert below (MC017), the way `send_message` is refused: blocks are enforced by triggers, not by
+-- the code that writes the row (PROJECT_RULES §8.3).
+--
+-- The insert also inherits everything a send inherits, because it is a plain `messages` row:
+-- `handle_message_inserted` moves the conversation's last activity and signals its participants,
+-- and `handle_message_notification` pushes it (20261008200000, 20261016120000).
 -- =============================================================================================
 
 -- ---------------------------------------------------------------------------------------------
--- 1. Storage: allow reading a forwarded file in the target conversation
--- ---------------------------------------------------------------------------------------------
-
-drop policy if exists "Participants can read chat media" on storage.objects;
-
--- Helper: does `auth.uid()` participate in any conversation that references `p_path` ?
-create or replace function public.has_chat_media_reference(p_path text)
-returns boolean
-language sql
-stable
-security definer
-set search_path = ''
-as $$
-    select exists (
-        select 1
-        from public.message_attachments a
-        join public.messages m on m.id = a.message_id
-        where (a.storage_path = p_path or a.thumbnail_path = p_path)
-          and public.is_conversation_participant(m.conversation_id)
-    )
-    -- Polls/stickers without attachments have no path; location/text also need no file.
-    -- This function is only called for storage.objects, so false is correct then.
-$$;
-
-revoke execute on function public.has_chat_media_reference(text) from public, anon;
-grant execute on function public.has_chat_media_reference(text) to authenticated;
-
-create policy "Participants can read chat media"
-    on storage.objects for select
-    to authenticated
-    using (
-        bucket_id = 'chat-media'
-        and (
-            public.is_conversation_participant(public.chat_media_conversation_id(name))
-            or public.has_chat_media_reference(name)
-        )
-    );
-
--- ---------------------------------------------------------------------------------------------
--- 2. RPC: forward_message
+-- 1. RPC: forward_message
 -- ---------------------------------------------------------------------------------------------
 
 create or replace function public.forward_message(
@@ -80,13 +51,6 @@ declare
     source public.messages;
     existing public.messages;
     saved_id uuid;
-    source_kind public.message_kind;
-    v_body text;
-    v_lat double precision;
-    v_lon double precision;
-    v_label text;
-    v_poll record;
-    v_option record;
 begin
     if me is null then
         raise exception 'not_authenticated' using errcode = 'MC401';
@@ -95,16 +59,22 @@ begin
         raise exception 'invalid_message' using errcode = 'MC008';
     end if;
 
-    -- Caller must be in target conversation.
+    -- The target has to be a conversation of the caller: forwarding writes, it does not only read.
     if not exists (
-        select 1 from public.conversation_participants cp
-        where cp.conversation_id = p_target_conversation_id and cp.user_id = me
+        select 1
+        from public.conversation_participants cp
+        where cp.conversation_id = p_target_conversation_id
+          and cp.user_id = me
     ) then
         raise exception 'conversation_not_found' using errcode = 'MC007';
     end if;
 
-    -- Idempotency: same (sender, client_id) already stored → return it.
-    select m.* into existing from public.messages m where m.sender_id = me and m.client_id = p_client_id;
+    -- A retried forward keeps its client id, so the second call answers with the first message
+    -- instead of storing a copy of it (the app generates one id per attempt and reuses it).
+    select m.* into existing
+    from public.messages m
+    where m.sender_id = me
+      and m.client_id = p_client_id;
     if existing.id is not null then
         if existing.conversation_id <> p_target_conversation_id then
             raise exception 'invalid_message' using errcode = 'MC008';
@@ -113,101 +83,82 @@ begin
         return;
     end if;
 
-    -- Source must exist, be in a conversation of the caller, and be forwardable (not deleted/system/unsupported).
     select m.* into source from public.messages m where m.id = p_source_message_id;
-    if source.id is null then
-        raise exception 'message_not_found' using errcode = 'MC011';
-    end if;
-    if source.deleted_at is not null then
-        raise exception 'message_action_not_allowed' using errcode = 'MC010';
-    end if;
-    -- System messages are stored as kind 'system'; unsupported kinds are still stored as their enum
-    -- but the app shows them as unsupported. We disallow forwarding 'system' only; unsupported is
-    -- already filtered by policy but we keep server check permissive (allow unknown kinds to be forwarded as opaque).
-    if source.kind = 'system' then
-        raise exception 'message_action_not_allowed' using errcode = 'MC010';
-    end if;
-    if not exists (
-        select 1 from public.conversation_participants cp
-        where cp.conversation_id = source.conversation_id and cp.user_id = me
+
+    -- A message of a conversation the caller is not in does not exist as far as they are
+    -- concerned: the same answer as for an unknown id, so membership is never revealed.
+    if source.id is null or not exists (
+        select 1
+        from public.conversation_participants cp
+        where cp.conversation_id = source.conversation_id
+          and cp.user_id = me
     ) then
         raise exception 'message_not_found' using errcode = 'MC011';
     end if;
 
-    -- Blocked check: reuses existing block logic via send path? For direct chats, blocking is
-    -- enforced at send time; forwarding is a send, so we check the same: if target is direct and
-    -- either side blocked, refuse with MC017. Group forwards are not blocked by 1:1 blocks.
-    -- We reuse the is_user_blocked helper if present; otherwise skip (fail open for groups).
-    -- To keep this migration self-contained, we only check via conversation kind.
-    if exists (
-        select 1 from public.conversations c where c.id = p_target_conversation_id and c.kind = 'direct'
-    ) then
-        -- If either side blocked, `send_message` would have raised MC017. We mirror it by checking
-        -- user_blocks table when it exists.
-        if exists (
-            select 1 from information_schema.tables where table_schema = 'public' and table_name = 'user_blocks'
-        ) then
-            -- Dynamic check via existence of block row without unblocked_at.
-            if exists (
-                select 1 from public.user_blocks ub
-                where ub.blocked_at is not null and ub.unblocked_at is null
-                  and (
-                    (ub.blocker_id = me and ub.blocked_id in (
-                        select cp.user_id from public.conversation_participants cp where cp.conversation_id = p_target_conversation_id and cp.user_id <> me
-                    ))
-                    or
-                    (ub.blocked_id = me and ub.blocker_id in (
-                        select cp.user_id from public.conversation_participants cp where cp.conversation_id = p_target_conversation_id and cp.user_id <> me
-                    ))
-                  )
-            ) then
-                raise exception 'user_blocked' using errcode = 'MC017';
+    -- What this RPC does not copy: a tombstone, a membership event the server authored, and any
+    -- message that carries a file — the kinds that always do, and an uploaded sticker, which is a
+    -- `sticker` with an attachment row where a bundled one has its id in the body. Those go
+    -- through `send_message` with a copy of the file (MC010, like every other refused action).
+    if source.deleted_at is not null
+       or source.kind in ('system', 'image', 'multi_image', 'video', 'audio', 'audio_file', 'document')
+       or exists (
+           select 1 from public.message_attachments a where a.message_id = source.id
+       )
+    then
+        raise exception 'message_action_not_allowed' using errcode = 'MC010';
+    end if;
+
+    begin
+        insert into public.messages (
+            conversation_id, sender_id, client_id, kind, body, latitude, longitude, location_label
+        )
+        values (
+            p_target_conversation_id, me, p_client_id, source.kind, source.body,
+            source.latitude, source.longitude, source.location_label
+        )
+        returning id into saved_id;
+
+        -- A poll travels with its question (the message body) and its options, in their order;
+        -- its votes stay behind, so the copy starts at zero (20261015120100_polls.sql).
+        insert into public.message_polls (message_id, multiple)
+        select saved_id, p.multiple
+        from public.message_polls p
+        where p.message_id = source.id;
+
+        insert into public.message_poll_options (message_id, position, text)
+        select saved_id, o.position, o.text
+        from public.message_poll_options o
+        where o.message_id = source.id;
+    exception
+        when unique_violation then
+            -- Either the same client id raced with itself (answer with the row that won) or the
+            -- source was stored twice under one client id, which the app must not do (MC008).
+            select m.* into existing
+            from public.messages m
+            where m.sender_id = me
+              and m.client_id = p_client_id;
+            if existing.id is null or existing.conversation_id <> p_target_conversation_id then
+                raise exception 'invalid_message' using errcode = 'MC008';
             end if;
-        end if;
-    end if;
-
-    source_kind := source.kind;
-    v_body := source.body;
-    v_lat := source.latitude;
-    v_lon := source.longitude;
-    v_label := source.location_label;
-
-    -- Insert the new message row.
-    insert into public.messages (conversation_id, sender_id, client_id, kind, body, latitude, longitude, location_label)
-    values (p_target_conversation_id, me, p_client_id, source_kind, v_body, v_lat, v_lon, v_label)
-    returning id into saved_id;
-
-    -- Copy attachments with same storage_path (reuse, no new Storage object).
-    insert into public.message_attachments (
-        message_id, position, storage_path, mime_type, size_bytes, file_name, width, height, duration_ms, thumbnail_path, waveform
-    )
-    select saved_id, a.position, a.storage_path, a.mime_type, a.size_bytes, a.file_name, a.width, a.height, a.duration_ms, a.thumbnail_path, a.waveform
-    from public.message_attachments a
-    where a.message_id = p_source_message_id
-    order by a.position;
-
-    -- Copy polls (if any) – votes are NOT copied.
-    select * into v_poll from public.message_polls where message_id = p_source_message_id;
-    if found then
-        insert into public.message_polls (message_id, multiple) values (saved_id, v_poll.multiple);
-        for v_option in select * from public.message_poll_options where message_id = p_source_message_id order by position loop
-            insert into public.message_poll_options (message_id, position, text)
-            values (saved_id, v_option.position, v_option.text);
-        end loop;
-    end if;
+            return query select d.* from public.message_details d where d.id = existing.id;
+            return;
+    end;
 
     return query select d.* from public.message_details d where d.id = saved_id;
 end;
 $$;
 
+comment on function public.forward_message(uuid, uuid, uuid) is
+    'Copies an active message that carries no file into another conversation of the caller with a '
+    'fresh client id (ADR 0005 §8). A message with a file is forwarded by the app through '
+    'send_message, which uploads its own copy into the target''s folder.';
+
+-- ---------------------------------------------------------------------------------------------
+-- 2. Privileges: the RPC is for signed-in users only
+-- ---------------------------------------------------------------------------------------------
+
 revoke execute on function public.forward_message(uuid, uuid, uuid) from public, anon;
 grant execute on function public.forward_message(uuid, uuid, uuid) to authenticated;
 
--- ---------------------------------------------------------------------------------------------
--- 3. Privileges
--- ---------------------------------------------------------------------------------------------
--- has_chat_media_reference stays executable by authenticated via the storage policy's definer chain
--- (called from RLS, which runs as definer). No direct grant needed beyond earlier.
-
-comment on function public.forward_message(uuid, uuid, uuid) is
-    'Forwards a message into another conversation with a fresh client_id, reusing attachment paths (ADR 0005 §8).';
+notify pgrst, 'reload schema';

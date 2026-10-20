@@ -55,7 +55,12 @@ class ForwardTargetsTest {
     fun withoutATermTheStoredPageIsListed() {
         val stored = PagedList(items = listOf(directChat("c1"), groupChat("g1")), hasMore = true, isLoaded = true)
 
-        val shown = displayedForwardTargets(stored, ConversationSearchState(), isOnline = true)
+        val shown = displayedForwardTargets(
+            stored = stored,
+            search = ConversationSearchState(),
+            archived = ConversationSearchState(),
+            isOnline = true,
+        )
 
         assertEquals(listOf("c1", "g1"), shown.targets.map { it.conversationId })
         assertTrue(shown.canLoadMore)
@@ -77,7 +82,12 @@ class ForwardTargetsTest {
             isLoaded = true,
         )
 
-        val shown = displayedForwardTargets(stored, search, isOnline = true)
+        val shown = displayedForwardTargets(
+            stored = stored,
+            search = search,
+            archived = ConversationSearchState(query = "team", isLoaded = true),
+            isOnline = true,
+        )
 
         // The order and the set are the server's; each row is the stored copy when there is one.
         assertEquals(listOf("g1", "c1"), shown.targets.map { it.conversationId })
@@ -91,6 +101,7 @@ class ForwardTargetsTest {
         val shown = displayedForwardTargets(
             stored = PagedList(items = listOf(directChat("c1")), isLoaded = true),
             search = ConversationSearchState(query = "jane", status = LoadMoreStatus.Loading),
+            archived = ConversationSearchState(query = "jane"),
             isOnline = true,
         )
 
@@ -104,6 +115,7 @@ class ForwardTargetsTest {
         val shown = displayedForwardTargets(
             stored = PagedList(items = listOf(directChat("c1")), isLoaded = true),
             search = ConversationSearchState(query = "nobody", isLoaded = true),
+            archived = ConversationSearchState(query = "nobody", isLoaded = true),
             isOnline = true,
         )
 
@@ -127,6 +139,7 @@ class ForwardTargetsTest {
         val shown = displayedForwardTargets(
             stored = stored,
             search = ConversationSearchState(query = "jane", isLoaded = true, status = LoadMoreStatus.Failed),
+            archived = ConversationSearchState(query = "jane", isLoaded = true, status = LoadMoreStatus.Failed),
             isOnline = false,
         )
 
@@ -155,11 +168,53 @@ class ForwardTargetsTest {
         val answered = ConversationSearchState(query = "jane", conversations = listOf(directChat("c1")), isLoaded = true)
         val failed = ConversationSearchState(query = "jane", isLoaded = true, status = LoadMoreStatus.Failed)
 
-        assertFalse(isServerAnswering(idle, isOnline = true))
-        assertFalse(isServerAnswering(loading, isOnline = true))
-        assertTrue(isServerAnswering(answered, isOnline = true))
-        assertTrue(isServerAnswering(failed, isOnline = true))
+        assertFalse(isServerAnswering(idle, idle, isOnline = true))
+        assertFalse(isServerAnswering(loading, loading, isOnline = true))
+        assertTrue(isServerAnswering(answered, idle, isOnline = true))
+        // One term is one question, so both lists have to have answered before "nothing matches".
+        assertFalse(isServerAnswering(failed, loading, isOnline = true))
+        assertTrue(isServerAnswering(failed, failed, isOnline = true))
         // Offline the stored pages answer, so "more" belongs to the pager, not to the search.
-        assertFalse(isServerAnswering(failed, isOnline = false))
+        assertFalse(isServerAnswering(failed, failed, isOnline = false))
+    }
+
+    @Test
+    fun theMatchesOfBothListsAreListedChatsBeforeArchivedOnes() {
+        val shown = displayedForwardTargets(
+            stored = PagedList(items = listOf(directChat("c1")), isLoaded = true),
+            search = ConversationSearchState(
+                query = "jane",
+                conversations = listOf(directChat("c1", username = "jane")),
+                hasMore = true,
+                isLoaded = true,
+            ),
+            archived = ConversationSearchState(
+                query = "jane",
+                conversations = listOf(groupChat("a1", title = "Jane's archive")),
+                isLoaded = true,
+            ),
+            isOnline = true,
+        )
+
+        // Both lists hold a target a forward can go to; the archived row says where it lives.
+        assertEquals(listOf("c1", "a1"), shown.targets.map { it.conversationId })
+        assertEquals(listOf(false, true), shown.targets.map { it.isArchived })
+        assertTrue(shown.canLoadMore)
+        assertTrue(shown.isServerAnswer)
+    }
+
+    @Test
+    fun anArchivedMatchAloneIsAnAnswerNotAnEmptyResult() {
+        val shown = displayedForwardTargets(
+            stored = PagedList(items = listOf(directChat("c1")), isLoaded = true),
+            search = ConversationSearchState(query = "jane", isLoaded = true),
+            archived = ConversationSearchState(query = "jane", conversations = listOf(directChat("a1")), isLoaded = true),
+            isOnline = true,
+        )
+
+        assertEquals(listOf("a1"), shown.targets.map { it.conversationId })
+        assertTrue(shown.targets.single().isArchived)
+        assertTrue(shown.isLoaded)
+        assertTrue(shown.isServerAnswer)
     }
 }

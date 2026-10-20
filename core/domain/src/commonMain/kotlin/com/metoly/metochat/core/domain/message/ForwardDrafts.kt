@@ -1,0 +1,133 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.domain.message
+
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.map
+import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
+import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.media.MediaError
+import com.metoly.metochat.core.model.media.MediaFileKind
+import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.media.RecordedAudio
+import com.metoly.metochat.core.model.message.AudioAttachment
+import com.metoly.metochat.core.model.message.AudioFileAttachment
+import com.metoly.metochat.core.model.message.DocumentAttachment
+import com.metoly.metochat.core.model.message.ImageAttachment
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.StickerArt
+import com.metoly.metochat.core.model.message.VideoAttachment
+
+/**
+ * What forwarding [content] means (ADR 0005 §8): `null` when the message carries no file, so the
+ * server copies its stored row in one round trip, and a draft when it carries one, so the file is
+ * read from Storage and sent again through the ordinary send path. The target conversation then
+ * holds its own copy in its own folder, which keeps one attachment row per file and every Storage
+ * rule, and queues the forward with every other send while the device is offline (R-OFF-5).
+ *
+ * The draft keeps what the recipient sees: the caption, an album's photos in their order, a voice
+ * note's length and waveform, the name a document or an audio file was sent with. What it does not
+ * keep is what the copy makes again on its own: a video's poster frame is read from the copy, and
+ * the copy is the video as it was sent, untrimmed.
+ *
+ * A tombstone, a membership event and a kind this app version does not know are answered with
+ * `null` too; they never reach here, because [MessageActionPolicy.canForward] refuses them first.
+ */
+internal suspend fun forwardDraftOf(
+    content: MessageContent,
+    downloadMedia: DownloadMediaUseCase,
+): AppResult<MessageDraft?, MessageError> = when (content) {
+    is MessageContent.Text,
+    is MessageContent.Location,
+    is MessageContent.Poll,
+    is MessageContent.System,
+    MessageContent.Deleted,
+    MessageContent.Unsupported,
+    -> AppResult.Success(null)
+
+    is MessageContent.Sticker -> when (val art = content.art) {
+        // A bundled sticker is an id, so the server copies it like text.
+        is StickerArt.Bundled -> AppResult.Success(null)
+        is StickerArt.Uploaded -> art.image.localCopy(downloadMedia).map { MessageDraft.UploadedSticker(it) }
+    }
+
+    is MessageContent.Image -> content.image.localCopy(downloadMedia).map { MessageDraft.Images(listOf(it), content.caption) }
+
+    is MessageContent.MultiImage -> content.images.localCopies(downloadMedia).map { MessageDraft.Images(it, content.caption) }
+
+    is MessageContent.Video -> content.video.localCopy(downloadMedia).map { MessageDraft.Video(it, content.caption) }
+
+    is MessageContent.Audio -> content.audio.localCopy(downloadMedia).map { audio ->
+        MessageDraft.VoiceNote(RecordedAudio(audio, content.audio.durationMillis, content.audio.waveform))
+    }
+
+    is MessageContent.AudioFile -> content.audio.localCopy(downloadMedia).map { MessageDraft.AudioFile(it, content.caption) }
+
+    is MessageContent.Document -> content.document.localCopy(downloadMedia).map { MessageDraft.Document(it, content.caption) }
+}
+
+private suspend fun ImageAttachment.localCopy(downloadMedia: DownloadMediaUseCase): AppResult<LocalFile, MessageError> =
+    source.localCopy(downloadMedia, MediaFileKind.Image, mimeType, sizeBytes, sentName = null)
+
+private suspend fun VideoAttachment.localCopy(downloadMedia: DownloadMediaUseCase): AppResult<LocalFile, MessageError> =
+    source.localCopy(downloadMedia, MediaFileKind.Video, mimeType, sizeBytes, sentName = null)
+
+private suspend fun AudioAttachment.localCopy(downloadMedia: DownloadMediaUseCase): AppResult<LocalFile, MessageError> =
+    source.localCopy(downloadMedia, MediaFileKind.Audio, mimeType, sizeBytes, sentName = null)
+
+private suspend fun AudioFileAttachment.localCopy(downloadMedia: DownloadMediaUseCase): AppResult<LocalFile, MessageError> =
+    source.localCopy(downloadMedia, MediaFileKind.Audio, mimeType, sizeBytes, sentName = fileName)
+
+private suspend fun DocumentAttachment.localCopy(downloadMedia: DownloadMediaUseCase): AppResult<LocalFile, MessageError> =
+    source.localCopy(downloadMedia, MediaFileKind.Document, mimeType, sizeBytes, sentName = fileName)
+
+/** An album is one message: a photo that cannot be read fails the whole forward, not part of it. */
+private suspend fun List<ImageAttachment>.localCopies(downloadMedia: DownloadMediaUseCase): AppResult<List<LocalFile>, MessageError> {
+    val copies = mutableListOf<LocalFile>()
+    for (image in this) {
+        when (val copy = image.localCopy(downloadMedia)) {
+            is AppResult.Success -> copies += copy.data
+            is AppResult.Failure -> return copy
+        }
+    }
+    return AppResult.Success(copies)
+}
+
+/**
+ * The file of a forwarded attachment on this device: a file the device already holds is returned as
+ * it is, one that is only in Storage is downloaded first (ADR 0014 keeps it, so forwarding a file
+ * the user just watched costs nothing).
+ *
+ * [sentName] is the name the file was sent with and keeps; without one the copy is named after the
+ * last segment of its path, the way the device names every downloaded file.
+ */
+private suspend fun MediaSource.localCopy(
+    downloadMedia: DownloadMediaUseCase,
+    kind: MediaFileKind,
+    mimeType: String?,
+    sizeBytes: Long?,
+    sentName: String?,
+): AppResult<LocalFile, MessageError> {
+    // A stored file always knows its size — the server takes it from Storage. Without one there is
+    // nothing to send: the draft would be refused for the same reason.
+    if (sizeBytes == null) return AppResult.Failure(MessageError.FileUnreadable)
+    val name = sentName?.takeIf(String::isNotBlank) ?: copyName()
+    return when (val local = downloadMedia(this, name, kind, mimeType, sizeBytes)) {
+        is AppResult.Success -> AppResult.Success(LocalFile(local.data, name, sizeBytes, mimeType))
+        is AppResult.Failure -> AppResult.Failure(local.error.toForwardError())
+    }
+}
+
+private fun MediaSource.copyName(): String = when (this) {
+    is MediaSource.Remote -> path.substringAfterLast('/')
+    is MediaSource.Local -> uri.substringAfterLast('/')
+}.ifBlank { "file" }
+
+private fun MediaError.toForwardError(): MessageError = when (this) {
+    MediaError.Network -> MessageError.Network
+    MediaError.SessionExpired -> MessageError.SessionExpired
+    // The source bytes are gone or cannot be read, so there is nothing to copy.
+    MediaError.NotFound, MediaError.Unknown -> MessageError.FileUnreadable
+}
