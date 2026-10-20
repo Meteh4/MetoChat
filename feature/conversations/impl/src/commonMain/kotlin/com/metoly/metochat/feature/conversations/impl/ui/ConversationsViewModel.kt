@@ -61,7 +61,8 @@ import kotlinx.serialization.Serializable
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class ConversationsViewModel(
-    observeConversations: ObserveConversationsUseCase,
+    // A property, not a parameter: [conversationList] reads it after construction.
+    private val observeConversations: ObserveConversationsUseCase,
     observeOnlineUsers: ObserveOnlineUsersUseCase,
     observeConnectivity: ObserveConnectivityUseCase,
     loadMoreConversations: LoadMoreConversationsUseCase,

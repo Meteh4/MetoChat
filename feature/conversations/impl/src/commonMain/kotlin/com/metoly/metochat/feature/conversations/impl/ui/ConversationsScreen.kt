@@ -152,7 +152,7 @@ internal fun ConversationsDestination(
                     kind = MetoToastKind.Success,
                     action = MetoToastAction(
                         label = getString(Res.string.conversations_archive_undo),
-                        onAction = { onAction(ConversationsAction.SetArchived(effect.conversationId, !effect.archived)) },
+                        onAction = { viewModel.onAction(ConversationsAction.SetArchived(effect.conversationId, !effect.archived)) },
                     ),
                 )
             }

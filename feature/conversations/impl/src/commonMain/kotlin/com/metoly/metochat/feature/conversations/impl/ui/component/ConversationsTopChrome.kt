@@ -57,6 +57,7 @@ import com.metoly.metochat.feature.conversations.impl.resources.Res
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_action_add_friend
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_filter_all
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_filter_archived
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_filter_archived_unread
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_filter_muted
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_filter_unread
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_search_clear
