@@ -8,6 +8,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_add
 import com.metoly.metochat.core.designsystem.resources.ic_add_comment
 import com.metoly.metochat.core.designsystem.resources.ic_add_photo_alternate
 import com.metoly.metochat.core.designsystem.resources.ic_alternate_email
+import com.metoly.metochat.core.designsystem.resources.ic_archive
 import com.metoly.metochat.core.designsystem.resources.ic_arrow_back
 import com.metoly.metochat.core.designsystem.resources.ic_attach_file
 import com.metoly.metochat.core.designsystem.resources.ic_audiotrack
