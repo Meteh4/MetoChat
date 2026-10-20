@@ -2,7 +2,7 @@
 # ADR 0034: Composer drafts — the half-written message waits where it was written
 
 - **Status:** Accepted
-- **Date:** 2026-10-20
+- **Date:** 2026-10-21
 
 ## Context
 
@@ -45,6 +45,11 @@ for. Schema `13 → 14` (`MIGRATION_13_14`) creates the table and drops nothing;
 it like every other migration. Sign-out and account switches erase the table with the rest of the
 account's data (`clearAllTables`, R-OFF-6).
 
+The row leaves with the conversation it belongs to: deleting a chat and leaving a group already
+clear the stored conversation, its messages, its outbox and its read receipts in one transaction,
+and the draft is deleted there too — one place, whichever screen asked for the deletion. A chat
+that comes back after a newer message therefore comes back empty.
+
 ### 2. The draft is written by the ViewModel, after the typing pause
 
 `ChatComposer` already reports every edit from `snapshotFlow { state.text }` (R-PERF-10).
@@ -57,9 +62,10 @@ account's data (`clearAllTables`, R-OFF-6).
 - writes an **empty** draft immediately (0 ms): a blank field with no reply has nothing to save,
   and the row is deleted at once.
 
-The write path is serialized by a `Mutex`, and when the screen closes before the pause elapsed
-(`onCleared`) the last draft is flushed in the **application scope**, which outlives the screen —
-a back press right after typing loses nothing.
+The write path is serialized by a `Mutex`. When the screen goes away before the pause elapsed —
+`VisibilityChanged(false)` (back press, another app) and `onCleared` — the last draft is flushed in
+the **application scope**, which outlives the screen: a back press right after typing loses
+nothing, and neither does a process killed in the background.
 
 ### 3. Reading happens when the chat opens, and does not steal the keyboard
 
@@ -78,8 +84,8 @@ recognized (it equals the restored text) and is neither typing nor a new draft.
 - While the composer is in *edit* mode the stored draft is left untouched: the text in the field
   is a message being corrected, not something to come back to. Ending the edit — saved or
   cancelled — does not turn that message into a draft either.
-- A successful send clears the draft at once; so does deleting the chat (a chat that comes back
-  after a new message comes back empty).
+- A successful send clears the draft at once; deleting the chat (from the chat screen or the chat
+  list) and leaving a group delete it with the rest of the stored conversation.
 - Cancelling a reply keeps the text and drops only the quote — the draft follows the composer.
 - Drafts are **not** realtime and are **not** shared across devices: they never leave the device.
   A draft is the local continuation of a local field.
