@@ -63,6 +63,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_photo_camera
 import com.metoly.metochat.core.designsystem.resources.ic_photo_library
 import com.metoly.metochat.core.designsystem.resources.ic_play_arrow
 import com.metoly.metochat.core.designsystem.resources.ic_poll
+import com.metoly.metochat.core.designsystem.resources.ic_push_pin
 import com.metoly.metochat.core.designsystem.resources.ic_radio_unchecked
 import com.metoly.metochat.core.designsystem.resources.ic_redo
 import com.metoly.metochat.core.designsystem.resources.ic_remove
@@ -136,6 +137,7 @@ public object MetoIcons {
     public val PhotoLibrary: DrawableResource get() = Res.drawable.ic_photo_library
     public val PlayArrow: DrawableResource get() = Res.drawable.ic_play_arrow
     public val Poll: DrawableResource get() = Res.drawable.ic_poll
+    public val PushPin: DrawableResource get() = Res.drawable.ic_push_pin
     public val RadioUnchecked: DrawableResource get() = Res.drawable.ic_radio_unchecked
     public val Remove: DrawableResource get() = Res.drawable.ic_remove
     public val Reply: DrawableResource get() = Res.drawable.ic_reply

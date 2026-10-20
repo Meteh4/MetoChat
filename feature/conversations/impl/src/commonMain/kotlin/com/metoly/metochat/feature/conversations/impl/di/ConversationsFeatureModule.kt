@@ -20,6 +20,7 @@ val conversationsFeatureModule: Module = module {
             loadMoreConversations = get(),
             searchConversations = get(),
             deleteConversation = get(),
+            setConversationPinned = get(),
             clock = get(),
         )
     }

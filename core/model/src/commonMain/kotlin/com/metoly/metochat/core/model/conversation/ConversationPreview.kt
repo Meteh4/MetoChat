@@ -20,6 +20,8 @@ import kotlinx.serialization.Serializable
  * @property peerLastReadAt read cursor used to show Seen status; for groups, all other members must have read.
  * @property mutedUntil while in the future, notifications of this conversation are suppressed for
  *   the signed-in user; `null` when the conversation is not silenced ([MuteDuration]).
+ * @property pinnedAt when the signed-in user pinned the chat; `null` when it is not pinned. A pin
+ *   is per participant, and the pinned chats lead the chat list (ADR 0032).
  */
 @Serializable
 public data class ConversationPreview(
@@ -39,4 +41,9 @@ public data class ConversationPreview(
     val groupPhotoPath: String? = null,
     @Serializable(with = InstantIso8601Serializer::class)
     val mutedUntil: Instant? = null,
-)
+    @Serializable(with = InstantIso8601Serializer::class)
+    val pinnedAt: Instant? = null,
+) {
+    /** The signed-in user pinned this chat (ADR 0032). */
+    val isPinned: Boolean get() = pinnedAt != null
+}

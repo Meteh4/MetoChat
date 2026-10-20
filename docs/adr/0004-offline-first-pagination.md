@@ -31,7 +31,7 @@ app versions keep working.
 | List | RPC | Order (total) |
 | --- | --- | --- |
 | Messages | `get_messages` (M3/M4) | `created_at desc, id desc` |
-| Conversations | `get_my_conversations` | `coalesce(last_message_at, created_at) desc, id desc` |
+| Conversations | `get_my_conversations` | `pinned first` ([ADR 0032](0032-conversation-pinning.md)), then `coalesce(last_message_at, created_at) desc, id desc` |
 | Friends | `get_friends` | `profile_sort_key(display_name, username) collate "C", id` |
 | Incoming requests | `get_incoming_friend_requests` | `created_at desc, id desc` |
 

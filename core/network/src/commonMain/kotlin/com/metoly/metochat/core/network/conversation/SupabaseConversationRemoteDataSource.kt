@@ -27,6 +27,7 @@ internal class SupabaseConversationRemoteDataSource(
                 buildJsonObject {
                     put("p_before_activity_at", before?.lastActivityAt?.toString())
                     put("p_before_id", before?.id)
+                    put("p_before_pinned", before?.pinned)
                     put("p_limit", limit)
                 },
             )
@@ -44,6 +45,7 @@ internal class SupabaseConversationRemoteDataSource(
                     put("p_query", query)
                     put("p_before_activity_at", before?.lastActivityAt?.toString())
                     put("p_before_id", before?.id)
+                    put("p_before_pinned", before?.pinned)
                     put("p_limit", limit)
                 },
             )
@@ -70,6 +72,16 @@ internal class SupabaseConversationRemoteDataSource(
             buildJsonObject {
                 put("p_conversation_id", conversationId)
                 put("p_last_message_id", lastMessageId)
+            },
+        )
+    }
+
+    override suspend fun setConversationPinned(conversationId: String, pinned: Boolean) {
+        supabase.postgrest.rpc(
+            "set_conversation_pinned",
+            buildJsonObject {
+                put("p_conversation_id", conversationId)
+                put("p_pinned", pinned)
             },
         )
     }

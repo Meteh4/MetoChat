@@ -10,6 +10,7 @@ import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUs
 import com.metoly.metochat.core.domain.conversation.usecase.LoadMoreConversationsUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.SearchConversationsUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.SetConversationPinnedUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
@@ -55,6 +56,7 @@ internal class ConversationsViewModel(
     loadMoreConversations: LoadMoreConversationsUseCase,
     searchConversations: SearchConversationsUseCase,
     private val deleteConversation: DeleteConversationUseCase,
+    private val setConversationPinned: SetConversationPinnedUseCase,
     private val clock: Clock,
     private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
 ) : ViewModel() {
@@ -184,6 +186,7 @@ internal class ConversationsViewModel(
             }
             ConversationsAction.ConfirmDeletion -> delete()
             ConversationsAction.DismissDeletion -> deletion.update { current -> if (current.isDeleting) current else DeletionState() }
+            is ConversationsAction.SetPinned -> setPinned(ConversationId(action.conversationId), action.pinned)
             ConversationsAction.OpenSearch -> listing.update { current -> current.copy(isSearchOpen = true) }
             ConversationsAction.CloseSearch -> {
                 listing.update { current -> current.copy(isSearchOpen = false, query = "") }
@@ -215,6 +218,17 @@ internal class ConversationsViewModel(
             if (result is AppResult.Success) deletedIds.update { ids -> ids + pending.conversationId }
             deletion.value = DeletionState()
             if (result is AppResult.Failure) _effects.send(ConversationsEffect.ShowDeleteError(result.error))
+        }
+    }
+
+    /**
+     * Pins or unpins a chat (ADR 0032). The stored row moves at once — the list reorders itself —
+     * and a refusal from the server puts it back, which is what the toast reports.
+     */
+    private fun setPinned(conversationId: ConversationId, pinned: Boolean) {
+        viewModelScope.launch {
+            val result = setConversationPinned(conversationId, pinned)
+            if (result is AppResult.Failure) _effects.send(ConversationsEffect.ShowPinError(result.error))
         }
     }
 

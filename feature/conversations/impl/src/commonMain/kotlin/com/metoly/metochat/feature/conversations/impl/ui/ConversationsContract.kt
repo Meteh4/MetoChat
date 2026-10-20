@@ -20,7 +20,8 @@ import kotlinx.serialization.UseSerializers
  * stays visible while it is refreshed in the background.
  * @property canLoadMore more conversations can be shown (stored, or on the server while online).
  * @property isOffline the device has no connection: stored data is shown, changes wait.
- * @property pendingDeletion the chat the user long-pressed, asked to confirm its deletion.
+ * @property pendingDeletion the chat whose deletion the user asked for in its menu, waiting for
+ *   the confirmation dialog.
  * @property isDeleting that chat is being deleted.
  * @property query the term the typing settled on (R-PERF-10); already folded and matched against
  *   the rows (R-COMP-53). The field's keystrokes live in the screen's `TextFieldState`.
@@ -78,6 +79,13 @@ internal sealed interface ConversationsAction {
     @Serializable
     data object DismissDeletion : ConversationsAction
 
+    /**
+     * "Pin" / "Unpin" in a chat's menu: pins the chat so it leads the list, or unpins it
+     * ([pinned] is the state the user asked for, not the current one).
+     */
+    @Serializable
+    data class SetPinned(val conversationId: String, val pinned: Boolean) : ConversationsAction
+
     /** The search button was tapped: the search bar takes the top chrome's place. */
     @Serializable
     data object OpenSearch : ConversationsAction
@@ -108,4 +116,8 @@ internal sealed interface ConversationsEffect {
 
     @Serializable
     data class ShowDeleteError(val error: ConversationError) : ConversationsEffect
+
+    /** Pinning (or unpinning) the chat failed; the row went back to how it was. */
+    @Serializable
+    data class ShowPinError(val error: ConversationError) : ConversationsEffect
 }

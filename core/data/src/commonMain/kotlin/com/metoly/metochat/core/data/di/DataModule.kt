@@ -150,6 +150,7 @@ public val dataModule: Module = module {
             transactions = get(),
             owner = get(),
             network = get(),
+            clock = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
     }

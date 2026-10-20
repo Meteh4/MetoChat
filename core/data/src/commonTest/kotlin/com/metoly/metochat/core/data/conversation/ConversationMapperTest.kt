@@ -12,6 +12,7 @@ import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 import kotlin.time.Instant
 
 class ConversationMapperTest {
@@ -58,6 +59,24 @@ class ConversationMapperTest {
             ),
             preview.participants,
         )
+        assertEquals(preview, preview.toEntity().toDomain())
+    }
+
+    @Test
+    fun pinnedPreviewSurvivesTheStoredCopy() {
+        val pinnedAt = Instant.parse("2026-10-20T08:00:00Z")
+        val dto = ConversationPreviewDto(
+            conversationId = "chat-id",
+            createdAt = Instant.parse("2026-10-10T09:00:00Z"),
+            peerId = "peer-id",
+            peerUsername = "peer",
+            pinnedAt = pinnedAt,
+        )
+
+        val preview = dto.toDomain()
+
+        assertEquals(pinnedAt, preview.pinnedAt)
+        assertTrue(preview.isPinned)
         assertEquals(preview, preview.toEntity().toDomain())
     }
 }

@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.paging
 
+import com.metoly.metochat.core.database.entity.ConversationKeyRow
 import com.metoly.metochat.core.database.entity.NameKeyRow
 import com.metoly.metochat.core.database.entity.TimeKeyRow
 import kotlinx.serialization.Serializable
@@ -19,6 +20,26 @@ internal data class TimeKey(val micros: Long, val id: String)
  */
 @Serializable
 internal data class NameKey(val sortKey: String, val id: String)
+
+/**
+ * Position of a conversation in the chat list: the pinned chats lead, then the newest activity, then
+ * the id — exactly the order of `get_my_conversations` and of the `conversations` table (ADR 0032).
+ *
+ * [pinned] has a default so a paging state written before the pin existed still decodes; it then
+ * counts as unpinned, which at worst makes the pager refetch the stored tail.
+ */
+@Serializable
+internal data class ConversationKey(
+    val pinned: Boolean = false,
+    val micros: Long,
+    val id: String,
+)
+
+/** Pinned conversations first, then newest activity: a smaller key comes first in the list. */
+internal val PinnedFirstNewest: Comparator<ConversationKey> =
+    compareByDescending<ConversationKey> { it.pinned }
+        .thenByDescending { it.micros }
+        .thenByDescending { it.id }
 
 /** Newest first: a smaller key comes first in the list. */
 internal val NewestFirst: Comparator<TimeKey> =
@@ -50,6 +71,9 @@ internal fun compareCodePoints(a: String, b: String): Int {
 }
 
 internal fun TimeKeyRow.toStoredKey(): StoredKey<TimeKey> = StoredKey(id, TimeKey(micros, id))
+
+internal fun ConversationKeyRow.toStoredKey(): StoredKey<ConversationKey> =
+    StoredKey(id, ConversationKey(pinned = pinnedAtMicros != null, micros = micros, id = id))
 
 internal fun NameKeyRow.toStoredKey(): StoredKey<NameKey> = StoredKey(id, NameKey(sortKey, id))
 

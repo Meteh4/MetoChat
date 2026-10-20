@@ -46,4 +46,7 @@ public data class ConversationPreviewDto(
     @SerialName("participants") val participants: List<ConversationParticipantDto> = emptyList(),
     @Serializable(with = InstantIso8601Serializer::class)
     @SerialName("muted_until") val mutedUntil: Instant? = null,
+    /** When the signed-in user pinned the chat; `null` when it is not pinned (ADR 0032). */
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("pinned_at") val pinnedAt: Instant? = null,
 )
