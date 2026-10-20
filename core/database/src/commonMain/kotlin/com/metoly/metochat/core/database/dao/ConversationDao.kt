@@ -8,6 +8,7 @@ import androidx.room3.Upsert
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.ConversationKeyRow
 import com.metoly.metochat.core.database.entity.TimeKeyRow
+import com.metoly.metochat.core.database.entity.UnreadCountRow
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -61,12 +62,14 @@ public interface ConversationDao {
     )
     public suspend fun archivedKeys(kind: String): List<ConversationKeyRow>
 
-    /** Unread messages waiting in the Archive, for the count its filter pill wears (ADR 0033). */
-    @Query(
-        "SELECT COALESCE(SUM(unread_count), 0) FROM conversations " +
-            "WHERE kind = :kind AND archived_at_micros IS NOT NULL",
-    )
-    public fun observeArchivedUnread(kind: String): Flow<Int>
+    /**
+     * The unread count of every archived conversation, for the count its filter pill wears
+     * (ADR 0033). One row per archived chat, summed in Kotlin: Room's code generation cannot type
+     * a `COALESCE(SUM(...), 0)` column and refuses to compile the generated DAO, while a plain
+     * column projection is a type it knows.
+     */
+    @Query("SELECT unread_count FROM conversations WHERE kind = :kind AND archived_at_micros IS NOT NULL")
+    public fun observeArchivedUnreadCounts(kind: String): Flow<List<UnreadCountRow>>
 
     @Upsert
     public suspend fun upsert(conversations: List<ConversationEntity>)

@@ -181,9 +181,14 @@ internal class OfflineFirstConversationRepository(
             }
         }
 
-    /** The unread messages waiting in the Archive, for the count its filter pill wears (ADR 0033). */
+    /**
+     * The unread messages waiting in the Archive, for the count its filter pill wears (ADR 0033).
+     * Summed here rather than in SQL (see `ConversationDao.observeArchivedUnreadCounts`): only the
+     * archived rows are read, one small column each.
+     */
     override fun observeArchivedUnreadCount(): Flow<Int> =
-        conversations.observeArchivedUnread(ConversationKind.Direct.value)
+        conversations.observeArchivedUnreadCounts(ConversationKind.Direct.value)
+            .map { rows -> rows.sumOf { it.unreadCount } }
 
     override suspend fun loadMoreConversations(list: ConversationList): EmptyResult<ConversationError> {
         val userId = owner.userId.value ?: return AppResult.Failure(ConversationError.SessionExpired)

@@ -7,6 +7,7 @@ import com.metoly.metochat.core.database.dao.ConversationDao
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.ConversationKeyRow
 import com.metoly.metochat.core.database.entity.TimeKeyRow
+import com.metoly.metochat.core.database.entity.UnreadCountRow
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
 import com.metoly.metochat.core.network.conversation.dto.ConversationCursorDto
 import com.metoly.metochat.core.network.conversation.dto.ConversationPreviewDto
@@ -96,8 +97,10 @@ internal class FakeConversationDao : ConversationDao {
             .filter { it.kind == kind && it.archivedAtMicros != null }
             .map { ConversationKeyRow(id = it.id, pinnedAtMicros = it.pinnedAtMicros, micros = it.lastActivityMicros) }
 
-    override fun observeArchivedUnread(kind: String): Flow<Int> = rows.map { all ->
-        all.values.filter { it.kind == kind && it.archivedAtMicros != null }.sumOf { it.unreadCount }
+    override fun observeArchivedUnreadCounts(kind: String): Flow<List<UnreadCountRow>> = rows.map { all ->
+        all.values
+            .filter { it.kind == kind && it.archivedAtMicros != null }
+            .map { UnreadCountRow(unreadCount = it.unreadCount) }
     }
 
     override suspend fun upsert(conversations: List<ConversationEntity>) {
