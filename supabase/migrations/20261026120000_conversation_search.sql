@@ -83,6 +83,7 @@ as $$
             coalesce(c.last_message_at, c.created_at) as activity_at,
             mine.user_id as my_id,
             mine.last_read_at as my_last_read_at,
+            mine.cleared_at as my_cleared_at,
             other.user_id as peer_id,
             profile.username,
             profile.display_name,
@@ -184,6 +185,7 @@ as $$
               and m.sender_id <> page.my_id
               and m.deleted_at is null
               and (page.my_last_read_at is null or m.created_at > page.my_last_read_at)
+              and (page.my_cleared_at is null or m.created_at > page.my_cleared_at)
               and not exists (
                   select 1
                   from public.message_hidden h

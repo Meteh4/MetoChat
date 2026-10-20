@@ -21,7 +21,9 @@ import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationListFilter
+import com.metoly.metochat.feature.conversations.impl.ui.model.displayedConversations
 import com.metoly.metochat.feature.conversations.impl.ui.model.filteredBy
+import com.metoly.metochat.feature.conversations.impl.ui.model.isServerAnswering
 import com.metoly.metochat.feature.conversations.impl.ui.model.toItemUi
 import kotlin.time.Clock
 import kotlinx.collections.immutable.toImmutableList
@@ -31,6 +33,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
@@ -58,6 +61,21 @@ internal class ConversationsViewModel(
 
     private val _effects = Channel<ConversationsEffect>(Channel.BUFFERED)
     val effects: Flow<ConversationsEffect> = _effects.receiveAsFlow()
+
+    /** The connection as the list last heard it; a field, because the search's routing needs it now. */
+    private val isOnline = MutableStateFlow(false)
+
+    init {
+        viewModelScope.launch {
+            observeConnectivity().distinctUntilChanged().collect { online ->
+                isOnline.value = online
+                // A search that fell back to the stored pages asks the server again the moment it
+                // can, instead of waiting for the user to retype the term (R-PAGE-8).
+                val current = search.state.value
+                if (online && current.isActive && current.status == LoadMoreStatus.Failed) search.retry()
+            }
+        }
+    }
 
     private val deletion = MutableStateFlow(DeletionState())
 
@@ -116,36 +134,28 @@ internal class ConversationsViewModel(
 
     val state: StateFlow<ConversationsUiState> = combine(conversations, environment, controls) { paged, env, control ->
         val searchState = control.search
-        val matches = searchState.conversations
-        // While a term is searched, the list is the server's matches. Until they arrive the list is
-        // not known yet (placeholders, not "no chats match"); when the server cannot answer — the
-        // device is offline — the stored pages answer, matched on the device (§8.8).
-        val shown = when {
-            !searchState.isActive -> paged
-            matches.isNotEmpty() -> PagedList(items = matches, hasMore = searchState.hasMore, isLoaded = true)
-            !searchState.isLoaded -> PagedList()
-            else -> paged
-        }
-        // A server answer already matched these rows on the peer's name, the handle and the newest
+        // Online the term is the server's question, offline it is matched against the stored pages
+        // (R-PAGE-8, §8.8); `displayedConversations` holds that decision and its tests.
+        val shown = displayedConversations(paged, searchState, env.isOnline)
+        // A server answer already matched its rows on the peer's name, the handle and the newest
         // message, so the device's own pass — which reads a formatted preview, not the message text
         // — would drop rows the server found. It runs only for the stored pages, the offline answer.
-        val onServerMatches = searchState.isActive && matches.isNotEmpty()
-        val term = if (onServerMatches) "" else control.listing.query
+        val term = if (shown.isServerAnswer) "" else control.listing.query
         val zone = timeZone()
         val now = clock.now()
         val today = MetoDateTimeFormatter.localDate(now, zone)
         ConversationsUiState(
             // Offline with nothing stored: the empty state with the offline banner, not placeholders.
-            isLoading = !shown.isLoaded && env.isOnline,
-            conversations = shown.items
+            isLoading = !shown.list.isLoaded && env.isOnline,
+            conversations = shown.list.items
                 .map { it.toItemUi(env.onlineUserIds, zone, today, now) }
                 .filteredBy(term, control.listing.filter)
                 .toImmutableList(),
             // "More" is the next page of matches only while the matches are the server's; the
             // stored pages — the offline answer — keep the pager's own paging and its failures,
             // so a search that fell back to the device never wears the search's error footer.
-            canLoadMore = if (onServerMatches) searchState.hasMore else shown.hasMore,
-            loadMoreStatus = if (onServerMatches) searchState.status else env.loadMoreStatus,
+            canLoadMore = shown.list.hasMore,
+            loadMoreStatus = if (shown.isServerAnswer) searchState.status else env.loadMoreStatus,
             isOffline = !env.isOnline,
             pendingDeletion = env.deletion.pending,
             isDeleting = env.deletion.isDeleting,
@@ -157,11 +167,12 @@ internal class ConversationsViewModel(
 
     fun onAction(action: ConversationsAction) {
         when (action) {
-            // While a term is searched, "more" means the next page of matches (R-PAGE-8).
+            // While the rows are the server's answer, "more" means the next page of matches; while
+            // the search fell back to the device, it means the next stored page (R-PAGE-8).
             ConversationsAction.LoadMore ->
-                if (search.state.value.isActive) search.loadMore() else loadMore.loadMore()
+                if (isSearchAnswering()) search.loadMore() else loadMore.loadMore()
             ConversationsAction.RetryLoadMore ->
-                if (search.state.value.isActive) search.retry() else loadMore.retry()
+                if (isSearchAnswering()) search.retry() else loadMore.retry()
             is ConversationsAction.RequestDeletion -> deletion.update { current ->
                 if (current.isDeleting) current else DeletionState(pending = ConversationDeletionUi(action.conversationId, action.title))
             }
@@ -184,6 +195,9 @@ internal class ConversationsViewModel(
             }
         }
     }
+
+    /** `true` while the rows on screen are the server's answer to the term (R-PAGE-8). */
+    private fun isSearchAnswering(): Boolean = isServerAnswering(search.state.value, isOnline.value)
 
     /** Deletes the chat for this user; the list drops it as soon as the device copy is gone. */
     private fun delete() {
