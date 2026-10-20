@@ -40,6 +40,36 @@ private fun ForwardSheetDarkPreview() {
     )
 }
 
+/**
+ * A term the server answered from both lists: the chats' matches first, then the archived ones,
+ * each saying where it lives in its second line (ADR 0005 §8).
+ */
+private val PreviewSearchTargets = persistentListOf(
+    ForwardTargetUi(conversationId = "c1", title = "Alex Rivera", handle = "@alex"),
+    ForwardTargetUi(
+        conversationId = "a1",
+        title = "Alex (work)",
+        handle = "@alex.work",
+        isArchived = true,
+    ),
+    ForwardTargetUi(
+        conversationId = "a2",
+        title = "Old team",
+        memberCount = 6,
+        isGroup = true,
+        isArchived = true,
+    ),
+)
+
+@Preview
+@Composable
+private fun ForwardSheetSearchPreview() {
+    ForwardPreview(
+        ForwardUiState(isLoading = false, targets = PreviewSearchTargets, query = "alex"),
+        darkTheme = true,
+    )
+}
+
 @Preview
 @Composable
 private fun ForwardSheetEmptyPreview() {
