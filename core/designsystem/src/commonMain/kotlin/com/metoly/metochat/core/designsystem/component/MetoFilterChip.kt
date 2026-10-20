@@ -5,6 +5,7 @@ package com.metoly.metochat.core.designsystem.component
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -15,6 +16,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
@@ -53,7 +55,7 @@ private const val PRESSED_SCALE = 0.96f
  *
  * @param selected Whether this chip is the chosen one of its strip.
  * @param icon An optional leading icon (a content kind), drawn in the content color.
- * @param colors The four states' colors, from [MetoFilterChipDefaults.colors] (R-COMP-12).
+ * @param colors The colors of every state, from [MetoFilterChipDefaults.colors] (R-COMP-12).
  * @param label The chip's name.
  */
 @Composable
@@ -87,14 +89,16 @@ public fun MetoFilterChip(
         LocalContentColor provides contentColor,
         LocalTextStyle provides textStyle,
     ) {
-        Row(
+        // The chip is 34dp tall, but a finger gets [MetoSpacing.touchTarget]: the touch target is
+        // the outer box, the visible pill is the row inside it, so the strip keeps its quiet look
+        // and the chip still meets the family's minimum (R-COMP-20, as the icon buttons do).
+        Box(
             modifier = modifier
+                .minimumInteractiveComponentSize()
                 .graphicsLayer {
                     scaleX = pressScale
                     scaleY = pressScale
                 }
-                .clip(CircleShape)
-                .drawBehind { drawRect(if (enabled) container else colors.disabledContainerColor) }
                 .selectable(
                     selected = selected,
                     interactionSource = interactionSource,
@@ -102,20 +106,27 @@ public fun MetoFilterChip(
                     enabled = enabled,
                     role = Role.RadioButton,
                     onClick = onClick,
-                )
-                .heightIn(min = ChipMinHeight)
-                .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.xs),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+                ),
+            contentAlignment = Alignment.Center,
         ) {
-            if (icon != null) {
-                Icon(
-                    painter = painterResource(icon),
-                    contentDescription = null,
-                    modifier = Modifier.size(ChipIconSize),
-                )
+            Row(
+                modifier = Modifier
+                    .clip(CircleShape)
+                    .drawBehind { drawRect(if (enabled) container else colors.disabledContainerColor) }
+                    .heightIn(min = ChipMinHeight)
+                    .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.xs),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+            ) {
+                if (icon != null) {
+                    Icon(
+                        painter = painterResource(icon),
+                        contentDescription = null,
+                        modifier = Modifier.size(ChipIconSize),
+                    )
+                }
+                label()
             }
-            label()
         }
     }
 }

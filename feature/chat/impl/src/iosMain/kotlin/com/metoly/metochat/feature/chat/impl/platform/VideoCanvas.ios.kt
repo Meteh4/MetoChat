@@ -23,6 +23,7 @@ import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import co.touchlab.kermit.Logger
 import io.github.kdroidfilter.composemediaplayer.DefaultVideoPlayerState
 import io.github.kdroidfilter.composemediaplayer.VideoPlayerState
 import kotlinx.cinterop.ByteVar
@@ -64,6 +65,9 @@ import platform.VideoToolbox.VTPixelTransferSessionInvalidate
 import platform.VideoToolbox.VTPixelTransferSessionTransferImage
 import platform.posix.memcpy
 import kotlin.math.roundToInt
+
+/** Frame-pump diagnostics; a pump error is a warning, the rest is chatter. */
+private val log = Logger.withTag("VideoFrames")
 
 /**
  * The iOS video canvas (ADR 0031).
@@ -157,7 +161,7 @@ private fun rememberVideoFrame(playerState: VideoPlayerState): State<ImageBitmap
                         attached?.removeOutput(output)
                         item.addOutput(output)
                         attached = item
-                        println("[MetoVideoFrames] output attached to item")
+                        log.d { "Video output attached to the item" }
                     }
                     val time = player.currentTime()
                     val seconds = CMTimeGetSeconds(time)
@@ -168,14 +172,14 @@ private fun rememberVideoFrame(playerState: VideoPlayerState): State<ImageBitmap
                     if (buffer == null) {
                         misses++
                         if (misses == 60 || misses % 600 == 0) {
-                            println("[MetoVideoFrames] no buffer yet after $misses tries")
+                            log.d { "No video frame yet after $misses tries" }
                         }
                         continue
                     }
                     try {
                         buffers.copyFrom(buffer)?.let { image ->
                             if (frame.value == null) {
-                                println("[MetoVideoFrames] first frame ${image.width}x${image.height}")
+                                log.d { "First video frame ${image.width}x${image.height}" }
                             }
                             frame.value = image
                         }
@@ -184,7 +188,8 @@ private fun rememberVideoFrame(playerState: VideoPlayerState): State<ImageBitmap
                     }
                     misses = 0
                 } catch (t: Throwable) {
-                    println("[MetoVideoFrames] pump error: $t")
+                    // One bad frame must not end the pump; the next tick tries again.
+                    log.w(t) { "Reading a video frame failed" }
                 }
             }
         } finally {
@@ -229,7 +234,7 @@ private class FrameBitmaps {
             convertToBgra(buffer, width, height) ?: return null
         }
         if (CVPixelBufferLockBaseAddress(source, kCVPixelBufferLock_ReadOnly) != 0) {
-            println("[MetoVideoFrames] pixel buffer lock failed")
+            log.w { "Locking a video frame buffer failed" }
             return null
         }
         try {
@@ -273,12 +278,12 @@ private class FrameBitmaps {
             memScoped {
                 val slot = alloc<CPointerVar<ByteVar>>()
                 if (VTPixelTransferSessionCreate(null, slot.ptr.reinterpret()) != 0) {
-                    println("[MetoVideoFrames] pixel transfer session create failed")
+                    log.w { "Creating the pixel transfer session failed" }
                     return null
                 }
                 transferSession = slot.value
             }
-            println("[MetoVideoFrames] converting frames via VTPixelTransfer")
+            log.d { "Converting video frames through VTPixelTransfer" }
         }
         val session = transferSession ?: return null
         if (scratch == null || scratchWidth != width || scratchHeight != height) {
@@ -295,7 +300,7 @@ private class FrameBitmaps {
                     slot.ptr.reinterpret(),
                 )
                 if (created != 0) {
-                    println("[MetoVideoFrames] scratch buffer create failed ($created)")
+                    log.w { "Creating the scratch pixel buffer failed ($created)" }
                     return null
                 }
                 scratch = slot.value?.reinterpret()
@@ -305,7 +310,7 @@ private class FrameBitmaps {
         }
         val destination = scratch ?: return null
         if (VTPixelTransferSessionTransferImage(session.reinterpret(), buffer, destination) != 0) {
-            println("[MetoVideoFrames] pixel transfer failed")
+            log.w { "Converting a video frame to BGRA failed" }
             return null
         }
         return destination
