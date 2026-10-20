@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyRow
@@ -32,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.metoly.metochat.core.designsystem.component.MetoFilterChip
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -70,7 +70,6 @@ private val ThumbnailSize = 52.dp
 private val ActionIconSize = 18.dp
 private val ActionButtonSize = 32.dp
 private val KindIconSize = 14.dp
-private val FilterChipMinHeight = 34.dp
 
 /**
  * Horizontal filter strip for narrowing starred messages by content category.
@@ -88,32 +87,12 @@ internal fun StarredFilterRow(
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
     ) {
         items(items = filters, key = { it.name }) { filter ->
-            val isSelected = filter == selected
-            val colors = MaterialTheme.colorScheme
-            Surface(
+            MetoFilterChip(
+                selected = filter == selected,
                 onClick = { onSelect(filter) },
-                shape = CircleShape,
-                color = if (isSelected) colors.primary else colors.surfaceContainerHigh,
-                contentColor = if (isSelected) colors.onPrimary else colors.onSurfaceVariant,
+                icon = filter.icon(),
             ) {
-                Row(
-                    modifier = Modifier
-                        .heightIn(min = FilterChipMinHeight)
-                        .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.xs),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
-                ) {
-                    Icon(
-                        painter = painterResource(filter.icon()),
-                        contentDescription = null,
-                        modifier = Modifier.size(KindIconSize),
-                    )
-                    Text(
-                        text = filter.label(),
-                        style = MaterialTheme.typography.labelMedium,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
-                    )
-                }
+                Text(text = filter.label())
             }
         }
     }
