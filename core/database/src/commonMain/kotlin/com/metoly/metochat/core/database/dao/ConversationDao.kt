@@ -8,6 +8,7 @@ import androidx.room3.Upsert
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.database.entity.ConversationKeyRow
 import com.metoly.metochat.core.database.entity.TimeKeyRow
+import com.metoly.metochat.core.database.entity.UnreadCountRow
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -22,13 +23,24 @@ public interface ConversationDao {
 
     /**
      * The first [limit] rows of [kind] in the chat list's own order: the pinned conversations
-     * first, then the most recent activity (ADR 0032).
+     * first, then the most recent activity (ADR 0032). Archived chats are their own list
+     * ([observeFirstArchived]) and never appear here (ADR 0033).
      */
     @Query(
-        "SELECT * FROM conversations WHERE kind = :kind " +
+        "SELECT * FROM conversations WHERE kind = :kind AND archived_at_micros IS NULL " +
             "ORDER BY (pinned_at_micros IS NOT NULL) DESC, last_activity_micros DESC, id DESC LIMIT :limit",
     )
     public fun observeFirstPinned(kind: String, limit: Int): Flow<List<ConversationEntity>>
+
+    /**
+     * The first [limit] archived rows of [kind], in the same order as the chat list: pinned first,
+     * then the most recent activity (ADR 0032, ADR 0033).
+     */
+    @Query(
+        "SELECT * FROM conversations WHERE kind = :kind AND archived_at_micros IS NOT NULL " +
+            "ORDER BY (pinned_at_micros IS NOT NULL) DESC, last_activity_micros DESC, id DESC LIMIT :limit",
+    )
+    public fun observeFirstArchived(kind: String, limit: Int): Flow<List<ConversationEntity>>
 
     @Query("SELECT * FROM conversations WHERE id = :id")
     public fun observe(id: String): Flow<ConversationEntity?>
@@ -36,9 +48,28 @@ public interface ConversationDao {
     @Query("SELECT id, last_activity_micros AS micros FROM conversations WHERE kind = :kind")
     public suspend fun sortKeys(kind: String): List<TimeKeyRow>
 
-    /** Every stored conversation of [kind], reduced to its key in the chat list's order (ADR 0032). */
-    @Query("SELECT id, pinned_at_micros, last_activity_micros AS micros FROM conversations WHERE kind = :kind")
+    /** Every stored chat-list conversation of [kind], reduced to its key (ADR 0032, ADR 0033). */
+    @Query(
+        "SELECT id, pinned_at_micros, last_activity_micros AS micros FROM conversations " +
+            "WHERE kind = :kind AND archived_at_micros IS NULL",
+    )
     public suspend fun pinnedKeys(kind: String): List<ConversationKeyRow>
+
+    /** Every stored archived conversation of [kind], reduced to its key (ADR 0033). */
+    @Query(
+        "SELECT id, pinned_at_micros, last_activity_micros AS micros FROM conversations " +
+            "WHERE kind = :kind AND archived_at_micros IS NOT NULL",
+    )
+    public suspend fun archivedKeys(kind: String): List<ConversationKeyRow>
+
+    /**
+     * The unread count of every archived conversation, for the count its filter pill wears
+     * (ADR 0033). One row per archived chat, summed in Kotlin: Room's code generation cannot type
+     * a `COALESCE(SUM(...), 0)` column and refuses to compile the generated DAO, while a plain
+     * column projection is a type it knows.
+     */
+    @Query("SELECT unread_count FROM conversations WHERE kind = :kind AND archived_at_micros IS NOT NULL")
+    public fun observeArchivedUnreadCounts(kind: String): Flow<List<UnreadCountRow>>
 
     @Upsert
     public suspend fun upsert(conversations: List<ConversationEntity>)
@@ -65,4 +96,15 @@ public interface ConversationDao {
     /** Optimistic pin: the chat list shows the change before the server confirms it (ADR 0032). */
     @Query("UPDATE conversations SET pinned_at_micros = :pinnedAtMicros WHERE id = :id")
     public suspend fun setPinnedAt(id: String, pinnedAtMicros: Long?)
+
+    /** The stored archive instant of one conversation, `null` when it is not archived. */
+    @Query("SELECT archived_at_micros FROM conversations WHERE id = :id")
+    public suspend fun archivedAt(id: String): Long?
+
+    /**
+     * Optimistic archive: the row leaves the chat list — or comes back to it — before the server
+     * confirms it (ADR 0033).
+     */
+    @Query("UPDATE conversations SET archived_at_micros = :archivedAtMicros WHERE id = :id")
+    public suspend fun setArchivedAt(id: String, archivedAtMicros: Long?)
 }

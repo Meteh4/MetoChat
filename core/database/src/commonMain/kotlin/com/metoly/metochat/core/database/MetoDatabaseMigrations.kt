@@ -213,6 +213,16 @@ internal object MetoDatabaseMigrations {
         connection.execSQL("ALTER TABLE `conversations` ADD COLUMN `pinned_at_micros` INTEGER")
     }
 
+    /**
+     * 12 → 13, the archived chats: each stored conversation carries when the signed-in user
+     * archived it (ADR 0033). The chats list and the Archive share one table and are told apart by
+     * this column, so it is added in place and nothing is dropped — the outbox must survive every
+     * schema change.
+     */
+    val MIGRATION_12_13: Migration = Migration(12, 13) { connection ->
+        connection.execSQL("ALTER TABLE `conversations` ADD COLUMN `archived_at_micros` INTEGER")
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -225,6 +235,7 @@ internal object MetoDatabaseMigrations {
         MIGRATION_9_10,
         MIGRATION_10_11,
         MIGRATION_11_12,
+        MIGRATION_12_13,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

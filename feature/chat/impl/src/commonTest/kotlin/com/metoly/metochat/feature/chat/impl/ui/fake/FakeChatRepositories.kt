@@ -14,6 +14,7 @@ import com.metoly.metochat.core.domain.message.repository.TypingRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationCursor
+import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.AuthorizedUrl
@@ -49,14 +50,18 @@ class FakeConversationRepository : ConversationRepository {
     val conversation = MutableStateFlow<AppResult<ConversationPreview?, ConversationError>?>(null)
     val markedAsRead = mutableListOf<MessageId>()
 
-    override fun observeConversations(): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
-        conversations
+    override fun observeConversations(
+        list: ConversationList,
+    ): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> = conversations
 
-    override suspend fun loadMoreConversations(): EmptyResult<ConversationError> = error("Not used")
+    override fun observeArchivedUnreadCount(): Flow<Int> = MutableStateFlow(0)
+
+    override suspend fun loadMoreConversations(list: ConversationList): EmptyResult<ConversationError> = error("Not used")
 
     override suspend fun searchConversations(
         query: String,
         after: ConversationCursor?,
+        list: ConversationList,
     ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> = error("Not used")
 
     override fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>> =
@@ -76,6 +81,9 @@ class FakeConversationRepository : ConversationRepository {
         this.pinned += conversationId to pinned
         return pinResult
     }
+
+    override suspend fun setConversationArchived(conversationId: ConversationId, archived: Boolean): EmptyResult<ConversationError> =
+        AppResult.Success(Unit)
 
     val deleted = mutableListOf<ConversationId>()
     var deleteResult: EmptyResult<ConversationError> = AppResult.Success(Unit)

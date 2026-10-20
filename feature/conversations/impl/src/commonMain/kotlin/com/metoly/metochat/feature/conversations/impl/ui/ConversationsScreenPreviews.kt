@@ -12,6 +12,7 @@ import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationItemU
 import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationListFilter
 import com.metoly.metochat.feature.conversations.impl.ui.model.LastMessageUi
 import kotlinx.collections.immutable.persistentListOf
+import kotlinx.collections.immutable.toPersistentList
 
 private val PreviewConversations = persistentListOf(
     ConversationItemUi(
@@ -79,6 +80,28 @@ private fun ConversationsLoadedLightPreview() {
 @Composable
 private fun ConversationsLoadedDarkPreview() {
     ConversationsPreview(ConversationsUiState(isLoading = false, conversations = PreviewConversations), darkTheme = true)
+}
+
+@Preview
+@Composable
+private fun ConversationsArchivePreview() {
+    ConversationsPreview(
+        ConversationsUiState(
+            isLoading = false,
+            conversations = PreviewConversations.map { it.copy(isArchived = true) }.toPersistentList(),
+            filter = ConversationListFilter.Archived,
+        ),
+        darkTheme = false,
+    )
+}
+
+@Preview
+@Composable
+private fun ConversationsEmptyArchivePreview() {
+    ConversationsPreview(
+        ConversationsUiState(isLoading = false, filter = ConversationListFilter.Archived),
+        darkTheme = true,
+    )
 }
 
 @Preview

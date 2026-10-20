@@ -32,6 +32,8 @@ internal data class ConversationItemUi(
     val isMuted: Boolean = false,
     /** The user pinned this chat, so it leads the list (ADR 0032). */
     val isPinned: Boolean = false,
+    /** The user archived this chat, so it lives in the Archive (ADR 0033). */
+    val isArchived: Boolean = false,
 )
 
 /**

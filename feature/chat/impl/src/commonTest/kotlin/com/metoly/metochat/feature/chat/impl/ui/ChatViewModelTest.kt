@@ -5,6 +5,7 @@ package com.metoly.metochat.feature.chat.impl.ui
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.SetConversationArchivedUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.friend.usecase.BlockUserUseCase
@@ -237,6 +238,7 @@ class ChatViewModelTest {
                 voteOnPoll = VoteOnPollUseCase(messages),
                 deleteConversation = DeleteConversationUseCase(conversations),
                 setConversationMuted = SetConversationMutedUseCase(notifications),
+                setConversationArchived = SetConversationArchivedUseCase(conversations),
                 setActiveConversation = SetActiveConversationUseCase(notificationCenter),
                 media = ChatMediaUseCases(
                     startVoiceRecording = StartVoiceRecordingUseCase(recorder),

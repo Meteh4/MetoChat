@@ -13,6 +13,7 @@ import com.metoly.metochat.core.model.auth.AuthError
 import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.auth.AuthUser
 import com.metoly.metochat.core.model.conversation.ConversationCursor
+import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
@@ -147,14 +148,19 @@ class FakeConversationRepository : ConversationRepository {
     var createResult: AppResult<ConversationId, ConversationError> = AppResult.Success(ConversationId("conversation-1"))
     val createdWith = mutableListOf<UserId>()
 
-    override fun observeConversations(): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
+    override fun observeConversations(
+        list: ConversationList,
+    ): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
         flowOf(AppResult.Success(PagedList(isLoaded = true)))
 
-    override suspend fun loadMoreConversations(): EmptyResult<ConversationError> = AppResult.Success(Unit)
+    override fun observeArchivedUnreadCount(): Flow<Int> = flowOf(0)
+
+    override suspend fun loadMoreConversations(list: ConversationList): EmptyResult<ConversationError> = AppResult.Success(Unit)
 
     override suspend fun searchConversations(
         query: String,
         after: ConversationCursor?,
+        list: ConversationList,
     ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> =
         AppResult.Success(SearchPage(items = emptyList()))
 
@@ -170,6 +176,9 @@ class FakeConversationRepository : ConversationRepository {
         AppResult.Success(Unit)
 
     override suspend fun setConversationPinned(conversationId: ConversationId, pinned: Boolean): EmptyResult<ConversationError> =
+        AppResult.Success(Unit)
+
+    override suspend fun setConversationArchived(conversationId: ConversationId, archived: Boolean): EmptyResult<ConversationError> =
         AppResult.Success(Unit)
 
     override suspend fun deleteConversation(conversationId: ConversationId): EmptyResult<ConversationError> = AppResult.Success(Unit)

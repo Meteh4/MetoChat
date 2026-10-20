@@ -1,0 +1,153 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.conversation
+
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.data.fake.FakeConversationDao
+import com.metoly.metochat.core.data.fake.FakeConversationRemote
+import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.data.fake.FakeMessageDao
+import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
+import com.metoly.metochat.core.data.fake.FakeOutboxDao
+import com.metoly.metochat.core.data.fake.FakePagingStateDao
+import com.metoly.metochat.core.data.fake.FakePendingReadDao
+import com.metoly.metochat.core.data.fake.ImmediateTransactions
+import com.metoly.metochat.core.data.fake.NoGroupRemote
+import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.model.conversation.ConversationId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Clock
+import kotlin.time.Instant
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.runTest
+
+/**
+ * The two lists of the Chats tab and the archive that moves a chat between them (ADR 0033): the
+ * stored row follows the user's tap at once, a refusal puts it back, and the lists never show the
+ * same chat — the Archive's reconciliation must not touch the chat list's rows, or the other way
+ * round.
+ */
+@OptIn(ExperimentalCoroutinesApi::class)
+class OfflineFirstConversationRepositoryTest {
+
+    private val conversations = FakeConversationDao()
+    private val remote = FakeConversationRemote(rows = { conversations.rows.value.values.toList() })
+    private val isOnline = FakeNetworkMonitor(isOnline = true)
+    private val pendingReads = FakePendingReadDao()
+
+    /** A clock that stands still, so the optimistic instants are predictable. */
+    private val clock = object : Clock {
+        override fun now(): Instant = Instant.parse("2026-10-28T10:00:00Z")
+    }
+
+    private fun TestScope.repository(): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
+        remote = remote,
+        groupRemote = NoGroupRemote(),
+        conversations = conversations,
+        messages = FakeMessageDao(),
+        outbox = FakeOutboxDao(),
+        pendingReads = pendingReads,
+        pagingStates = FakePagingStateDao(),
+        transactions = ImmediateTransactions,
+        owner = FakeLocalDataOwner(USER_ID),
+        network = isOnline,
+        clock = clock,
+        // The repository's own background loops live as long as the app, not as long as a test.
+        applicationScope = backgroundScope,
+    )
+
+    @Test
+    fun anArchivedChatLeavesTheChatListAndAppearsInTheArchive() = runTest {
+        conversations.store(id = CHAT, activityMicros = 1_000)
+        val repository = repository()
+
+        val result = repository.setConversationArchived(ConversationId(CHAT), archived = true)
+
+        assertIs<AppResult.Success<Unit>>(result)
+        assertEquals(listOf(CHAT to true), remote.archiveCalls)
+        assertTrue((conversations.archivedAt(CHAT) ?: 0) > 0)
+        assertEquals(emptyList(), conversations.observeFirstPinned(KIND, LIMIT).first())
+        assertEquals(listOf(CHAT), conversations.observeFirstArchived(KIND, LIMIT).first().map { it.id })
+    }
+
+    @Test
+    fun aRefusedArchivePutsTheStoredRowBackInTheChatList() = runTest {
+        conversations.store(id = CHAT, activityMicros = 1_000)
+        remote.failArchiveWith = IllegalStateException("the server said no")
+        val repository = repository()
+
+        val result = repository.setConversationArchived(ConversationId(CHAT), archived = true)
+
+        assertIs<AppResult.Failure<ConversationError>>(result)
+        assertNull(conversations.archivedAt(CHAT))
+        assertEquals(listOf(CHAT), conversations.observeFirstPinned(KIND, LIMIT).first().map { it.id })
+        assertEquals(emptyList(), conversations.observeFirstArchived(KIND, LIMIT).first())
+    }
+
+    @Test
+    fun offlineAnArchiveIsRefusedWithoutTouchingAnything() = runTest {
+        conversations.store(id = CHAT, activityMicros = 1_000)
+        isOnline.isOnline.value = false
+        val repository = repository()
+
+        val result = repository.setConversationArchived(ConversationId(CHAT), archived = true)
+
+        assertEquals(AppResult.Failure(ConversationError.Network), result)
+        assertNull(conversations.archivedAt(CHAT))
+        assertEquals(emptyList(), remote.archiveCalls)
+    }
+
+    @Test
+    fun unarchivingBringsTheChatBackToItsOwnListAndKeepsThePin() = runTest {
+        conversations.store(id = CHAT, activityMicros = 1_000, pinnedAtMicros = 42, archivedAtMicros = 99)
+        val repository = repository()
+
+        val result = repository.setConversationArchived(ConversationId(CHAT), archived = false)
+
+        assertIs<AppResult.Success<Unit>>(result)
+        assertEquals(listOf(CHAT to false), remote.archiveCalls)
+        assertNull(conversations.archivedAt(CHAT))
+        // The pin is a separate per-participant state: archiving and unarchiving leave it alone.
+        assertEquals(42L, conversations.pinnedAt(CHAT))
+        assertEquals(listOf(CHAT), conversations.observeFirstPinned(KIND, LIMIT).first().map { it.id })
+        assertEquals(emptyList(), conversations.observeFirstArchived(KIND, LIMIT).first())
+    }
+
+    @Test
+    fun theArchiveCountsOnlyItsOwnUnreadMessages() = runTest {
+        conversations.store(id = CHAT, activityMicros = 1_000, unreadCount = 2)
+        conversations.store(id = ARCHIVED, activityMicros = 2_000, unreadCount = 3, archivedAtMicros = 5)
+        val repository = repository()
+
+        assertEquals(3, repository.observeArchivedUnreadCount().first())
+    }
+
+    @Test
+    fun pinningRefreshesTheChatListAndNeverMovesTheChat() = runTest {
+        conversations.store(id = CHAT, activityMicros = 1_000)
+        val repository = repository()
+
+        val result = repository.setConversationPinned(ConversationId(CHAT), pinned = true)
+
+        assertIs<AppResult.Success<Unit>>(result)
+        assertEquals(listOf(CHAT to true), remote.pinCalls)
+        assertTrue((conversations.pinnedAt(CHAT) ?: 0) > 0)
+        assertNull(conversations.archivedAt(CHAT))
+        assertEquals(listOf(CHAT), conversations.observeFirstPinned(KIND, LIMIT).first().map { it.id })
+        assertEquals(emptyList(), conversations.observeFirstArchived(KIND, LIMIT).first())
+    }
+
+    private companion object {
+        const val USER_ID = "user-id"
+        const val CHAT = "chat-id"
+        const val ARCHIVED = "archived-id"
+        const val KIND = "direct"
+        const val LIMIT = 50
+    }
+}

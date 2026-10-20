@@ -432,6 +432,7 @@ internal class ChatViewModel(
             isDeleteChatDialogVisible = local.isDeleteChatDialogVisible,
             isDeletingChat = local.isDeletingChat,
             isMuted = loaded?.preview?.mutedUntil?.let { mutedUntil -> mutedUntil > clock.now() } ?: false,
+            isArchived = loaded?.preview?.isArchived ?: false,
             isMuteDialogVisible = local.isMuteDialogVisible,
             stickerPacks = screen.stickers.packs,
             recentStickers = screen.stickers.recents,
@@ -566,6 +567,7 @@ internal class ChatViewModel(
             ChatAction.DismissMuteDialog -> localState.update { it.copy(isMuteDialogVisible = false) }
             is ChatAction.MuteConversation -> setMuted(action.duration.endsAt(clock.now()))
             ChatAction.UnmuteConversation -> setMuted(null)
+            ChatAction.UnarchiveConversation -> unarchive()
             ChatAction.RequestChatDeletion -> localState.update { it.copy(isDeleteChatDialogVisible = true) }
             ChatAction.ConfirmChatDeletion -> deleteChat()
             ChatAction.DismissChatDeletion -> localState.update { local ->
@@ -1140,6 +1142,20 @@ internal class ChatViewModel(
         viewModelScope.launch {
             when (val result = useCases.setConversationMuted(conversationId, mutedUntil)) {
                 is AppResult.Success -> emit(ChatEffect.ConversationMuteChanged(isMuted = mutedUntil != null))
+                is AppResult.Failure -> emit(ChatEffect.ShowConversationError(result.error))
+            }
+        }
+    }
+
+    /**
+     * Brings the chat back from the Archive (ADR 0033). Archiving is durable — a new message does
+     * not undo it — so the banner in the chat is the user's way out, and the stored row moves back
+     * to the chat list as the server confirms it.
+     */
+    private fun unarchive() {
+        viewModelScope.launch {
+            when (val result = useCases.setConversationArchived(conversationId, archived = false)) {
+                is AppResult.Success -> Unit
                 is AppResult.Failure -> emit(ChatEffect.ShowConversationError(result.error))
             }
         }

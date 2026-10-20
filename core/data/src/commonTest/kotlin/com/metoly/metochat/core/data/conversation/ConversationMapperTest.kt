@@ -79,4 +79,25 @@ class ConversationMapperTest {
         assertTrue(preview.isPinned)
         assertEquals(preview, preview.toEntity().toDomain())
     }
+
+    @Test
+    fun archivedPreviewSurvivesTheStoredCopy() {
+        val archivedAt = Instant.parse("2026-10-20T09:30:00Z")
+        val dto = ConversationPreviewDto(
+            conversationId = "chat-id",
+            createdAt = Instant.parse("2026-10-10T09:00:00Z"),
+            peerId = "peer-id",
+            peerUsername = "peer",
+            pinnedAt = Instant.parse("2026-10-20T08:00:00Z"),
+            archivedAt = archivedAt,
+        )
+
+        val preview = dto.toDomain()
+
+        assertEquals(archivedAt, preview.archivedAt)
+        assertTrue(preview.isArchived)
+        // Archiving and pinning are independent (ADR 0033): the pin is still there.
+        assertTrue(preview.isPinned)
+        assertEquals(preview, preview.toEntity().toDomain())
+    }
 }

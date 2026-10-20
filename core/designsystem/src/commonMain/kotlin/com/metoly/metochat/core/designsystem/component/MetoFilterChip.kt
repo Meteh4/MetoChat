@@ -30,6 +30,8 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.decoration.glassPressScale
@@ -56,6 +58,9 @@ private const val PRESSED_SCALE = 0.96f
  * @param selected Whether this chip is the chosen one of its strip.
  * @param icon An optional leading icon (a content kind), drawn in the content color.
  * @param colors The colors of every state, from [MetoFilterChipDefaults.colors] (R-COMP-12).
+ * @param semanticsLabel what a screen reader announces for the whole chip, when the visible label
+ *   alone does not say enough — a count beside a name reads as "Archive 3", which needs the unit
+ *   ("3 unread messages"). `null` keeps the label's own text.
  * @param label The chip's name.
  */
 @Composable
@@ -66,6 +71,7 @@ public fun MetoFilterChip(
     icon: DrawableResource? = null,
     enabled: Boolean = true,
     colors: MetoFilterChipColors = MetoFilterChipDefaults.colors(),
+    semanticsLabel: String? = null,
     label: @Composable () -> Unit,
 ) {
     val motion = MaterialTheme.motionScheme
@@ -106,7 +112,12 @@ public fun MetoFilterChip(
                     enabled = enabled,
                     role = Role.RadioButton,
                     onClick = onClick,
-                ),
+                )
+                // The chip is one node to a screen reader (R-COMP-29: the count is not only color
+                // and not only a number); a caller that has more to say replaces its text.
+                .semantics(mergeDescendants = true) {
+                    if (semanticsLabel != null) contentDescription = semanticsLabel
+                },
             contentAlignment = Alignment.Center,
         ) {
             Row(

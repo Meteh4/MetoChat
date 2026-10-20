@@ -10,17 +10,22 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.derivedStateOf
@@ -62,6 +67,20 @@ public enum class MetoToastKind {
 }
 
 /**
+ * What a toast offers besides its news: one short action, such as the way back from something the
+ * user just did ("Undo"). It is nullable on purpose — most toasts only report, and a toast that
+ * carries an action stays long enough to be tapped (see [MetoToastState.show]).
+ *
+ * @param label the action's text, from `composeResources` like every other string (R-LANG-3).
+ * @param onAction what the tap does. The toast closes as it runs, so the action is never taken twice.
+ */
+@Immutable
+public class MetoToastAction(
+    public val label: String,
+    public val onAction: () -> Unit,
+)
+
+/**
  * Short, non-interactive feedback message (toast) shown by [MetoToastHost].
  *
  * One state may be hosted on several layers at once — a screen and the modal sheet open over it
@@ -100,16 +119,22 @@ public class MetoToastState {
     }
 
     /**
-     * Shows [message] for [duration] (longer for errors). Calls are queued, so rapid messages are
+     * Shows [message] for [duration] (longer for errors, and longer still when it carries an
+     * [action], which the user has to be able to reach). Calls are queued, so rapid messages are
      * shown one after another.
      */
     public suspend fun show(
         message: String,
         kind: MetoToastKind = MetoToastKind.Info,
-        duration: Duration = if (kind == MetoToastKind.Error) ERROR_DURATION else DEFAULT_DURATION,
+        action: MetoToastAction? = null,
+        duration: Duration = when {
+            kind == MetoToastKind.Error -> ERROR_DURATION
+            action != null -> ACTION_DURATION
+            else -> DEFAULT_DURATION
+        },
     ) {
         mutex.withLock {
-            val toast = MetoToastMessage(id = nextId++, text = message, kind = kind)
+            val toast = MetoToastMessage(id = nextId++, text = message, kind = kind, action = action)
             current = toast
             try {
                 delay(duration)
@@ -119,14 +144,27 @@ public class MetoToastState {
         }
     }
 
+    /** Closes the toast without waiting for its duration (the action was taken). */
+    internal fun dismiss() {
+        current = null
+    }
+
     private companion object {
         val DEFAULT_DURATION: Duration = 2_500.milliseconds
         val ERROR_DURATION: Duration = 4_000.milliseconds
+
+        /** Long enough to read and reach the action with a thumb, short enough to stay a toast. */
+        val ACTION_DURATION: Duration = 5_000.milliseconds
     }
 }
 
 /** A message currently displayed by [MetoToastState]. Identity-based on purpose: equal texts are distinct toasts. */
-internal class MetoToastMessage(val id: Long, val text: String, val kind: MetoToastKind)
+internal class MetoToastMessage(
+    val id: Long,
+    val text: String,
+    val kind: MetoToastKind,
+    val action: MetoToastAction? = null,
+)
 
 /** One [MetoToastHost] of a state and the layer it is on; identity is the host's. */
 internal class MetoToastHostHandle(val layer: Int)
@@ -187,7 +225,15 @@ public fun MetoToastHost(
         label = "MetoToast",
     ) { toast ->
         if (toast != null) {
-            MetoToastPill(text = toast.text, kind = toast.kind)
+            MetoToastPill(
+                text = toast.text,
+                kind = toast.kind,
+                action = toast.action,
+                onAction = {
+                    state.dismiss()
+                    toast.action?.onAction?.invoke()
+                },
+            )
         } else {
             Box(Modifier)
         }
@@ -206,12 +252,14 @@ internal fun MetoToastPill(
     text: String,
     kind: MetoToastKind,
     modifier: Modifier = Modifier,
+    action: MetoToastAction? = null,
+    onAction: () -> Unit = {},
 ) {
     // The hosting layer's own backdrop first (see MetoToastHost): the graph's capture is only
     // consumable from another window, and inside the graph it would leave the pill transparent.
     val backdrop = LocalMetoBackdropState.current ?: LocalMetoOverlayBackdropState.current
     CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
-        MetoToastGlass(text = text, kind = kind, modifier = modifier)
+        MetoToastGlass(text = text, kind = kind, action = action, onAction = onAction, modifier = modifier)
     }
 }
 
@@ -219,6 +267,8 @@ internal fun MetoToastPill(
 private fun MetoToastGlass(
     text: String,
     kind: MetoToastKind,
+    action: MetoToastAction?,
+    onAction: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     MetoGlassSurface(
@@ -249,6 +299,20 @@ private fun MetoToastGlass(
                 textAlign = if (icon == null) TextAlign.Center else TextAlign.Start,
                 modifier = Modifier.weight(1f, fill = false),
             )
+            // The action is the toast's last word: text beside the message on the same line, so the
+            // pill stays the size it always was and the tap is where the thumb already is.
+            action?.let { toastAction ->
+                TextButton(
+                    onClick = onAction,
+                    colors = ButtonDefaults.textButtonColors(
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ),
+                    contentPadding = PaddingValues(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
+                    modifier = Modifier.heightIn(min = MetoSpacing.touchTarget),
+                ) {
+                    Text(text = toastAction.label, style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
     }
 }

@@ -21,6 +21,8 @@ val conversationsFeatureModule: Module = module {
             searchConversations = get(),
             deleteConversation = get(),
             setConversationPinned = get(),
+            setConversationArchived = get(),
+            observeArchivedUnreadCount = get(),
             clock = get(),
         )
     }

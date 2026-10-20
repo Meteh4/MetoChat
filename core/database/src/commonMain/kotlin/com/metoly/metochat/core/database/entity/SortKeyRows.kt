@@ -36,3 +36,14 @@ public data class NameKeyRow(
     @ColumnInfo(name = "sort_key")
     val sortKey: String,
 )
+
+/**
+ * The unread count of one archived conversation: the Archive's pill sums these (ADR 0033). A
+ * projection of its own, and not `COALESCE(SUM(...), 0)`, because Room's generated code cannot type
+ * an aggregate column and stops compiling.
+ */
+@Serializable
+public data class UnreadCountRow(
+    @ColumnInfo(name = "unread_count")
+    val unreadCount: Int,
+)

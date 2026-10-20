@@ -49,4 +49,7 @@ public data class ConversationPreviewDto(
     /** When the signed-in user pinned the chat; `null` when it is not pinned (ADR 0032). */
     @Serializable(with = InstantIso8601Serializer::class)
     @SerialName("pinned_at") val pinnedAt: Instant? = null,
+    /** When the signed-in user archived the chat; `null` when it is not archived (ADR 0033). */
+    @Serializable(with = InstantIso8601Serializer::class)
+    @SerialName("archived_at") val archivedAt: Instant? = null,
 )

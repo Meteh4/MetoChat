@@ -538,4 +538,6 @@
     <string name="chat_media_editor_trim_too_large">Too large to send: keep less of the video, or send it in standard quality.</string>
     <string name="chat_media_editor_trim_discard_body">The part you chose of this video will be lost.</string>
     <string name="chat_attachment_video_duration">%1$s long</string>
+    <string name="chat_archived_banner">Archived. New messages wait here, out of your chat list.</string>
+    <string name="chat_archived_banner_action">Unarchive</string>
 </resources>

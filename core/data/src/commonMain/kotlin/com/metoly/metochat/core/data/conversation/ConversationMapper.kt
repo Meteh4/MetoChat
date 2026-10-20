@@ -53,6 +53,7 @@ internal fun ConversationPreviewDto.toDomain(): ConversationPreview {
         groupPhotoPath = groupPhotoPath,
         mutedUntil = mutedUntil,
         pinnedAt = pinnedAt,
+        archivedAt = archivedAt,
     )
 }
 
