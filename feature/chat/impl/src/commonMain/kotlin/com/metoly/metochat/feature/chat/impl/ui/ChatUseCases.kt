@@ -21,7 +21,6 @@ import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneU
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
-import com.metoly.metochat.core.domain.message.usecase.ForwardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
@@ -56,7 +55,6 @@ internal class ChatUseCases(
     val setMessageReaction: SetMessageReactionUseCase,
     val setMessageStar: SetMessageStarUseCase,
     val voteOnPoll: VoteOnPollUseCase,
-    val forwardMessage: ForwardMessageUseCase,
     val deleteConversation: DeleteConversationUseCase,
     val setConversationMuted: SetConversationMutedUseCase,
     val setConversationArchived: SetConversationArchivedUseCase,

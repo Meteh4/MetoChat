@@ -101,14 +101,18 @@ with `MC010`/`MC011`.
      and bypassing the folder check.
 
 The chosen design is **(2) with a server-side `forward_message(p_source_message_id,
-p_target_conversation_id, p_client_id)` RPC** that copies the source row and its attachment rows
-with the same `storage_path`/`thumbnail_path`. `verified_chat_media` is not used on this path;
-the RPC validates membership and `canForward` semantics instead. The Storage `SELECT` policy for
-`chat-media` is widened to `is_conversation_participant(chat_media_conversation_id(name)) OR
-has_forward_reference(name, auth.uid())` (existence of a `message_attachments` row in a
-conversation of the caller). This keeps the private-bucket guarantee while allowing a forwarded
-file to be read in the target chat without duplication. A future optimization may transparently
-server-copy hot files; the client contract (one path → one file) stays.
+p_target_conversation_id, p_client_id)` RPC** (`20261029120000_forward_message.sql`) that copies
+the source row and its attachment rows with the same `storage_path`/`thumbnail_path`.
+`verified_chat_media` is not used on this path — it would refuse a reused path whose first folder
+is the *source* conversation; the RPC validates membership of both conversations (`MC007`), an
+unused `p_client_id` (`MC008`), an active source message (`MC010`/`MC011`) and a target the caller
+may write to (`MC017` when blocked) instead. The Storage `SELECT` policy of `chat-media` is widened
+to `is_conversation_participant(chat_media_conversation_id(name)) OR has_chat_media_reference(name)`
+— the latter is `security definer`, `stable`, granted to `authenticated` only, and answers whether
+any message of a conversation the caller is in references that path. This keeps the private-bucket
+guarantee while letting a forwarded file be read in the target chat without duplicating it. A
+future optimization may transparently server-copy hot files; the client contract (one path → one
+file) stays.
 
 If `forward_message` is unavailable, the client falls back to (1): download the source bytes
 (`DownloadMediaUseCase` → `LocalFile`) and forward via `MessageDraft` + `send_message`, so
@@ -120,37 +124,59 @@ and `multiple` are copied, votes are **not** carried over (the new poll starts a
 **Decision — UI/UX (senior UI Designer & UX Engineer critique):**
 - *Discoverability:* "Forward" sits in `MessageActionsSheet` between Reply and Copy (top chunk
   is reactions → Reply → Forward → Copy → Star → Edit → Open in viewer → Delete). Order follows
-  frequency (reply/forward are peer actions) and destructive Delete stays last. Icon is a forward
-  arrow (`ic_forward`, not `ic_share` which implies external share) with label "Forward".
-- *Conversation picker:* A modal bottom sheet (`ForwardMessagesRoute`, `SceneMetadata.bottomSheet()`)
-  reuses the existing Create-Chat/People sheet language: `ContactsSheetLayout` with a glass chrome
-  header, search field (debounced, same `MetoUserSearch` contract), and conversation rows
-  (`ConversationListItem` with avatar, title, last-message preview, online dot). It lists **existing
-  conversations** (direct + groups, paginated, offline-first) — the "create-chat/people sheet"
-  pattern, not a new visual language. Empty states are first-class: no conversations → "No chats
-  yet" with "New chat" CTA; no search matches → "No chats found" with clear; offline → stored
-  conversations only + `OfflineBanner`.
-- *Flow:* Long-press → Forward → bottom sheet → pick chat → sheet collapses (300 ms glass spring,
-  R-MOT) → `forward_message` → success toast `Info` ("Forwarded to <name>") with haptic
-  `success()`, or error toast `Error` with retry. A double-tap is guarded (one action per sheet,
-  `hasActed`, R-FB-6). Selecting the *same* conversation is allowed (forwarding to self is a valid
-  use-case for notes). Forwarding cancels any active composer mode (reply/edit) to avoid ambiguity.
-- *Accessibility:* Every row is 48 dp+ (`R-COMP`/`R-LANG-3`), has `contentDescription` ("Forward to
-  %1$s"), and announces its kind (direct/group). The picker traps focus; its search field is
-  `rememberTextFieldState` so keystrokes do not churn ViewModel state (R-PERF-10).
-- *Compose & performance (senior CMP dev):* Picker state is `StateFlow<ForwardUiState>` with
-  `ImmutableList`, `WhileSubscribed(5s)`, `collectAsStateWithLifecycle`; lazy list has stable
-  `key` (conversationId) + `contentType`; load-more uses `LoadMoreNearEnd`/`LoadMoreFooter` and
-  stops autoloading after `Failed` (R-PAGE-6). Animations use `MaterialTheme.motionScheme` specs;
-  emoji entrance and burst logic are unchanged. ViewModel has no `Navigator` (R-NAV-5/6); it emits
-  `Effect.Forwarded` which the destination maps to `onForwarded(targetId)`.
-- *Edge cases:* Forwarding a failed/outgoing message is hidden (no `messageId`); unsupported/system
-  messages offer no Forward; a concurrent delete may cause `MessageNotFound` → toast; blocked peer
-  → `MC017` → `ChatError.Blocked` inline.
+  frequency (reply/forward are peer actions) and destructive Delete stays last. The icon is a
+  forward arrow (`ic_forward`, not `ic_share`, which implies sharing outside the app).
+- *Who acts:* the picker performs the forward itself and reports it, the way the location picker
+  sends its own message. Nothing has to travel back through the navigation stack, so the chat
+  screen keeps one job here: `ChatAction.RequestForward` → `ChatEffect.RequestForward(messageId)`
+  → `ForwardMessageRoute`. A forward is independent of the composer, so a reply/edit in progress
+  survives it untouched.
+- *Conversation picker:* a modal bottom sheet (`ForwardMessageRoute(sourceMessageId)`,
+  `SceneMetadata.bottomSheet()`, so the chat stays composed under it and swiping the sheet away
+  pops the entry). It speaks the contacts sheets' language without depending on `feature:contacts`
+  (R-MOD-2): 92 % height, form width, title + subtitle, search field, `OfflineBanner`, tiles. Rows
+  are the app's tile (`MetoSettingTile` + `MetoAvatar`, R-COMP-47) — a peer's avatar and handle for
+  a direct chat, the group photo (else the groups glyph) and its member count for a group. It lists
+  **existing conversations** (direct + groups, paged, offline-first); the Archive is another list
+  and is not offered here (ADR 0033). Presence dots are deliberately left out: the picker answers
+  "where to", not "who is around".
+- *Search:* the term is the server's question (`SearchConversationsUseCase` through
+  `ConversationSearchController`, R-PAGE-8), normalized and debounced by `MetoUserSearch`
+  (300 ms, keystrokes stay in the field, R-PERF-10). Offline — or when the server cannot be
+  reached — the stored pages are matched on the device (name and handle) and the sheet says so
+  ("Offline, only the chats on this device are searched"); a term the server could not answer
+  offers `LoadMoreFooter`'s retry instead of wearing "no chats found".
+- *Flow:* long press → Forward → sheet → tap a chat → the row's arrow becomes a spinner and the
+  list stops taking taps → on success the sheet closes (the shell plays the hide animation) and the
+  confirmation "Forwarded to <name>" is posted to the **app-wide** `LocalMetoToaster`, because a
+  toast in the sheet's own host would be gone with it; the toast host plays `haptics.success()`
+  (§11.7 — screens do not double-tick). A refusal keeps the sheet open, releases the row and is
+  worded by `messageErrorText` in the sheet's own host. Tapping twice forwards once (the ViewModel
+  holds the target in flight, R-FB-6). Forwarding into the *same* chat is allowed (notes to self).
+- *Empty states:* no chats yet → "No chats yet" + "Start a chat first, then forward to it from
+  here."; no match → "No chats found" + "Try a different name.". No "New chat" CTA: starting a chat
+  lives in `feature:contacts`, and reaching it from here would invert the module graph — the copy
+  says what to do instead.
+- *Accessibility:* the tile is the button (`Role.Button`) and names the chat, its second line says
+  the handle or the member count, and the arrow is decorative (`contentDescription = null`) so a
+  row is not announced twice; the avatar is 48 dp (`MetoSpacing.touchTarget`). An untitled group is
+  worded by the row (`chat_group_untitled`), never by the data (R-LANG-3).
+- *Compose & performance (senior CMP dev):* one `StateFlow<ForwardUiState>` (`ImmutableList`,
+  `WhileSubscribed(5s)`, `collectAsStateWithLifecycle`), built from three combined streams
+  (`combine` stops at five typed parameters, so connectivity, pager status and the forward in
+  flight are gathered into one `Environment`, as the chat list gathers its own). The lazy list has
+  stable keys (`conversationId`) and `contentType` per row kind, placeholders while the first page
+  is unknown, and `LoadMoreNearEnd` + `LoadMoreFooter` that stop autoloading after `Failed`
+  (R-PAGE-6). The ViewModel holds no `Navigator` (R-NAV-5/6) and reads no `Clock`.
+- *Edge cases:* an outgoing message that is not stored yet offers no Forward (no `messageId`);
+  unsupported/system messages offer none either; a concurrent delete answers `MC011` → "This
+  message no longer exists."; a blocked target answers `MC017` → the blocked copy; offline the
+  forward waits in the outbox like any send (R-OFF-5).
 
-**Decision — layering:** `ForwardMessageUseCase` (`core:domain`) owns the policy and the fallback
-mapping `Message → MessageDraft`; `MessageRepository.forwardMessage` (`core:data`) owns the RPC and
-offline fallback. Feature modules inject only the use case (R-MOD-3/4). DTOs stay in `core:network`.
+**Decision — layering:** `ForwardMessageUseCase` (`core:domain`) owns the policy check and both
+call shapes (a stored `Message`, or the ids the picker holds); `MessageRepository.forwardMessage`
+(`core:data`) owns the RPC, the fresh `client_id`, the optimistic write into the target's pager and
+the offline fallback. Feature modules inject only use cases (R-MOD-3/4); DTOs stay in `core:network`.
 
 ## Consequences
 

@@ -50,9 +50,7 @@ internal class ChatEntryProviderInstaller : EntryProviderInstaller {
                     onOpenStarred = { navigator.navigate(StarredMessagesRoute) },
                     onOpenContact = { userId -> navigator.navigate(ContactInfoRoute(userId, route.conversationId)) },
                     onOpenGroup = { navigator.navigate(GroupInfoRoute(route.conversationId)) },
-                    onForwardMessage = { messageId ->
-                        navigator.navigate(ForwardMessageRoute(route.conversationId, messageId))
-                    },
+                    onForwardMessage = { messageId -> navigator.navigate(ForwardMessageRoute(messageId)) },
                 )
             }
             ChatDestination(conversationId = route.conversationId, navigation = navigation)
@@ -86,14 +84,10 @@ internal class ChatEntryProviderInstaller : EntryProviderInstaller {
         entry<LocationViewerRoute> { route ->
             LocationViewerScreen(route = route, onClose = goBack)
         }
+        // A sheet over the chat, which stays composed under it: swiping it away pops the entry,
+        // and a forward that landed pops it by code (ADR 0005 §8).
         entry<ForwardMessageRoute>(metadata = SceneMetadata.bottomSheet()) { route ->
-            ForwardMessagesDestination(
-                sourceConversationId = route.sourceConversationId,
-                sourceMessageId = route.sourceMessageId,
-                onDismiss = goBack,
-                onForwarded = { goBack() },
-                onShowError = { /* toast handled inside sheet */ },
-            )
+            ForwardMessagesDestination(sourceMessageId = route.sourceMessageId, onClose = goBack)
         }
     }
 

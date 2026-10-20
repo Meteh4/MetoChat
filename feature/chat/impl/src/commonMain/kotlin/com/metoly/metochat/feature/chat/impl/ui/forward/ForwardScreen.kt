@@ -2,128 +2,166 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.forward
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.metoly.metochat.core.designsystem.component.LocalMetoToaster
+import com.metoly.metochat.core.designsystem.component.MetoSettingTile
+import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
-import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.designsystem.component.MetoTextField
-import kotlinx.coroutines.launch
-import org.jetbrains.compose.resources.getString
+import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.core.ui.connectivity.OfflineBanner
+import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.ui.paging.LoadMoreFooter
+import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.core.ui.user.MetoUserSearch
+import com.metoly.metochat.core.ui.user.UserTilePlaceholder
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_forward_empty
 import com.metoly.metochat.feature.chat.impl.resources.chat_forward_empty_hint
 import com.metoly.metochat.feature.chat.impl.resources.chat_forward_no_match_hint
 import com.metoly.metochat.feature.chat.impl.resources.chat_forward_no_results
-import com.metoly.metochat.feature.chat.impl.resources.chat_forward_search_hint
+import com.metoly.metochat.feature.chat.impl.resources.chat_forward_search_on_device
 import com.metoly.metochat.feature.chat.impl.resources.chat_forward_search_placeholder
+import com.metoly.metochat.feature.chat.impl.resources.chat_forward_subtitle
 import com.metoly.metochat.feature.chat.impl.resources.chat_forward_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_one
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_untitled
+import com.metoly.metochat.feature.chat.impl.resources.chat_search_clear
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
-import kotlinx.coroutines.flow.distinctUntilChanged
+import org.koin.compose.viewmodel.koinViewModel
+import org.koin.core.parameter.parametersOf
 
+/** How much of the screen the picker takes: nearly all, like the contacts sheets (ADR 0005 §8). */
+private const val SHEET_HEIGHT_FRACTION = 0.92f
+
+/** How many empty tiles stand in for the first page of chats while it loads. */
+private const val PLACEHOLDER_COUNT = 5
+
+private val EmptyIconSize = 48.dp
+private val ForwardIconSize = 20.dp
+private val ProgressSize = 20.dp
+private val ProgressStroke = 2.dp
+
+private const val CONTENT_TYPE_PLACEHOLDER = "forward_placeholder"
+private const val CONTENT_TYPE_TARGET = "forward_target"
+private const val CONTENT_TYPE_EMPTY = "forward_empty"
+private const val CONTENT_TYPE_FOOTER = "forward_footer"
+private const val KEY_EMPTY = "forward_empty"
+private const val KEY_FOOTER = "forward_footer"
+
+/**
+ * The forward picker, opened as a bottom sheet over the chat (ADR 0005 §8).
+ *
+ * A tap forwards at once, so the confirmation is posted to the app-wide toaster before the sheet
+ * closes — a toast in the sheet's own host would be gone with it. What fails keeps the sheet open
+ * and is drawn inside it, because a modal sheet covers the screen's own host.
+ */
 @Composable
 internal fun ForwardMessagesDestination(
-    sourceConversationId: String,
     sourceMessageId: String,
-    onDismiss: () -> Unit,
-    onForwarded: (String) -> Unit,
-    onShowError: (String) -> Unit,
-    viewModel: ForwardViewModel = org.koin.compose.viewmodel.koinViewModel {
-        org.koin.core.parameter.parametersOf(sourceConversationId, sourceMessageId)
-    },
+    onClose: () -> Unit,
+    viewModel: ForwardViewModel = koinViewModel { parametersOf(sourceMessageId) },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val toastState = rememberMetoToastState()
+    val toaster = LocalMetoToaster.current
     val scope = rememberCoroutineScope()
-    val haptics = rememberMetoHaptics()
+    val onAction: (ForwardAction) -> Unit = remember(viewModel) { viewModel::onAction }
 
-    LaunchedEffect(viewModel) {
-        viewModel.effects.collect { effect ->
-            when (effect) {
-                is ForwardEffect.Forwarded -> {
-                    val current = viewModel.state.value
-                    val title = current.targets.firstOrNull { it.conversationId == effect.targetConversationId }?.title
-                        ?: effect.targetConversationId
-                    scope.launch {
-                        haptics.success()
-                        toastState.show(getString(Res.string.chat_forward_success, title), MetoToastKind.Success)
-                    }
-                    // Brief pause so the toast is visible before the sheet dismisses.
-                    kotlinx.coroutines.delay(400)
-                    onForwarded(effect.targetConversationId)
-                }
-                is ForwardEffect.ShowError -> {
-                    scope.launch { toastState.show(effect.message, MetoToastKind.Error) }
-                    onShowError(effect.message)
-                }
+    ObserveAsEvents(viewModel.effects) { effect ->
+        when (effect) {
+            is ForwardEffect.Forwarded -> scope.launch {
+                toaster.show(effect.message(), MetoToastKind.Success)
+                onClose()
+            }
+            is ForwardEffect.ShowMessageError, is ForwardEffect.ShowListError -> scope.launch {
+                toastState.show(effect.message(), MetoToastKind.Error)
             }
         }
     }
 
-    ForwardMessagesScreen(
-        state = state,
-        toastState = toastState,
-        onAction = viewModel::onAction,
-        onDismiss = onDismiss,
-    )
+    ForwardMessagesScreen(state = state, toastState = toastState, onAction = onAction)
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
+/**
+ * The sheet itself, in the contacts sheets' language: a title with a quieter subtitle that says a
+ * tap sends at once, the search box, the offline banner, and the chats as tiles — kept to the form
+ * width on wide screens, with the feedback drawn over the sheet's bottom edge.
+ */
+@OptIn(FlowPreview::class)
 @Composable
 internal fun ForwardMessagesScreen(
     state: ForwardUiState,
     toastState: MetoToastState,
     onAction: (ForwardAction) -> Unit,
-    onDismiss: () -> Unit = {},
+    modifier: Modifier = Modifier,
 ) {
-    val searchState = rememberTextFieldState(state.query)
+    val searchState = rememberTextFieldState()
+    val listState = rememberLazyListState()
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    // The keystrokes stay in the text field (R-PERF-10): the ViewModel hears one query per pause,
+    // and that query is what the server searches for.
     LaunchedEffect(searchState) {
         snapshotFlow { searchState.text.toString() }
+            .map(MetoUserSearch::normalize)
             .distinctUntilChanged()
-            .collect { onAction(ForwardAction.QueryChanged(it)) }
+            .debounce(MetoUserSearch.DEBOUNCE_MILLIS.milliseconds)
+            .collect { query -> onAction(ForwardAction.QueryChanged(query)) }
     }
+    // A new term answers from the top, however far the previous list was scrolled.
+    LaunchedEffect(state.query) { listState.scrollToItem(0) }
 
-    // Same sheet language as CreateChat / People sheet (ADR 0005 §8): glass chrome, 92% height,
-    // title + subtitle, search field, offline banner, and filtered list.
-    Box(modifier = Modifier.fillMaxWidth().fillMaxHeight(0.92f)) {
+    Box(modifier = modifier.fillMaxWidth().fillMaxHeight(SHEET_HEIGHT_FRACTION)) {
         Column(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -136,70 +174,23 @@ internal fun ForwardMessagesScreen(
             Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs)) {
                 Text(text = stringResource(Res.string.chat_forward_title), style = MaterialTheme.typography.titleLarge)
                 Text(
-                    text = stringResource(Res.string.chat_forward_search_hint),
+                    text = stringResource(Res.string.chat_forward_subtitle),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-
             OfflineBanner(isOffline = state.isOffline)
-
-            MetoTextField(
+            ForwardSearchField(
                 state = searchState,
-                label = stringResource(Res.string.chat_forward_search_placeholder),
-                leadingIcon = MetoIcons.Search,
-                modifier = Modifier.fillMaxWidth().padding(vertical = MetoSpacing.xs),
+                onSearch = { keyboard?.hide() },
+                onClear = { searchState.clearText() },
             )
-
-            when {
-                state.isLoading -> {
-                    Box(
-                        modifier = Modifier.fillMaxWidth().height(200.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator()
-                    }
-                }
-                state.filteredTargets.isEmpty() && state.query.isNotBlank() -> {
-                    EmptyState(
-                        title = stringResource(Res.string.chat_forward_no_results),
-                        hint = stringResource(Res.string.chat_forward_no_match_hint),
-                    )
-                }
-                state.filteredTargets.isEmpty() && state.targets.isEmpty() -> {
-                    EmptyState(
-                        title = stringResource(Res.string.chat_forward_empty),
-                        hint = stringResource(Res.string.chat_forward_empty_hint),
-                    )
-                }
-                else -> {
-                    LazyColumn(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentPadding = PaddingValues(bottom = MetoSpacing.xl),
-                        verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
-                    ) {
-                        items(
-                            items = state.filteredTargets,
-                            key = { it.conversationId },
-                            contentType = { "forward-target" },
-                        ) { target ->
-                            ForwardTargetRow(
-                                target = target,
-                                isForwarding = state.isForwarding && state.forwardingTargetId == target.conversationId,
-                                onClick = { onAction(ForwardAction.SelectTarget(target.conversationId)) },
-                            )
-                        }
-                    }
-                }
-            }
-            if (state.error != null) {
-                Text(
-                    text = state.error,
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(top = MetoSpacing.sm),
-                )
-            }
+            ForwardTargetList(
+                state = state,
+                listState = listState,
+                onAction = onAction,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+            )
         }
         MetoToastHost(
             state = toastState,
@@ -210,71 +201,194 @@ internal fun ForwardMessagesScreen(
     }
 }
 
+/** The chats to pick from: placeholders while the first page loads, an empty state, or the tiles. */
+@Composable
+private fun ForwardTargetList(
+    state: ForwardUiState,
+    listState: LazyListState,
+    onAction: (ForwardAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LoadMoreNearEnd(
+        listState = listState,
+        canLoadMore = state.canLoadMore && !state.isLoading,
+        status = state.loadMoreStatus,
+        onLoadMore = { onAction(ForwardAction.LoadMore) },
+    )
+    LazyColumn(
+        modifier = modifier,
+        state = listState,
+        contentPadding = PaddingValues(bottom = MetoSpacing.xl),
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+    ) {
+        when {
+            state.isLoading && state.targets.isEmpty() -> items(
+                count = PLACEHOLDER_COUNT,
+                key = { index -> "forward_placeholder_$index" },
+                contentType = { CONTENT_TYPE_PLACEHOLDER },
+            ) {
+                UserTilePlaceholder()
+            }
+
+            // A term the server could not answer is not "no chats match": the retry says so
+            // (R-PAGE-8). Offline this is never reached — the stored pages answered.
+            state.isSearchFailed -> item(key = KEY_FOOTER, contentType = CONTENT_TYPE_FOOTER) {
+                LoadMoreFooter(
+                    status = LoadMoreStatus.Failed,
+                    onRetry = { onAction(ForwardAction.RetryLoadMore) },
+                )
+            }
+
+            state.targets.isEmpty() -> item(key = KEY_EMPTY, contentType = CONTENT_TYPE_EMPTY) {
+                ForwardEmptyState(hasQuery = state.query.isNotBlank(), isOffline = state.isOffline)
+            }
+
+            else -> {
+                items(
+                    items = state.targets,
+                    key = { it.conversationId },
+                    contentType = { CONTENT_TYPE_TARGET },
+                ) { target ->
+                    ForwardTargetRow(
+                        target = target,
+                        isForwarding = state.forwardingTargetId == target.conversationId,
+                        // One tap forwards, so the whole list waits for the one that is running.
+                        enabled = !state.isForwarding,
+                        onSelect = { title -> onAction(ForwardAction.SelectTarget(target.conversationId, title)) },
+                    )
+                }
+                if (state.loadMoreStatus != LoadMoreStatus.Idle) {
+                    item(key = KEY_FOOTER, contentType = CONTENT_TYPE_FOOTER) {
+                        LoadMoreFooter(
+                            status = state.loadMoreStatus,
+                            onRetry = { onAction(ForwardAction.RetryLoadMore) },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+/**
+ * One chat to forward into, as the app's tile (R-COMP-47): the peer's avatar or the group's photo
+ * (the groups glyph while it has none), the name with the handle or the member count under it, and
+ * the forward arrow — a spinner in its place while this very chat is being forwarded into.
+ */
 @Composable
 private fun ForwardTargetRow(
     target: ForwardTargetUi,
     isForwarding: Boolean,
-    onClick: () -> Unit,
+    enabled: Boolean,
+    onSelect: (title: String) -> Unit,
 ) {
-    ListItem(
-        headlineContent = {
-            Text(
-                text = target.title,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+    // The row words what the data cannot: an untitled group, and a count of one or of many.
+    val title = if (target.isGroup && target.title.isBlank()) {
+        stringResource(Res.string.chat_group_untitled)
+    } else {
+        target.title
+    }
+    val supportingText = if (target.isGroup) {
+        if (target.memberCount == 1) {
+            stringResource(Res.string.chat_group_member_count_one)
+        } else {
+            stringResource(Res.string.chat_group_member_count_many, target.memberCount)
+        }
+    } else {
+        target.handle
+    }
+    MetoSettingTile(
+        title = title,
+        // The tap sends: it carries the name the row shows, which is what the confirmation says.
+        onClick = { onSelect(title) },
+        supportingText = supportingText,
+        enabled = enabled,
+        leading = {
+            MetoAvatar(
+                imageUrl = target.avatarUrl,
+                contentDescription = null,
+                size = MetoSpacing.touchTarget,
+                imageSource = target.photoPath?.let(MediaSource::Remote),
+                placeholderPainter = if (target.isGroup) painterResource(MetoIcons.Groups) else null,
             )
         },
-        supportingContent = target.subtitle?.let { subtitle ->
-            { Text(text = subtitle, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        },
-        leadingContent = {
+        trailing = {
             if (isForwarding) {
-                Box(modifier = Modifier.size(40.dp), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
-                }
+                CircularProgressIndicator(modifier = Modifier.size(ProgressSize), strokeWidth = ProgressStroke)
             } else {
-                MetoAvatar(
-                    imageUrl = target.avatarUrl,
-                    contentDescription = target.title,
-                    imageSource = target.photoPath?.let { com.metoly.metochat.core.model.media.MediaSource.Remote(it) },
-                    size = 40.dp,
+                Icon(
+                    painter = painterResource(MetoIcons.Forward),
+                    // The tile is the button and names the chat; the arrow only shows the action.
+                    contentDescription = null,
+                    modifier = Modifier.size(ForwardIconSize),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         },
-        trailingContent = {
-            Icon(
-                painter = painterResource(MetoIcons.Forward),
-                contentDescription = "Forward to ${target.title}",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = !isForwarding, onClick = onClick),
     )
 }
 
+/** What an empty list means: no chats to forward into yet, or none that answer the term. */
 @Composable
-private fun EmptyState(title: String, hint: String) {
+private fun ForwardEmptyState(hasQuery: Boolean, isOffline: Boolean) {
+    val title = if (hasQuery) {
+        stringResource(Res.string.chat_forward_no_results)
+    } else {
+        stringResource(Res.string.chat_forward_empty)
+    }
+    val hint = when {
+        // Offline only the pages on the device could be searched, and saying "no chats found" for
+        // that would be a claim the user cannot see behind (§8.8).
+        hasQuery && isOffline -> stringResource(Res.string.chat_forward_search_on_device)
+        hasQuery -> stringResource(Res.string.chat_forward_no_match_hint)
+        else -> stringResource(Res.string.chat_forward_empty_hint)
+    }
     Column(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xl),
+        modifier = Modifier.fillMaxWidth().padding(vertical = MetoSpacing.xxl),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.CenterVertically),
     ) {
         Icon(
             painter = painterResource(MetoIcons.ChatBubble),
             contentDescription = null,
-            modifier = Modifier.size(48.dp),
+            modifier = Modifier.size(EmptyIconSize),
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Spacer(modifier = Modifier.height(MetoSpacing.md))
-        Text(text = title, style = MaterialTheme.typography.titleMedium)
-        Spacer(modifier = Modifier.height(MetoSpacing.xs))
+        Text(text = title, style = MaterialTheme.typography.titleMedium, textAlign = TextAlign.Center)
         Text(
             text = hint,
-            style = MaterialTheme.typography.bodySmall,
+            style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
         )
     }
+}
+
+/**
+ * The picker's search box: the keystrokes stay here, the ViewModel hears the term the typing
+ * settled on, and the round X empties it (R-PERF-10).
+ */
+@Composable
+private fun ForwardSearchField(state: TextFieldState, onSearch: () -> Unit, onClear: () -> Unit) {
+    val hasText by remember(state) { derivedStateOf { state.text.isNotEmpty() } }
+    MetoTextField(
+        state = state,
+        label = stringResource(Res.string.chat_forward_search_placeholder),
+        modifier = Modifier.fillMaxWidth(),
+        leadingIcon = MetoIcons.Search,
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+        onKeyboardAction = { onSearch() },
+        trailingIcon = if (hasText) {
+            {
+                IconButton(onClick = onClear) {
+                    Icon(
+                        painter = painterResource(MetoIcons.Cancel),
+                        contentDescription = stringResource(Res.string.chat_search_clear),
+                    )
+                }
+            }
+        } else {
+            null
+        },
+    )
 }

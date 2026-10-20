@@ -15,6 +15,7 @@ import com.metoly.metochat.feature.chat.impl.ui.ChatUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatViewModel
 import com.metoly.metochat.feature.chat.impl.ui.contact.ContactInfoUseCases
 import com.metoly.metochat.feature.chat.impl.ui.contact.ContactInfoViewModel
+import com.metoly.metochat.feature.chat.impl.ui.forward.ForwardViewModel
 import com.metoly.metochat.feature.chat.impl.ui.location.LocationPickerViewModel
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerUseCases
@@ -33,7 +34,7 @@ val chatFeatureModule: Module = module {
     // forget what its downloads achieved, and coming back does not ask for them again.
     single { MediaDownloads() }
     factoryOf(::ChatStickerUseCases)
-    // The chat gathers 23 use cases, one more than Koin's `factoryOf` overloads reach, so the call
+    // The chat gathers 25 dependencies, more than Koin's `factoryOf` overloads reach, so the call
     // is spelled out: every parameter is still resolved from the module graph by its type.
     factory {
         ChatUseCases(
@@ -55,7 +56,6 @@ val chatFeatureModule: Module = module {
             setMessageReaction = get(),
             setMessageStar = get(),
             voteOnPoll = get(),
-            forwardMessage = get(),
             deleteConversation = get(),
             setConversationMuted = get(),
             setConversationArchived = get(),
@@ -125,15 +125,16 @@ val chatFeatureModule: Module = module {
             loadOlderMessages = get(),
         )
     }
-    viewModel { (sourceConversationId: String, sourceMessageId: String) ->
-        com.metoly.metochat.feature.chat.impl.ui.forward.ForwardViewModel(
-            sourceConversationId = sourceConversationId,
+    // The forward picker reads the chat list and copies one message into the chat it is given
+    // (ADR 0005 §8). The message id arrives as a String: Koin cannot look up value-class parameters.
+    viewModel { (sourceMessageId: String) ->
+        ForwardViewModel(
             sourceMessageId = sourceMessageId,
             observeConversations = get(),
             loadMoreConversations = get(),
-            forwardMessage = get(),
+            searchConversations = get(),
             observeConnectivity = get(),
-            clock = get(),
+            forwardMessage = get(),
         )
     }
     single<EntryProviderInstaller>(named("chat")) { ChatEntryProviderInstaller() }

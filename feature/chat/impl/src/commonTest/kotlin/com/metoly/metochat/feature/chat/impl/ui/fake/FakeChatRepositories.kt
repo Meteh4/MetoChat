@@ -56,13 +56,26 @@ class FakeConversationRepository : ConversationRepository {
 
     override fun observeArchivedUnreadCount(): Flow<Int> = MutableStateFlow(0)
 
-    override suspend fun loadMoreConversations(list: ConversationList): EmptyResult<ConversationError> = error("Not used")
+    val loadedLists = mutableListOf<ConversationList>()
+    var loadMoreResult: EmptyResult<ConversationError> = AppResult.Success(Unit)
+
+    override suspend fun loadMoreConversations(list: ConversationList): EmptyResult<ConversationError> {
+        loadedLists += list
+        return loadMoreResult
+    }
+
+    val searches = mutableListOf<String>()
+    var searchResult: AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> =
+        AppResult.Success(SearchPage(items = emptyList()))
 
     override suspend fun searchConversations(
         query: String,
         after: ConversationCursor?,
         list: ConversationList,
-    ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> = error("Not used")
+    ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> {
+        searches += query
+        return searchResult
+    }
 
     override fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>> =
         conversation.filterNotNull()
@@ -119,7 +132,11 @@ class FakeMessageRepository : MessageRepository {
     val forwarded = mutableListOf<Pair<MessageId, ConversationId>>()
     var actionResult: EmptyResult<MessageError> = AppResult.Success(Unit)
 
+    /** Held while set, so a test can tap twice before the first forward answers. */
+    var forwardGate: CompletableDeferred<Unit>? = null
+
     override suspend fun forwardMessage(sourceMessageId: MessageId, targetConversationId: ConversationId): EmptyResult<MessageError> {
+        forwardGate?.await()
         forwarded += sourceMessageId to targetConversationId
         return actionResult
     }

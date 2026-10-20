@@ -582,7 +582,6 @@ internal class ChatViewModel(
             is ChatAction.OpenSearchResult -> openSearchResult(action.messageId)
             ChatAction.SearchJumpHandled -> localState.update { it.copy(pendingJumpMessageId = null) }
             is ChatAction.RequestForward -> requestForward(action.key)
-            is ChatAction.ForwardMessage -> forwardMessage(action.messageId, action.targetConversationId)
             is ChatAction.VisibilityChanged -> {
                 isVisible.value = action.isVisible
                 if (!action.isVisible) {
@@ -1171,6 +1170,10 @@ internal class ChatViewModel(
         }
     }
 
+    /**
+     * Opens the forward picker for the stored message of [key] (ADR 0005 §8). The picker forwards
+     * and reports on its own; this screen only says which message it is about.
+     */
     private fun requestForward(key: String) {
         val current = timeline.replayCache.lastOrNull() ?: return
         val stored = current.messages.firstOrNull { it.itemKey() == key } ?: return
@@ -1180,15 +1183,6 @@ internal class ChatViewModel(
         }
         localState.update { it.copy(messageActions = null) }
         emit(ChatEffect.RequestForward(stored.id.value))
-    }
-
-    private fun forwardMessage(messageId: String, targetConversationId: String) {
-        viewModelScope.launch {
-            when (val result = useCases.forwardMessage(MessageId(messageId), ConversationId(targetConversationId))) {
-                is AppResult.Success -> emit(ChatEffect.MessageForwarded(targetConversationId))
-                is AppResult.Failure -> emit(ChatEffect.ShowMessageError(result.error))
-            }
-        }
     }
 
     private fun storedMessage(id: MessageId): Message? = timeline.replayCache.lastOrNull()?.messages?.firstOrNull { it.id == id }

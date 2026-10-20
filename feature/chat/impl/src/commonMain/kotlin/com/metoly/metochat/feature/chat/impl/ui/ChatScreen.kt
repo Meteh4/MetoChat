@@ -247,9 +247,6 @@ internal fun ChatDestination(
                 toastState.show(getString(confirmations))
             }
             is ChatEffect.RequestForward -> navigation.onForwardMessage(effect.messageId)
-            is ChatEffect.MessageForwarded -> scope.launch {
-                toastState.show(getString(Res.string.chat_forward_success, effect.targetConversationId), MetoToastKind.Success)
-            }
             ChatEffect.ChatDeleted -> navigation.onBack()
             ChatEffect.PeerUnblocked -> scope.launch {
                 toastState.show(getString(Res.string.chat_contact_toast_unblocked), MetoToastKind.Success)
@@ -1026,6 +1023,7 @@ private suspend fun ChatEffect.message(): String = when (this) {
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer, ChatEffect.ChatDeleted,
     is ChatEffect.ConversationMuteChanged, is ChatEffect.StickerSaved, is ChatEffect.StickerAddedToPack,
     is ChatEffect.StickersImported, ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked,
+    is ChatEffect.RequestForward,
     -> ""
 }
 
