@@ -181,6 +181,8 @@ internal data class ChatSearchUi(
  * @property messageDeletion the delete confirmation of a message, `null` when closed.
  * @property isDeleteChatDialogVisible the user is asked to confirm deleting the whole chat.
  * @property isMuted notifications of this chat are silenced for the user right now.
+ * @property isArchived this chat sits in the user's Archive, not in their chat list (ADR 0033). A
+ *   new message never brings it back, so the chat says where it is and offers the way out.
  * @property isMuteDialogVisible the user is choosing how long the chat stays silenced.
  * @property isDeletingChat the chat is being deleted (the confirmation is disabled meanwhile).
  * @property search the chat search, and the bar it shows while it is active.
@@ -213,6 +215,7 @@ internal data class ChatUiState(
     val isDeletingChat: Boolean = false,
     val isMuted: Boolean = false,
     val isMuteDialogVisible: Boolean = false,
+    val isArchived: Boolean = false,
     val stickerPacks: ImmutableList<StickerPackUi> = persistentListOf(),
     /** Stickers sent lately, newest first; only ones that still exist in a pack or the app. */
     val recentStickers: ImmutableList<StickerRef> = persistentListOf(),
@@ -472,6 +475,13 @@ internal sealed interface ChatAction {
     /** Switches notifications of this chat back on. */
     @Serializable
     data object UnmuteConversation : ChatAction
+
+    /**
+     * Brings this chat back from the Archive to the chat list (ADR 0033). Archiving is durable, so
+     * the chat screen is where the user is told it happened — a notification tap lands here.
+     */
+    @Serializable
+    data object UnarchiveConversation : ChatAction
 
     @Serializable
     data object RequestChatDeletion : ChatAction

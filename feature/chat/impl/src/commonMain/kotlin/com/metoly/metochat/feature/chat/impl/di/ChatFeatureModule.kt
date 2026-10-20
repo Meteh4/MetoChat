@@ -57,6 +57,7 @@ val chatFeatureModule: Module = module {
             voteOnPoll = get(),
             deleteConversation = get(),
             setConversationMuted = get(),
+            setConversationArchived = get(),
             setActiveConversation = get(),
             media = get(),
             stickers = get(),

@@ -46,6 +46,11 @@ simple. Server side: `supabase/migrations/20261028120000_conversation_archive.sq
 
 ### 2. The Archive is a second list, not a filter applied afterwards
 
+At the API level a list is a value, not a boolean: `ConversationList { Chats, Archive }` (in
+`core:model`) is what `observeConversations`, `loadMoreConversations` and `searchConversations` take,
+and the device keys each list's pager separately. A flag would read as `observeConversations(true)`
+at every call site and would grow a second meaning with the third list.
+
 `get_my_conversations` and `search_my_conversations` gain `p_archived` (`default false`), and the two
 lists are **disjoint**: a chat is in the Chats list or in the Archive, never both. Each keeps the
 order the list has always had — pinned chats first, then
@@ -83,6 +88,12 @@ Why:
 - It keeps the two acts legible: **delete** means "gone, and it comes back if someone writes";
   **archive** means "put away, and it stays where I put it".
 
+This is also what the apps people compare MetoChat with settled on: Telegram keeps an archived chat
+archived when it is written in, and WhatsApp's "keep chats archived" — its default for a newly
+archived chat — does exactly this, because an archive that empties itself on the next message is a
+snooze. Gmail's archive is the same idea in a different shape: mail arrives and the thread stays
+where the user put it.
+
 Nothing is lost by it, which is why the rule is safe:
 
 - **Notifications are untouched.** Archiving is not muting ([ADR 0013](0013-notifications.md)); a
@@ -90,6 +101,12 @@ Nothing is lost by it, which is why the rule is safe:
 - **The Archive pill wears the unread count**, read live from the device copy, so a chat that
   receives messages there says so without opening the tab.
 - **The chat is one tap away**, with all its messages and its read cursor exactly where they were.
+- **The open chat says where it is.** Starting a chat with an archived contact, opening it from a
+  notification or reaching it from the contact's profile all leave it archived (a durable archive
+  is the point), so the chat screen carries an `ArchivedChatBanner` under the offline one: what
+  happened ("Archived. New messages wait here, out of your chat list.") and the one tap that
+  brings it back (`Unarchive`, `ChatAction.UnarchiveConversation`). Without it, a notification tap
+  lands the user in a chat their list does not show, with nothing explaining why.
 
 ### 4. Writing an archive is an online-only, optimistic action
 
@@ -117,8 +134,13 @@ Archive: the Archive holds chats the user chose to keep, and this one was delete
   Unarchive chat** and **Delete chat** — pin first, archive next, delete last and destructive.
 - Pin and archive are independent: archiving keeps the pin (a pinned archived chat leads the
   Archive), and pinning does not unarchive.
+- Archiving is confirmed: the row leaves the list, which on a quiet chat says nothing by itself, so
+  a toast says "Chat archived" and carries **Undo** (`MetoToastAction`, the toast API's one action)
+  for the few seconds it is on screen — the archive's promise is that it is reversible.
 - An empty Archive has its own state ("No archived chats", and what archiving does) instead of the
-  "no chats yet" of a fresh account or the "no chats match" of a narrowed list.
+  "no chats yet" of a fresh account or the "no chats match" of a narrowed list; when the device has
+  not seen the Archive yet (offline, nothing stored) it says that instead of claiming the account
+  has none.
 - The icon is `MetoIcons.Archive`, a new Material vector in `core:designsystem`.
 
 Group conversations keep their own list and their own order; archiving is offered on the Chats tab,

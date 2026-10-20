@@ -13,6 +13,7 @@ import com.metoly.metochat.core.model.auth.AuthError
 import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.auth.AuthUser
 import com.metoly.metochat.core.model.conversation.ConversationCursor
+import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
@@ -148,18 +149,18 @@ class FakeConversationRepository : ConversationRepository {
     val createdWith = mutableListOf<UserId>()
 
     override fun observeConversations(
-        archived: Boolean,
+        list: ConversationList,
     ): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
         flowOf(AppResult.Success(PagedList(isLoaded = true)))
 
     override fun observeArchivedUnreadCount(): Flow<Int> = flowOf(0)
 
-    override suspend fun loadMoreConversations(archived: Boolean): EmptyResult<ConversationError> = AppResult.Success(Unit)
+    override suspend fun loadMoreConversations(list: ConversationList): EmptyResult<ConversationError> = AppResult.Success(Unit)
 
     override suspend fun searchConversations(
         query: String,
         after: ConversationCursor?,
-        archived: Boolean,
+        list: ConversationList,
     ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> =
         AppResult.Success(SearchPage(items = emptyList()))
 

@@ -18,6 +18,8 @@ import kotlinx.serialization.UseSerializers
 /**
  * @property isLoading true until the list is known (stored or fetched); afterward, the last list
  * stays visible while it is refreshed in the background.
+ * @property isListLoaded the list on screen is known — stored, or answered by the server. Offline
+ *   with nothing stored it is `false`, and an empty list then means "not known", not "empty".
  * @property canLoadMore more conversations can be shown (stored, or on the server while online).
  * @property isOffline the device has no connection: stored data is shown, changes wait.
  * @property pendingDeletion the chat whose deletion the user asked for in its menu, waiting for
@@ -27,8 +29,6 @@ import kotlinx.serialization.UseSerializers
  *   the rows (R-COMP-53). The field's keystrokes live in the screen's `TextFieldState`.
  * @property filter the filter pill that is chosen. The Archive pill is a list of its own, not a
  *   narrowing of the chat list (ADR 0033).
- * @property archivedUnreadCount unread messages waiting in the Archive, worn by its pill: an
- *   archived chat keeps receiving messages, and this is how the user still sees it.
  * @property isSearchOpen the search bar holds the top chrome's place.
  * @property isSearchFailed the server could not answer the term (R-PAGE-8): the screen says so
  *   and offers a retry, instead of wearing the empty result a real "nothing matches" wears.
@@ -37,6 +37,7 @@ import kotlinx.serialization.UseSerializers
 @Serializable
 internal data class ConversationsUiState(
     val isLoading: Boolean = true,
+    val isListLoaded: Boolean = false,
     val conversations: ImmutableList<ConversationItemUi> = persistentListOf(),
     val canLoadMore: Boolean = false,
     val loadMoreStatus: LoadMoreStatus = LoadMoreStatus.Idle,
@@ -45,21 +46,22 @@ internal data class ConversationsUiState(
     val isDeleting: Boolean = false,
     val query: String = "",
     val filter: ConversationListFilter = ConversationListFilter.All,
-    val archivedUnreadCount: Int = 0,
     val isSearchOpen: Boolean = false,
     val isSearchFailed: Boolean = false,
 ) {
-    /**
-     * The query or a filter pill narrows the list. Its empty state then answers "no chats match",
-     * with a way back to the plain list — never the "no chats yet" of a fresh account. The Archive
-     * is not a narrowing of the list but a list of its own, so it has an empty state of its own.
-     */
-    val isFiltering: Boolean
-        get() = filter != ConversationListFilter.All || query.isNotBlank()
-
     /** The Archive pill is chosen: the rows are the archived chats (ADR 0033). */
     val isArchiveSelected: Boolean
         get() = filter == ConversationListFilter.Archived
+
+    /**
+     * The list is **narrowed**: a filter pill of the chat list, or a term. Its empty state then
+     * answers "no chats match", with a way back — never the "no chats yet" of a fresh account.
+     *
+     * The Archive is not a narrowing but a list of its own ([isArchiveSelected]), so it has an
+     * empty state of its own and is left out here; a term typed inside it still narrows it.
+     */
+    val isFiltering: Boolean
+        get() = (filter != ConversationListFilter.All && !isArchiveSelected) || query.isNotBlank()
 }
 
 /** A chat waiting for the user to confirm its deletion; [title] names the peer in the dialog. */
@@ -140,4 +142,11 @@ internal sealed interface ConversationsEffect {
     /** Archiving (or unarchiving) the chat failed; the row went back to the list it was in. */
     @Serializable
     data class ShowArchiveError(val error: ConversationError) : ConversationsEffect
+
+    /**
+     * The chat was archived ([archived] `true`) or brought back: the row left the list, so the
+     * screen confirms it and offers to undo it — the archive is meant to feel reversible.
+     */
+    @Serializable
+    data class ConversationArchived(val conversationId: String, val archived: Boolean) : ConversationsEffect
 }

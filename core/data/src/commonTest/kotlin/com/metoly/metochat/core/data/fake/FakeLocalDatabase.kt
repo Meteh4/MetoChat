@@ -10,11 +10,13 @@ import com.metoly.metochat.core.database.dao.MessageDao
 import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.database.dao.OutboxDao
 import com.metoly.metochat.core.database.dao.PagingStateDao
+import com.metoly.metochat.core.database.dao.PendingReadDao
 import com.metoly.metochat.core.database.entity.MediaFileEntity
 import com.metoly.metochat.core.database.entity.MessageEntity
 import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.database.entity.OutboxEntity
 import com.metoly.metochat.core.database.entity.PagingStateEntity
+import com.metoly.metochat.core.database.entity.PendingReadEntity
 import com.metoly.metochat.core.database.entity.TimeKeyRow
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -142,6 +144,26 @@ internal class FakePagingStateDao : PagingStateDao {
 
     override suspend fun delete(listKey: String) {
         rows.update { it - listKey }
+    }
+}
+
+/** The `pending_reads` table in memory. */
+internal class FakePendingReadDao : PendingReadDao {
+
+    val rows = MutableStateFlow<Map<Pair<String, String>, PendingReadEntity>>(emptyMap())
+
+    override fun observeAll(): Flow<List<PendingReadEntity>> = rows.map { it.values.toList() }
+
+    override suspend fun upsert(read: PendingReadEntity) {
+        rows.update { current -> current + ((read.conversationId to read.lastMessageId) to read) }
+    }
+
+    override suspend fun delete(conversationId: String, lastMessageId: String) {
+        rows.update { current -> current - (conversationId to lastMessageId) }
+    }
+
+    override suspend fun deleteConversation(conversationId: String) {
+        rows.update { current -> current.filterKeys { it.first != conversationId } }
     }
 }
 

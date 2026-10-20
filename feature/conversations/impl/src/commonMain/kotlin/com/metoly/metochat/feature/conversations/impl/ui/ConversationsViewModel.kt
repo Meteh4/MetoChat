@@ -15,6 +15,7 @@ import com.metoly.metochat.core.domain.conversation.usecase.SetConversationArchi
 import com.metoly.metochat.core.domain.conversation.usecase.SetConversationPinnedUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.paging.PagedList
@@ -27,6 +28,7 @@ import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationListF
 import com.metoly.metochat.feature.conversations.impl.ui.model.displayedConversations
 import com.metoly.metochat.feature.conversations.impl.ui.model.filteredBy
 import com.metoly.metochat.feature.conversations.impl.ui.model.isServerAnswering
+import com.metoly.metochat.feature.conversations.impl.ui.model.toConversationList
 import com.metoly.metochat.feature.conversations.impl.ui.model.toItemUi
 import kotlin.time.Clock
 import kotlinx.collections.immutable.toImmutableList
@@ -93,7 +95,7 @@ internal class ConversationsViewModel(
     private val loadMore = LoadMoreController(
         scope = viewModelScope,
         // "More" always continues the list on screen: the chat list, or the Archive (ADR 0033).
-        load = { loadMoreConversations(archived = isArchiveSelected()) },
+        load = { loadMoreConversations(currentList()) },
         onFailure = { error -> _effects.send(ConversationsEffect.ShowLoadError(error)) },
     )
 
@@ -105,7 +107,7 @@ internal class ConversationsViewModel(
     private val search = ConversationSearchController(
         scope = viewModelScope,
         // A term is asked of the list the user is looking at, the Archive included (ADR 0033).
-        search = { query, after -> searchConversations(query, after, archived = isArchiveSelected()) },
+        search = { query, after -> searchConversations(query, after, currentList()) },
         onFailure = { error -> _effects.send(ConversationsEffect.ShowLoadError(error)) },
     )
 
@@ -115,14 +117,14 @@ internal class ConversationsViewModel(
      * are already on the device.
      */
     private val conversations: Flow<PagedList<ConversationPreview>> = listing
-        .map { listingState -> listingState.filter == ConversationListFilter.Archived }
+        .map { listingState -> listingState.filter.toConversationList() }
         .distinctUntilChanged()
-        .flatMapLatest { archived -> conversationList(archived) }
+        .flatMapLatest { list -> conversationList(list) }
 
     /** Keeps showing the last good list when a refresh fails, and reports the failure once. */
-    private fun conversationList(archived: Boolean): Flow<PagedList<ConversationPreview>> = flow {
+    private fun conversationList(list: ConversationList): Flow<PagedList<ConversationPreview>> = flow {
         var lastLoaded: PagedList<ConversationPreview>? = null
-        observeConversations(archived).collect { result ->
+        observeConversations(list).collect { result ->
             when (result) {
                 is AppResult.Success -> {
                     lastLoaded = result.data
@@ -153,15 +155,15 @@ internal class ConversationsViewModel(
         Controls(listingState, searchState)
     }
 
-    /** The Archive pill's count, live from the device copy (ADR 0033). */
-    private val archivedUnread: Flow<Int> = observeArchivedUnreadCount()
+    /**
+     * The Archive pill's count, live from the device copy (ADR 0033). It stays out of [state]: the
+     * chrome wears it, and folding it into the one state would rebuild every row whenever a count
+     * changed (R-PERF-8).
+     */
+    val archivedUnreadCount: StateFlow<Int> = observeArchivedUnreadCount()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), 0)
 
-    val state: StateFlow<ConversationsUiState> = combine(
-        conversations,
-        environment,
-        controls,
-        archivedUnread,
-    ) { paged, env, control, archivedUnreadCount ->
+    val state: StateFlow<ConversationsUiState> = combine(conversations, environment, controls) { paged, env, control ->
         val searchState = control.search
         // Online the term is the server's question, offline it is matched against the stored pages
         // (R-PAGE-8, §8.8); `displayedConversations` holds that decision and its tests.
@@ -178,6 +180,7 @@ internal class ConversationsViewModel(
             // Not knowing the list means placeholders — also while offline with a term in flight,
             // where the empty list would otherwise read as "no chats match".
             isLoading = !shown.list.isLoaded && (env.isOnline || control.search.isActive),
+            isListLoaded = shown.list.isLoaded,
             conversations = shown.list.items
                 // A chat the user deleted — or is deleting — leaves the list at once, even when the
                 // rows came from a server answer that predates the deletion.
@@ -195,7 +198,6 @@ internal class ConversationsViewModel(
             isDeleting = env.deletion.isDeleting,
             query = control.listing.query,
             filter = control.listing.filter,
-            archivedUnreadCount = archivedUnreadCount,
             isSearchOpen = control.listing.isSearchOpen,
             // A search the server could not answer is not "nothing matches": the screen says so and
             // offers the retry (R-PAGE-8). Offline this is never set — the stored pages answered.
@@ -241,23 +243,27 @@ internal class ConversationsViewModel(
     /** `true` while the rows on screen are the server's answer to the term (R-PAGE-8). */
     private fun isSearchAnswering(): Boolean = isServerAnswering(search.state.value, isOnline.value)
 
-    /** `true` while the list on screen is the Archive (ADR 0033). */
-    private fun isArchiveSelected(): Boolean = listing.value.filter == ConversationListFilter.Archived
+    /** The list on screen (ADR 0033). */
+    private fun currentList(): ConversationList = listing.value.filter.toConversationList()
 
     /**
      * Chooses a filter pill. The Archive is another list (ADR 0033), so a term that is being
      * searched is asked again inside the list that is now on screen instead of leaving the
-     * previous list's matches in place.
+     * previous list's matches in place — and "more" starts clean, because the footer of the list
+     * being left (a failure, a spinner) is not news about the list being entered.
      */
     private fun selectFilter(filter: ConversationListFilter) {
-        val wasArchive = isArchiveSelected()
-        val isArchive = filter == ConversationListFilter.Archived
+        val wasList = currentList()
+        val list = filter.toConversationList()
         val query = listing.value.query
         // Clearing the term first is what lets it start over in the other list — and keeps the
         // previous list's matches off the screen, not even for a frame.
-        if (wasArchive != isArchive) search.search("")
+        if (wasList != list) {
+            search.search("")
+            loadMore.reset()
+        }
         listing.update { current -> current.copy(filter = filter) }
-        if (wasArchive != isArchive && query.isNotBlank()) search.search(query)
+        if (wasList != list && query.isNotBlank()) search.search(query)
     }
 
     /** Deletes the chat for this user; the list drops it as soon as the device copy is gone. */
@@ -291,8 +297,12 @@ internal class ConversationsViewModel(
      */
     private fun setArchived(conversationId: ConversationId, archived: Boolean) {
         viewModelScope.launch {
-            val result = setConversationArchived(conversationId, archived)
-            if (result is AppResult.Failure) _effects.send(ConversationsEffect.ShowArchiveError(result.error))
+            when (val result = setConversationArchived(conversationId, archived)) {
+                // The row simply leaves (or appears), which on a quiet list would say nothing: the
+                // toast says it did happen and offers the way back (ADR 0033).
+                is AppResult.Success -> _effects.send(ConversationsEffect.ConversationArchived(conversationId.value, archived))
+                is AppResult.Failure -> _effects.send(ConversationsEffect.ShowArchiveError(result.error))
+            }
         }
     }
 

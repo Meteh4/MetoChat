@@ -6,6 +6,7 @@ import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityU
 import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.SetConversationArchivedUseCase
 import com.metoly.metochat.core.domain.friend.usecase.BlockUserUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveUserRelationshipUseCase
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
@@ -56,6 +57,7 @@ internal class ChatUseCases(
     val voteOnPoll: VoteOnPollUseCase,
     val deleteConversation: DeleteConversationUseCase,
     val setConversationMuted: SetConversationMutedUseCase,
+    val setConversationArchived: SetConversationArchivedUseCase,
     val setActiveConversation: SetActiveConversationUseCase,
     val media: ChatMediaUseCases,
     val stickers: ChatStickerUseCases,

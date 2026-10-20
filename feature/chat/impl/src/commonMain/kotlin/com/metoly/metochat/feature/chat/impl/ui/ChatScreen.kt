@@ -122,6 +122,7 @@ import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.MediaEditorScr
 import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberAttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.audio.rememberAudioPlayback
+import com.metoly.metochat.feature.chat.impl.ui.component.ArchivedChatBanner
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchBar
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchResults
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
@@ -605,6 +606,12 @@ internal fun ChatScreen(
                     .imePadding(),
             ) {
                 OfflineBanner(isOffline = state.isOffline)
+                // Where the chat is, when it is not in the chat list (ADR 0033): a new message does
+                // not bring an archived chat back, so the way out stays in sight.
+                ArchivedChatBanner(
+                    isArchived = state.isArchived,
+                    onUnarchive = { onAction(ChatAction.UnarchiveConversation) },
+                )
                 // The list runs underneath the floating glass top bar and composer, which blur it; its
                 // padding follows their heights in the layout phase only.
                 val chatBackdrop = rememberMetoBackdropState()

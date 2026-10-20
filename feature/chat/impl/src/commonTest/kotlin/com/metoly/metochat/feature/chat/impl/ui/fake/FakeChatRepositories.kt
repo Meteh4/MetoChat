@@ -14,6 +14,7 @@ import com.metoly.metochat.core.domain.message.repository.TypingRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationCursor
+import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.AuthorizedUrl
@@ -50,17 +51,17 @@ class FakeConversationRepository : ConversationRepository {
     val markedAsRead = mutableListOf<MessageId>()
 
     override fun observeConversations(
-        archived: Boolean,
+        list: ConversationList,
     ): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> = conversations
 
     override fun observeArchivedUnreadCount(): Flow<Int> = MutableStateFlow(0)
 
-    override suspend fun loadMoreConversations(archived: Boolean): EmptyResult<ConversationError> = error("Not used")
+    override suspend fun loadMoreConversations(list: ConversationList): EmptyResult<ConversationError> = error("Not used")
 
     override suspend fun searchConversations(
         query: String,
         after: ConversationCursor?,
-        archived: Boolean,
+        list: ConversationList,
     ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> = error("Not used")
 
     override fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>> =

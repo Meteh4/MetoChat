@@ -70,6 +70,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.time.Duration.Companion.milliseconds
 import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -303,14 +304,26 @@ private fun ConversationFilterPills(
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
     ) {
         ConversationListFilter.entries.forEach { option ->
+            val label = stringResource(option.label())
+            val archivedUnread = option == ConversationListFilter.Archived && archivedUnreadCount > 0
             MetoFilterChip(
                 selected = option == selected,
                 onClick = { onSelect(option) },
+                // "Archive 3" needs the unit: a screen reader gets the sentence, not the badge.
+                semanticsLabel = if (archivedUnread) {
+                    pluralStringResource(
+                        Res.plurals.conversations_filter_archived_unread,
+                        archivedUnreadCount,
+                        archivedUnreadCount,
+                    )
+                } else {
+                    label
+                },
             ) {
-                Text(text = stringResource(option.label()))
+                Text(text = label)
                 // A chat that is put away still receives messages (ADR 0033), so its place in the
                 // list says how much is waiting there: the pill wears the Archive's unread count.
-                if (option == ConversationListFilter.Archived && archivedUnreadCount > 0) {
+                if (archivedUnread) {
                     // The chip's own row spaces the two texts (MetoFilterChip).
                     Text(
                         text = if (archivedUnreadCount > MAX_ARCHIVE_COUNT) {

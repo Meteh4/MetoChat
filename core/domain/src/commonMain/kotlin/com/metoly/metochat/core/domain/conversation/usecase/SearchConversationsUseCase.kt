@@ -6,6 +6,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
 import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.paging.SearchPage
 
@@ -16,11 +17,11 @@ import com.metoly.metochat.core.model.paging.SearchPage
  */
 public class SearchConversationsUseCase(private val repository: ConversationRepository) {
 
-    /** [archived] searches the Archive instead of the chat list, like the list on screen (ADR 0033). */
+    /** [list] searches the Archive instead of the chat list, like the list on screen (ADR 0033). */
     public suspend operator fun invoke(
         query: String,
         after: ConversationCursor? = null,
-        archived: Boolean = false,
+        list: ConversationList = ConversationList.Chats,
     ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> =
-        repository.searchConversations(query, after, archived)
+        repository.searchConversations(query, after, list)
 }

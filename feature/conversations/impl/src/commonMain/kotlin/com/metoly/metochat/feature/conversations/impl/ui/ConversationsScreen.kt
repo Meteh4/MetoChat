@@ -7,18 +7,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -47,13 +43,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
 import com.metoly.metochat.core.designsystem.component.MetoDialogAction
+import com.metoly.metochat.core.designsystem.component.MetoEmptyState
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
+import com.metoly.metochat.core.designsystem.component.MetoToastAction
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -76,13 +73,17 @@ import com.metoly.metochat.feature.conversations.impl.resources.Res
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_action_add_friend
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_action_create_chat
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_archive_failed
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_archive_undo
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_archived_confirmation
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_cancel
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_confirm
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_title
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive_back
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive_body
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive_offline_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search_body
@@ -95,8 +96,10 @@ import com.metoly.metochat.feature.conversations.impl.resources.conversations_pi
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_search_failed
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_search_failed_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_search_failed_retry
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_unarchived_confirmation
 import com.metoly.metochat.feature.conversations.impl.ui.component.ConversationListItem
 import com.metoly.metochat.feature.conversations.impl.ui.component.ConversationsTopChrome
+import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationListFilter
 import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationItemUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.launch
@@ -123,6 +126,8 @@ internal fun ConversationsDestination(
     viewModel: ConversationsViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    // The count is its own flow: a new message in the Archive must not rebuild every row (R-PERF-8).
+    val archivedUnreadCount by viewModel.archivedUnreadCount.collectAsStateWithLifecycle()
     val toastState = rememberMetoToastState()
     val scope = rememberCoroutineScope()
 
@@ -133,6 +138,24 @@ internal fun ConversationsDestination(
             is ConversationsEffect.ShowPinError -> scope.launch { toastState.show(getString(effect.error.pinMessage()), MetoToastKind.Error) }
             is ConversationsEffect.ShowArchiveError ->
                 scope.launch { toastState.show(getString(effect.error.archiveMessage()), MetoToastKind.Error) }
+            is ConversationsEffect.ConversationArchived -> scope.launch {
+                // The row is gone from this list, which on a quiet list says nothing on its own: the
+                // toast says it happened, and gives the way back (ADR 0033).
+                toastState.show(
+                    message = getString(
+                        if (effect.archived) {
+                            Res.string.conversations_archived_confirmation
+                        } else {
+                            Res.string.conversations_unarchived_confirmation
+                        },
+                    ),
+                    kind = MetoToastKind.Success,
+                    action = MetoToastAction(
+                        label = getString(Res.string.conversations_archive_undo),
+                        onAction = { onAction(ConversationsAction.SetArchived(effect.conversationId, !effect.archived)) },
+                    ),
+                )
+            }
         }
     }
 
@@ -145,6 +168,7 @@ internal fun ConversationsDestination(
             onAddFriendClick = onAddFriendClick,
             onCreateChatClick = onCreateChatClick,
             onAction = viewModel::onAction,
+            archivedUnreadCount = archivedUnreadCount,
         )
     }
 }
@@ -159,6 +183,8 @@ internal fun ConversationsScreen(
     onCreateChatClick: () -> Unit,
     onAction: (ConversationsAction) -> Unit,
     modifier: Modifier = Modifier,
+    /** Unread messages waiting in the Archive, worn by its pill (ADR 0033). */
+    archivedUnreadCount: Int = 0,
 ) {
     val bottomBarInset = LocalMetoBottomBarInset.current
     val conversationsBackdrop = rememberMetoBackdropState()
@@ -202,7 +228,14 @@ internal fun ConversationsScreen(
                         // An empty Archive says what the Archive is, and never wears the "no chats
                         // yet" of a fresh account or the "no chats match" of a narrowed list.
                         !state.isLoading && state.conversations.isEmpty() && state.isArchiveSelected && state.query.isBlank() ->
-                            EmptyArchive(modifier = Modifier.align(Alignment.Center).padding(contentPadding))
+                            EmptyArchive(
+                                // Offline with nothing stored the Archive is not empty, it is not
+                                // here yet: saying "no archived chats" would be a claim about the
+                                // account made from a device that has not seen it (§8.8).
+                                isKnown = state.isListLoaded,
+                                onBackToChats = { onAction(ConversationsAction.SelectFilter(ConversationListFilter.All)) },
+                                modifier = Modifier.align(Alignment.Center).padding(contentPadding),
+                            )
                         // The search and filters came up empty: not "no chats yet".
                         !state.isLoading && state.conversations.isEmpty() && state.isFiltering -> NoMatchingConversations(
                             // Offline only the pages on the device could be searched, and saying
@@ -239,7 +272,7 @@ internal fun ConversationsScreen(
                     ConversationsTopChrome(
                         isSearching = state.isSearchOpen,
                         filter = state.filter,
-                        archivedUnreadCount = state.archivedUnreadCount,
+                        archivedUnreadCount = archivedUnreadCount,
                         searchFieldState = searchFieldState,
                         searchFocus = searchFocus,
                         onSearchQueryChange = { query -> onAction(ConversationsAction.SearchQueryChanged(query)) },
@@ -292,71 +325,45 @@ internal fun ConversationsScreen(
     }
 }
 
-private val EmptyIconSize = 48.dp
-
 /** No chats yet: says what to do next instead of only that the list is empty. */
 @Composable
 private fun EmptyConversations(onCreateChatClick: () -> Unit, onAddFriendClick: () -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.widthIn(max = MetoSpacing.formMaxWidth),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(
-            painter = painterResource(MetoIcons.ChatBubble),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(EmptyIconSize),
-        )
-        Spacer(Modifier.height(MetoSpacing.lg))
-        Text(
-            text = stringResource(Res.string.conversations_empty),
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(MetoSpacing.xs))
-        Text(
-            text = stringResource(Res.string.conversations_empty_body),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(MetoSpacing.xl))
-        FilledTonalButton(onClick = onCreateChatClick) {
-            Text(stringResource(Res.string.conversations_action_create_chat))
-        }
-        TextButton(onClick = onAddFriendClick) {
-            Text(stringResource(Res.string.conversations_action_add_friend))
-        }
-    }
+    MetoEmptyState(
+        icon = MetoIcons.ChatBubble,
+        title = stringResource(Res.string.conversations_empty),
+        body = stringResource(Res.string.conversations_empty_body),
+        modifier = modifier,
+        action = {
+            FilledTonalButton(onClick = onCreateChatClick) {
+                Text(stringResource(Res.string.conversations_action_create_chat))
+            }
+            TextButton(onClick = onAddFriendClick) {
+                Text(stringResource(Res.string.conversations_action_add_friend))
+            }
+        },
+    )
 }
 
-/** Nothing has been archived: says what the Archive is for, instead of the empty list's news. */
+/**
+ * Nothing has been archived: says what the Archive is for, instead of the empty list's news — and
+ * when the device has not seen the Archive yet (offline, nothing stored) it says that instead of
+ * claiming the account has none (ADR 0033, §8.8).
+ */
 @Composable
-private fun EmptyArchive(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.widthIn(max = MetoSpacing.formMaxWidth),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(
-            painter = painterResource(MetoIcons.Archive),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(EmptyIconSize),
-        )
-        Spacer(Modifier.height(MetoSpacing.lg))
-        Text(
-            text = stringResource(Res.string.conversations_empty_archive),
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(MetoSpacing.xs))
-        Text(
-            text = stringResource(Res.string.conversations_empty_archive_body),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-    }
+private fun EmptyArchive(isKnown: Boolean, onBackToChats: () -> Unit, modifier: Modifier = Modifier) {
+    MetoEmptyState(
+        icon = MetoIcons.Archive,
+        title = stringResource(Res.string.conversations_empty_archive),
+        body = stringResource(
+            if (isKnown) Res.string.conversations_empty_archive_body else Res.string.conversations_empty_archive_offline_body,
+        ),
+        modifier = modifier,
+        action = {
+            TextButton(onClick = onBackToChats) {
+                Text(stringResource(Res.string.conversations_empty_archive_back))
+            }
+        },
+    )
 }
 
 /**
@@ -366,34 +373,18 @@ private fun EmptyArchive(modifier: Modifier = Modifier) {
  */
 @Composable
 private fun SearchFailedConversations(onRetry: () -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.widthIn(max = MetoSpacing.formMaxWidth),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(
-            painter = painterResource(MetoIcons.Error),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(EmptyIconSize),
-        )
-        Spacer(Modifier.height(MetoSpacing.lg))
-        Text(
-            text = stringResource(Res.string.conversations_search_failed),
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(MetoSpacing.xs))
-        Text(
-            text = stringResource(Res.string.conversations_search_failed_body),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(MetoSpacing.xl))
-        FilledTonalButton(onClick = onRetry) {
-            Text(stringResource(Res.string.conversations_search_failed_retry))
-        }
-    }
+    MetoEmptyState(
+        icon = MetoIcons.Error,
+        title = stringResource(Res.string.conversations_search_failed),
+        body = stringResource(Res.string.conversations_search_failed_body),
+        modifier = modifier,
+        tint = MaterialTheme.colorScheme.error,
+        action = {
+            FilledTonalButton(onClick = onRetry) {
+                Text(stringResource(Res.string.conversations_search_failed_retry))
+            }
+        },
+    )
 }
 
 /**
@@ -408,40 +399,23 @@ private fun NoMatchingConversations(
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.widthIn(max = MetoSpacing.formMaxWidth),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Icon(
-            painter = painterResource(MetoIcons.Search),
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(EmptyIconSize),
-        )
-        Spacer(Modifier.height(MetoSpacing.lg))
-        Text(
-            text = stringResource(Res.string.conversations_empty_search),
-            style = MaterialTheme.typography.titleMedium,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(MetoSpacing.xs))
-        Text(
-            text = stringResource(
-                if (searchedOnDeviceOnly) {
-                    Res.string.conversations_empty_search_offline_body
-                } else {
-                    Res.string.conversations_empty_search_body
-                },
-            ),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(MetoSpacing.xl))
-        TextButton(onClick = onClear) {
-            Text(stringResource(Res.string.conversations_empty_search_clear))
-        }
-    }
+    MetoEmptyState(
+        icon = MetoIcons.Search,
+        title = stringResource(Res.string.conversations_empty_search),
+        body = stringResource(
+            if (searchedOnDeviceOnly) {
+                Res.string.conversations_empty_search_offline_body
+            } else {
+                Res.string.conversations_empty_search_body
+            },
+        ),
+        modifier = modifier,
+        action = {
+            TextButton(onClick = onClear) {
+                Text(stringResource(Res.string.conversations_empty_search_clear))
+            }
+        },
+    )
 }
 
 /** Confirms deleting the chat with [title]; disabled while it runs. */

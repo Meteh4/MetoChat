@@ -15,7 +15,9 @@
 -- (`p_before_pinned`, `p_before_activity_at`, `p_before_id`) is unchanged and pages never mix.
 --
 -- `p_archived` defaults to `false`, so an app that does not send it pages the Chats list exactly
--- as before and merely never sees the archived chats (which it did not know about anyway).
+-- as before and merely never sees the archived chats (which it did not know about anyway). It is
+-- added before `p_limit`, so a positional call of the old five-argument function would need the new
+-- argument spelled out; every caller in the app names its arguments.
 --
 -- Leaving the archive is deliberate (ADR 0033 §3): a new message does **not** unarchive a chat —
 -- unlike `hidden_at`, which brings a deleted chat back when someone writes again. `hidden_at`
@@ -179,10 +181,16 @@ as $$
         where mine.user_id = (select auth.uid())
           and (p_conversation_id is null or c.id = p_conversation_id)
           -- The two lists are disjoint: `p_archived = false` is the Chats list, `true` the Archive.
-          -- A single chat asked for by id is always returned, whichever list it is in.
+          -- A single chat asked for by id is always returned, whichever list it is in. Spelled as a
+          -- `case` rather than `(archived_at is null) <> p_archived`: with a constant argument the
+          -- planner folds it into a plain null test, which is what the partial index
+          -- `conversation_participants_archived_idx` was built for.
           and (
               p_conversation_id is not null
-              or (mine.archived_at is null) <> coalesce(p_archived, false)
+              or case
+                  when coalesce(p_archived, false) then mine.archived_at is not null
+                  else mine.archived_at is null
+              end
           )
           and (
               p_conversation_id is not null
@@ -421,7 +429,10 @@ as $$
           and (mine.hidden_at is null or c.last_message_at > mine.hidden_at)
           -- A search answers inside the list it was asked for (R-PAGE-8): the Chats list, or the
           -- Archive with p_archived = true.
-          and (mine.archived_at is null) <> coalesce(p_archived, false)
+          and case
+              when coalesce(p_archived, false) then mine.archived_at is not null
+              else mine.archived_at is null
+          end
           and (
               p_before_activity_at is null
               or (mine.pinned_at is not null) < coalesce(p_before_pinned, false)

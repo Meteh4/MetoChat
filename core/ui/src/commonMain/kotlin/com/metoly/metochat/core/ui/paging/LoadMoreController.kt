@@ -38,6 +38,15 @@ public class LoadMoreController<E>(
         start()
     }
 
+    /**
+     * Forgets the last attempt, so a list that is no longer on screen starts clean: a footer's
+     * retry from the previous list must not be worn by the next one (ADR 0033). The request on its
+     * way, if any, still finishes and reports its own failure.
+     */
+    public fun reset() {
+        _status.value = LoadMoreStatus.Idle
+    }
+
     private fun start() {
         _status.value = LoadMoreStatus.Loading
         scope.launch {
