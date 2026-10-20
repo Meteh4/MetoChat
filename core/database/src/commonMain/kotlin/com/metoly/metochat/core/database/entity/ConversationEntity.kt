@@ -71,4 +71,10 @@ public data class ConversationEntity(
     /** Instant the user pinned this conversation; `null` when it is not pinned (ADR 0032). */
     @ColumnInfo(name = "pinned_at_micros")
     val pinnedAtMicros: Long? = null,
+    /**
+     * Instant the user archived this conversation; `null` when it is not archived (ADR 0033). The
+     * archived chats and the chat list are stored in this one table and told apart by this column.
+     */
+    @ColumnInfo(name = "archived_at_micros")
+    val archivedAtMicros: Long? = null,
 )

@@ -18,6 +18,10 @@ Navigation 3, Koin and Supabase.
 - **Chats**: live chat list (last message preview, unread badge, typing, online status, seen ticks)
   - Pinned chats lead the list, per participant; a long press on a chat pins or unpins it
     ([ADR 0032](./docs/adr/0032-conversation-pinning.md))
+  - **Archive**: a chat can be put away without losing anything — messages, pin and notifications
+    stay — and it stays archived when a new message arrives until it is unarchived on purpose; the
+    Archive is a list of its own, one pill away on the Chats tab, wearing its unread count
+    ([ADR 0033](./docs/adr/0033-conversation-archive.md))
 - **Messaging** ([ADR 0002](./docs/adr/0002-messaging-architecture.md), [ADR 0003](./docs/adr/0003-media-messages.md))
   - Text, photos and albums (up to 10), videos, voice messages (with waveform), documents, locations, polls and stickers
   - Sticker packs made on the device — cut out of photos in a full-screen editor, or imported as PNG, WebP and GIF — privately backed up to the account ([ADR 0022](./docs/adr/0022-stickers.md))

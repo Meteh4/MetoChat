@@ -11,6 +11,7 @@
     <string name="conversations_filter_all">All</string>
     <string name="conversations_filter_unread">Unread</string>
     <string name="conversations_filter_muted">Muted</string>
+    <string name="conversations_filter_archived">Archive</string>
     <string name="conversations_empty">No chats yet</string>
     <string name="conversations_empty_body">Start a chat with a friend, or add a friend by their nickname first.</string>
     <string name="conversations_empty_search">No chats found</string>
@@ -40,6 +41,11 @@
     <string name="conversations_unpin">Unpin chat</string>
     <string name="conversations_pinned">Pinned</string>
     <string name="conversations_pin_failed">Couldn't update the pin. Check your connection and try again.</string>
+    <string name="conversations_archive_chat">Archive chat</string>
+    <string name="conversations_unarchive_chat">Unarchive chat</string>
+    <string name="conversations_archive_failed">Couldn't update the archive. Check your connection and try again.</string>
+    <string name="conversations_empty_archive">No archived chats</string>
+    <string name="conversations_empty_archive_body">Archiving keeps a chat and its messages, away from your main list. Long press a chat to archive it; open the Archive to bring one back.</string>
     <string name="conversations_delete_chat">Delete chat</string>
     <string name="conversations_muted">Muted</string>
     <string name="conversations_delete_title">Delete chat with %1$s?</string>

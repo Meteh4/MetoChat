@@ -75,11 +75,14 @@ import com.metoly.metochat.core.ui.user.UserListItemPlaceholder
 import com.metoly.metochat.feature.conversations.impl.resources.Res
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_action_add_friend
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_action_create_chat
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_archive_failed
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_cancel
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_confirm
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_title
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_archive_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_body
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_empty_search_body
@@ -128,6 +131,8 @@ internal fun ConversationsDestination(
             is ConversationsEffect.ShowLoadError -> scope.launch { toastState.show(getString(effect.error.message()), MetoToastKind.Error) }
             is ConversationsEffect.ShowDeleteError -> scope.launch { toastState.show(getString(effect.error.message()), MetoToastKind.Error) }
             is ConversationsEffect.ShowPinError -> scope.launch { toastState.show(getString(effect.error.pinMessage()), MetoToastKind.Error) }
+            is ConversationsEffect.ShowArchiveError ->
+                scope.launch { toastState.show(getString(effect.error.archiveMessage()), MetoToastKind.Error) }
         }
     }
 
@@ -194,6 +199,10 @@ internal fun ConversationsScreen(
                             onRetry = { onAction(ConversationsAction.RetryLoadMore) },
                             modifier = Modifier.align(Alignment.Center).padding(contentPadding),
                         )
+                        // An empty Archive says what the Archive is, and never wears the "no chats
+                        // yet" of a fresh account or the "no chats match" of a narrowed list.
+                        !state.isLoading && state.conversations.isEmpty() && state.isArchiveSelected && state.query.isBlank() ->
+                            EmptyArchive(modifier = Modifier.align(Alignment.Center).padding(contentPadding))
                         // The search and filters came up empty: not "no chats yet".
                         !state.isLoading && state.conversations.isEmpty() && state.isFiltering -> NoMatchingConversations(
                             // Offline only the pages on the device could be searched, and saying
@@ -230,6 +239,7 @@ internal fun ConversationsScreen(
                     ConversationsTopChrome(
                         isSearching = state.isSearchOpen,
                         filter = state.filter,
+                        archivedUnreadCount = state.archivedUnreadCount,
                         searchFieldState = searchFieldState,
                         searchFocus = searchFocus,
                         onSearchQueryChange = { query -> onAction(ConversationsAction.SearchQueryChanged(query)) },
@@ -317,6 +327,35 @@ private fun EmptyConversations(onCreateChatClick: () -> Unit, onAddFriendClick: 
         TextButton(onClick = onAddFriendClick) {
             Text(stringResource(Res.string.conversations_action_add_friend))
         }
+    }
+}
+
+/** Nothing has been archived: says what the Archive is for, instead of the empty list's news. */
+@Composable
+private fun EmptyArchive(modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.widthIn(max = MetoSpacing.formMaxWidth),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            painter = painterResource(MetoIcons.Archive),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(EmptyIconSize),
+        )
+        Spacer(Modifier.height(MetoSpacing.lg))
+        Text(
+            text = stringResource(Res.string.conversations_empty_archive),
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(MetoSpacing.xs))
+        Text(
+            text = stringResource(Res.string.conversations_empty_archive_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
     }
 }
 
@@ -467,6 +506,7 @@ private fun ConversationList(
                     conversation = conversation,
                     onClick = { onConversationClick(conversation.id) },
                     onSetPinned = { pinned -> onAction(ConversationsAction.SetPinned(conversation.id, pinned)) },
+                    onSetArchived = { archived -> onAction(ConversationsAction.SetArchived(conversation.id, archived)) },
                     onDelete = {
                         onAction(ConversationsAction.RequestDeletion(conversation.id, conversation.fullName ?: conversation.nickname))
                     },
@@ -497,4 +537,11 @@ private fun ConversationError.pinMessage(): StringResource = when (this) {
     ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
     ConversationError.Network, ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown ->
         Res.string.conversations_pin_failed
+}
+
+/** An archive that could not be stored is its own news too (ADR 0033). */
+private fun ConversationError.archiveMessage(): StringResource = when (this) {
+    ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
+    ConversationError.Network, ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown ->
+        Res.string.conversations_archive_failed
 }

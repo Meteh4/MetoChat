@@ -87,4 +87,11 @@ class ConversationFilterTest {
     fun noMatchReturnsNoChat() {
         assertEquals(emptyList(), all.filteredBy("nothing here", ConversationListFilter.All))
     }
+
+    @Test
+    fun theArchiveKeepsTheRowsItsOwnListPicked() {
+        // The archived rows come from the repository's archive list (ADR 0033), so the device's
+        // second pass must not drop a row that a chat-list filter would have excluded.
+        assertEquals(all, all.filteredBy("", ConversationListFilter.Archived))
+    }
 }

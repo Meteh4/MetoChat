@@ -42,6 +42,7 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -55,6 +56,7 @@ import com.metoly.metochat.core.ui.user.MetoUserSearch
 import com.metoly.metochat.feature.conversations.impl.resources.Res
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_action_add_friend
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_filter_all
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_filter_archived
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_filter_muted
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_filter_unread
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_search_clear
@@ -84,6 +86,7 @@ private val ClearIconSize = 18.dp
  *
  * @param isSearching the search bar holds the title row's place.
  * @param filter the filter pill that is chosen.
+ * @param archivedUnreadCount unread messages waiting in the Archive, worn by its pill (ADR 0033).
  * @param searchFieldState the text of the search box, held by the screen (R-PERF-10); only the
  *   term the typing settles on is reported through [onSearchQueryChange].
  * @param searchFocus focused as the bar appears, so the keyboard comes up with it.
@@ -92,6 +95,7 @@ private val ClearIconSize = 18.dp
 internal fun ConversationsTopChrome(
     isSearching: Boolean,
     filter: ConversationListFilter,
+    archivedUnreadCount: Int,
     searchFieldState: TextFieldState,
     searchFocus: FocusRequester,
     onSearchQueryChange: (query: String) -> Unit,
@@ -152,6 +156,7 @@ internal fun ConversationsTopChrome(
         }
         ConversationFilterPills(
             selected = filter,
+            archivedUnreadCount = archivedUnreadCount,
             onSelect = onFilterSelect,
             modifier = Modifier.padding(horizontal = MetoSpacing.xs),
         )
@@ -289,6 +294,7 @@ private fun SearchFieldText(
 @Composable
 private fun ConversationFilterPills(
     selected: ConversationListFilter,
+    archivedUnreadCount: Int,
     onSelect: (ConversationListFilter) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -302,14 +308,32 @@ private fun ConversationFilterPills(
                 onClick = { onSelect(option) },
             ) {
                 Text(text = stringResource(option.label()))
+                // A chat that is put away still receives messages (ADR 0033), so its place in the
+                // list says how much is waiting there: the pill wears the Archive's unread count.
+                if (option == ConversationListFilter.Archived && archivedUnreadCount > 0) {
+                    // The chip's own row spaces the two texts (MetoFilterChip).
+                    Text(
+                        text = if (archivedUnreadCount > MAX_ARCHIVE_COUNT) {
+                            "$MAX_ARCHIVE_COUNT+"
+                        } else {
+                            archivedUnreadCount.toString()
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
             }
         }
     }
 }
+
+/** Counts above this are worn as "99+", like a row's unread badge. */
+private const val MAX_ARCHIVE_COUNT = 99
 
 @Composable
 private fun ConversationListFilter.label(): StringResource = when (this) {
     ConversationListFilter.All -> Res.string.conversations_filter_all
     ConversationListFilter.Unread -> Res.string.conversations_filter_unread
     ConversationListFilter.Muted -> Res.string.conversations_filter_muted
+    ConversationListFilter.Archived -> Res.string.conversations_filter_archived
 }

@@ -3,13 +3,19 @@
 package com.metoly.metochat.feature.conversations.impl.ui.model
 
 /**
- * Which chats the Chats tab shows: everything, only the ones with unread messages, or only the
- * silenced ones. The glass pills at the top of the list pick one — the tabs of the list (R-COMP-53).
+ * Which chats the Chats tab shows: everything, only the ones with unread messages, only the
+ * silenced ones, or the Archive. The glass pills at the top of the list pick one — the tabs of the
+ * list (R-COMP-53).
+ *
+ * [Archived] is the one entry that is not a narrowing of the chat list but another list of the
+ * repository (`observeConversations(archived = true)`, ADR 0033): an archived chat is in the
+ * Archive and in no other pill, so the rows it shows are already exactly the archived ones.
  */
 internal enum class ConversationListFilter {
     All,
     Unread,
     Muted,
+    Archived,
 }
 
 /**
@@ -32,6 +38,9 @@ internal fun List<ConversationItemUi>.filteredBy(
             ConversationListFilter.All -> true
             ConversationListFilter.Unread -> item.unreadBadge != null
             ConversationListFilter.Muted -> item.isMuted
+            // The archived rows are the Archive's own list; a second pass would only drop rows the
+            // list already picked (ADR 0033).
+            ConversationListFilter.Archived -> true
         }
         kept && (term.isEmpty() || item.matches(term))
     }

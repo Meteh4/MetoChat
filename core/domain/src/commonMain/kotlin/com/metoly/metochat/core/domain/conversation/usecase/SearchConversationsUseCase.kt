@@ -16,9 +16,11 @@ import com.metoly.metochat.core.model.paging.SearchPage
  */
 public class SearchConversationsUseCase(private val repository: ConversationRepository) {
 
+    /** [archived] searches the Archive instead of the chat list, like the list on screen (ADR 0033). */
     public suspend operator fun invoke(
         query: String,
         after: ConversationCursor? = null,
+        archived: Boolean = false,
     ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> =
-        repository.searchConversations(query, after)
+        repository.searchConversations(query, after, archived)
 }

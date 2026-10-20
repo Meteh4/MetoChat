@@ -20,7 +20,11 @@ internal class SupabaseConversationRemoteDataSource(
     private val channels: SharedRealtimeChannels,
 ) : ConversationRemoteDataSource {
 
-    override suspend fun fetchMyConversations(before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto> =
+    override suspend fun fetchMyConversations(
+        before: ConversationCursorDto?,
+        limit: Int,
+        archived: Boolean,
+    ): List<ConversationPreviewDto> =
         supabase.postgrest
             .rpc(
                 "get_my_conversations",
@@ -28,6 +32,7 @@ internal class SupabaseConversationRemoteDataSource(
                     put("p_before_activity_at", before?.lastActivityAt?.toString())
                     put("p_before_id", before?.id)
                     put("p_before_pinned", before?.pinned)
+                    put("p_archived", archived)
                     put("p_limit", limit)
                 },
             )
@@ -37,6 +42,7 @@ internal class SupabaseConversationRemoteDataSource(
         query: String,
         before: ConversationCursorDto?,
         limit: Int,
+        archived: Boolean,
     ): List<ConversationPreviewDto> =
         supabase.postgrest
             .rpc(
@@ -46,6 +52,7 @@ internal class SupabaseConversationRemoteDataSource(
                     put("p_before_activity_at", before?.lastActivityAt?.toString())
                     put("p_before_id", before?.id)
                     put("p_before_pinned", before?.pinned)
+                    put("p_archived", archived)
                     put("p_limit", limit)
                 },
             )
@@ -82,6 +89,16 @@ internal class SupabaseConversationRemoteDataSource(
             buildJsonObject {
                 put("p_conversation_id", conversationId)
                 put("p_pinned", pinned)
+            },
+        )
+    }
+
+    override suspend fun setConversationArchived(conversationId: String, archived: Boolean) {
+        supabase.postgrest.rpc(
+            "set_conversation_archived",
+            buildJsonObject {
+                put("p_conversation_id", conversationId)
+                put("p_archived", archived)
             },
         )
     }

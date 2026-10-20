@@ -39,6 +39,7 @@ internal fun ConversationPreview.toItemUi(
         },
         isMuted = mutedUntil != null && mutedUntil?.let { it > now } ?: false,
         isPinned = this.isPinned,
+        isArchived = this.isArchived,
     )
 }
 

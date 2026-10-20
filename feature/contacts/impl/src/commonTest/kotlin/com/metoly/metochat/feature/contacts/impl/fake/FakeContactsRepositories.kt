@@ -147,14 +147,19 @@ class FakeConversationRepository : ConversationRepository {
     var createResult: AppResult<ConversationId, ConversationError> = AppResult.Success(ConversationId("conversation-1"))
     val createdWith = mutableListOf<UserId>()
 
-    override fun observeConversations(): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
+    override fun observeConversations(
+        archived: Boolean,
+    ): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
         flowOf(AppResult.Success(PagedList(isLoaded = true)))
 
-    override suspend fun loadMoreConversations(): EmptyResult<ConversationError> = AppResult.Success(Unit)
+    override fun observeArchivedUnreadCount(): Flow<Int> = flowOf(0)
+
+    override suspend fun loadMoreConversations(archived: Boolean): EmptyResult<ConversationError> = AppResult.Success(Unit)
 
     override suspend fun searchConversations(
         query: String,
         after: ConversationCursor?,
+        archived: Boolean,
     ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> =
         AppResult.Success(SearchPage(items = emptyList()))
 
@@ -170,6 +175,9 @@ class FakeConversationRepository : ConversationRepository {
         AppResult.Success(Unit)
 
     override suspend fun setConversationPinned(conversationId: ConversationId, pinned: Boolean): EmptyResult<ConversationError> =
+        AppResult.Success(Unit)
+
+    override suspend fun setConversationArchived(conversationId: ConversationId, archived: Boolean): EmptyResult<ConversationError> =
         AppResult.Success(Unit)
 
     override suspend fun deleteConversation(conversationId: ConversationId): EmptyResult<ConversationError> = AppResult.Success(Unit)

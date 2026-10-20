@@ -10,6 +10,8 @@ import com.metoly.metochat.core.model.paging.PagedList
 import kotlinx.coroutines.flow.Flow
 
 public class ObserveConversationsUseCase(private val repository: ConversationRepository) {
-    public operator fun invoke(): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
-        repository.observeConversations()
+
+    /** [archived] observes the Archive instead of the chat list (ADR 0033). */
+    public operator fun invoke(archived: Boolean = false): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
+        repository.observeConversations(archived)
 }

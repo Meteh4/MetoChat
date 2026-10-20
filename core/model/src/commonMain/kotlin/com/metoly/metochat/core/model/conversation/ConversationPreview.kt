@@ -22,6 +22,9 @@ import kotlinx.serialization.Serializable
  *   the signed-in user; `null` when the conversation is not silenced ([MuteDuration]).
  * @property pinnedAt when the signed-in user pinned the chat; `null` when it is not pinned. A pin
  *   is per participant, and the pinned chats lead the chat list (ADR 0032).
+ * @property archivedAt when the signed-in user archived the chat; `null` when it is not archived.
+ *   Archiving is per participant and puts the chat in that user's Archive instead of their chat
+ *   list; it is independent of the pin (ADR 0033).
  */
 @Serializable
 public data class ConversationPreview(
@@ -43,7 +46,12 @@ public data class ConversationPreview(
     val mutedUntil: Instant? = null,
     @Serializable(with = InstantIso8601Serializer::class)
     val pinnedAt: Instant? = null,
+    @Serializable(with = InstantIso8601Serializer::class)
+    val archivedAt: Instant? = null,
 ) {
     /** The signed-in user pinned this chat (ADR 0032). */
     val isPinned: Boolean get() = pinnedAt != null
+
+    /** The signed-in user archived this chat, so it lives in the Archive (ADR 0033). */
+    val isArchived: Boolean get() = archivedAt != null
 }

@@ -33,6 +33,7 @@ import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.core.ui.user.UserListItem
 import com.metoly.metochat.feature.conversations.impl.resources.Res
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_archive_chat
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_chat
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_last_message_mine_prefix
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_muted
@@ -53,6 +54,7 @@ import com.metoly.metochat.feature.conversations.impl.resources.conversations_pr
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_voice
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_voice_duration
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_row_actions
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_unarchive_chat
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_unpin
 import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationItemUi
 import com.metoly.metochat.feature.conversations.impl.ui.model.LastMessageUi
@@ -64,13 +66,14 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * A chat list row: the peer, the newest message ("You: …" for own ones), its time, the pin and the
  * unread count. Unread conversations are emphasized. A long press (with haptics) opens the row's
- * menu — pin or unpin it, or delete the chat (ADR 0032).
+ * menu — pin or unpin it, archive or unarchive it, or delete the chat (ADR 0032, ADR 0033).
  */
 @Composable
 internal fun ConversationListItem(
     conversation: ConversationItemUi,
     onClick: () -> Unit,
     onSetPinned: (pinned: Boolean) -> Unit,
+    onSetArchived: (archived: Boolean) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -119,6 +122,11 @@ internal fun ConversationListItem(
                 label = if (conversation.isPinned) Res.string.conversations_unpin else Res.string.conversations_pin,
                 icon = MetoIcons.PushPin,
                 onClick = { onSetPinned(!conversation.isPinned) },
+            )
+            item(
+                label = if (conversation.isArchived) Res.string.conversations_unarchive_chat else Res.string.conversations_archive_chat,
+                icon = MetoIcons.Archive,
+                onClick = { onSetArchived(!conversation.isArchived) },
             )
             item(
                 Res.string.conversations_delete_chat,

@@ -81,22 +81,36 @@ internal class OfflineFirstConversationRepository(
 
     private val log = Logger.withTag("ConversationRepository")
 
-    // The chat list's own order: the pinned chats lead, then the newest activity (ADR 0032).
-    private val localList = object : PagedLocalSource<ConversationEntity, ConversationKey> {
-        override fun observeFirst(limit: Int): Flow<List<ConversationEntity>> =
-            conversations.observeFirstPinned(ConversationKind.Direct.value, limit)
+    /**
+     * The stored rows of one list — the chat list, or the Archive — in the list's own order: the
+     * pinned chats lead, then the newest activity (ADR 0032). The two lists share the
+     * `conversations` table and are told apart by `archived_at_micros` (ADR 0033); each pager only
+     * ever sees, reconciles and trims its own rows.
+     */
+    private fun localList(archived: Boolean): PagedLocalSource<ConversationEntity, ConversationKey> =
+        object : PagedLocalSource<ConversationEntity, ConversationKey> {
+            override fun observeFirst(limit: Int): Flow<List<ConversationEntity>> =
+                if (archived) {
+                    conversations.observeFirstArchived(ConversationKind.Direct.value, limit)
+                } else {
+                    conversations.observeFirstPinned(ConversationKind.Direct.value, limit)
+                }
 
-        override suspend fun storedKeys(): List<StoredKey<ConversationKey>> =
-            conversations.pinnedKeys(ConversationKind.Direct.value).map { it.toStoredKey() }
+            override suspend fun storedKeys(): List<StoredKey<ConversationKey>> =
+                if (archived) {
+                    conversations.archivedKeys(ConversationKind.Direct.value).map { it.toStoredKey() }
+                } else {
+                    conversations.pinnedKeys(ConversationKind.Direct.value).map { it.toStoredKey() }
+                }
 
-        override suspend fun upsert(items: List<ConversationEntity>) = conversations.upsert(items)
+            override suspend fun upsert(items: List<ConversationEntity>) = conversations.upsert(items)
 
-        override suspend fun delete(ids: List<String>) = conversations.delete(ids)
-    }
+            override suspend fun delete(ids: List<String>) = conversations.delete(ids)
+        }
 
-    private val pagers = PerUser { _ ->
+    private fun pager(archived: Boolean): KeysetPager<ConversationEntity, ConversationKey> =
         KeysetPager(
-            listKey = LIST_KEY,
+            listKey = if (archived) ARCHIVE_LIST_KEY else LIST_KEY,
             config = PagerConfig(
                 pageSize = PAGE_SIZE,
                 maxStoredItems = MAX_STORED,
@@ -104,7 +118,7 @@ internal class OfflineFirstConversationRepository(
                 // Peer names and avatars change in place.
                 revalidateStoredPages = true,
             ),
-            local = localList,
+            local = localList(archived),
             pagingStates = pagingStates,
             transactions = transactions,
             keyOf = ConversationEntity::conversationKey,
@@ -113,9 +127,19 @@ internal class OfflineFirstConversationRepository(
             keySerializer = ConversationKey.serializer(),
             applicationScope = applicationScope,
         ) { after, limit ->
-            remote.fetchMyConversations(after?.toConversationCursorDto(), limit).map { it.toDomain().toEntity() }
+            remote.fetchMyConversations(after?.toConversationCursorDto(), limit, archived)
+                .map { it.toDomain().toEntity() }
         }
+
+    /** The two lists of the Chats tab, each with its own paging state. */
+    private class Pagers(
+        val chatList: KeysetPager<ConversationEntity, ConversationKey>,
+        val archive: KeysetPager<ConversationEntity, ConversationKey>,
+    ) {
+        fun of(archived: Boolean): KeysetPager<ConversationEntity, ConversationKey> = if (archived) archive else chatList
     }
+
+    private val pagers = PerUser { _ -> Pagers(chatList = pager(archived = false), archive = pager(archived = true)) }
 
     init {
         applicationScope.launch {
@@ -127,20 +151,27 @@ internal class OfflineFirstConversationRepository(
         }
     }
 
-    override fun observeConversations(): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
+    override fun observeConversations(
+        archived: Boolean,
+    ): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>> =
         owner.userId.flatMapLatest { userId ->
             if (userId == null) {
                 emptyFlow()
             } else {
                 pagers[userId]
+                    .of(archived)
                     .observe(changes = remote.conversationChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
                     .map { event -> event.toResult(Throwable::toConversationError, ConversationEntity::toDomain) }
             }
         }
 
-    override suspend fun loadMoreConversations(): EmptyResult<ConversationError> {
+    /** The unread messages waiting in the Archive, for the count its filter pill wears (ADR 0033). */
+    override fun observeArchivedUnreadCount(): Flow<Int> =
+        conversations.observeArchivedUnread(ConversationKind.Direct.value)
+
+    override suspend fun loadMoreConversations(archived: Boolean): EmptyResult<ConversationError> {
         val userId = owner.userId.value ?: return AppResult.Failure(ConversationError.SessionExpired)
-        return suspendRunCatching { pagers[userId].loadMore(network.isOnline.value) }.fold(
+        return suspendRunCatching { pagers[userId].of(archived).loadMore(network.isOnline.value) }.fold(
             onSuccess = { AppResult.Success(Unit) },
             onFailure = { error ->
                 log.w(error) { "Loading more conversations failed" }
@@ -152,6 +183,7 @@ internal class OfflineFirstConversationRepository(
     override suspend fun searchConversations(
         query: String,
         after: ConversationCursor?,
+        archived: Boolean,
     ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> {
         // What the search field sends: trimmed, without the handle's `@`, never longer than the
         // server reads.
@@ -165,7 +197,7 @@ internal class OfflineFirstConversationRepository(
 
         // One row more than a page: getting it means there is another page (R-PAGE-1).
         return suspendRunCatching {
-            val rows = remote.searchMyConversations(term, after?.toCursorDto(), SEARCH_PAGE_SIZE + 1)
+            val rows = remote.searchMyConversations(term, after?.toCursorDto(), SEARCH_PAGE_SIZE + 1, archived)
             val page = rows.take(SEARCH_PAGE_SIZE)
             SearchPage(
                 items = page.map { it.toDomain() },
@@ -288,6 +320,39 @@ internal class OfflineFirstConversationRepository(
         )
     }
 
+    override suspend fun setConversationArchived(
+        conversationId: ConversationId,
+        archived: Boolean,
+    ): EmptyResult<ConversationError> {
+        val userId = owner.userId.value ?: return AppResult.Failure(ConversationError.SessionExpired)
+        // Like a pin: the archive is a server fact, so it is online only and never queued (R-OFF-10).
+        if (!network.isOnline.value) return AppResult.Failure(ConversationError.Network)
+
+        val previous = conversations.archivedAt(conversationId.value)
+        return suspendRunCatching {
+            // The chat leaves the list (or comes back to it) while the request is on its way.
+            conversations.setArchivedAt(conversationId.value, if (archived) clock.now().toEpochMicros() else null)
+            remote.setConversationArchived(conversationId.value, archived)
+        }.fold(
+            onSuccess = {
+                // The chat changes list, so both first pages are refetched: the server's own archive
+                // instant and order replace the optimistic ones, and a chat archived from a search
+                // result — which may not be stored yet — arrives in the Archive with them.
+                suspendRunCatching { pagers[userId].chatList.refresh() }
+                    .onFailure { error -> log.w(error) { "Refreshing the chat list after an archive failed" } }
+                suspendRunCatching { pagers[userId].archive.refresh() }
+                    .onFailure { error -> log.w(error) { "Refreshing the archive failed" } }
+                AppResult.Success(Unit)
+            },
+            onFailure = { error ->
+                log.w(error) { "Archiving the conversation failed" }
+                // Nothing was stored on the server: put the stored row back in the list it was in.
+                suspendRunCatching { conversations.setArchivedAt(conversationId.value, previous) }
+                AppResult.Failure(error.toConversationError())
+            },
+        )
+    }
+
     override suspend fun deleteConversation(conversationId: ConversationId): EmptyResult<ConversationError> {
         if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)
         // Online only: the server decides what disappears (ADR 0005).
@@ -352,6 +417,9 @@ internal class OfflineFirstConversationRepository(
 
     internal companion object {
         const val LIST_KEY: String = "conversations"
+
+        /** The Archive's paging state: its own list of the same table (ADR 0033). */
+        const val ARCHIVE_LIST_KEY: String = "conversations_archive"
 
         /** PROJECT_RULES §8.4: 30–50 per page. */
         const val PAGE_SIZE: Int = 50

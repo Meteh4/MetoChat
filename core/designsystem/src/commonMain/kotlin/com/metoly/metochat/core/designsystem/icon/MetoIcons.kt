@@ -95,6 +95,7 @@ public object MetoIcons {
     public val Add: DrawableResource get() = Res.drawable.ic_add
     public val AlternateEmail: DrawableResource get() = Res.drawable.ic_alternate_email
     public val AddComment: DrawableResource get() = Res.drawable.ic_add_comment
+    public val Archive: DrawableResource get() = Res.drawable.ic_archive
     public val ArrowBack: DrawableResource get() = Res.drawable.ic_arrow_back
     public val AttachFile: DrawableResource get() = Res.drawable.ic_attach_file
     public val Audiotrack: DrawableResource get() = Res.drawable.ic_audiotrack

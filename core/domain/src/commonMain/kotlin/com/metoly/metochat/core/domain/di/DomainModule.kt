@@ -19,10 +19,12 @@ import com.metoly.metochat.core.domain.conversation.usecase.CreateDirectConversa
 import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.LoadMoreConversationsUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.SearchConversationsUseCase
-import com.metoly.metochat.core.domain.conversation.usecase.SetConversationPinnedUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.MarkConversationReadUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.ObserveArchivedUnreadCountUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.SetConversationArchivedUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.SetConversationPinnedUseCase
 import com.metoly.metochat.core.domain.friend.usecase.BlockUserUseCase
 import com.metoly.metochat.core.domain.friend.usecase.LoadMoreFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.LoadMoreIncomingFriendRequestsUseCase
@@ -153,6 +155,7 @@ public val domainModule: Module = module {
     factoryOf(::ObserveConversationsUseCase)
     factoryOf(::LoadMoreConversationsUseCase)
     factoryOf(::SearchConversationsUseCase)
+    factoryOf(::ObserveArchivedUnreadCountUseCase)
     factoryOf(::CreateDirectConversationUseCase)
     factoryOf(::ObserveOnlineUsersUseCase)
     factoryOf(::ObserveConnectivityUseCase)
@@ -176,6 +179,7 @@ public val domainModule: Module = module {
     factoryOf(::SearchMessagesUseCase)
     factoryOf(::DeleteConversationUseCase)
     factoryOf(::SetConversationPinnedUseCase)
+    factoryOf(::SetConversationArchivedUseCase)
     factoryOf(::ObserveTypingUsersUseCase)
     factoryOf(::SetTypingUseCase)
 

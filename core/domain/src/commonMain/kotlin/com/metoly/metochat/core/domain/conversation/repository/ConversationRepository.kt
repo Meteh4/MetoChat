@@ -26,13 +26,25 @@ public interface ConversationRepository {
      * Direct conversations, most recent first, page by page: starts with the first page and grows
      * with [loadMoreConversations]. Live-updated while collected.
      *
+     * [archived] picks the list: `false` is the chat list, `true` is the Archive (ADR 0033). The two
+     * lists are disjoint, and each keeps the same order — pinned chats first, then newest activity.
+     *
      * A failed refresh while online emits [AppResult.Failure] once (the stored list stays and is
      * emitted again on the next change); nothing is reported while offline.
      */
-    public fun observeConversations(): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>>
+    public fun observeConversations(archived: Boolean = false): Flow<AppResult<PagedList<ConversationPreview>, ConversationError>>
 
-    /** Adds the next page to [observeConversations]. Does nothing when there is nothing more. */
-    public suspend fun loadMoreConversations(): EmptyResult<ConversationError>
+    /**
+     * Adds the next page to [observeConversations]. Does nothing when there is nothing more.
+     * [archived] addresses the Archive, like the list it continues.
+     */
+    public suspend fun loadMoreConversations(archived: Boolean = false): EmptyResult<ConversationError>
+
+    /**
+     * Unread messages waiting in the Archive, live from the device copy (ADR 0033): the count the
+     * Archive filter pill wears, so a chat that is put away is never a chat that is lost.
+     */
+    public fun observeArchivedUnreadCount(): Flow<Int>
 
     /**
      * One page of the chats matching [query], in the list's own order (R-PAGE-8): the peer's name
@@ -43,10 +55,14 @@ public interface ConversationRepository {
      * A blank term is not a search: it answers an empty page. While the device is offline the
      * answer fails with [ConversationError.Network] without a request — the screens then fall back
      * to matching the stored pages, which is the list they already show (§8.8).
+     *
+     * [archived] asks inside the Archive instead of the chat list, so a term is always answered
+     * for the list the user is looking at.
      */
     public suspend fun searchConversations(
         query: String,
         after: ConversationCursor? = null,
+        archived: Boolean = false,
     ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError>
 
     /**
@@ -68,6 +84,21 @@ public interface ConversationRepository {
      * [ConversationError.Network] instead of being queued (R-OFF-10).
      */
     public suspend fun setConversationPinned(conversationId: ConversationId, pinned: Boolean): EmptyResult<ConversationError>
+
+    /**
+     * Archives the conversation for the signed-in user, or unarchives it with `false` (ADR 0033).
+     * The stored row leaves the chat list and appears in the Archive at once (or the other way
+     * round); the server is told in the same call, and the previous state comes back when it
+     * refuses.
+     *
+     * Archiving is not muting and not deleting: the chat keeps its messages, its pin and its
+     * notifications, and a new message does not bring it back to the chat list — only an explicit
+     * unarchive does (ADR 0033 §3).
+     *
+     * Like a pin, an archive is a server fact, so it is online-only: offline it fails with
+     * [ConversationError.Network] instead of being queued (R-OFF-10).
+     */
+    public suspend fun setConversationArchived(conversationId: ConversationId, archived: Boolean): EmptyResult<ConversationError>
 
     /**
      * Marks every message up to and including [lastMessageId] as read by the signed-in user. The

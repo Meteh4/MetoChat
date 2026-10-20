@@ -49,6 +49,7 @@ internal fun ConversationPreview.toEntity(): ConversationEntity = ConversationEn
     groupPhotoPath = groupPhotoPath,
     mutedUntilMicros = mutedUntil?.toEpochMicros(),
     pinnedAtMicros = pinnedAt?.toEpochMicros(),
+    archivedAtMicros = archivedAt?.toEpochMicros(),
 )
 
 internal fun ConversationEntity.toDomain(): ConversationPreview {
@@ -81,6 +82,7 @@ internal fun ConversationEntity.toDomain(): ConversationPreview {
         groupPhotoPath = groupPhotoPath,
         mutedUntil = mutedUntilMicros?.let(::instantOfEpochMicros),
         pinnedAt = pinnedAtMicros?.let(::instantOfEpochMicros),
+        archivedAt = archivedAtMicros?.let(::instantOfEpochMicros),
     )
 }
 

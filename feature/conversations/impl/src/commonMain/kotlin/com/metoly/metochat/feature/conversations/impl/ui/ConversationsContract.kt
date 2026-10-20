@@ -25,7 +25,10 @@ import kotlinx.serialization.UseSerializers
  * @property isDeleting that chat is being deleted.
  * @property query the term the typing settled on (R-PERF-10); already folded and matched against
  *   the rows (R-COMP-53). The field's keystrokes live in the screen's `TextFieldState`.
- * @property filter the filter pill that is chosen.
+ * @property filter the filter pill that is chosen. The Archive pill is a list of its own, not a
+ *   narrowing of the chat list (ADR 0033).
+ * @property archivedUnreadCount unread messages waiting in the Archive, worn by its pill: an
+ *   archived chat keeps receiving messages, and this is how the user still sees it.
  * @property isSearchOpen the search bar holds the top chrome's place.
  * @property isSearchFailed the server could not answer the term (R-PAGE-8): the screen says so
  *   and offers a retry, instead of wearing the empty result a real "nothing matches" wears.
@@ -42,15 +45,21 @@ internal data class ConversationsUiState(
     val isDeleting: Boolean = false,
     val query: String = "",
     val filter: ConversationListFilter = ConversationListFilter.All,
+    val archivedUnreadCount: Int = 0,
     val isSearchOpen: Boolean = false,
     val isSearchFailed: Boolean = false,
 ) {
     /**
      * The query or a filter pill narrows the list. Its empty state then answers "no chats match",
-     * with a way back to the plain list — never the "no chats yet" of a fresh account.
+     * with a way back to the plain list — never the "no chats yet" of a fresh account. The Archive
+     * is not a narrowing of the list but a list of its own, so it has an empty state of its own.
      */
     val isFiltering: Boolean
         get() = filter != ConversationListFilter.All || query.isNotBlank()
+
+    /** The Archive pill is chosen: the rows are the archived chats (ADR 0033). */
+    val isArchiveSelected: Boolean
+        get() = filter == ConversationListFilter.Archived
 }
 
 /** A chat waiting for the user to confirm its deletion; [title] names the peer in the dialog. */
@@ -86,6 +95,13 @@ internal sealed interface ConversationsAction {
     @Serializable
     data class SetPinned(val conversationId: String, val pinned: Boolean) : ConversationsAction
 
+    /**
+     * "Archive" / "Unarchive" in a chat's menu: puts the chat in the Archive, or brings it back to
+     * the chat list ([archived] is the state the user asked for, not the current one — ADR 0033).
+     */
+    @Serializable
+    data class SetArchived(val conversationId: String, val archived: Boolean) : ConversationsAction
+
     /** The search button was tapped: the search bar takes the top chrome's place. */
     @Serializable
     data object OpenSearch : ConversationsAction
@@ -120,4 +136,8 @@ internal sealed interface ConversationsEffect {
     /** Pinning (or unpinning) the chat failed; the row went back to how it was. */
     @Serializable
     data class ShowPinError(val error: ConversationError) : ConversationsEffect
+
+    /** Archiving (or unarchiving) the chat failed; the row went back to the list it was in. */
+    @Serializable
+    data class ShowArchiveError(val error: ConversationError) : ConversationsEffect
 }

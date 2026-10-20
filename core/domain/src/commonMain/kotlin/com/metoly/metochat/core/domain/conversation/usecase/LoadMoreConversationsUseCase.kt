@@ -7,5 +7,8 @@ import com.metoly.metochat.core.domain.conversation.repository.ConversationRepos
 import com.metoly.metochat.core.model.conversation.ConversationError
 
 public class LoadMoreConversationsUseCase(private val repository: ConversationRepository) {
-    public suspend operator fun invoke(): EmptyResult<ConversationError> = repository.loadMoreConversations()
+
+    /** [archived] grows the Archive instead of the chat list (ADR 0033). */
+    public suspend operator fun invoke(archived: Boolean = false): EmptyResult<ConversationError> =
+        repository.loadMoreConversations(archived)
 }
