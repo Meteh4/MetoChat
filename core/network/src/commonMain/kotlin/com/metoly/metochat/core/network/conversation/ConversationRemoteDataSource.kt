@@ -15,6 +15,14 @@ public interface ConversationRemoteDataSource {
      */
     public suspend fun fetchMyConversations(before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto>
 
+    /**
+     * One page of the user's conversations matching [query] — the peer's name or handle, or the
+     * newest message's text — most recent activity first: the first page, or the matches after
+     * [before] (R-PAGE-8; the device holds only the pages it has shown, so a search is the server's
+     * question).
+     */
+    public suspend fun searchMyConversations(query: String, before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto>
+
     /** The conversation, or `null` when it does not exist or [conversationId] is not the user's. */
     public suspend fun fetchConversation(conversationId: String): ConversationPreviewDto?
 

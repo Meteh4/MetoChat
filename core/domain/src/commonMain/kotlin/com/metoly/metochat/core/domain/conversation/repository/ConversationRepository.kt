@@ -4,11 +4,13 @@ package com.metoly.metochat.core.domain.conversation.repository
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import kotlinx.coroutines.flow.Flow
 
@@ -31,6 +33,21 @@ public interface ConversationRepository {
 
     /** Adds the next page to [observeConversations]. Does nothing when there is nothing more. */
     public suspend fun loadMoreConversations(): EmptyResult<ConversationError>
+
+    /**
+     * One page of the chats matching [query], in the list's own order (R-PAGE-8): the peer's name
+     * or handle, or the newest message's text. The server answers it — the device holds only the
+     * pages it has shown, so matching those would miss the rest of the list. Nothing is stored; a
+     * search is a question, not a list of its own.
+     *
+     * A blank term is not a search: it answers an empty page. While the device is offline the
+     * answer fails with [ConversationError.Network] without a request — the screens then fall back
+     * to matching the stored pages, which is the list they already show (§8.8).
+     */
+    public suspend fun searchConversations(
+        query: String,
+        after: ConversationCursor? = null,
+    ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError>
 
     /**
      * One conversation, live-updated while collected (new messages, unread count, the peer's read

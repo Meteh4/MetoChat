@@ -18,6 +18,7 @@ val conversationsFeatureModule: Module = module {
             observeOnlineUsers = get(),
             observeConnectivity = get(),
             loadMoreConversations = get(),
+            searchConversations = get(),
             deleteConversation = get(),
             clock = get(),
         )

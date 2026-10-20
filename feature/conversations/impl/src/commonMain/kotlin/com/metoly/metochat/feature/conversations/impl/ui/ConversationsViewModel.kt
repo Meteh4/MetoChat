@@ -9,11 +9,16 @@ import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityU
 import com.metoly.metochat.core.domain.conversation.usecase.DeleteConversationUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.LoadMoreConversationsUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
+import com.metoly.metochat.core.domain.conversation.usecase.SearchConversationsUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.ui.paging.ConversationSearchController
+import com.metoly.metochat.core.ui.paging.ConversationSearchState
 import com.metoly.metochat.core.ui.paging.LoadMoreController
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationListFilter
 import com.metoly.metochat.feature.conversations.impl.ui.model.filteredBy
@@ -45,6 +50,7 @@ internal class ConversationsViewModel(
     observeOnlineUsers: ObserveOnlineUsersUseCase,
     observeConnectivity: ObserveConnectivityUseCase,
     loadMoreConversations: LoadMoreConversationsUseCase,
+    searchConversations: SearchConversationsUseCase,
     private val deleteConversation: DeleteConversationUseCase,
     private val clock: Clock,
     private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
@@ -61,6 +67,17 @@ internal class ConversationsViewModel(
     private val loadMore = LoadMoreController(
         scope = viewModelScope,
         load = { loadMoreConversations() },
+        onFailure = { error -> _effects.send(ConversationsEffect.ShowLoadError(error)) },
+    )
+
+    /**
+     * The server's side of the search (R-PAGE-8): the device holds only the pages it has shown, so
+     * a term is asked of the server, page by page. A network failure is not reported — it is the
+     * signal that the stored pages answer instead.
+     */
+    private val search = ConversationSearchController(
+        scope = viewModelScope,
+        search = { query, after -> searchConversations(query, after) },
         onFailure = { error -> _effects.send(ConversationsEffect.ShowLoadError(error)) },
     )
 
@@ -82,51 +99,89 @@ internal class ConversationsViewModel(
         }
     }
 
-    val state: StateFlow<ConversationsUiState> = combine(
-        conversations,
+    /** Everything about the device the list needs, gathered so that the state stays one combine. */
+    private val environment: Flow<Environment> = combine(
         observeOnlineUsers(),
         observeConnectivity(),
         loadMore.status,
         deletion,
-    ) { paged, onlineUserIds, isOnline, loadMoreStatus, deletionState ->
+    ) { onlineUserIds, isOnline, loadMoreStatus, deletionState ->
+        Environment(onlineUserIds, isOnline, loadMoreStatus, deletionState)
+    }
+
+    /** What the user asked for: the term and the filter chip, beside the search that answers it. */
+    private val controls: Flow<Controls> = combine(listing, search.state) { listingState, searchState ->
+        Controls(listingState, searchState)
+    }
+
+    val state: StateFlow<ConversationsUiState> = combine(conversations, environment, controls) { paged, env, control ->
+        val searchState = control.search
+        val matches = searchState.conversations
+        // While a term is searched, the list is the server's matches. Until they arrive the list is
+        // not known yet (placeholders, not "no chats match"); when the server cannot answer — the
+        // device is offline — the stored pages answer, matched on the device (§8.8).
+        val shown = when {
+            !searchState.isActive -> paged
+            matches.isNotEmpty() -> PagedList(items = matches, hasMore = searchState.hasMore, isLoaded = true)
+            !searchState.isLoaded -> PagedList()
+            else -> paged
+        }
+        // A server answer already matched these rows on the peer's name, the handle and the newest
+        // message, so the device's own pass — which reads a formatted preview, not the message text
+        // — would drop rows the server found. It runs only for the stored pages, the offline answer.
+        val onServerMatches = searchState.isActive && matches.isNotEmpty()
+        val term = if (onServerMatches) "" else control.listing.query
         val zone = timeZone()
         val now = clock.now()
         val today = MetoDateTimeFormatter.localDate(now, zone)
         ConversationsUiState(
             // Offline with nothing stored: the empty state with the offline banner, not placeholders.
-            isLoading = !paged.isLoaded && isOnline,
-            conversations = paged.items.map { it.toItemUi(onlineUserIds, zone, today, now) }.toImmutableList(),
-            canLoadMore = paged.hasMore,
-            loadMoreStatus = loadMoreStatus,
-            isOffline = !isOnline,
-            pendingDeletion = deletionState.pending,
-            isDeleting = deletionState.isDeleting,
-        )
-    }.combine(listing) { base, listing ->
-        // The display list is the base list run through the search and the filter pills; the
-        // narrowings are pure (ConversationFilter), so this re-runs only when one of them changes.
-        base.copy(
-            conversations = base.conversations.filteredBy(listing.query, listing.filter).toImmutableList(),
-            query = listing.query,
-            filter = listing.filter,
-            isSearchOpen = listing.isSearchOpen,
+            isLoading = !shown.isLoaded && env.isOnline,
+            conversations = shown.items
+                .map { it.toItemUi(env.onlineUserIds, zone, today, now) }
+                .filteredBy(term, control.listing.filter)
+                .toImmutableList(),
+            // "More" is the next page of matches only while the matches are the server's; the
+            // stored pages — the offline answer — keep the pager's own paging and its failures,
+            // so a search that fell back to the device never wears the search's error footer.
+            canLoadMore = if (onServerMatches) searchState.hasMore else shown.hasMore,
+            loadMoreStatus = if (onServerMatches) searchState.status else env.loadMoreStatus,
+            isOffline = !env.isOnline,
+            pendingDeletion = env.deletion.pending,
+            isDeleting = env.deletion.isDeleting,
+            query = control.listing.query,
+            filter = control.listing.filter,
+            isSearchOpen = control.listing.isSearchOpen,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ConversationsUiState())
 
     fun onAction(action: ConversationsAction) {
         when (action) {
-            ConversationsAction.LoadMore -> loadMore.loadMore()
-            ConversationsAction.RetryLoadMore -> loadMore.retry()
+            // While a term is searched, "more" means the next page of matches (R-PAGE-8).
+            ConversationsAction.LoadMore ->
+                if (search.state.value.isActive) search.loadMore() else loadMore.loadMore()
+            ConversationsAction.RetryLoadMore ->
+                if (search.state.value.isActive) search.retry() else loadMore.retry()
             is ConversationsAction.RequestDeletion -> deletion.update { current ->
                 if (current.isDeleting) current else DeletionState(pending = ConversationDeletionUi(action.conversationId, action.title))
             }
             ConversationsAction.ConfirmDeletion -> delete()
             ConversationsAction.DismissDeletion -> deletion.update { current -> if (current.isDeleting) current else DeletionState() }
             ConversationsAction.OpenSearch -> listing.update { current -> current.copy(isSearchOpen = true) }
-            ConversationsAction.CloseSearch -> listing.update { current -> current.copy(isSearchOpen = false, query = "") }
-            is ConversationsAction.SearchQueryChanged -> listing.update { current -> current.copy(query = action.query) }
+            ConversationsAction.CloseSearch -> {
+                listing.update { current -> current.copy(isSearchOpen = false, query = "") }
+                search.search("")
+            }
+            is ConversationsAction.SearchQueryChanged -> {
+                listing.update { current -> current.copy(query = action.query) }
+                // The server answers it (R-PAGE-8); the action arrives already debounced (R-PERF-10).
+                search.search(action.query)
+            }
             is ConversationsAction.SelectFilter -> listing.update { current -> current.copy(filter = action.filter) }
-            ConversationsAction.ClearSearchAndFilters -> listing.update { ListingState() }
+            ConversationsAction.ClearSearchAndFilters -> {
+                listing.update { ListingState() }
+                search.search("")
+            }
         }
     }
 
@@ -149,6 +204,17 @@ internal class ConversationsViewModel(
 
 @Serializable
 private data class DeletionState(val pending: ConversationDeletionUi? = null, val isDeleting: Boolean = false)
+
+/** Presence, connectivity, the pager's status and the deletion in progress. */
+private data class Environment(
+    val onlineUserIds: Set<UserId>,
+    val isOnline: Boolean,
+    val loadMoreStatus: LoadMoreStatus,
+    val deletion: DeletionState,
+)
+
+/** The term, the chip and the search answering the term. */
+private data class Controls(val listing: ListingState, val search: ConversationSearchState)
 
 /** The search bar's term and the chosen filter pill. */
 @Serializable

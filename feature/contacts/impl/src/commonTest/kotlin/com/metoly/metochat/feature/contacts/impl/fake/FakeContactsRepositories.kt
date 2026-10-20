@@ -12,6 +12,7 @@ import com.metoly.metochat.core.domain.user.repository.UserRepository
 import com.metoly.metochat.core.model.auth.AuthError
 import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.auth.AuthUser
+import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
@@ -150,6 +151,12 @@ class FakeConversationRepository : ConversationRepository {
         flowOf(AppResult.Success(PagedList(isLoaded = true)))
 
     override suspend fun loadMoreConversations(): EmptyResult<ConversationError> = AppResult.Success(Unit)
+
+    override suspend fun searchConversations(
+        query: String,
+        after: ConversationCursor?,
+    ): AppResult<SearchPage<ConversationPreview, ConversationCursor>, ConversationError> =
+        AppResult.Success(SearchPage(items = emptyList()))
 
     override fun observeConversation(id: ConversationId): Flow<AppResult<ConversationPreview?, ConversationError>> =
         flowOf(AppResult.Success(null))
