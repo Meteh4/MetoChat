@@ -88,6 +88,9 @@ import com.metoly.metochat.feature.conversations.impl.resources.conversations_em
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_network
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_session_expired
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_error_unknown
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_search_failed
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_search_failed_body
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_search_failed_retry
 import com.metoly.metochat.feature.conversations.impl.ui.component.ConversationListItem
 import com.metoly.metochat.feature.conversations.impl.ui.component.ConversationsTopChrome
 import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationItemUi
@@ -183,6 +186,12 @@ internal fun ConversationsScreen(
                 )
                 Box(modifier = Modifier.fillMaxSize().metoBackdropSource(conversationsBackdrop)) {
                     when {
+                        // The server could not answer the term: say that, and offer the retry, so a
+                        // failure never wears the face of "no chats match" (R-PAGE-8).
+                        !state.isLoading && state.isSearchFailed -> SearchFailedConversations(
+                            onRetry = { onAction(ConversationsAction.RetryLoadMore) },
+                            modifier = Modifier.align(Alignment.Center).padding(contentPadding),
+                        )
                         // The search and filters came up empty: not "no chats yet".
                         !state.isLoading && state.conversations.isEmpty() && state.isFiltering -> NoMatchingConversations(
                             onClear = {
@@ -302,6 +311,43 @@ private fun EmptyConversations(onCreateChatClick: () -> Unit, onAddFriendClick: 
         }
         TextButton(onClick = onAddFriendClick) {
             Text(stringResource(Res.string.conversations_action_add_friend))
+        }
+    }
+}
+
+/**
+ * The server could not answer the term. Deliberately not the same face as [NoMatchingConversations]:
+ * "we could not look" and "there is nothing there" are different news, and only one of them is
+ * worth retyping a name for.
+ */
+@Composable
+private fun SearchFailedConversations(onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.widthIn(max = MetoSpacing.formMaxWidth),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Icon(
+            painter = painterResource(MetoIcons.Error),
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(EmptyIconSize),
+        )
+        Spacer(Modifier.height(MetoSpacing.lg))
+        Text(
+            text = stringResource(Res.string.conversations_search_failed),
+            style = MaterialTheme.typography.titleMedium,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(MetoSpacing.xs))
+        Text(
+            text = stringResource(Res.string.conversations_search_failed_body),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(MetoSpacing.xl))
+        FilledTonalButton(onClick = onRetry) {
+            Text(stringResource(Res.string.conversations_search_failed_retry))
         }
     }
 }

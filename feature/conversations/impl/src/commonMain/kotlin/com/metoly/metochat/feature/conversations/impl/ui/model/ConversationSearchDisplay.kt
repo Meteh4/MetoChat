@@ -36,7 +36,15 @@ internal fun displayedConversations(
 ): DisplayedConversations = when {
     !search.isActive -> DisplayedConversations(list = stored, isServerAnswer = false)
     search.conversations.isNotEmpty() -> DisplayedConversations(
-        list = PagedList(items = search.conversations, hasMore = search.hasMore, isLoaded = true),
+        // The order and the set are the server's; the row itself comes from the store when it is
+        // there, because the answer is a snapshot and the store has moved on — a chat opened from
+        // the results must not come back still wearing its unread badge, and a muted chat must
+        // look muted.
+        list = PagedList(
+            items = search.conversations.freshenedWith(stored.items),
+            hasMore = search.hasMore,
+            isLoaded = true,
+        ),
         isServerAnswer = true,
     )
     // The server has not answered yet: not "no chats match", just not known.
@@ -60,4 +68,15 @@ internal fun isServerAnswering(search: ConversationSearchState, isOnline: Boolea
     !search.isActive -> false
     search.conversations.isNotEmpty() -> true
     else -> search.isLoaded && isOnline
+}
+
+/**
+ * The search's rows, in the search's order, each replaced by the stored copy of the same chat when
+ * the device has one: the stored copy is where a read cursor, a mute or a new message has landed
+ * since the server was asked.
+ */
+private fun List<ConversationPreview>.freshenedWith(stored: List<ConversationPreview>): List<ConversationPreview> {
+    if (stored.isEmpty()) return this
+    val byId = stored.associateBy { it.id }
+    return map { preview -> byId[preview.id] ?: preview }
 }

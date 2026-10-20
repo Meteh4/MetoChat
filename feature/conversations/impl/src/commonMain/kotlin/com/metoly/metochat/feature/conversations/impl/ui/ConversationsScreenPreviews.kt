@@ -110,6 +110,16 @@ private fun ConversationsNoMatchPreview() {
     )
 }
 
+/** A search the server could not answer: says so, with a retry — not the "no chats found" face. */
+@Preview
+@Composable
+private fun ConversationsSearchFailedPreview() {
+    ConversationsPreview(
+        ConversationsUiState(isLoading = false, query = "ma", isSearchOpen = true, isSearchFailed = true),
+        darkTheme = false,
+    )
+}
+
 @Preview
 @Composable
 private fun ConversationsUnreadFilterPreview() {

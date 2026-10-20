@@ -51,6 +51,24 @@ class ConversationSearchDisplayTest {
     }
 
     @Test
+    fun aMatchTheStoreAlsoHoldsIsShownFromTheStore() {
+        // The answer is a snapshot: the chat was read (or muted, or got a message) since it was
+        // taken, and the stored copy is where that landed.
+        val stale = jane.copy(unreadCount = 3)
+        val fresh = jane.copy(unreadCount = 0)
+        val search = ConversationSearchState(query = "jane", conversations = listOf(stale), isLoaded = true)
+
+        val shown = displayedConversations(
+            stored = PagedList(items = listOf(fresh), isLoaded = true),
+            search = search,
+            isOnline = true,
+        )
+
+        assertEquals(listOf(fresh), shown.list.items)
+        assertTrue(shown.isServerAnswer)
+    }
+
+    @Test
     fun beforeTheServerAnswersTheListIsNotKnownNotEmpty() {
         val search = ConversationSearchState(query = "jane", isLoaded = false, status = LoadMoreStatus.Loading)
 

@@ -79,6 +79,13 @@ internal class ConversationsViewModel(
 
     private val deletion = MutableStateFlow(DeletionState())
 
+    /**
+     * Chats deleted in this session. The server's search answer is a snapshot taken when it was
+     * asked, so a chat deleted afterwards would come back on the next page — or on a retry — unless
+     * the list remembers it is gone.
+     */
+    private val deletedIds = MutableStateFlow<Set<String>>(emptySet())
+
     /** What the search bar and the filter pills narrow the list to (R-COMP-53). */
     private val listing = MutableStateFlow(ListingState())
 
@@ -123,8 +130,9 @@ internal class ConversationsViewModel(
         observeConnectivity(),
         loadMore.status,
         deletion,
-    ) { onlineUserIds, isOnline, loadMoreStatus, deletionState ->
-        Environment(onlineUserIds, isOnline, loadMoreStatus, deletionState)
+        deletedIds,
+    ) { onlineUserIds, isOnline, loadMoreStatus, deletionState, deleted ->
+        Environment(onlineUserIds, isOnline, loadMoreStatus, deletionState, deleted)
     }
 
     /** What the user asked for: the term and the filter chip, beside the search that answers it. */
@@ -146,8 +154,13 @@ internal class ConversationsViewModel(
         val today = MetoDateTimeFormatter.localDate(now, zone)
         ConversationsUiState(
             // Offline with nothing stored: the empty state with the offline banner, not placeholders.
-            isLoading = !shown.list.isLoaded && env.isOnline,
+            // Not knowing the list means placeholders — also while offline with a term in flight,
+            // where the empty list would otherwise read as "no chats match".
+            isLoading = !shown.list.isLoaded && (env.isOnline || control.search.isActive),
             conversations = shown.list.items
+                // A chat the user deleted — or is deleting — leaves the list at once, even when the
+                // rows came from a server answer that predates the deletion.
+                .filterNot { it.id.value in env.deletedIds || it.id.value == env.deletion.pending?.conversationId }
                 .map { it.toItemUi(env.onlineUserIds, zone, today, now) }
                 .filteredBy(term, control.listing.filter)
                 .toImmutableList(),
@@ -162,6 +175,11 @@ internal class ConversationsViewModel(
             query = control.listing.query,
             filter = control.listing.filter,
             isSearchOpen = control.listing.isSearchOpen,
+            // A search the server could not answer is not "nothing matches": the screen says so and
+            // offers the retry (R-PAGE-8). Offline this is never set — the stored pages answered.
+            isSearchFailed = shown.isServerAnswer &&
+                searchState.status == LoadMoreStatus.Failed &&
+                shown.list.items.isEmpty(),
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ConversationsUiState())
 
@@ -206,6 +224,7 @@ internal class ConversationsViewModel(
         deletion.value = DeletionState(pending = pending, isDeleting = true)
         viewModelScope.launch {
             val result = deleteConversation(ConversationId(pending.conversationId))
+            if (result is AppResult.Success) deletedIds.update { ids -> ids + pending.conversationId }
             deletion.value = DeletionState()
             if (result is AppResult.Failure) _effects.send(ConversationsEffect.ShowDeleteError(result.error))
         }
@@ -225,6 +244,7 @@ private data class Environment(
     val isOnline: Boolean,
     val loadMoreStatus: LoadMoreStatus,
     val deletion: DeletionState,
+    val deletedIds: Set<String>,
 )
 
 /** The term, the chip and the search answering the term. */

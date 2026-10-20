@@ -26,6 +26,8 @@ import kotlinx.serialization.UseSerializers
  *   the rows (R-COMP-53). The field's keystrokes live in the screen's `TextFieldState`.
  * @property filter the filter pill that is chosen.
  * @property isSearchOpen the search bar holds the top chrome's place.
+ * @property isSearchFailed the server could not answer the term (R-PAGE-8): the screen says so
+ *   and offers a retry, instead of wearing the empty result a real "nothing matches" wears.
  */
 @Immutable
 @Serializable
@@ -40,6 +42,7 @@ internal data class ConversationsUiState(
     val query: String = "",
     val filter: ConversationListFilter = ConversationListFilter.All,
     val isSearchOpen: Boolean = false,
+    val isSearchFailed: Boolean = false,
 ) {
     /**
      * The query or a filter pill narrows the list. Its empty state then answers "no chats match",
