@@ -6,32 +6,39 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoIconDisc
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
+import com.metoly.metochat.core.designsystem.component.MetoRadioButton
 import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
-import com.metoly.metochat.core.designsystem.component.MetoSelectionOptionRow
+import com.metoly.metochat.core.designsystem.component.MetoSettingTile
+import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
@@ -86,28 +93,25 @@ internal fun ProfileDataExportSheet(
     latestJob: DataExportJob?,
     onAction: (ProfileAction) -> Unit,
 ) {
-    val busy = sheet.isRequesting || sheet.isDownloading
-    val sheetState = rememberModalBottomSheetState(
+    val isBusyState = rememberUpdatedState(sheet.isRequesting || sheet.isDownloading)
+    val sheetState = rememberMetoModalBottomSheetState(
         skipPartiallyExpanded = true,
-        confirmValueChange = { !busy },
+        confirmValueChange = { target -> !isBusyState.value || target != SheetValue.Hidden },
     )
     MetoGlassModalBottomSheet(
-        onDismissRequest = { if (!busy) onAction(ProfileAction.SheetDismissed) },
+        onDismissRequest = { if (!isBusyState.value) onAction(ProfileAction.SheetDismissed) },
         sheetState = sheetState,
-        contentPadding = PaddingValues(
-            start = MetoSpacing.xl,
-            top = MetoSpacing.sm,
-            end = MetoSpacing.xl,
-            bottom = MetoSpacing.xxl,
-        ),
     ) {
         ProfileDataExportSheetContent(
             sheet = sheet,
             latestJob = latestJob,
             onAction = onAction,
             modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = MetoSpacing.formMaxWidth)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = MetoSpacing.lg),
         )
     }
 }
@@ -167,11 +171,11 @@ internal fun ProfileDataExportSheetContent(
                         text = stringResource(Res.string.profile_data_export_included_profile),
                     )
                     IncludedDataRow(
-                        icon = MetoIcons.Group,
+                        icon = MetoIcons.Groups,
                         text = stringResource(Res.string.profile_data_export_included_social),
                     )
                     IncludedDataRow(
-                        icon = MetoIcons.Chat,
+                        icon = MetoIcons.ChatBubble,
                         text = stringResource(Res.string.profile_data_export_included_messages),
                     )
                     IncludedDataRow(
@@ -186,26 +190,38 @@ internal fun ProfileDataExportSheetContent(
         val nextAllowedAt = latestJob?.nextAllowedRequestAt
         val isRateLimited = nextAllowedAt != null && nextAllowedAt > now && latestJob.status != DataExportStatus.FAILED
         val hasActiveJob = latestJob?.isActive == true
+        val optionsEnabled = !sheet.isRequesting && !hasActiveJob
 
-        Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .selectableGroup(),
+            verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+        ) {
             MetoSectionCaption(title = stringResource(Res.string.profile_data_export_delivery_section))
-            MetoSelectionOptionRow(
+            val inAppSelected = sheet.deliveryMethod == DataExportDeliveryMethod.IN_APP
+            MetoSettingTile(
                 title = stringResource(Res.string.profile_data_export_delivery_in_app_title),
-                supportingText = stringResource(Res.string.profile_data_export_delivery_in_app_subtitle),
-                selected = sheet.deliveryMethod == DataExportDeliveryMethod.IN_APP,
-                onClick = { onAction(ProfileAction.SelectDataExportDeliveryMethod(DataExportDeliveryMethod.IN_APP)) },
                 icon = MetoIcons.Download,
                 tint = MetoSettingColors.DataExport,
-                enabled = !sheet.isRequesting && !hasActiveJob,
+                supportingText = stringResource(Res.string.profile_data_export_delivery_in_app_subtitle),
+                enabled = optionsEnabled,
+                selected = inAppSelected,
+                role = Role.RadioButton,
+                onClick = { onAction(ProfileAction.SelectDataExportDeliveryMethod(DataExportDeliveryMethod.IN_APP)) },
+                trailing = { MetoRadioButton(selected = inAppSelected, onClick = null) },
             )
-            MetoSelectionOptionRow(
+            val emailSelected = sheet.deliveryMethod == DataExportDeliveryMethod.EMAIL
+            MetoSettingTile(
                 title = stringResource(Res.string.profile_data_export_delivery_email_title),
-                supportingText = stringResource(Res.string.profile_data_export_delivery_email_subtitle),
-                selected = sheet.deliveryMethod == DataExportDeliveryMethod.EMAIL,
-                onClick = { onAction(ProfileAction.SelectDataExportDeliveryMethod(DataExportDeliveryMethod.EMAIL)) },
                 icon = MetoIcons.Mail,
                 tint = MetoSettingColors.DataExport,
-                enabled = !sheet.isRequesting && !hasActiveJob,
+                supportingText = stringResource(Res.string.profile_data_export_delivery_email_subtitle),
+                enabled = optionsEnabled,
+                selected = emailSelected,
+                role = Role.RadioButton,
+                onClick = { onAction(ProfileAction.SelectDataExportDeliveryMethod(DataExportDeliveryMethod.EMAIL)) },
+                trailing = { MetoRadioButton(selected = emailSelected, onClick = null) },
             )
         }
 
@@ -233,6 +249,7 @@ internal fun ProfileDataExportSheetContent(
             enabled = !sheet.isRequesting && !hasActiveJob && !isRateLimited,
             loading = sheet.isRequesting,
         )
+        Spacer(Modifier.height(MetoSpacing.lg))
     }
 }
 
@@ -277,7 +294,7 @@ private fun DataExportJobStatusCard(
                             modifier = Modifier.size(20.dp),
                         )
                         DataExportStatus.FAILED -> Icon(
-                            painter = painterResource(MetoIcons.Warning),
+                            painter = painterResource(MetoIcons.Error),
                             contentDescription = null,
                             tint = MaterialTheme.colorScheme.error,
                             modifier = Modifier.size(20.dp),
