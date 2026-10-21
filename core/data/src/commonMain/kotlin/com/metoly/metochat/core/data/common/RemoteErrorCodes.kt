@@ -48,5 +48,17 @@ internal object RemoteErrorCodes {
     /** `delete_account`: reauthentication OTP code is missing, wrong, or expired (ADR 0036). */
     const val ACCOUNT_DELETION_INVALID_CODE: String = "MC023"
 
+    /** `request_data_export`: user already requested an export within the last 24 hours (ADR 0037). */
+    const val DSAR_EXPORT_RATE_LIMITED: String = "MC024"
+
+    /** `request_data_export`: an export job is already pending or processing (ADR 0037). */
+    const val DSAR_EXPORT_IN_PROGRESS: String = "MC025"
+
+    /** DSAR export archive is not ready or has expired (ADR 0037). */
+    const val DSAR_EXPORT_NOT_READY: String = "MC026"
+
+    /** `request_data_export`: delivery method is not `in_app` or `email` (ADR 0037). */
+    const val DSAR_EXPORT_INVALID_DELIVERY_METHOD: String = "MC027"
+
     const val NOT_AUTHENTICATED: String = "MC401"
 }

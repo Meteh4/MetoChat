@@ -140,4 +140,47 @@
     <string name="profile_theme_light_description">Always uses light surfaces</string>
     <string name="profile_theme_dark">Dark</string>
     <string name="profile_theme_dark_description">Always uses dark surfaces</string>
+
+    <!-- DSAR personal data export (ADR 0037). -->
+    <string name="profile_export_data">Export your data</string>
+    <string name="profile_export_data_subtitle">Download a copy of your personal data</string>
+    <string name="profile_export_data_subtitle_processing">Preparing your archive…</string>
+    <string name="profile_export_data_subtitle_ready">Archive ready to download</string>
+    <string name="profile_data_export_title">Export your data</string>
+    <string name="profile_data_export_description">Request a portable .zip archive containing your profile, friend connections, blocked accounts, conversations, messages, stickers, and 24-hour signed media links.</string>
+    <string name="profile_data_export_privacy_caption">Archives are generated asynchronously and remain available for 24 hours. You can request one export every 24 hours.</string>
+    <string name="profile_data_export_included_section">WHAT IS INCLUDED</string>
+    <string name="profile_data_export_included_profile">Account identity, profile details, and notification preferences</string>
+    <string name="profile_data_export_included_social">Friends, friend requests, and accounts you have blocked</string>
+    <string name="profile_data_export_included_messages">Conversations, visible messages, reactions, stars, and poll votes</string>
+    <string name="profile_data_export_included_media">Sticker packs and 24-hour signed download links for media</string>
+    <string name="profile_data_export_delivery_section">DELIVERY METHOD</string>
+    <string name="profile_data_export_delivery_in_app_title">Download in app</string>
+    <string name="profile_data_export_delivery_in_app_subtitle">Save the .zip archive directly to this device when ready</string>
+    <string name="profile_data_export_delivery_email_title">Send link by email</string>
+    <string name="profile_data_export_delivery_email_subtitle">Receive a 24-hour download link at your account email and download in app</string>
+    <string name="profile_data_export_status_section">LATEST EXPORT</string>
+    <string name="profile_data_export_status_pending">Queued — waiting for the export worker…</string>
+    <string name="profile_data_export_status_processing">Packaging your data archive…</string>
+    <string name="profile_data_export_status_ready">Ready to download</string>
+    <string name="profile_data_export_status_ready_email_sent">Ready to download · Email link sent</string>
+    <string name="profile_data_export_status_expired">Expired — archives are deleted after 24 hours</string>
+    <string name="profile_data_export_status_failed">Export could not be completed. You can request a new one.</string>
+    <string name="profile_data_export_requested_at">Requested %1$s</string>
+    <string name="profile_data_export_expires_at">Expires %1$s</string>
+    <string name="profile_data_export_rate_limit_until">You can request another export after %1$s.</string>
+    <string name="profile_data_export_request_action">Request data export</string>
+    <string name="profile_data_export_requesting_action">Requesting export…</string>
+    <string name="profile_data_export_download_action">Save archive (.zip)</string>
+    <string name="profile_data_export_downloading_action">Downloading archive…</string>
+    <string name="profile_data_export_refresh_action">Refresh status</string>
+    <string name="profile_data_export_requested_in_app_toast">Your data export has started. We will let you know when it is ready.</string>
+    <string name="profile_data_export_requested_email_toast">Your data export has started. A download link will also be sent to your email.</string>
+    <string name="profile_data_export_saved_toast">Your data archive was saved.</string>
+    <string name="profile_data_export_save_failed_toast">The data archive could not be saved to this location.</string>
+    <string name="profile_error_data_export_rate_limited">You can only request one data export every 24 hours.</string>
+    <string name="profile_error_data_export_in_progress">A data export is already being prepared for your account.</string>
+    <string name="profile_error_data_export_not_ready">This data export archive is no longer available.</string>
+    <string name="profile_error_data_export_invalid_method">Please choose a valid delivery method.</string>
+    <string name="profile_error_data_export_unknown">Your data export could not be completed. Please try again.</string>
 </resources>

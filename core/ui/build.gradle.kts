@@ -19,6 +19,8 @@ kotlin {
             implementation(libs.coil.compose)
             // Request headers of OpenStreetMap tiles (identifying User-Agent).
             implementation(libs.coil.network.core)
+            implementation(libs.filekit.dialogs.compose)
+            implementation(libs.kermit)
         }
         commonTest.dependencies {
             implementation(libs.kotlinx.coroutines.test)

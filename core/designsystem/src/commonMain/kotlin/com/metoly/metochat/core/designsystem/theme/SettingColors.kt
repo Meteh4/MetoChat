@@ -27,4 +27,7 @@ public object MetoSettingColors {
 
     /** The people of a group. */
     public val Members: Color = Color(0xFF1FB36B)
+
+    /** Personal data archive & portability (ADR 0037). */
+    public val DataExport: Color = Color(0xFF0EA5E9)
 }

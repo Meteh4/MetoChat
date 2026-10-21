@@ -32,6 +32,10 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_confirm_send_code
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_confirm_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_row_subtitle
+import com.metoly.metochat.feature.profile.impl.resources.profile_export_data
+import com.metoly.metochat.feature.profile.impl.resources.profile_export_data_subtitle
+import com.metoly.metochat.feature.profile.impl.resources.profile_export_data_subtitle_processing
+import com.metoly.metochat.feature.profile.impl.resources.profile_export_data_subtitle_ready
 import com.metoly.metochat.feature.profile.impl.resources.profile_group_account
 import com.metoly.metochat.feature.profile.impl.resources.profile_group_app
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_title
@@ -119,6 +123,21 @@ internal fun ProfileSettingsGroup(
             icon = MetoIcons.Notes,
             tint = MetoSettingColors.Bio,
             supportingText = state.bio?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.profile_section_bio_empty),
+        )
+        val exportSupportingText = when {
+            state.latestDataExportJob?.isActive == true ->
+                stringResource(Res.string.profile_export_data_subtitle_processing)
+            state.latestDataExportJob?.canDownload == true ->
+                stringResource(Res.string.profile_export_data_subtitle_ready)
+            else -> stringResource(Res.string.profile_export_data_subtitle)
+        }
+        MetoDisclosureRow(
+            title = stringResource(Res.string.profile_export_data),
+            onClick = { onAction(ProfileAction.OpenDataExportClicked) },
+            icon = MetoIcons.Download,
+            tint = MetoSettingColors.DataExport,
+            supportingText = exportSupportingText,
+            enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
         MetoDisclosureRow(
             title = stringResource(Res.string.profile_action_delete_account),

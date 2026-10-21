@@ -106,9 +106,13 @@ import com.metoly.metochat.core.domain.sticker.RenameStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
 import com.metoly.metochat.core.domain.user.usecase.DeleteAccountUseCase
+import com.metoly.metochat.core.domain.user.usecase.DownloadDataExportArchiveUseCase
 import com.metoly.metochat.core.domain.user.usecase.GetUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
+import com.metoly.metochat.core.domain.user.usecase.ObserveLatestDataExportJobUseCase
+import com.metoly.metochat.core.domain.user.usecase.RefreshLatestDataExportJobUseCase
 import com.metoly.metochat.core.domain.user.usecase.RemoveAvatarUseCase
+import com.metoly.metochat.core.domain.user.usecase.RequestDataExportUseCase
 import com.metoly.metochat.core.domain.user.usecase.SearchUserByUsernameUseCase
 import com.metoly.metochat.core.domain.user.usecase.SendAccountDeletionCodeUseCase
 import com.metoly.metochat.core.domain.user.usecase.UpdateAvatarUseCase
@@ -141,6 +145,10 @@ public val domainModule: Module = module {
     factoryOf(::CheckUsernameAvailabilityUseCase)
     factoryOf(::SendAccountDeletionCodeUseCase)
     factoryOf(::DeleteAccountUseCase)
+    factoryOf(::ObserveLatestDataExportJobUseCase)
+    factoryOf(::RefreshLatestDataExportJobUseCase)
+    factoryOf(::RequestDataExportUseCase)
+    factoryOf(::DownloadDataExportArchiveUseCase)
     factoryOf(::ObserveIncomingFriendRequestsUseCase)
     factoryOf(::LoadMoreIncomingFriendRequestsUseCase)
     factoryOf(::ObserveFriendsUseCase)

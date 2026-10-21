@@ -17,8 +17,12 @@ import com.metoly.metochat.core.domain.settings.usecase.ObserveThemePreferenceUs
 import com.metoly.metochat.core.domain.settings.usecase.SetThemePreferenceUseCase
 import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
 import com.metoly.metochat.core.domain.user.usecase.DeleteAccountUseCase
+import com.metoly.metochat.core.domain.user.usecase.DownloadDataExportArchiveUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
+import com.metoly.metochat.core.domain.user.usecase.ObserveLatestDataExportJobUseCase
+import com.metoly.metochat.core.domain.user.usecase.RefreshLatestDataExportJobUseCase
 import com.metoly.metochat.core.domain.user.usecase.RemoveAvatarUseCase
+import com.metoly.metochat.core.domain.user.usecase.RequestDataExportUseCase
 import com.metoly.metochat.core.domain.user.usecase.SendAccountDeletionCodeUseCase
 import com.metoly.metochat.core.domain.user.usecase.UpdateAvatarUseCase
 import com.metoly.metochat.core.domain.user.usecase.UpdateBioUseCase
@@ -32,6 +36,9 @@ import com.metoly.metochat.core.model.notification.NotificationError
 import com.metoly.metochat.core.model.notification.NotificationPreferences
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.user.AccountDeletionError
+import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
+import com.metoly.metochat.core.model.user.DataExportError
+import com.metoly.metochat.core.model.user.DataExportJob
 import com.metoly.metochat.core.model.user.ProfileError
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.model.user.UsernameAvailability
@@ -84,6 +91,10 @@ internal class ProfileViewModel(
     private val signOut: SignOutUseCase,
     private val sendAccountDeletionCode: SendAccountDeletionCodeUseCase,
     private val deleteAccount: DeleteAccountUseCase,
+    observeLatestDataExportJob: ObserveLatestDataExportJobUseCase,
+    private val refreshLatestDataExportJob: RefreshLatestDataExportJobUseCase,
+    private val requestDataExport: RequestDataExportUseCase,
+    private val downloadDataExportArchive: DownloadDataExportArchiveUseCase,
 ) : ViewModel() {
 
     private val _effects = Channel<ProfileEffect>(Channel.BUFFERED)
@@ -137,8 +148,17 @@ internal class ProfileViewModel(
     }
     private val editing = combine(sheet, isAvatarUpdating) { openSheet, avatarBusy -> openSheet to avatarBusy }
     private val themePreference = observeThemePreference()
-    private val appSettings = combine(notifications, themePreference) { notificationSettings, theme ->
-        notificationSettings to theme
+    private val latestDataExportJob = observeLatestDataExportJob()
+    private val appSettings = combine(
+        notifications,
+        themePreference,
+        latestDataExportJob,
+    ) { notificationSettings, theme, exportJob ->
+        AppSettingsState(
+            notifications = notificationSettings,
+            theme = theme,
+            latestDataExportJob = exportJob,
+        )
     }
 
     val state: StateFlow<ProfileUiState> =
@@ -153,7 +173,7 @@ internal class ProfileViewModel(
                 profile,
                 account,
                 (openSheet, avatarBusy),
-                (notificationSettings, theme),
+                settings,
             ->
             val user = (authState as? AuthState.SignedIn)?.user
             val fullName = profile?.displayName ?: user?.displayName
@@ -173,13 +193,17 @@ internal class ProfileViewModel(
                 isSignOutConfirmationVisible = account.isSignOutConfirmationVisible,
                 isDeleteAccountConfirmationVisible = account.isDeleteAccountConfirmationVisible,
                 isSendingDeleteAccountCode = account.isSendingDeleteAccountCode,
-                notifications = notificationSettings,
-                theme = theme,
+                latestDataExportJob = settings.latestDataExportJob,
+                notifications = settings.notifications,
+                theme = settings.theme,
             )
         }.stateIn(
             viewModelScope,
             SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            ProfileUiState(theme = themePreference.value),
+            ProfileUiState(
+                theme = themePreference.value,
+                latestDataExportJob = latestDataExportJob.value,
+            ),
         )
 
     init {
@@ -234,6 +258,16 @@ internal class ProfileViewModel(
             is ProfileAction.MessagePreviewToggled -> save(current().copy(previewEnabled = action.enabled))
             is ProfileAction.NotificationPermissionAnswered -> onPermissionAnswered(action.granted)
             is ProfileAction.ThemeSelected -> selectTheme(action.theme)
+            ProfileAction.OpenDataExportClicked -> openDataExportSheet()
+            is ProfileAction.SelectDataExportDeliveryMethod ->
+                updateDataExportSheet { copy(deliveryMethod = action.method) }
+            ProfileAction.SubmitDataExportRequest -> submitDataExportRequest()
+            ProfileAction.RefreshDataExportStatus -> refreshDataExportStatus()
+            ProfileAction.DownloadDataExport -> downloadDataExport()
+            ProfileAction.DataExportSavedToDevice ->
+                viewModelScope.launch { _effects.send(ProfileEffect.DataExportSaved) }
+            ProfileAction.DataExportSaveToDeviceFailed ->
+                viewModelScope.launch { _effects.send(ProfileEffect.DataExportSaveFailed) }
         }
     }
 
@@ -263,6 +297,7 @@ internal class ProfileViewModel(
         is ProfileSheet.Details -> open.isSaving
         is ProfileSheet.Bio -> open.isSaving
         is ProfileSheet.DeleteAccount -> open.isDeleting || open.isResendingCode
+        is ProfileSheet.DataExport -> open.isRequesting || open.isDownloading
         ProfileSheet.Photo, ProfileSheet.Notifications, ProfileSheet.Theme, null -> false
     }
 
@@ -287,6 +322,12 @@ internal class ProfileViewModel(
         transform: ProfileSheet.DeleteAccount.() -> ProfileSheet.DeleteAccount,
     ) {
         sheet.update { open -> if (open is ProfileSheet.DeleteAccount) transform(open) else open }
+    }
+
+    private inline fun updateDataExportSheet(
+        transform: ProfileSheet.DataExport.() -> ProfileSheet.DataExport,
+    ) {
+        sheet.update { open -> if (open is ProfileSheet.DataExport) transform(open) else open }
     }
 
     // Photo
@@ -600,6 +641,82 @@ internal class ProfileViewModel(
         }
     }
 
+    // DSAR data export (ADR 0037)
+
+    private fun openDataExportSheet() {
+        if (isBusyInSheet()) return
+        val preferredMethod = latestDataExportJob.value?.deliveryMethod ?: DataExportDeliveryMethod.IN_APP
+        openSheet(ProfileSheet.DataExport(deliveryMethod = preferredMethod))
+        viewModelScope.launch { refreshLatestDataExportJob() }
+    }
+
+    private fun submitDataExportRequest() {
+        val open = sheet.value as? ProfileSheet.DataExport ?: return
+        if (open.isRequesting || open.isDownloading || latestDataExportJob.value?.isActive == true) return
+        val method = open.deliveryMethod
+        sheet.value = open.copy(isRequesting = true)
+        viewModelScope.launch {
+            when (val result = requestDataExport(method)) {
+                is AppResult.Success -> {
+                    updateDataExportSheet { copy(isRequesting = false) }
+                    _effects.send(ProfileEffect.DataExportRequested(method))
+                }
+                is AppResult.Failure -> {
+                    updateDataExportSheet { copy(isRequesting = false) }
+                    _effects.send(ProfileEffect.DataExportFailed(result.error))
+                }
+            }
+        }
+    }
+
+    private fun refreshDataExportStatus() {
+        val open = sheet.value as? ProfileSheet.DataExport ?: return
+        if (open.isRefreshing || open.isRequesting) return
+        sheet.value = open.copy(isRefreshing = true)
+        viewModelScope.launch {
+            val result = refreshLatestDataExportJob()
+            updateDataExportSheet { copy(isRefreshing = false) }
+            if (result is AppResult.Failure) {
+                _effects.send(ProfileEffect.DataExportFailed(result.error))
+            }
+        }
+    }
+
+    private fun downloadDataExport() {
+        val open = sheet.value as? ProfileSheet.DataExport ?: return
+        if (open.isDownloading || open.isRequesting) return
+        val job = latestDataExportJob.value ?: return
+        if (!job.canDownload) {
+            viewModelScope.launch {
+                _effects.send(ProfileEffect.DataExportFailed(DataExportError.ArchiveNotReady))
+            }
+            return
+        }
+        sheet.value = open.copy(isDownloading = true, downloadProgress = 0f)
+        viewModelScope.launch {
+            when (
+                val result = downloadDataExportArchive(job) { progress ->
+                    updateDataExportSheet { copy(downloadProgress = progress) }
+                }
+            ) {
+                is AppResult.Success -> {
+                    updateDataExportSheet { copy(isDownloading = false, downloadProgress = null) }
+                    val fileName = job.fileName?.takeIf { it.isNotBlank() } ?: "metochat-export-${job.id}.zip"
+                    _effects.send(
+                        ProfileEffect.SaveDataExportArchive(
+                            localPath = result.data,
+                            fileName = fileName,
+                        ),
+                    )
+                }
+                is AppResult.Failure -> {
+                    updateDataExportSheet { copy(isDownloading = false, downloadProgress = null) }
+                    _effects.send(ProfileEffect.DataExportFailed(result.error))
+                }
+            }
+        }
+    }
+
     private fun NotificationError.toReason(): NotificationFailureReason = when (this) {
         NotificationError.Network -> NotificationFailureReason.Network
         NotificationError.SessionExpired -> NotificationFailureReason.SessionExpired
@@ -619,6 +736,12 @@ private data class AccountActionsState(
     val isSignOutConfirmationVisible: Boolean = false,
     val isDeleteAccountConfirmationVisible: Boolean = false,
     val isSendingDeleteAccountCode: Boolean = false,
+)
+
+private data class AppSettingsState(
+    val notifications: NotificationSettingsUiState = NotificationSettingsUiState(),
+    val theme: ThemePreference = ThemePreference.Default,
+    val latestDataExportJob: DataExportJob? = null,
 )
 
 private fun EmailValidationError.toDeleteEmailError(): DeleteAccountEmailError = when (this) {

@@ -84,6 +84,15 @@ public object MetoDateTimeFormatter {
 
     public fun time(instant: Instant, timeZone: TimeZone): String = instant.toLocalDateTime(timeZone).time.format(clockTime)
 
+    /** Full date and 24-hour time in [timeZone]: "21 Oct 2026, 14:05". */
+    public fun dateTime(
+        instant: Instant,
+        timeZone: TimeZone = TimeZone.currentSystemDefault(),
+    ): String {
+        val local = instant.toLocalDateTime(timeZone)
+        return "${local.date.format(dayMonthYearShort)}, ${local.time.format(clockTime)}"
+    }
+
     /**
      * Heading of a day in a conversation: Today, Yesterday, "Monday, 5 October" this year,
      * "5 October 2025" before.

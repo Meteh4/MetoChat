@@ -18,12 +18,17 @@ import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPr
 import com.metoly.metochat.core.domain.settings.repository.ThemePreferencesRepository
 import com.metoly.metochat.core.domain.settings.usecase.ObserveThemePreferenceUseCase
 import com.metoly.metochat.core.domain.settings.usecase.SetThemePreferenceUseCase
+import com.metoly.metochat.core.domain.user.repository.DataExportRepository
 import com.metoly.metochat.core.domain.user.repository.ProfileRepository
 import com.metoly.metochat.core.domain.user.repository.UserRepository
 import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
 import com.metoly.metochat.core.domain.user.usecase.DeleteAccountUseCase
+import com.metoly.metochat.core.domain.user.usecase.DownloadDataExportArchiveUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
+import com.metoly.metochat.core.domain.user.usecase.ObserveLatestDataExportJobUseCase
+import com.metoly.metochat.core.domain.user.usecase.RefreshLatestDataExportJobUseCase
 import com.metoly.metochat.core.domain.user.usecase.RemoveAvatarUseCase
+import com.metoly.metochat.core.domain.user.usecase.RequestDataExportUseCase
 import com.metoly.metochat.core.domain.user.usecase.SendAccountDeletionCodeUseCase
 import com.metoly.metochat.core.domain.user.usecase.UpdateAvatarUseCase
 import com.metoly.metochat.core.domain.user.usecase.UpdateBioUseCase
@@ -41,6 +46,9 @@ import com.metoly.metochat.core.model.notification.PushPermission
 import com.metoly.metochat.core.model.notification.PushPlatform
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.user.AccountDeletionError
+import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
+import com.metoly.metochat.core.model.user.DataExportError
+import com.metoly.metochat.core.model.user.DataExportJob
 import com.metoly.metochat.core.model.user.ProfileDetails
 import com.metoly.metochat.core.model.user.ProfileError
 import com.metoly.metochat.core.model.user.UserId
@@ -254,6 +262,20 @@ class ProfileAccountDeletionViewModelTest {
             override val themePreference: StateFlow<ThemePreference> = MutableStateFlow(ThemePreference.Default)
             override suspend fun setThemePreference(theme: ThemePreference) = Unit
         }
+        val dataExportRepository = object : DataExportRepository {
+            override val latestJob: StateFlow<DataExportJob?> = MutableStateFlow(null)
+            override suspend fun refreshLatestJob(): AppResult<DataExportJob?, DataExportError> =
+                AppResult.Success(null)
+            override suspend fun requestExport(
+                deliveryMethod: DataExportDeliveryMethod,
+            ): AppResult<DataExportJob, DataExportError> =
+                AppResult.Failure(DataExportError.Unknown)
+            override suspend fun downloadExportArchive(
+                job: DataExportJob,
+                onProgress: (Float?) -> Unit,
+            ): AppResult<String, DataExportError> =
+                AppResult.Failure(DataExportError.Unknown)
+        }
         val viewModel = ProfileViewModel(
             observeAuthState = ObserveAuthStateUseCase(sessionRepository),
             observeCurrentUserProfile = ObserveCurrentUserProfileUseCase(userRepository),
@@ -272,6 +294,10 @@ class ProfileAccountDeletionViewModelTest {
             signOut = SignOutUseCase(sessionRepository, pushRegistration),
             sendAccountDeletionCode = SendAccountDeletionCodeUseCase(sessionRepository),
             deleteAccount = DeleteAccountUseCase(profileRepository, sessionRepository),
+            observeLatestDataExportJob = ObserveLatestDataExportJobUseCase(dataExportRepository),
+            refreshLatestDataExportJob = RefreshLatestDataExportJobUseCase(dataExportRepository),
+            requestDataExport = RequestDataExportUseCase(dataExportRepository),
+            downloadDataExportArchive = DownloadDataExportArchiveUseCase(dataExportRepository),
         )
         backgroundScope.launch { viewModel.state.collect {} }
         harness.viewModel = viewModel
