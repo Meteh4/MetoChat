@@ -10,6 +10,9 @@ kotlin {
             implementation(projects.feature.profile.api)
             // The profile photo picker (the group photo picker uses the same).
             implementation(libs.filekit.dialogs.compose)
+            // StorageViewModel and DevicesViewModel format instants themselves; the dependency is
+            // declared here rather than borrowed from `core:ui`'s transitive edge.
+            implementation(libs.kotlinx.datetime)
         }
     }
 }

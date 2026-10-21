@@ -10,6 +10,7 @@ package com.metoly.metochat.core.data.common
  * `supabase/migrations/20261011120000_message_actions.sql` (MC010, MC011), and
  * `supabase/migrations/20261015120400_group_conversations.sql` (MC012–MC016), and
  * `supabase/migrations/20261016120000_notifications.sql` (MC020).
+ * `supabase/migrations/20261101120000_device_sessions.sql` (MC028, MC029).
  */
 internal object RemoteErrorCodes {
     const val USER_NOT_FOUND: String = "MC001"
@@ -59,6 +60,12 @@ internal object RemoteErrorCodes {
 
     /** `request_data_export`: delivery method is not `in_app` or `email` (ADR 0037). */
     const val DSAR_EXPORT_INVALID_DELIVERY_METHOD: String = "MC027"
+
+    /** The GoTrue session of this device no longer exists: it was signed out elsewhere (ADR 0038). */
+    const val DEVICE_SESSION_ENDED: String = "MC028"
+
+    /** The device session to revoke is not a live session of the caller (ADR 0038). */
+    const val DEVICE_SESSION_NOT_FOUND: String = "MC029"
 
     const val NOT_AUTHENTICATED: String = "MC401"
 }

@@ -40,6 +40,7 @@ private fun ProfilePreview(state: ProfileUiState, darkTheme: Boolean) {
             onOpenNotificationSettings = null,
             canPromptForNotifications = true,
             onOpenStorage = {},
+            onOpenDevices = {},
         )
     }
 }

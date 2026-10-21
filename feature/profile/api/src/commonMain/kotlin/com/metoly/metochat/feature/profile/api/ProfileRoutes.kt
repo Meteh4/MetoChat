@@ -15,9 +15,14 @@ public data object ProfileRoute : NavKey
 @Serializable
 public data object StorageRoute : NavKey
 
+/** Every device the account is signed in on, and signing them out remotely (ADR 0038). */
+@Serializable
+public data object DevicesRoute : NavKey
+
 public val profileNavKeySerializers: SerializersModule = SerializersModule {
     polymorphic(NavKey::class) {
         subclass(ProfileRoute::class, ProfileRoute.serializer())
         subclass(StorageRoute::class, StorageRoute.serializer())
+        subclass(DevicesRoute::class, DevicesRoute.serializer())
     }
 }

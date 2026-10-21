@@ -19,7 +19,9 @@ import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUse
 import com.metoly.metochat.core.domain.user.usecase.DeleteAccountUseCase
 import com.metoly.metochat.core.domain.user.usecase.DownloadDataExportArchiveUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
+import com.metoly.metochat.core.domain.user.usecase.ObserveDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveLatestDataExportJobUseCase
+import com.metoly.metochat.core.domain.user.usecase.RefreshDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.RefreshLatestDataExportJobUseCase
 import com.metoly.metochat.core.domain.user.usecase.RemoveAvatarUseCase
 import com.metoly.metochat.core.domain.user.usecase.RequestDataExportUseCase
@@ -56,6 +58,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -72,6 +75,19 @@ import kotlin.time.Duration.Companion.milliseconds
  * is open, as a toast otherwise. The notification switches work the same way: while a change is on
  * its way the tapped value is shown (and the switches are disabled), so the screen never looks
  * broken; a refusal simply brings the stored value back and reports the reason.
+ *
+ * The Devices row (ADR 0038) only counts the sessions the repository already follows: the list
+ * itself lives on its own screen, which asks the server again when it opens.
+ *
+ * This class is large (23 use cases, ~800 lines) and the size is **accepted debt**, not an
+ * oversight: the review's register (R-13, `docs/reviews/2026-10-21-device-sessions-review.md`)
+ * records the split that should happen next — data export and notification settings are the two
+ * self-contained halves — and the reason it was not attempted blind. A parameter holder would hide
+ * the same graph without shrinking the state machine. Do the split with a compiler in the loop,
+ * the next time this file changes behaviour.
+ *
+ * One concrete cost is already paid: Koin's generated `viewModelOf(::ProfileViewModel)` stops at 22
+ * constructor parameters, so the DI module spells this class's definition out by name.
  */
 internal class ProfileViewModel(
     observeAuthState: ObserveAuthStateUseCase,
@@ -95,6 +111,8 @@ internal class ProfileViewModel(
     private val refreshLatestDataExportJob: RefreshLatestDataExportJobUseCase,
     private val requestDataExport: RequestDataExportUseCase,
     private val downloadDataExportArchive: DownloadDataExportArchiveUseCase,
+    observeDeviceSessions: ObserveDeviceSessionsUseCase,
+    private val refreshDeviceSessions: RefreshDeviceSessionsUseCase,
 ) : ViewModel() {
 
     private val _effects = Channel<ProfileEffect>(Channel.BUFFERED)
@@ -149,15 +167,20 @@ internal class ProfileViewModel(
     private val editing = combine(sheet, isAvatarUpdating) { openSheet, avatarBusy -> openSheet to avatarBusy }
     private val themePreference = observeThemePreference()
     private val latestDataExportJob = observeLatestDataExportJob()
+    private val devices = observeDeviceSessions().map { sessions ->
+        ProfileDevicesUi(signedInDeviceCount = sessions?.size)
+    }
     private val appSettings = combine(
         notifications,
         themePreference,
         latestDataExportJob,
-    ) { notificationSettings, theme, exportJob ->
+        devices,
+    ) { notificationSettings, theme, exportJob, deviceSummary ->
         AppSettingsState(
             notifications = notificationSettings,
             theme = theme,
             latestDataExportJob = exportJob,
+            devices = deviceSummary,
         )
     }
 
@@ -196,6 +219,7 @@ internal class ProfileViewModel(
                 latestDataExportJob = settings.latestDataExportJob,
                 notifications = settings.notifications,
                 theme = settings.theme,
+                devices = settings.devices,
             )
         }.stateIn(
             viewModelScope,
@@ -207,6 +231,8 @@ internal class ProfileViewModel(
         )
 
     init {
+        // The row's count should be the truth as of opening the tab, not as of the app's start.
+        viewModelScope.launch { refreshDeviceSessions() }
         viewModelScope.launch {
             observeNotificationPreferences().collect { result ->
                 if (result is AppResult.Success) storedPreferences.value = result.data
@@ -746,6 +772,7 @@ private data class AppSettingsState(
     val notifications: NotificationSettingsUiState = NotificationSettingsUiState(),
     val theme: ThemePreference = ThemePreference.Default,
     val latestDataExportJob: DataExportJob? = null,
+    val devices: ProfileDevicesUi = ProfileDevicesUi(),
 )
 
 private fun EmailValidationError.toDeleteEmailError(): DeleteAccountEmailError = when (this) {

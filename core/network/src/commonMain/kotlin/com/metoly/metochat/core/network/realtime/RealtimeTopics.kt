@@ -15,12 +15,13 @@ internal data class BroadcastTopic(val name: String, val events: Set<String>)
 internal object RealtimeTopics {
 
     /**
-     * Per-user topic; the database signals [CONVERSATIONS_CHANGED] when the chat list changes and
-     * [DATA_EXPORT_CHANGED] when a DSAR export job transitions state (ADR 0037).
+     * Per-user topic; the database signals [CONVERSATIONS_CHANGED] when the chat list changes,
+     * [DATA_EXPORT_CHANGED] when a DSAR export job transitions state (ADR 0037), and
+     * [DEVICE_SESSIONS_CHANGED] when a device signs in, checks in, or is signed out (ADR 0038).
      */
     fun inbox(userId: String): BroadcastTopic = BroadcastTopic(
         name = "inbox:$userId",
-        events = setOf(CONVERSATIONS_CHANGED, DATA_EXPORT_CHANGED),
+        events = setOf(CONVERSATIONS_CHANGED, DATA_EXPORT_CHANGED, DEVICE_SESSIONS_CHANGED),
     )
 
     /** Per-conversation topic: database [MESSAGES_CHANGED] signals and client [TYPING] events. */
@@ -31,6 +32,7 @@ internal object RealtimeTopics {
 
     const val CONVERSATIONS_CHANGED: String = "conversations_changed"
     const val DATA_EXPORT_CHANGED: String = "data_export_changed"
+    const val DEVICE_SESSIONS_CHANGED: String = "device_sessions_changed"
     const val MESSAGES_CHANGED: String = "messages_changed"
     const val TYPING: String = "typing"
 

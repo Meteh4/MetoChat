@@ -242,6 +242,7 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
     profileRows,
     notificationPrefsRows,
     deviceRows,
+    deviceSessionRows,
     friendships,
     outgoingBlocks,
     participations,
@@ -279,6 +280,17 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
         user_id: `eq.${userId}`,
         select: "id,platform,created_at,updated_at",
         order: "created_at.asc,id.asc",
+      }),
+    ),
+    // The devices the account is signed in on (ADR 0038). The GoTrue session ids and the
+    // installation ids are omitted: they name sessions, not data the user wrote.
+    restSelect<Record<string, unknown>>(
+      config,
+      "device_sessions",
+      new URLSearchParams({
+        user_id: `eq.${userId}`,
+        select: "id,device_name,platform,os_version,app_version,created_at,last_seen_at,revoked_at,revoked_reason",
+        order: "created_at.desc,id.desc",
       }),
     ),
     fetchAllKeyset(
@@ -638,6 +650,10 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       blocked_users: outgoingBlocks.length,
       sticker_packs: stickerPacks.length,
       stickers: stickerItems.length,
+      // ADR 0038: the two device sections of profile.json. Neither holds a push token or a
+      // session id, so the counts are safe to state in the manifest.
+      registered_devices: deviceRows.length,
+      signed_in_devices: deviceSessionRows.length,
     },
     files: [
       "export_manifest.json",
@@ -660,7 +676,8 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
     "",
     "Included files:",
     "- export_manifest.json: Metadata and record counts for this archive.",
-    "- profile.json: Your account identity, profile details, notification settings, and registered devices.",
+    "- profile.json: Your account identity, profile details, notification settings, registered " +
+      "devices, and signed-in devices.",
     "- social_graph.json: Your friend connections, requests, and accounts you have blocked.",
     "- conversations.json: Direct and group conversations you participate in and your per-chat settings.",
     "- messages.json: Visible messages in your conversations, attachments, polls, reactions, stars, and poll votes.",
@@ -679,6 +696,7 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
         profile,
         notification_preferences: notificationPrefsRows[0] ?? null,
         registered_devices: deviceRows,
+        signed_in_devices: deviceSessionRows,
       }),
       modifiedAt: now,
     },
@@ -892,7 +910,15 @@ async function restSelect<T>(
     },
   });
   if (!response.ok) {
-    throw new Error(`SELECT ${table} failed with ${response.status}: ${await response.text()}`);
+    const body = await response.text();
+    // A table this deployment expects but the database does not have yet: say which migration,
+    // because a DSAR export that fails must fail with an instruction, not a bare status code.
+    const missing = response.status === 404 || /42P01|PGRST205/.test(body);
+    const hint = missing
+      ? ` — table "${table}" does not exist yet: apply supabase/migrations before deploying ` +
+          "this function (see supabase/README.md)"
+      : "";
+    throw new Error(`SELECT ${table} failed with ${response.status}${hint}: ${body}`);
   }
   return await response.json() as T[];
 }
