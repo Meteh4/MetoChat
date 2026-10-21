@@ -8,13 +8,14 @@
 //      (so environments without Vault `pg_net` secrets still complete exports immediately).
 //
 // Collects the user's personal data (profile, notification preferences, friendships, outgoing blocks,
-// conversation participation, visible messages, reactions, stars, poll votes, sticker packs, and
-// 24-hour signed media URLs), packages them into a `.zip` archive in the private `dsar-exports`
-// Storage bucket, transitions `public.dsar_export_jobs` to `ready` (emitting `data_export_changed`
-// on `inbox:<user_id>`), and optionally sends an email download link or push notification.
+// conversation participation, visible messages, attachments, polls, reactions, stars, poll votes,
+// sticker packs, and 24-hour signed media URLs), packages them into a `.zip` archive in the private
+// `dsar-exports` Storage bucket, transitions `public.dsar_export_jobs` to `ready` (emitting
+// `data_export_changed` on `inbox:<user_id>`), and optionally sends an email download link.
 
 const EXPORT_TTL_SECONDS = 24 * 60 * 60;
 const PAGE_SIZE = 200;
+const IN_BATCH_SIZE = 100;
 const UTF8_ENCODER = new TextEncoder();
 
 interface WorkerConfig {
@@ -89,11 +90,13 @@ Deno.serve(async (request: Request): Promise<Response> => {
   }
 
   const requestedJobId = asNonEmptyString(body.job_id);
+  let targetJobId: string | null = requestedJobId;
   try {
     const job = await findTargetJob(config, requestedJobId, authenticatedUserId);
     if (!job) {
       return json({ ignored: "job_not_found" }, 200);
     }
+    targetJobId = job.id;
     if (authenticatedUserId && job.user_id !== authenticatedUserId) {
       return json({ error: "Forbidden" }, 403);
     }
@@ -113,9 +116,9 @@ Deno.serve(async (request: Request): Promise<Response> => {
     return json({ status: completed.status, job_id: completed.id, size_bytes: completed.size_bytes }, 200);
   } catch (error) {
     console.error(`Processing DSAR export job failed: ${error}`);
-    if (requestedJobId) {
-      await markJobFailed(config, requestedJobId, "export_generation_failed").catch((err) =>
-        console.error(`Marking job ${requestedJobId} as failed also failed: ${err}`)
+    if (targetJobId) {
+      await markJobFailed(config, targetJobId, "export_generation_failed").catch((err) =>
+        console.error(`Marking job ${targetJobId} as failed also failed: ${err}`)
       );
     }
     return json({ failed: `${error}` }, 200);
@@ -213,8 +216,22 @@ async function markJobFailed(config: WorkerConfig, jobId: string, errorCode: str
   });
 }
 
+async function reconcileExpiredJobs(config: WorkerConfig, userId: string): Promise<void> {
+  await fetch(`${config.supabaseUrl}/rest/v1/rpc/reconcile_user_data_export_jobs`, {
+    method: "POST",
+    headers: {
+      apikey: config.serviceRoleKey,
+      Authorization: `Bearer ${config.serviceRoleKey}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ p_user_id: userId }),
+  }).catch(() => undefined);
+}
+
 async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promise<ExportJobRow> {
   const userId = job.user_id;
+  await reconcileExpiredJobs(config, userId);
+
   const now = new Date();
   const exportedAt = now.toISOString();
   const expiresAt = new Date(now.getTime() + EXPORT_TTL_SECONDS * 1000).toISOString();
@@ -264,15 +281,27 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
         order: "created_at.asc,id.asc",
       }),
     ),
-    fetchAllKeyset(config, "friendships", {
-      or: `(requester_id.eq.${userId},addressee_id.eq.${userId})`,
-      select: "id,requester_id,addressee_id,status,created_at,responded_at",
-    }),
+    fetchAllKeyset(
+      config,
+      "friendships",
+      {
+        or: `(requester_id.eq.${userId},addressee_id.eq.${userId})`,
+        select: "id,requester_id,addressee_id,status,created_at,responded_at",
+      },
+      "created_at",
+      "id",
+    ),
     // GDPR Art. 15(4) & ADR 0029: only blocks initiated by the user (`blocker_id = userId`) are exported.
-    fetchAllKeyset(config, "user_blocks", {
-      blocker_id: `eq.${userId}`,
-      select: "id,blocked_id,created_at,unblocked_at",
-    }),
+    fetchAllKeyset(
+      config,
+      "user_blocks",
+      {
+        blocker_id: `eq.${userId}`,
+        select: "blocked_id,created_at,unblocked_at",
+      },
+      "created_at",
+      "blocked_id",
+    ),
     restSelect<{
       conversation_id: string;
       role: string;
@@ -292,64 +321,96 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
         order: "joined_at.asc,conversation_id.asc",
       }),
     ),
-    restSelect<{ message_id: string }>(
+    fetchAllKeyset(
       config,
       "message_hidden",
-      new URLSearchParams({
+      {
         user_id: `eq.${userId}`,
-        select: "message_id",
-      }),
+        select: "message_id,hidden_at",
+      },
+      "hidden_at",
+      "message_id",
     ),
-    fetchAllKeyset(config, "message_reactions", {
-      user_id: `eq.${userId}`,
-      select: "message_id,emoji,created_at",
-    }, "message_id"),
-    fetchAllKeyset(config, "message_stars", {
-      user_id: `eq.${userId}`,
-      select: "message_id,created_at",
-    }, "message_id"),
-    fetchAllKeyset(config, "message_poll_votes", {
-      user_id: `eq.${userId}`,
-      select: "message_id,option_index,created_at",
-    }, "message_id"),
+    fetchAllKeyset(
+      config,
+      "message_reactions",
+      {
+        user_id: `eq.${userId}`,
+        select: "message_id,emoji,created_at",
+      },
+      "created_at",
+      "message_id",
+    ),
+    fetchAllKeyset(
+      config,
+      "message_stars",
+      {
+        user_id: `eq.${userId}`,
+        select: "message_id,starred_at",
+      },
+      "starred_at",
+      "message_id",
+    ),
+    fetchAllKeyset(
+      config,
+      "message_poll_votes",
+      {
+        user_id: `eq.${userId}`,
+        select: "option_id,message_id,created_at",
+      },
+      "created_at",
+      "option_id",
+    ),
     restSelect<Record<string, unknown>>(
       config,
       "sticker_packs",
       new URLSearchParams({
         user_id: `eq.${userId}`,
-        deleted_at: "is.null",
-        select: "id,name,created_at,updated_at",
-        order: "created_at.asc,id.asc",
+        is_deleted: "eq.false",
+        select: "id,name,created_at_millis,updated_at_millis",
+        order: "created_at_millis.asc,id.asc",
       }),
     ),
     restSelect<{
       id: string;
       pack_id: string;
-      name: string | null;
-      emojis: string[];
+      name: string;
       storage_path: string;
       mime_type: string;
-      width: number;
-      height: number;
       size_bytes: number;
-      created_at: string;
-      updated_at: string;
+      position: number;
+      updated_at_millis: number;
     }>(
       config,
       "sticker_pack_items",
       new URLSearchParams({
         user_id: `eq.${userId}`,
-        deleted_at: "is.null",
-        select: "id,pack_id,name,emojis,storage_path,mime_type,width,height,size_bytes,created_at,updated_at",
-        order: "created_at.asc,id.asc",
+        is_deleted: "eq.false",
+        select: "id,pack_id,name,storage_path,mime_type,size_bytes,position,updated_at_millis",
+        order: "pack_id.asc,position.asc,id.asc",
       }),
     ),
   ]);
 
-  const hiddenMessageIds = new Set(hiddenRows.map((row) => row.message_id));
+  const hiddenMessageIds = new Set(
+    hiddenRows
+      .map((row) => asNonEmptyString(row.message_id))
+      .filter((id): id is string => id !== null),
+  );
   const conversationIds = participations.map((row) => row.conversation_id);
-  const conversationRows = conversationIds.length > 0
-    ? await restSelect<{
+
+  const conversationRows: {
+    id: string;
+    kind: string;
+    title: string | null;
+    group_photo_path: string | null;
+    created_at: string;
+    last_message_at: string | null;
+  }[] = [];
+
+  for (let i = 0; i < conversationIds.length; i += IN_BATCH_SIZE) {
+    const batch = conversationIds.slice(i, i + IN_BATCH_SIZE);
+    const rows = await restSelect<{
       id: string;
       kind: string;
       title: string | null;
@@ -360,11 +421,12 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       config,
       "conversations",
       new URLSearchParams({
-        id: `in.(${conversationIds.join(",")})`,
+        id: `in.(${batch.join(",")})`,
         select: "id,kind,title,group_photo_path,created_at,last_message_at",
       }),
-    )
-    : [];
+    );
+    conversationRows.push(...rows);
+  }
   const conversationById = new Map(conversationRows.map((row) => [row.id, row]));
 
   const exportedConversations = participations.map((participation) => ({
@@ -384,7 +446,14 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
     width: number | null;
     height: number | null;
     duration_ms: number | null;
-    created_at: string;
+    thumbnail_path: string | null;
+    waveform: number[] | null;
+  }[] = [];
+  const exportedPolls: {
+    message_id: string;
+    conversation_id: string;
+    multiple: boolean;
+    options: { id: string; position: number; text: string }[];
   }[] = [];
 
   for (const participation of participations) {
@@ -395,11 +464,16 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
     );
     const visibleMessages = rawMessages.filter((msg) => !hiddenMessageIds.has(String(msg.id)));
     const activeMessageIds: string[] = [];
+    const pollMessageIds: string[] = [];
 
     for (const msg of visibleMessages) {
       const isDeleted = msg.deleted_at !== null && msg.deleted_at !== undefined;
+      const messageId = String(msg.id);
       if (!isDeleted) {
-        activeMessageIds.push(String(msg.id));
+        activeMessageIds.push(messageId);
+        if (msg.kind === "poll") {
+          pollMessageIds.push(messageId);
+        }
       }
       exportedMessages.push({
         id: msg.id,
@@ -408,9 +482,8 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
         kind: msg.kind,
         body: isDeleted ? null : msg.body,
         reply_to_id: msg.reply_to_id,
-        forwarded_from_message_id: msg.forwarded_from_message_id ?? null,
-        location_latitude: isDeleted ? null : msg.location_latitude,
-        location_longitude: isDeleted ? null : msg.location_longitude,
+        latitude: isDeleted ? null : msg.latitude,
+        longitude: isDeleted ? null : msg.longitude,
         location_label: isDeleted ? null : msg.location_label,
         created_at: msg.created_at,
         edited_at: msg.edited_at,
@@ -418,8 +491,8 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       });
     }
 
-    for (let i = 0; i < activeMessageIds.length; i += 100) {
-      const batch = activeMessageIds.slice(i, i + 100);
+    for (let i = 0; i < activeMessageIds.length; i += IN_BATCH_SIZE) {
+      const batch = activeMessageIds.slice(i, i + IN_BATCH_SIZE);
       const attachments = await restSelect<{
         message_id: string;
         position: number;
@@ -430,13 +503,14 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
         width: number | null;
         height: number | null;
         duration_ms: number | null;
-        created_at: string;
+        thumbnail_path: string | null;
+        waveform: number[] | null;
       }>(
         config,
         "message_attachments",
         new URLSearchParams({
           message_id: `in.(${batch.join(",")})`,
-          select: "message_id,position,storage_path,file_name,mime_type,size_bytes,width,height,duration_ms,created_at",
+          select: "message_id,position,storage_path,file_name,mime_type,size_bytes,width,height,duration_ms,thumbnail_path,waveform",
           order: "message_id.asc,position.asc",
         }),
       );
@@ -447,9 +521,46 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
         });
       }
     }
+
+    for (let i = 0; i < pollMessageIds.length; i += IN_BATCH_SIZE) {
+      const batch = pollMessageIds.slice(i, i + IN_BATCH_SIZE);
+      const [polls, pollOptions] = await Promise.all([
+        restSelect<{ message_id: string; multiple: boolean }>(
+          config,
+          "message_polls",
+          new URLSearchParams({
+            message_id: `in.(${batch.join(",")})`,
+            select: "message_id,multiple",
+          }),
+        ),
+        restSelect<{ id: string; message_id: string; position: number; text: string }>(
+          config,
+          "message_poll_options",
+          new URLSearchParams({
+            message_id: `in.(${batch.join(",")})`,
+            select: "id,message_id,position,text",
+            order: "message_id.asc,position.asc",
+          }),
+        ),
+      ]);
+      const optionsByMessageId = new Map<string, { id: string; position: number; text: string }[]>();
+      for (const opt of pollOptions) {
+        const list = optionsByMessageId.get(opt.message_id) ?? [];
+        list.push({ id: opt.id, position: opt.position, text: opt.text });
+        optionsByMessageId.set(opt.message_id, list);
+      }
+      for (const poll of polls) {
+        exportedPolls.push({
+          message_id: poll.message_id,
+          conversation_id: participation.conversation_id,
+          multiple: poll.multiple,
+          options: optionsByMessageId.get(poll.message_id) ?? [],
+        });
+      }
+    }
   }
 
-  // Generate 24-hour signed URLs for media objects.
+  // Generate 24-hour signed URLs in batches per bucket so large media histories complete quickly.
   const mediaUrls: Record<string, unknown>[] = [];
   const profile = profileRows[0] ?? null;
   const avatarUrl = asNonEmptyString(profile?.avatar_url);
@@ -462,13 +573,21 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
     });
   }
 
+  const stickerPaths = stickerItems.map((item) => item.storage_path);
+  const chatMediaPaths = Array.from(
+    new Set(
+      exportedAttachments.flatMap((att) =>
+        att.thumbnail_path ? [att.storage_path, att.thumbnail_path] : [att.storage_path]
+      ),
+    ),
+  );
+
+  const [signedStickerUrls, signedChatMediaUrls] = await Promise.all([
+    createSignedStorageUrlsBatch(config, "sticker-library", stickerPaths, EXPORT_TTL_SECONDS),
+    createSignedStorageUrlsBatch(config, "chat-media", chatMediaPaths, EXPORT_TTL_SECONDS),
+  ]);
+
   for (const item of stickerItems) {
-    const signedUrl = await createSignedStorageUrl(
-      config,
-      "sticker-library",
-      item.storage_path,
-      EXPORT_TTL_SECONDS,
-    );
     mediaUrls.push({
       category: "sticker",
       bucket: "sticker-library",
@@ -477,18 +596,12 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       storage_path: item.storage_path,
       mime_type: item.mime_type,
       size_bytes: item.size_bytes,
-      signed_url: signedUrl,
+      signed_url: signedStickerUrls.get(item.storage_path) ?? null,
       expires_at: expiresAt,
     });
   }
 
   for (const att of exportedAttachments) {
-    const signedUrl = await createSignedStorageUrl(
-      config,
-      "chat-media",
-      att.storage_path,
-      EXPORT_TTL_SECONDS,
-    );
     mediaUrls.push({
       category: "chat_attachment",
       bucket: "chat-media",
@@ -499,7 +612,10 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       file_name: att.file_name,
       mime_type: att.mime_type,
       size_bytes: att.size_bytes,
-      signed_url: signedUrl,
+      signed_url: signedChatMediaUrls.get(att.storage_path) ?? null,
+      thumbnail_signed_url: att.thumbnail_path
+        ? (signedChatMediaUrls.get(att.thumbnail_path) ?? null)
+        : null,
       expires_at: expiresAt,
     });
   }
@@ -517,6 +633,7 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       conversations: exportedConversations.length,
       messages: exportedMessages.length,
       attachments: exportedAttachments.length,
+      polls: exportedPolls.length,
       friendships: friendships.length,
       blocked_users: outgoingBlocks.length,
       sticker_packs: stickerPacks.length,
@@ -546,7 +663,7 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
     "- profile.json: Your account identity, profile details, notification settings, and registered devices.",
     "- social_graph.json: Your friend connections, requests, and accounts you have blocked.",
     "- conversations.json: Direct and group conversations you participate in and your per-chat settings.",
-    "- messages.json: Visible messages in your conversations, plus your reactions, stars, and poll votes.",
+    "- messages.json: Visible messages in your conversations, attachments, polls, reactions, stars, and poll votes.",
     "- stickers.json: Your custom sticker packs and sticker metadata.",
     "- media_urls.json: Time-limited (24-hour) signed download URLs for your avatar, stickers, and chat media.",
     "",
@@ -585,6 +702,7 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       content: prettyJson({
         messages: exportedMessages,
         attachments: exportedAttachments,
+        polls: exportedPolls,
         reactions,
         stars,
         poll_votes: pollVotes,
@@ -692,21 +810,22 @@ async function fetchAllKeyset(
   config: WorkerConfig,
   table: string,
   baseFilters: Record<string, string>,
+  timestampColumn = "created_at",
   tieBreakerColumn = "id",
 ): Promise<Record<string, unknown>[]> {
   const results: Record<string, unknown>[] = [];
-  let cursorCreatedAt: string | null = null;
+  let cursorTimestamp: string | null = null;
   let cursorTieBreaker: string | null = null;
 
   while (true) {
     const params = new URLSearchParams(baseFilters);
-    if (cursorCreatedAt && cursorTieBreaker) {
+    if (cursorTimestamp && cursorTieBreaker) {
       params.set(
         "and",
-        `(or(created_at.gt.${cursorCreatedAt},and(created_at.eq.${cursorCreatedAt},${tieBreakerColumn}.gt.${cursorTieBreaker})))`,
+        `(or(${timestampColumn}.gt.${cursorTimestamp},and(${timestampColumn}.eq.${cursorTimestamp},${tieBreakerColumn}.gt.${cursorTieBreaker})))`,
       );
     }
-    params.set("order", `created_at.asc,${tieBreakerColumn}.asc`);
+    params.set("order", `${timestampColumn}.asc,${tieBreakerColumn}.asc`);
     params.set("limit", `${PAGE_SIZE}`);
 
     const page = await restSelect<Record<string, unknown>>(config, table, params);
@@ -714,9 +833,9 @@ async function fetchAllKeyset(
     if (page.length < PAGE_SIZE) break;
 
     const last = page[page.length - 1];
-    cursorCreatedAt = asNonEmptyString(last.created_at);
+    cursorTimestamp = asNonEmptyString(last[timestampColumn]);
     cursorTieBreaker = asNonEmptyString(last[tieBreakerColumn]);
-    if (!cursorCreatedAt || !cursorTieBreaker) break;
+    if (!cursorTimestamp || !cursorTieBreaker) break;
   }
   return results;
 }
@@ -734,7 +853,7 @@ async function fetchConversationMessagesKeyset(
     const params = new URLSearchParams({
       conversation_id: `eq.${conversationId}`,
       select:
-        "id,conversation_id,sender_id,kind,body,reply_to_id,forwarded_from_message_id,location_latitude,location_longitude,location_label,created_at,edited_at,deleted_at",
+        "id,conversation_id,sender_id,kind,body,latitude,longitude,location_label,reply_to_id,created_at,edited_at,deleted_at",
       order: "created_at.asc,id.asc",
       limit: `${PAGE_SIZE}`,
     });
@@ -798,6 +917,56 @@ async function uploadExportArchive(
   if (!response.ok) {
     throw new Error(`Uploading export archive to dsar-exports/${storagePath} failed: ${response.status} ${await response.text()}`);
   }
+}
+
+async function createSignedStorageUrlsBatch(
+  config: WorkerConfig,
+  bucket: string,
+  paths: string[],
+  expiresInSeconds: number,
+): Promise<Map<string, string>> {
+  const signedMap = new Map<string, string>();
+  const uniquePaths = Array.from(new Set(paths.filter((p) => p && p.trim().length > 0)));
+  if (uniquePaths.length === 0) return signedMap;
+
+  for (let i = 0; i < uniquePaths.length; i += IN_BATCH_SIZE) {
+    const batch = uniquePaths.slice(i, i + IN_BATCH_SIZE);
+    const url = `${config.supabaseUrl}/storage/v1/object/sign/${encodeURIComponent(bucket)}`;
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        apikey: config.serviceRoleKey,
+        Authorization: `Bearer ${config.serviceRoleKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        expiresIn: expiresInSeconds,
+        paths: batch,
+      }),
+    });
+
+    if (response.ok) {
+      const items = await response.json() as { path?: string; signedURL?: string }[];
+      for (const item of items) {
+        if (item.path && item.signedURL) {
+          const fullUrl = item.signedURL.startsWith("http")
+            ? item.signedURL
+            : `${config.supabaseUrl}/storage/v1${item.signedURL}`;
+          signedMap.set(item.path, fullUrl);
+        }
+      }
+    } else {
+      // Fallback to individual signing if batch signing is rejected for any item.
+      const fallbackEntries = await Promise.all(
+        batch.map(async (path) => [path, await createSignedStorageUrl(config, bucket, path, expiresInSeconds)] as const),
+      );
+      for (const [path, signedUrl] of fallbackEntries) {
+        if (signedUrl) signedMap.set(path, signedUrl);
+      }
+    }
+  }
+
+  return signedMap;
 }
 
 async function createSignedStorageUrl(

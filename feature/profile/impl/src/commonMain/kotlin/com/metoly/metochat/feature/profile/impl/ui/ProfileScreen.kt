@@ -182,7 +182,9 @@ internal fun ProfileDestination(
 
 /**
  * The "Profile" tab: who is signed in (with the photo they can change), the settings that open in
- * glass sheets — profile information, bio, theme, notifications — the storage screen, and logging out.
+ * glass sheets — profile information, bio, personal data export (ADR 0037), account deletion
+ * (ADR 0036), theme (ADR 0035), notifications (ADR 0013) — the storage screen (ADR 0014), and
+ * logging out.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

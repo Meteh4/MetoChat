@@ -50,6 +50,7 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row
 import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row_description
 import com.metoly.metochat.feature.profile.impl.resources.profile_theme_title
 import org.jetbrains.compose.resources.stringResource
+import kotlin.time.Clock
 
 /**
  * Who is signed in: the photo with its edit button (R-COMP-46), the handle, the name, and the
@@ -93,10 +94,11 @@ internal fun ProfileHeader(state: ProfileUiState, onAction: (ProfileAction) -> U
 
 /**
  * The settings of the profile as the app's tiles (R-COMP-47), each lit in its subject's color, in
- * two groups. The account group holds the profile information and the bio (sheets that edit them),
- * and the settings group holds the device theme (ADR 0035), the notifications (a sheet with the
- * switches), and the storage (a screen of its own, ADR 0014). Both the bio and theme tiles preview
- * their current value directly on the row.
+ * two groups. The account group holds the profile information, the bio, personal data export
+ * (ADR 0037), and permanent account deletion (ADR 0036); the settings group holds the device theme
+ * (ADR 0035), the notifications (a sheet with the switches, ADR 0013), and the storage (a screen
+ * of its own, ADR 0014). The bio, personal data export, and theme tiles preview their current state
+ * directly on the row.
  */
 @Composable
 internal fun ProfileSettingsGroup(
@@ -127,7 +129,7 @@ internal fun ProfileSettingsGroup(
         val exportSupportingText = when {
             state.latestDataExportJob?.isActive == true ->
                 stringResource(Res.string.profile_export_data_subtitle_processing)
-            state.latestDataExportJob?.canDownload == true ->
+            state.latestDataExportJob?.canDownloadAt(Clock.System.now()) == true ->
                 stringResource(Res.string.profile_export_data_subtitle_ready)
             else -> stringResource(Res.string.profile_export_data_subtitle)
         }

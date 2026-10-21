@@ -176,7 +176,7 @@ class ProfileDataExportViewModelTest {
         }
 
     @Test
-    fun `restoring DataExport sheet after process death clears transient in-flight flags`() =
+    fun `restoring DataExport sheet after process death clears transient in-flight flags and refreshes status`() =
         runTest(dispatcher) {
             val harness = createHarness()
             val encoded = Json.encodeToString<ProfileSheet>(
@@ -198,7 +198,28 @@ class ProfileDataExportViewModelTest {
             assertFalse(restored.isRefreshing)
             assertFalse(restored.isDownloading)
             assertNull(restored.downloadProgress)
+            assertEquals(1, harness.refreshCount)
         }
+
+    @Test
+    fun `DataExportJob canDownloadAt respects 24-hour expiresAt boundary`() {
+        val expiresAt = Instant.parse("2026-10-22T10:00:00Z")
+        val job = DataExportJob(
+            id = "job-99",
+            userId = UserId("user-1"),
+            deliveryMethod = DataExportDeliveryMethod.IN_APP,
+            status = DataExportStatus.READY,
+            storagePath = "user-1/job-99/metochat-export-2026-10-21.zip",
+            fileName = "metochat-export-2026-10-21.zip",
+            requestedAt = Instant.parse("2026-10-21T10:00:00Z"),
+            expiresAt = expiresAt,
+        )
+
+        assertFalse(job.isExpiredAt(Instant.parse("2026-10-22T09:59:59Z")))
+        assertEquals(true, job.canDownloadAt(Instant.parse("2026-10-22T09:59:59Z")))
+        assertEquals(true, job.isExpiredAt(expiresAt))
+        assertFalse(job.canDownloadAt(expiresAt))
+    }
 
     private fun TestScope.createHarness(): Harness {
         val harness = Harness()

@@ -25,10 +25,18 @@ import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
@@ -78,6 +86,8 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_st
 import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_status_section
 import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_title
 import kotlin.time.Clock
+import kotlin.time.Instant
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -123,6 +133,25 @@ internal fun ProfileDataExportSheetContent(
     onAction: (ProfileAction) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val currentOnAction by rememberUpdatedState(onAction)
+    var now by remember { mutableStateOf(Clock.System.now()) }
+
+    LaunchedEffect(latestJob?.id, latestJob?.status, latestJob?.expiresAt, latestJob?.nextAllowedRequestAt) {
+        val currentNow = Clock.System.now()
+        now = currentNow
+        val nextBoundary = listOfNotNull(
+            latestJob?.expiresAt?.takeIf { latestJob.status == DataExportStatus.READY && it > currentNow },
+            latestJob?.nextAllowedRequestAt?.takeIf { it > currentNow },
+        ).minOrNull() ?: return@LaunchedEffect
+
+        val waitDuration = nextBoundary - currentNow
+        if (waitDuration.isPositive()) {
+            delay(waitDuration)
+        }
+        now = Clock.System.now()
+        currentOnAction(ProfileAction.RefreshDataExportStatus)
+    }
+
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.md),
@@ -151,6 +180,7 @@ internal fun ProfileDataExportSheetContent(
         if (latestJob != null) {
             DataExportJobStatusCard(
                 job = latestJob,
+                now = now,
                 isDownloading = sheet.isDownloading,
                 downloadProgress = sheet.downloadProgress,
                 isRefreshing = sheet.isRefreshing,
@@ -186,7 +216,6 @@ internal fun ProfileDataExportSheetContent(
             }
         }
 
-        val now = Clock.System.now()
         val nextAllowedAt = latestJob?.nextAllowedRequestAt
         val isRateLimited = nextAllowedAt != null && nextAllowedAt > now && latestJob.status != DataExportStatus.FAILED
         val hasActiveJob = latestJob?.isActive == true
@@ -256,12 +285,20 @@ internal fun ProfileDataExportSheetContent(
 @Composable
 private fun DataExportJobStatusCard(
     job: DataExportJob,
+    now: Instant,
     isDownloading: Boolean,
     downloadProgress: Float?,
     isRefreshing: Boolean,
     onDownload: () -> Unit,
     onRefresh: () -> Unit,
 ) {
+    val effectiveStatus = if (job.status == DataExportStatus.READY && job.isExpiredAt(now)) {
+        DataExportStatus.EXPIRED
+    } else {
+        job.status
+    }
+    val canDownloadNow = job.canDownloadAt(now)
+
     Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
         MetoSectionCaption(title = stringResource(Res.string.profile_data_export_status_section))
         DataExportGlassCard {
@@ -270,10 +307,13 @@ private fun DataExportJobStatusCard(
                 verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
             ) {
                 Row(
+                    modifier = Modifier.semantics(mergeDescendants = true) {
+                        liveRegion = LiveRegionMode.Polite
+                    },
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
                 ) {
-                    when (job.status) {
+                    when (effectiveStatus) {
                         DataExportStatus.PENDING,
                         DataExportStatus.PROCESSING,
                         -> CircularProgressIndicator(
@@ -301,7 +341,7 @@ private fun DataExportJobStatusCard(
                         )
                     }
                     Text(
-                        text = when (job.status) {
+                        text = when (effectiveStatus) {
                             DataExportStatus.PENDING -> stringResource(Res.string.profile_data_export_status_pending)
                             DataExportStatus.PROCESSING -> stringResource(Res.string.profile_data_export_status_processing)
                             DataExportStatus.READY -> if (job.emailSentAt != null) {
@@ -342,7 +382,7 @@ private fun DataExportJobStatusCard(
                 )
 
                 val expiresAt = job.expiresAt
-                if (job.status == DataExportStatus.READY && expiresAt != null) {
+                if (effectiveStatus == DataExportStatus.READY && expiresAt != null) {
                     Text(
                         text = stringResource(
                             Res.string.profile_data_export_expires_at,
@@ -364,7 +404,7 @@ private fun DataExportJobStatusCard(
                     }
                 }
 
-                if (job.canDownload) {
+                if (canDownloadNow) {
                     MetoPrimaryButton(
                         text = stringResource(
                             if (isDownloading) {

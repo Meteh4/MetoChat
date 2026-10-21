@@ -18,7 +18,9 @@ import com.metoly.metochat.core.network.user.dto.DataExportJobDto
 import kotlin.coroutines.cancellation.CancellationException
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
@@ -40,6 +42,7 @@ internal class SupabaseDataExportRepository(
     private val owner: LocalDataOwner,
     private val files: LocalFileStore,
     private val applicationScope: CoroutineScope,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.Default,
     private val pollInterval: Duration = DEFAULT_POLL_INTERVAL,
 ) : DataExportRepository {
 
@@ -55,6 +58,9 @@ internal class SupabaseDataExportRepository(
                 _latestJob.value = null
                 if (userId == null) return@collectLatest
                 coroutineScope {
+                    launch {
+                        refreshForOwner(expectedUserId = userId)
+                    }
                     launch {
                         remote.observeDataExportSignals(userId).collect {
                             refreshForOwner(expectedUserId = userId)
@@ -113,12 +119,11 @@ internal class SupabaseDataExportRepository(
                 },
                 onFailure = { error ->
                     log.w(error) { "Requesting DSAR data export failed" }
-                    if (error.toDataExportError() == DataExportError.RateLimited ||
-                        error.toDataExportError() == DataExportError.AlreadyInProgress
-                    ) {
+                    val mapped = error.toDataExportError()
+                    if (mapped == DataExportError.RateLimited || mapped == DataExportError.AlreadyInProgress) {
                         applicationScope.launch { refreshForOwner(expectedUserId = currentUserId) }
                     }
-                    AppResult.Failure(error.toDataExportError())
+                    AppResult.Failure(mapped)
                 },
             )
     }
@@ -126,49 +131,51 @@ internal class SupabaseDataExportRepository(
     override suspend fun downloadExportArchive(
         job: DataExportJob,
         onProgress: (Float?) -> Unit,
-    ): AppResult<String, DataExportError> = downloadMutex.withLock {
-        val currentUserId = owner.userId.value ?: return@withLock AppResult.Failure(DataExportError.SessionExpired)
-        if (job.userId.value != currentUserId || !job.canDownload) {
-            return@withLock AppResult.Failure(DataExportError.ArchiveNotReady)
-        }
-        val storagePath = job.storagePath?.takeIf { it.isNotBlank() }
-            ?: return@withLock AppResult.Failure(DataExportError.ArchiveNotReady)
-
-        val fileName = sanitizeArchiveName(job.fileName, job.id)
-        val jobDirectory = files.child(files.exportsDirectory(), job.id)
-        val target = files.child(jobDirectory, fileName)
-
-        if (files.exists(target)) {
-            val existingSize = runCatching { files.size(target) }.getOrDefault(0L)
-            if (existingSize > 0L && (job.sizeBytes == null || existingSize == job.sizeBytes)) {
-                onProgress(1f)
-                return@withLock AppResult.Success(target)
+    ): AppResult<String, DataExportError> = withContext(ioDispatcher) {
+        downloadMutex.withLock {
+            val currentUserId = owner.userId.value ?: return@withLock AppResult.Failure(DataExportError.SessionExpired)
+            if (job.userId.value != currentUserId || !job.canDownload) {
+                return@withLock AppResult.Failure(DataExportError.ArchiveNotReady)
             }
-            files.delete(target)
-        }
+            val storagePath = job.storagePath?.takeIf { it.isNotBlank() }
+                ?: return@withLock AppResult.Failure(DataExportError.ArchiveNotReady)
 
-        val partial = "$target$PARTIAL_SUFFIX"
-        return@withLock try {
-            val expectedSize = job.sizeBytes?.takeIf { it > 0L }
-            onProgress(if (expectedSize == null) null else 0f)
-            remote.downloadDataExportArchive(
-                storagePath = storagePath,
-                destination = ExportCountingSink(
-                    delegate = files.create(partial),
-                    totalBytes = expectedSize,
-                    onProgress = onProgress,
-                ),
-            )
-            files.move(partial, target)
-            onProgress(1f)
-            AppResult.Success(target)
-        } catch (cancelled: CancellationException) {
-            withContext(NonCancellable) { files.delete(partial) }
-            throw cancelled
-        } catch (error: Exception) {
-            log.w(error) { "Downloading DSAR export archive $storagePath failed" }
-            withContext(NonCancellable) { files.delete(partial) }
-            AppResult.Failure(error.toDataExportError())
+            val fileName = sanitizeArchiveName(job.fileName, job.id)
+            val jobDirectory = files.child(files.exportsDirectory(), job.id)
+            val target = files.child(jobDirectory, fileName)
+
+            if (files.exists(target)) {
+                val existingSize = runCatching { files.size(target) }.getOrDefault(0L)
+                if (existingSize > 0L && (job.sizeBytes == null || existingSize == job.sizeBytes)) {
+                    onProgress(1f)
+                    return@withLock AppResult.Success(target)
+                }
+                files.delete(target)
+            }
+
+            val partial = "$target$PARTIAL_SUFFIX"
+            return@withLock try {
+                val expectedSize = job.sizeBytes?.takeIf { it > 0L }
+                onProgress(if (expectedSize == null) null else 0f)
+                remote.downloadDataExportArchive(
+                    storagePath = storagePath,
+                    destination = ExportCountingSink(
+                        delegate = files.create(partial),
+                        totalBytes = expectedSize,
+                        onProgress = onProgress,
+                    ),
+                )
+                files.move(partial, target)
+                onProgress(1f)
+                AppResult.Success(target)
+            } catch (cancelled: CancellationException) {
+                withContext(NonCancellable) { files.delete(partial) }
+                throw cancelled
+            } catch (error: Exception) {
+                log.w(error) { "Downloading DSAR export archive $storagePath failed" }
+                withContext(NonCancellable) { files.delete(partial) }
+                AppResult.Failure(error.toDataExportError())
+            }
         }
     }
 
@@ -215,6 +222,11 @@ internal fun DataExportJobDto.toDomain(): DataExportJob = DataExportJob(
     nextAllowedRequestAt = nextAllowedRequestAt,
 )
 
+/**
+ * Quantizes byte progress into whole percentage points (`0..100`) so streaming a multi-megabyte
+ * `.zip` archive emits at most 101 progress updates instead of triggering a recomposition on every
+ * 4–8 KB network chunk (`R-PERF-5`).
+ */
 private class ExportCountingSink(
     private val delegate: RawSink,
     private val totalBytes: Long?,
@@ -222,12 +234,18 @@ private class ExportCountingSink(
 ) : RawSink by delegate {
 
     private var writtenBytes: Long = 0L
+    private var lastReportedPercent: Int = -1
 
     override fun write(source: Buffer, byteCount: Long) {
         delegate.write(source, byteCount)
         if (totalBytes != null && totalBytes > 0L) {
             writtenBytes += byteCount
-            onProgress((writtenBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f))
+            val ratio = (writtenBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f)
+            val percent = (ratio * 100f).toInt()
+            if (percent > lastReportedPercent) {
+                lastReportedPercent = percent
+                onProgress(percent / 100f)
+            }
         }
     }
 }

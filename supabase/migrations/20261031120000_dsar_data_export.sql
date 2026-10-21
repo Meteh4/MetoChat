@@ -51,6 +51,14 @@ comment on table public.dsar_export_jobs is
 create index dsar_export_jobs_user_requested_idx
     on public.dsar_export_jobs (user_id, requested_at desc, id desc);
 
+create unique index dsar_export_jobs_one_active_per_user_idx
+    on public.dsar_export_jobs (user_id)
+    where status in ('pending', 'processing');
+
+create index dsar_export_jobs_active_expires_idx
+    on public.dsar_export_jobs (status, expires_at, requested_at)
+    where status in ('pending', 'processing', 'ready');
+
 alter table public.dsar_export_jobs enable row level security;
 
 revoke all on public.dsar_export_jobs from public, anon;
@@ -190,7 +198,7 @@ revoke execute on function public.dispatch_data_export_job(uuid) from public, an
 -- 5. Housekeeping & JSON formatting helpers
 -- ---------------------------------------------------------------------------------------------
 
-create or replace function public.reconcile_user_data_export_jobs(p_user_id uuid)
+create or replace function public.reconcile_user_data_export_jobs(p_user_id uuid default null)
 returns void
 language plpgsql
 security definer
@@ -199,12 +207,12 @@ as $$
 declare
     v_expired_paths text[];
 begin
-    -- Mark any ready jobs whose 24-hour window has elapsed as expired and purge their archives.
+    -- Mark any ready jobs whose 24-hour window has elapsed as expired and purge their archives
+    -- across all accounts so dormant users' archives are also removed (GDPR Art. 5(1)(e)).
     with newly_expired as (
         update public.dsar_export_jobs j
         set status = 'expired'
-        where j.user_id = p_user_id
-          and j.status = 'ready'
+        where j.status = 'ready'
           and j.expires_at is not null
           and j.expires_at <= now()
         returning j.storage_path
@@ -221,18 +229,19 @@ begin
     end if;
 
     -- Fail stale pending/processing jobs older than 15 minutes so a crashed worker never deadlocks
-    -- the user from requesting a fresh export.
+    -- a user from requesting a fresh export.
     update public.dsar_export_jobs j
     set status = 'failed',
         error_code = coalesce(j.error_code, 'worker_timeout'),
         completed_at = coalesce(j.completed_at, now())
-    where j.user_id = p_user_id
+    where (p_user_id is null or j.user_id = p_user_id)
       and j.status in ('pending', 'processing')
       and j.requested_at <= now() - interval '15 minutes';
 end;
 $$;
 
 revoke execute on function public.reconcile_user_data_export_jobs(uuid) from public, anon, authenticated;
+grant execute on function public.reconcile_user_data_export_jobs(uuid) to service_role;
 
 create or replace function public.format_dsar_export_job(
     p_job public.dsar_export_jobs,

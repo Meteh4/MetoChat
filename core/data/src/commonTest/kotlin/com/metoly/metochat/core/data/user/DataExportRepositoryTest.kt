@@ -24,7 +24,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import kotlinx.io.Buffer
@@ -62,6 +62,25 @@ class DataExportRepositoryTest {
     }
 
     @Test
+    fun `cold start with signed-in owner automatically refreshes latestJob`() = runTest {
+        val owner = FakeDataOwner("user-1")
+        val remote = FakeDataExportUserRemoteDataSource()
+        remote.currentJob = remote.readyDto
+        val repository = SupabaseDataExportRepository(
+            remote = remote,
+            owner = owner,
+            files = FakeLocalFileStore(),
+            applicationScope = backgroundScope,
+            ioDispatcher = UnconfinedTestDispatcher(testScheduler),
+            pollInterval = 60.seconds,
+        )
+
+        advanceUntilIdle()
+        assertEquals("job-1", repository.latestJob.value?.id)
+        assertEquals(DataExportStatus.READY, repository.latestJob.value?.status)
+    }
+
+    @Test
     fun `requestExport enqueues job, nudges worker, and updates latestJob`() = runTest {
         val owner = FakeDataOwner("user-1")
         val remote = FakeDataExportUserRemoteDataSource()
@@ -71,6 +90,7 @@ class DataExportRepositoryTest {
             owner = owner,
             files = files,
             applicationScope = backgroundScope,
+            ioDispatcher = UnconfinedTestDispatcher(testScheduler),
             pollInterval = 60.seconds,
         )
 
@@ -86,19 +106,21 @@ class DataExportRepositoryTest {
     }
 
     @Test
-    fun `downloadExportArchive streams zip to exportsDirectory and reuses cached file on repeat download`() = runTest {
+    fun `downloadExportArchive streams zip to exportsDirectory, quantizes progress, and reuses cached file`() = runTest {
         val owner = FakeDataOwner("user-1")
         val remote = FakeDataExportUserRemoteDataSource()
+        remote.chunkCount = 500
         val files = FakeLocalFileStore()
         val repository = SupabaseDataExportRepository(
             remote = remote,
             owner = owner,
             files = files,
             applicationScope = backgroundScope,
+            ioDispatcher = UnconfinedTestDispatcher(testScheduler),
             pollInterval = 60.seconds,
         )
 
-        val readyDto = remote.readyDto
+        val readyDto = remote.readyDto.copy(sizeBytes = 500L * remote.archiveBytes.size)
         remote.currentJob = readyDto
         val refreshResult = repository.refreshLatestJob()
         assertTrue(refreshResult is AppResult.Success)
@@ -111,6 +133,8 @@ class DataExportRepositoryTest {
         assertEquals("cache/exports/job-1/metochat-export-2026-10-21.zip", localPath)
         assertEquals(1, remote.downloadCount)
         assertTrue(progressSamples.last() == 1f)
+        // 500 network chunks are quantized to whole percentage steps (<= 103 callbacks including initial 0f & final 1f).
+        assertTrue(progressSamples.size <= 103, "Expected quantized progress updates, got ${progressSamples.size}")
 
         // Second download reuses the cached file without hitting Storage again.
         val secondResult = repository.downloadExportArchive(job)
@@ -128,6 +152,7 @@ class DataExportRepositoryTest {
             owner = owner,
             files = FakeLocalFileStore(),
             applicationScope = backgroundScope,
+            ioDispatcher = UnconfinedTestDispatcher(testScheduler),
             pollInterval = 60.seconds,
         )
 
@@ -149,6 +174,7 @@ private class FakeDataExportUserRemoteDataSource : UserRemoteDataSource {
     val triggeredJobIds = mutableListOf<String>()
     var lastRequestedDeliveryMethod: String? = null
     var downloadCount: Int = 0
+    var chunkCount: Int = 1
     val archiveBytes: ByteArray = "PK\u0003\u0004metochat-export".encodeToByteArray()
 
     val pendingDto = DataExportJobDto(
@@ -193,7 +219,9 @@ private class FakeDataExportUserRemoteDataSource : UserRemoteDataSource {
     override suspend fun downloadDataExportArchive(storagePath: String, destination: RawSink) {
         downloadCount++
         destination.use { sink ->
-            sink.write(Buffer().apply { write(archiveBytes) }, archiveBytes.size.toLong())
+            repeat(chunkCount) {
+                sink.write(Buffer().apply { write(archiveBytes) }, archiveBytes.size.toLong())
+            }
         }
     }
 

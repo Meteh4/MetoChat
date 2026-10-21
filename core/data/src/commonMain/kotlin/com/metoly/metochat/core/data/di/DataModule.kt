@@ -137,6 +137,7 @@ public val dataModule: Module = module {
             owner = get(),
             files = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
+            ioDispatcher = get(named(IO_DISPATCHER)),
         )
     }
     single<FriendRepository> {

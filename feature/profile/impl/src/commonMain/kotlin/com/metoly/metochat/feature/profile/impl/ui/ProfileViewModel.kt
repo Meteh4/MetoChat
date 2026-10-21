@@ -281,7 +281,11 @@ internal class ProfileViewModel(
 
     private fun restoreSheet(saved: ProfileSheet) {
         if (sheet.value == null) {
-            sheet.value = saved.sanitizedAfterProcessDeath()
+            val sanitized = saved.sanitizedAfterProcessDeath()
+            sheet.value = sanitized
+            if (sanitized is ProfileSheet.DataExport) {
+                viewModelScope.launch { refreshLatestDataExportJob() }
+            }
         }
     }
 

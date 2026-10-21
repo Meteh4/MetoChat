@@ -168,3 +168,26 @@ private fun ProfileDataExportSheetReadyPreview() {
     }
 }
 
+@Preview
+@Composable
+private fun ProfileDataExportSheetProcessingDarkPreview() {
+    MetoChatTheme(darkTheme = true) {
+        ProfileDataExportSheetContent(
+            sheet = ProfileSheet.DataExport(deliveryMethod = DataExportDeliveryMethod.EMAIL),
+            latestJob = DataExportJob(
+                id = "job-2",
+                userId = UserId("user-1"),
+                deliveryMethod = DataExportDeliveryMethod.EMAIL,
+                status = DataExportStatus.PROCESSING,
+                requestedAt = Instant.parse("2026-10-21T11:30:00Z"),
+                nextAllowedRequestAt = Instant.parse("2026-10-22T11:30:00Z"),
+            ),
+            onAction = {},
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(MetoSpacing.lg),
+        )
+    }
+}
+
+

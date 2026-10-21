@@ -99,4 +99,12 @@ public data class DataExportJob(
     /** `true` when the `.zip` archive is ready in `dsar-exports` and has a downloadable path. */
     public val canDownload: Boolean
         get() = status == DataExportStatus.READY && !storagePath.isNullOrBlank()
+
+    /** `true` when the job is already marked expired or its 24-hour [expiresAt] window has elapsed at [now]. */
+    public fun isExpiredAt(now: Instant): Boolean =
+        status == DataExportStatus.EXPIRED || (expiresAt != null && expiresAt <= now)
+
+    /** `true` when the `.zip` archive is ready, has a storage path, and has not expired at [now]. */
+    public fun canDownloadAt(now: Instant): Boolean =
+        canDownload && !isExpiredAt(now)
 }

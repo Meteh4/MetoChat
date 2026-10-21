@@ -92,6 +92,8 @@ internal class PersistentMediaFileRepository(
         withContext(ioDispatcher) {
             suspendRunCatching { files.delete(files.mediaDirectory()) }
                 .onFailure { log.w(it) { "Deleting the media directory failed" } }
+            suspendRunCatching { files.delete(files.exportsDirectory()) }
+                .onFailure { log.w(it) { "Deleting the exports directory failed" } }
             suspendRunCatching { records.deleteAll() }
                 .onFailure { log.w(it) { "Forgetting every downloaded file failed" } }
         }
