@@ -639,7 +639,7 @@ private fun Modifier.themeTransitionDraw(
     }
 }
 
-private class PlaneClipPaths {
+internal class PlaneClipPaths {
     val revealOval: Path = Path()
     val outerShape: Path = Path()
 }
