@@ -26,6 +26,7 @@ import kotlinx.serialization.Serializable
  * @property isSignOutConfirmationVisible logging out is confirmed first: it is easy to hit and
  * costs a new sign-in (and the offline cache) to undo.
  * @property notifications the notification settings of this account and this device (ADR 0013).
+ * @property devices how many devices the account is signed in on; `null` until the server said.
  */
 @Immutable
 @Serializable
@@ -47,10 +48,21 @@ internal data class ProfileUiState(
     val latestDataExportJob: DataExportJob? = null,
     val notifications: NotificationSettingsUiState = NotificationSettingsUiState(),
     val theme: ThemePreference = ThemePreference.Default,
+    val devices: ProfileDevicesUi = ProfileDevicesUi(),
 ) {
     val isDeletingAccount: Boolean
         get() = isSendingDeleteAccountCode || (sheet as? ProfileSheet.DeleteAccount)?.isDeleting == true
 }
+
+/**
+ * The Devices row's summary (ADR 0038): the count is `null` until the server's first answer, so the
+ * row can say "where you are signed in" instead of a count it does not have yet.
+ */
+@Immutable
+@Serializable
+internal data class ProfileDevicesUi(
+    val signedInDeviceCount: Int? = null,
+)
 
 /** The glass bottom sheets of the profile screen; one is open at a time. */
 @Serializable

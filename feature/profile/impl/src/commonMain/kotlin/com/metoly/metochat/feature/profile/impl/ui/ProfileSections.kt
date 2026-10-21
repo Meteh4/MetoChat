@@ -32,12 +32,17 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_confirm_send_code
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_confirm_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_row_subtitle
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_row_description
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_row_only_this
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_row_others
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_export_data
 import com.metoly.metochat.feature.profile.impl.resources.profile_export_data_subtitle
 import com.metoly.metochat.feature.profile.impl.resources.profile_export_data_subtitle_processing
 import com.metoly.metochat.feature.profile.impl.resources.profile_export_data_subtitle_ready
 import com.metoly.metochat.feature.profile.impl.resources.profile_group_account
 import com.metoly.metochat.feature.profile.impl.resources.profile_group_app
+import com.metoly.metochat.feature.profile.impl.resources.profile_group_security
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_section_bio
 import com.metoly.metochat.feature.profile.impl.resources.profile_section_bio_empty
@@ -49,6 +54,7 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row
 import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row_description
 import com.metoly.metochat.feature.profile.impl.resources.profile_theme_title
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Clock
 
@@ -105,6 +111,7 @@ internal fun ProfileSettingsGroup(
     state: ProfileUiState,
     onAction: (ProfileAction) -> Unit,
     onOpenStorage: () -> Unit,
+    onOpenDevices: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -148,6 +155,24 @@ internal fun ProfileSettingsGroup(
             tint = MaterialTheme.colorScheme.error,
             titleColor = MaterialTheme.colorScheme.error,
             supportingText = stringResource(Res.string.profile_delete_account_row_subtitle),
+            enabled = !state.isSigningOut && !state.isDeletingAccount,
+        )
+        Spacer(Modifier.height(MetoSpacing.sm))
+        ProfileGroupCaption(stringResource(Res.string.profile_group_security))
+        val signedInCount = state.devices.signedInDeviceCount
+        val devicesSupportingText = if (signedInCount == null) {
+            stringResource(Res.string.profile_devices_row_description)
+        } else if (signedInCount <= 1) {
+            stringResource(Res.string.profile_devices_row_only_this)
+        } else {
+            pluralStringResource(Res.plurals.profile_devices_row_others, signedInCount - 1, signedInCount - 1)
+        }
+        MetoDisclosureRow(
+            title = stringResource(Res.string.profile_devices_title),
+            onClick = onOpenDevices,
+            icon = MetoIcons.Devices,
+            tint = MetoSettingColors.Sessions,
+            supportingText = devicesSupportingText,
             enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
         Spacer(Modifier.height(MetoSpacing.sm))

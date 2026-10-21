@@ -183,4 +183,75 @@
     <string name="profile_error_data_export_not_ready">This data export archive is no longer available.</string>
     <string name="profile_error_data_export_invalid_method">Please choose a valid delivery method.</string>
     <string name="profile_error_data_export_unknown">Your data export could not be completed. Please try again.</string>
+    <!-- Signed-in devices and sessions (ADR 0038) -->
+    <string name="profile_group_security">Security</string>
+    <string name="profile_devices_row_description">Where your account is signed in. Sign out a device you no longer use.</string>
+    <string name="profile_devices_row_only_this">Only this device is signed in</string>
+    <plurals name="profile_devices_row_others">
+        <item quantity="one">This device and %1$d other</item>
+        <item quantity="other">This device and %1$d others</item>
+    </plurals>
+    <string name="profile_devices_title">Devices</string>
+    <string name="profile_devices_current_section">THIS DEVICE</string>
+    <string name="profile_devices_other_section">OTHER DEVICES</string>
+    <string name="profile_devices_current_badge">This device</string>
+    <plurals name="profile_devices_count_badge">
+        <item quantity="one">%1$d device</item>
+        <item quantity="other">%1$d devices</item>
+    </plurals>
+    <string name="profile_devices_no_others">No other devices are signed in.</string>
+    <string name="profile_devices_activity_now">Active now</string>
+    <string name="profile_devices_activity_yesterday">Yesterday</string>
+    <plurals name="profile_devices_activity_minutes">
+        <item quantity="one">Active %1$d minute ago</item>
+        <item quantity="other">Active %1$d minutes ago</item>
+    </plurals>
+    <plurals name="profile_devices_activity_hours">
+        <item quantity="one">Active %1$d hour ago</item>
+        <item quantity="other">Active %1$d hours ago</item>
+    </plurals>
+    <plurals name="profile_devices_activity_days">
+        <item quantity="one">Active %1$d day ago</item>
+        <item quantity="other">Active %1$d days ago</item>
+    </plurals>
+    <plurals name="profile_devices_activity_weeks">
+        <item quantity="one">Active %1$d week ago</item>
+        <item quantity="other">Active %1$d weeks ago</item>
+    </plurals>
+    <string name="profile_devices_inactive">Inactive</string>
+    <string name="profile_devices_platform_android">Android</string>
+    <string name="profile_devices_platform_ios">iOS</string>
+    <string name="profile_devices_platform_desktop">Desktop</string>
+    <string name="profile_devices_platform_unknown">Unknown platform</string>
+    <string name="profile_devices_name_unknown">Unknown device</string>
+    <string name="profile_devices_app_version">MetoChat %1$s</string>
+    <string name="profile_devices_sign_out">Sign out</string>
+    <string name="profile_devices_sign_out_description">Sign out %1$s</string>
+    <string name="profile_devices_sign_out_others">Sign out all other devices</string>
+    <string name="profile_devices_confirm_one_title">Sign out %1$s?</string>
+    <string name="profile_devices_confirm_one_body">That device is signed out right away and needs your password to sign in again. Messages it has not sent yet cannot be recovered.</string>
+    <plurals name="profile_devices_confirm_others_title">
+        <item quantity="one">Sign out %1$d other device?</item>
+        <item quantity="other">Sign out %1$d other devices?</item>
+    </plurals>
+    <string name="profile_devices_confirm_others_body">Every device except this one is signed out right away and needs your password to sign in again.</string>
+    <string name="profile_devices_confirm_action">Sign out</string>
+    <string name="profile_devices_signed_out_toast">%1$s was signed out.</string>
+    <plurals name="profile_devices_signed_out_others_toast">
+        <item quantity="one">%1$d device was signed out.</item>
+        <item quantity="other">%1$d devices were signed out.</item>
+    </plurals>
+    <string name="profile_devices_signed_out_others_none_toast">There were no other devices to sign out.</string>
+    <string name="profile_devices_sign_out_failed_toast">That device could not be signed out. Please try again.</string>
+    <string name="profile_devices_sign_out_others_failed_toast">The other devices could not be signed out. Please try again.</string>
+    <string name="profile_devices_session_ended_toast">This session has ended. Please sign in again.</string>
+    <string name="profile_devices_error_title">Could not load your devices</string>
+    <string name="profile_devices_error_network">Check your connection and try again.</string>
+    <string name="profile_devices_error_unknown">Something went wrong. Please try again.</string>
+    <string name="profile_devices_error_session_ended">This session has ended. Please sign in again.</string>
+    <string name="profile_devices_retry">Try again</string>
+    <string name="profile_devices_not_updated">Not up to date</string>
+    <string name="profile_devices_loading">Loading your devices…</string>
+    <string name="profile_devices_empty_title">No devices yet</string>
+    <string name="profile_devices_empty_body">Devices appear here as soon as you sign in on them.</string>
 </resources>

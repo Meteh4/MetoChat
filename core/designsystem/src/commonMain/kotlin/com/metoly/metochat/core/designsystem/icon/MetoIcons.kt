@@ -30,6 +30,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_crop
 import com.metoly.metochat.core.designsystem.resources.ic_dark_mode
 import com.metoly.metochat.core.designsystem.resources.ic_delete
 import com.metoly.metochat.core.designsystem.resources.ic_description
+import com.metoly.metochat.core.designsystem.resources.ic_devices
 import com.metoly.metochat.core.designsystem.resources.ic_done_all
 import com.metoly.metochat.core.designsystem.resources.ic_download
 import com.metoly.metochat.core.designsystem.resources.ic_draw
@@ -46,6 +47,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_history
 import com.metoly.metochat.core.designsystem.resources.ic_image
 import com.metoly.metochat.core.designsystem.resources.ic_keyboard_arrow_down
 import com.metoly.metochat.core.designsystem.resources.ic_keyboard_hide
+import com.metoly.metochat.core.designsystem.resources.ic_laptop
 import com.metoly.metochat.core.designsystem.resources.ic_light_mode
 import com.metoly.metochat.core.designsystem.resources.ic_location_on
 import com.metoly.metochat.core.designsystem.resources.ic_lock
@@ -63,6 +65,8 @@ import com.metoly.metochat.core.designsystem.resources.ic_open_with
 import com.metoly.metochat.core.designsystem.resources.ic_pause
 import com.metoly.metochat.core.designsystem.resources.ic_person
 import com.metoly.metochat.core.designsystem.resources.ic_person_add
+import com.metoly.metochat.core.designsystem.resources.ic_phone_android
+import com.metoly.metochat.core.designsystem.resources.ic_phone_iphone
 import com.metoly.metochat.core.designsystem.resources.ic_photo_camera
 import com.metoly.metochat.core.designsystem.resources.ic_photo_library
 import com.metoly.metochat.core.designsystem.resources.ic_play_arrow
@@ -115,6 +119,8 @@ public object MetoIcons {
     public val ContentCopy: DrawableResource get() = Res.drawable.ic_content_copy
     public val Delete: DrawableResource get() = Res.drawable.ic_delete
     public val Description: DrawableResource get() = Res.drawable.ic_description
+    /** The signed-in devices of an account (ADR 0038). */
+    public val Devices: DrawableResource get() = Res.drawable.ic_devices
     public val DoneAll: DrawableResource get() = Res.drawable.ic_done_all
     public val Download: DrawableResource get() = Res.drawable.ic_download
     public val Edit: DrawableResource get() = Res.drawable.ic_edit
@@ -125,6 +131,7 @@ public object MetoIcons {
     public val Image: DrawableResource get() = Res.drawable.ic_image
     public val KeyboardArrowDown: DrawableResource get() = Res.drawable.ic_keyboard_arrow_down
     public val KeyboardHide: DrawableResource get() = Res.drawable.ic_keyboard_hide
+    public val Laptop: DrawableResource get() = Res.drawable.ic_laptop
     public val LocationOn: DrawableResource get() = Res.drawable.ic_location_on
     public val Lock: DrawableResource get() = Res.drawable.ic_lock
     public val Logout: DrawableResource get() = Res.drawable.ic_logout
@@ -139,6 +146,8 @@ public object MetoIcons {
     public val Pause: DrawableResource get() = Res.drawable.ic_pause
     public val Person: DrawableResource get() = Res.drawable.ic_person
     public val PersonAdd: DrawableResource get() = Res.drawable.ic_person_add
+    public val PhoneAndroid: DrawableResource get() = Res.drawable.ic_phone_android
+    public val PhoneIphone: DrawableResource get() = Res.drawable.ic_phone_iphone
     public val PhotoCamera: DrawableResource get() = Res.drawable.ic_photo_camera
     public val PhotoLibrary: DrawableResource get() = Res.drawable.ic_photo_library
     public val PlayArrow: DrawableResource get() = Res.drawable.ic_play_arrow

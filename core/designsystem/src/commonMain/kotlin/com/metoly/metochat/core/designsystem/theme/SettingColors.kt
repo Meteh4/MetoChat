@@ -30,4 +30,7 @@ public object MetoSettingColors {
 
     /** Personal data archive & portability (ADR 0037). */
     public val DataExport: Color = Color(0xFF0EA5E9)
+
+    /** Signed-in devices & sessions (ADR 0038). */
+    public val Sessions: Color = Color(0xFF64748B)
 }

@@ -1,0 +1,588 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.feature.profile.impl.ui.devices
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
+import com.metoly.metochat.core.designsystem.component.MetoDialogAction
+import com.metoly.metochat.core.designsystem.component.MetoEmptyState
+import com.metoly.metochat.core.designsystem.component.MetoErrorBanner
+import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicator
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
+import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
+import com.metoly.metochat.core.designsystem.component.MetoSettingTile
+import com.metoly.metochat.core.designsystem.component.MetoToastHost
+import com.metoly.metochat.core.designsystem.component.MetoToastKind
+import com.metoly.metochat.core.designsystem.component.MetoToastState
+import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
+import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
+import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
+import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.model.user.DevicePlatform
+import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.feature.profile.impl.resources.Res
+import com.metoly.metochat.feature.profile.impl.resources.profile_action_cancel
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_activity_days
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_activity_hours
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_activity_minutes
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_activity_now
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_activity_weeks
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_activity_yesterday
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_app_version
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_confirm_action
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_confirm_one_body
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_confirm_one_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_confirm_others_body
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_confirm_others_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_count_badge
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_current_badge
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_current_section
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_empty_body
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_empty_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_error_network
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_error_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_error_session_ended
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_error_unknown
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_inactive
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_loading
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_name_unknown
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_no_others
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_not_updated
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_other_section
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_platform_android
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_platform_desktop
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_platform_ios
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_platform_unknown
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_retry
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_session_ended_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_sign_out
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_sign_out_description
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_sign_out_failed_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_sign_out_others_failed_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_sign_out_others
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_signed_out_others_none_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_signed_out_others_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_signed_out_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_title
+import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.DrawableResource
+import org.jetbrains.compose.resources.StringResource
+import org.jetbrains.compose.resources.getPluralString
+import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.pluralStringResource
+import org.jetbrains.compose.resources.stringResource
+import org.koin.compose.viewmodel.koinViewModel
+
+/** The faint wash behind the "This device" badge: enough to group it, not to shout. */
+private const val BADGE_FILL_ALPHA = 0.12f
+
+/** Material's disabled content alpha, used where a slot paints its own color (the bulk icon). */
+private const val DISABLED_CONTENT_ALPHA = 0.38f
+
+/** Every device the account is signed in on, and signing them out remotely (ADR 0038). */
+@Composable
+internal fun DevicesDestination(
+    onBack: () -> Unit,
+    viewModel: DevicesViewModel = koinViewModel(),
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val toastState = rememberMetoToastState()
+    val scope = rememberCoroutineScope()
+    // Opening the screen asks the server again: a security list must not show a stale answer.
+    LaunchedEffect(Unit) { viewModel.onAction(DevicesAction.Open) }
+    val noneToSignOut = stringResource(Res.string.profile_devices_signed_out_others_none_toast)
+    val signOutFailed = stringResource(Res.string.profile_devices_sign_out_failed_toast)
+    val othersSignOutFailed = stringResource(Res.string.profile_devices_sign_out_others_failed_toast)
+    val sessionEnded = stringResource(Res.string.profile_devices_session_ended_toast)
+    val unnamedDevice = stringResource(Res.string.profile_devices_name_unknown)
+
+    ObserveAsEvents(viewModel.effects) { effect ->
+        when (effect) {
+            is DevicesEffect.SignedOut -> scope.launch {
+                toastState.show(
+                    getString(
+                        Res.string.profile_devices_signed_out_toast,
+                        effect.deviceName ?: unnamedDevice,
+                    ),
+                    MetoToastKind.Success,
+                )
+            }
+            // The count is the server's tally of ended sessions, not the rows on screen: a device
+            // that signed in after the list was fetched is ended too (review R-16).
+            is DevicesEffect.OthersSignedOut -> scope.launch {
+                val message = if (effect.count == 0) {
+                    noneToSignOut
+                } else {
+                    getPluralString(Res.plurals.profile_devices_signed_out_others_toast, effect.count, effect.count)
+                }
+                toastState.show(message, MetoToastKind.Success)
+            }
+            DevicesEffect.SignOutFailed -> scope.launch { toastState.show(signOutFailed, MetoToastKind.Error) }
+            DevicesEffect.OthersSignOutFailed ->
+                scope.launch { toastState.show(othersSignOutFailed, MetoToastKind.Error) }
+            DevicesEffect.SessionEnded -> scope.launch { toastState.show(sessionEnded, MetoToastKind.Error) }
+        }
+    }
+
+    DevicesContent(
+        state = state,
+        toastState = toastState,
+        onAction = viewModel::onAction,
+        onBack = onBack,
+    )
+}
+
+/**
+ * The signed-in devices: this one first, then the others with how recently each was seen and its
+ * own Sign out action, then the one-tap way to end all of them at once.
+ */
+@Composable
+internal fun DevicesContent(
+    state: DevicesUiState,
+    toastState: MetoToastState,
+    onAction: (DevicesAction) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val backdrop = rememberMetoBackdropState()
+    Scaffold(
+        modifier = modifier,
+        topBar = {
+            MetoBackTopBar(
+                onBack = onBack,
+                title = stringResource(Res.string.profile_devices_title),
+            )
+        },
+    ) { innerPadding ->
+        Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
+            val contentModifier = Modifier
+                .align(Alignment.TopCenter)
+                .widthIn(max = MetoSpacing.formMaxWidth)
+                .fillMaxSize()
+                .metoBackdropSource(backdrop)
+            when {
+                state.devices.isEmpty() && state.isLoading -> LoadingDevices(modifier = contentModifier)
+                state.devices.isEmpty() && state.loadError != null ->
+                    UnloadedDevices(state = state, onAction = onAction, modifier = contentModifier)
+                state.devices.isEmpty() -> NoDevices(modifier = contentModifier)
+                else -> DevicesList(state = state, onAction = onAction, modifier = contentModifier)
+            }
+            CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
+                MetoToastHost(
+                    state = toastState,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xl),
+                )
+            }
+        }
+    }
+    DevicesConfirmation(state = state, onAction = onAction)
+}
+
+@Composable
+private fun LoadingDevices(modifier: Modifier = Modifier) {
+    Box(modifier = modifier, contentAlignment = Alignment.Center) {
+        MetoLoadingIndicator(label = stringResource(Res.string.profile_devices_loading))
+    }
+}
+
+@Composable
+private fun NoDevices(modifier: Modifier = Modifier) {
+    Box(modifier = modifier.padding(MetoSpacing.xl), contentAlignment = Alignment.Center) {
+        MetoEmptyState(
+            icon = MetoIcons.Devices,
+            title = stringResource(Res.string.profile_devices_empty_title),
+            body = stringResource(Res.string.profile_devices_empty_body),
+        )
+    }
+}
+
+/**
+ * Nothing arrived: the failure is the whole screen, not a banner over a list, so it is a state of
+ * its own with its retry — dismissing it would otherwise claim there are no devices.
+ */
+@Composable
+private fun UnloadedDevices(
+    state: DevicesUiState,
+    onAction: (DevicesAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier.padding(MetoSpacing.xl), contentAlignment = Alignment.Center) {
+        MetoEmptyState(
+            icon = MetoIcons.Devices,
+            title = stringResource(Res.string.profile_devices_error_title),
+            body = state.loadError.message(),
+            tint = MaterialTheme.colorScheme.error,
+            action = {
+                MetoSecondaryButton(
+                    text = stringResource(Res.string.profile_devices_retry),
+                    onClick = { onAction(DevicesAction.RefreshClicked) },
+                    loading = state.isRefreshing,
+                )
+            },
+        )
+    }
+}
+
+@Composable
+private fun DevicesList(
+    state: DevicesUiState,
+    onAction: (DevicesAction) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier,
+        contentPadding = PaddingValues(horizontal = MetoSpacing.xl, vertical = MetoSpacing.xl),
+        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+    ) {
+        if (state.loadError != null && !state.isLoadErrorDismissed) {
+            item(key = "load-error", contentType = "error") {
+                DevicesLoadError(state = state, onAction = onAction)
+            }
+        } else if (state.loadError != null) {
+            // Dismissed, but the list is still the old answer: a quiet marker, not silence.
+            item(key = "stale-notice", contentType = "notice") {
+                NotUpToDate(state = state, onAction = onAction)
+            }
+        }
+        state.currentDevice?.let { current ->
+            item(key = "current-caption", contentType = "caption") {
+                MetoSectionCaption(stringResource(Res.string.profile_devices_current_section))
+            }
+            item(key = "current", contentType = "current") {
+                DeviceTile(device = current, isBusy = false, onAction = onAction)
+            }
+        }
+        item(key = "others-caption", contentType = "caption") {
+            OthersCaption(count = state.otherDevices.size)
+        }
+        if (state.otherDevices.isEmpty()) {
+            item(key = "no-others", contentType = "empty") {
+                Text(
+                    text = stringResource(Res.string.profile_devices_no_others),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = MetoSpacing.xs, top = MetoSpacing.xs),
+                )
+            }
+        } else {
+            items(
+                items = state.otherDevices,
+                key = { device -> device.id },
+                contentType = { "device" },
+            ) { device ->
+                DeviceTile(
+                    device = device,
+                    isBusy = state.isBusy,
+                    isRevoking = state.revokingDeviceId == device.id,
+                    onAction = onAction,
+                )
+            }
+        }
+        item(key = "sign-out-others", contentType = "action") {
+            val canSignOutOthers = state.otherDevices.isNotEmpty() && !state.isBusy
+            MetoSecondaryButton(
+                text = stringResource(Res.string.profile_devices_sign_out_others),
+                onClick = { onAction(DevicesAction.SignOutOthersClicked) },
+                modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.md),
+                enabled = canSignOutOthers,
+                loading = state.isRevokingOthers,
+                icon = {
+                    Icon(
+                        painter = painterResource(MetoIcons.Logout),
+                        contentDescription = null,
+                        // The slot paints itself, so it follows the button's disabled state too.
+                        tint = MaterialTheme.colorScheme.error.copy(
+                            alpha = if (canSignOutOthers) 1f else DISABLED_CONTENT_ALPHA,
+                        ),
+                    )
+                },
+            )
+        }
+    }
+}
+
+/**
+ * How many other devices there are. A live region, because the list changes under the user when
+ * another device signs in or out while this screen is open.
+ */
+@Composable
+private fun OthersCaption(count: Int) {
+    Column(
+        // Merged, so the announcement carries the count with the caption's words.
+        modifier = Modifier.semantics(mergeDescendants = true) { liveRegion = LiveRegionMode.Polite },
+    ) {
+        MetoSectionCaption(
+            title = stringResource(Res.string.profile_devices_other_section),
+            // "0 devices" next to "No other devices are signed in." would say it twice.
+            badge = if (count == 0) {
+                null
+            } else {
+                pluralStringResource(Res.plurals.profile_devices_count_badge, count, count)
+            },
+        )
+    }
+}
+
+/** The failure above a list that is still worth reading: the banner, plus the retry it cannot offer. */
+@Composable
+private fun DevicesLoadError(state: DevicesUiState, onAction: (DevicesAction) -> Unit) {
+    val message = state.loadError.message()
+    Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+        MetoErrorBanner(
+            message = message,
+            onDismiss = { onAction(DevicesAction.LoadErrorDismissed) },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        MetoSecondaryButton(
+            text = stringResource(Res.string.profile_devices_retry),
+            onClick = { onAction(DevicesAction.RefreshClicked) },
+            modifier = Modifier.fillMaxWidth(),
+            loading = state.isRefreshing,
+        )
+    }
+}
+
+/**
+ * The quiet replacement for a dismissed error banner: the list is still there, it is simply not
+ * the current answer, and the retry is one tap away.
+ */
+@Composable
+private fun NotUpToDate(state: DevicesUiState, onAction: (DevicesAction) -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = stringResource(Res.string.profile_devices_not_updated),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f),
+        )
+        TextButton(
+            onClick = { onAction(DevicesAction.RefreshClicked) },
+            enabled = !state.isRefreshing,
+            contentPadding = PaddingValues(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
+        ) {
+            Text(
+                text = stringResource(Res.string.profile_devices_retry),
+                style = MaterialTheme.typography.labelLarge,
+            )
+        }
+    }
+}
+
+/** The words of a failed load, in the language the app is in now. */
+@Composable
+private fun DevicesLoadError?.message(): String = when (this) {
+    DevicesLoadError.Network -> stringResource(Res.string.profile_devices_error_network)
+    DevicesLoadError.SessionEnded -> stringResource(Res.string.profile_devices_error_session_ended)
+    DevicesLoadError.Unknown, null -> stringResource(Res.string.profile_devices_error_unknown)
+}
+
+/**
+ * One device: its name, the platform and version it reported, when it was last seen, and — for
+ * any device but this one — the Sign out action. The current device carries a badge instead,
+ * because signing it out is the Profile tab's Log out button.
+ */
+@Composable
+private fun DeviceTile(
+    device: DeviceUi,
+    isBusy: Boolean,
+    onAction: (DevicesAction) -> Unit,
+    isRevoking: Boolean = false,
+) {
+    val displayName = device.displayName()
+    MetoSettingTile(
+        title = displayName,
+        icon = device.platform.iconResource(),
+        tint = MetoSettingColors.Sessions,
+        supportingText = device.supportingLine(),
+        enabled = !isBusy,
+        trailing = {
+            when {
+                device.isCurrent -> CurrentDeviceBadge()
+                isRevoking -> MetoLoadingIndicator(size = MetoSpacing.xxl, modifier = Modifier.padding(MetoSpacing.sm))
+                else -> SignOutAction(
+                    device = device,
+                    displayName = displayName,
+                    enabled = !isBusy,
+                    onAction = onAction,
+                )
+            }
+        },
+    )
+}
+
+@Composable
+private fun SignOutAction(
+    device: DeviceUi,
+    displayName: String,
+    enabled: Boolean,
+    onAction: (DevicesAction) -> Unit,
+) {
+    // The button is its own semantics node inside the row: it names the device it ends.
+    val description = stringResource(Res.string.profile_devices_sign_out_description, displayName)
+    TextButton(
+        onClick = { onAction(DevicesAction.SignOutClicked(device)) },
+        enabled = enabled,
+        colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error),
+        contentPadding = PaddingValues(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
+        modifier = Modifier
+            // The row may be shorter than a finger; the button inside it never is (R-COMP-24).
+            .heightIn(min = MetoSpacing.touchTarget)
+            .semantics { contentDescription = description },
+    ) {
+        Text(
+            text = stringResource(Res.string.profile_devices_sign_out),
+            style = MaterialTheme.typography.labelLarge,
+        )
+    }
+}
+
+@Composable
+private fun CurrentDeviceBadge() {
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.primary.copy(alpha = BADGE_FILL_ALPHA))
+            .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xxs),
+    ) {
+        Text(
+            text = stringResource(Res.string.profile_devices_current_badge),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.primary,
+        )
+    }
+}
+
+/**
+ * What the row calls this device. A session that never reported a name (a browser sign-in, or one
+ * that predates this feature) gets the neutral label of the app's own language, never an English
+ * noun the database picked.
+ */
+@Composable
+private fun DeviceUi.displayName(): String =
+    name ?: stringResource(Res.string.profile_devices_name_unknown)
+
+/** "Android 16 · MetoChat 1.4.0 · Active 2 hours ago", in the language the device is in now. */
+@Composable
+private fun DeviceUi.supportingLine(): String {
+    val platform = stringResource(platform.labelResource())
+    val version = osVersion?.takeIf { it.isNotBlank() }
+    val os = if (version != null) "$platform $version" else platform
+    val app = appVersion?.takeIf { it.isNotBlank() }
+    val platformLine = if (app != null) "$os · ${stringResource(Res.string.profile_devices_app_version, app)}" else os
+    return "$platformLine · ${if (isStale) stringResource(Res.string.profile_devices_inactive) else activity.line()}"
+}
+
+@Composable
+private fun DeviceActivityUi.line(): String = when (this) {
+    DeviceActivityUi.Now -> stringResource(Res.string.profile_devices_activity_now)
+    is DeviceActivityUi.Minutes -> pluralStringResource(Res.plurals.profile_devices_activity_minutes, value, value)
+    is DeviceActivityUi.Hours -> pluralStringResource(Res.plurals.profile_devices_activity_hours, value, value)
+    DeviceActivityUi.Yesterday -> stringResource(Res.string.profile_devices_activity_yesterday)
+    is DeviceActivityUi.Days -> pluralStringResource(Res.plurals.profile_devices_activity_days, value, value)
+    is DeviceActivityUi.Weeks -> pluralStringResource(Res.plurals.profile_devices_activity_weeks, value, value)
+}
+
+private fun DevicePlatform.iconResource(): DrawableResource = when (this) {
+    DevicePlatform.ANDROID -> MetoIcons.PhoneAndroid
+    DevicePlatform.IOS -> MetoIcons.PhoneIphone
+    DevicePlatform.DESKTOP -> MetoIcons.Laptop
+    DevicePlatform.UNKNOWN -> MetoIcons.Devices
+}
+
+private fun DevicePlatform.labelResource(): StringResource = when (this) {
+    DevicePlatform.ANDROID -> Res.string.profile_devices_platform_android
+    DevicePlatform.IOS -> Res.string.profile_devices_platform_ios
+    DevicePlatform.DESKTOP -> Res.string.profile_devices_platform_desktop
+    DevicePlatform.UNKNOWN -> Res.string.profile_devices_platform_unknown
+}
+
+@Composable
+private fun DevicesConfirmation(state: DevicesUiState, onAction: (DevicesAction) -> Unit) {
+    when (val confirmation = state.confirmation) {
+        null -> Unit
+        is DeviceRevocationConfirmation.One -> {
+            val device = confirmation.device
+            MetoAlertDialog(
+                onDismissRequest = { onAction(DevicesAction.ConfirmationDismissed) },
+                title = stringResource(
+                    Res.string.profile_devices_confirm_one_title,
+                    device.displayName(),
+                ),
+                body = stringResource(Res.string.profile_devices_confirm_one_body),
+                icon = MetoIcons.Logout,
+                tint = MaterialTheme.colorScheme.error,
+                confirm = MetoDialogAction(
+                    text = stringResource(Res.string.profile_devices_confirm_action),
+                    onClick = { onAction(DevicesAction.ConfirmationAccepted) },
+                    isDestructive = true,
+                ),
+                dismiss = MetoDialogAction(
+                    text = stringResource(Res.string.profile_action_cancel),
+                    onClick = { onAction(DevicesAction.ConfirmationDismissed) },
+                ),
+            )
+        }
+        is DeviceRevocationConfirmation.Others -> MetoAlertDialog(
+            onDismissRequest = { onAction(DevicesAction.ConfirmationDismissed) },
+            title = pluralStringResource(
+                Res.plurals.profile_devices_confirm_others_title,
+                confirmation.count,
+                confirmation.count,
+            ),
+            body = stringResource(Res.string.profile_devices_confirm_others_body),
+            icon = MetoIcons.Logout,
+            tint = MaterialTheme.colorScheme.error,
+            confirm = MetoDialogAction(
+                text = stringResource(Res.string.profile_devices_confirm_action),
+                onClick = { onAction(DevicesAction.ConfirmationAccepted) },
+                isDestructive = true,
+            ),
+            dismiss = MetoDialogAction(
+                text = stringResource(Res.string.profile_action_cancel),
+                onClick = { onAction(DevicesAction.ConfirmationDismissed) },
+            ),
+        )
+    }
+}

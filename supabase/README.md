@@ -20,6 +20,11 @@ supabase/
    - `SUPABASE_PUBLISHABLE_KEY`: Project Settings > API Keys > **publishable** (or legacy `anon`) key
 3. Rebuild. Without these values the app still starts, but every auth request fails with a network error.
 
+> **Migrations before functions.** Every Edge Function reads tables the migrations create
+> (`export-user-data` reads `device_sessions`, ADR 0038). Deploying a function first makes that flow
+> fail with "table does not exist" until the migration lands — a DSAR export is a legal obligation,
+> so run `supabase db push` first, then `supabase functions deploy`.
+
 > **Never** use the `service_role` / secret key in the app. It bypasses Row Level Security.
 
 ## 2. Apply the configuration
@@ -180,6 +185,7 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 | `notification_preferences` | One row per account: `messages_enabled`, `groups_enabled`, `friend_requests_enabled`, `preview_enabled` (defaults, materialized on first read by `get_notification_preferences`). | Select/update: own row only (writes go through the RPC below). |
 | `message_tombstones` | Minimal PII-free tombstone rows (`message_id`, `conversation_id`, `deleted_at`) written when hard-deleting a user's messages during account deletion so surviving group members' `get_message_changes` delta sync evicts those messages from Room (`20261030120000_account_deletion.sql`, [ADR 0036](../docs/adr/0036-account-deletion.md)). | Select: conversation participants only. No direct writes. |
 | `dsar_export_jobs` | Asynchronous DSAR data export jobs per user (`pending` → `processing` → `ready` / `expired` / `failed`), delivery method (`in_app` / `email`), Storage path in private `dsar-exports`, size, and 24-hour `expires_at` (`20261031120000_dsar_data_export.sql`, [ADR 0037](../docs/adr/0037-dsar-data-export.md)). | Select: own `user_id` only. Mutated exclusively via RPCs and `export-user-data`. |
+| `device_sessions` | Mirror of the account's GoTrue sessions for Profile › Security › Devices: one row per `auth_session_id` (unique), with the installation id the app keeps, a device name (null until the installation reports one — the app shows a localized neutral label, so no English noun is stored), `platform` (`android` / `ios` / `desktop` / `unknown`), OS and app versions, `created_at` (the sign-in time), `last_seen_at` (heartbeat) and the revocation tombstone (`revoked_at`, `revoked_reason`). Sessions that only exist in `auth.sessions` (pre-migration or browser OAuth) are backfilled on read (`20261101120000_device_sessions.sql`, [ADR 0038](../docs/adr/0038-device-sessions.md)). The RPCs write GoTrue's own `auth.sessions` / `auth.refresh_tokens` (what its logout and `RevokeTokenFamily` do); re-run the staging checks in the ADR after a Supabase Auth upgrade. Closed rows older than 30 days are swept by the `purge_revoked_device_sessions` `pg_cron` job when the extension is available; on a project without `pg_cron` the migration says so with a notice and the owned sweep in `reconcile_device_sessions()` remains the only cleanup. | Select: own rows only. No client inserts/updates/deletes; every write goes through the RPCs below, which also re-check the caller's GoTrue session (`MC028`). |
 
 Social-graph and chat writes go through `security definer` RPCs that enforce the rules atomically (no self-friendship, chats only between friends, one direct chat per pair). Sticker backups use authenticated table upserts protected by the RLS policies below:
 
@@ -214,6 +220,11 @@ Social-graph and chat writes go through `security definer` RPCs that enforce the
 | `delete_account(p_email, p_code)` | Profile ("Delete account"): verifies the signed-in user's email (`MC022`) and fresh `auth.reauthenticate()` one-time code (`MC023`), purges all Storage objects (`avatars`, `sticker-library`, `dsar-exports`, `chat-media`), deletes 1:1 conversations, exits groups (recording `message_tombstones` for hard-erased messages and transferring admin if needed), and deletes `auth.users` ([ADR 0036](../docs/adr/0036-account-deletion.md)). |
 | `get_latest_data_export_job()` | Profile ("Export your data"): reconciles expired/stale export jobs and returns the user's latest DSAR export job plus `next_allowed_request_at` ([ADR 0037](../docs/adr/0037-dsar-data-export.md)). |
 | `request_data_export(p_delivery_method)` | Profile ("Export your data"): enqueues an asynchronous DSAR data export (`in_app` or `email`), enforcing a single-active-job guard (`MC025`) and a 1-per-24h rate limit (`MC024`), and dispatches `export-user-data` ([ADR 0037](../docs/adr/0037-dsar-data-export.md)). |
+| `register_device_session(p_device_id, p_device_name, p_platform, p_os_version?, p_app_version?)` | Startup and account switch: upserts this installation's row for its own GoTrue session (sanitized name/versions, `last_seen_at` refreshed) ([ADR 0038](../docs/adr/0038-device-sessions.md)). |
+| `touch_device_session()` | Foreground and Realtime heartbeat; the database ignores calls less than 60 seconds apart. |
+| `list_device_sessions()` | Profile ("Devices"): reconciles vanished sessions, backfills `auth.sessions`, and returns every live device with `is_current` for the caller's own session, current first then by `last_seen_at`. |
+| `revoke_device_session(p_device_session_id)` | Profile ("Devices" › Sign out): revokes the session's whole refresh-token family, deletes the `auth.sessions` row, and marks the mirror row `user_revoked`. `MC029` when the row is not a live session of the caller; the caller's next call after being revoked elsewhere fails with `MC028`. |
+| `revoke_other_device_sessions()` | Profile ("Devices" › Sign out all other devices): revokes the refresh-token family of, and deletes, every GoTrue session of the account except the caller's (including sessions that were never listed), then closes their mirror rows. Returns how many were ended. |
 | `get_unread_message_count(p_user_id)` | `send-push` only (app icon badge). Service role; not callable by the app. |
 
 Every list RPC clamps `p_limit` to 1–100 and returns the first page when called without a cursor (`20261010120000_pagination.sql`, [ADR 0004](../docs/adr/0004-offline-first-pagination.md)). The app stores these pages in its device database, so it also works offline.

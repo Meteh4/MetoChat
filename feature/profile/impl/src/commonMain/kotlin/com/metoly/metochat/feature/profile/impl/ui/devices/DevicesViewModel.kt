@@ -1,0 +1,228 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.feature.profile.impl.ui.devices
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.domain.user.usecase.ObserveDeviceSessionsUseCase
+import com.metoly.metochat.core.domain.user.usecase.RefreshDeviceSessionsUseCase
+import com.metoly.metochat.core.domain.user.usecase.RevokeDeviceSessionUseCase
+import com.metoly.metochat.core.domain.user.usecase.RevokeOtherDeviceSessionsUseCase
+import com.metoly.metochat.core.model.user.DeviceSession
+import com.metoly.metochat.core.model.user.DeviceSessionError
+import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
+import kotlin.time.Clock
+import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.minutes
+import kotlin.time.Instant
+import kotlinx.collections.immutable.toImmutableList
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.receiveAsFlow
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.datetime.LocalDate
+import kotlinx.datetime.TimeZone
+import kotlinx.datetime.daysUntil
+
+/** How long the list is followed after the screen goes away (the app's convention). */
+private const val STOP_TIMEOUT_MILLIS = 5_000L
+
+/**
+ * Where the account is signed in, and ending those sessions (ADR 0038).
+ *
+ * The list comes from the repository's flow, so a device appearing or disappearing (a sign-in on
+ * another phone, a Realtime signal, this screen's own sign-out) needs no manual bookkeeping here.
+ * The screen only owns what is being asked: which revocation is waiting for an answer, and which
+ * one is on its way.
+ *
+ * Revoking this device is not offered by the screen — the Profile tab already has a Log out
+ * button. If a row turns out to be this device's session anyway (a list that went stale), the
+ * server has already deleted it: the repository's follow-up list answers `MC028` and the app signs
+ * itself out, so no client-side guess about "which row am I" is needed here.
+ */
+internal class DevicesViewModel(
+    observeDeviceSessions: ObserveDeviceSessionsUseCase,
+    private val refreshDeviceSessions: RefreshDeviceSessionsUseCase,
+    private val revokeDeviceSession: RevokeDeviceSessionUseCase,
+    private val revokeOtherDeviceSessions: RevokeOtherDeviceSessionsUseCase,
+    private val clock: Clock,
+    private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
+) : ViewModel() {
+
+    private val _effects = Channel<DevicesEffect>(Channel.BUFFERED)
+    val effects: Flow<DevicesEffect> = _effects.receiveAsFlow()
+
+    private val local = MutableStateFlow(LocalState())
+
+    val state: StateFlow<DevicesUiState> = combine(observeDeviceSessions(), local) { sessions, current ->
+        val zone = timeZone()
+        val now = clock.now()
+        val today = MetoDateTimeFormatter.localDate(now, zone)
+        DevicesUiState(
+            devices = sessions.orEmpty().map { it.toUi(now, zone, today) }.toImmutableList(),
+            isLoading = sessions == null && current.isLoading,
+            isRefreshing = current.isRefreshing,
+            loadError = current.loadError,
+            confirmation = current.confirmation,
+            revokingDeviceId = current.revokingDeviceId,
+            isRevokingOthers = current.isRevokingOthers,
+            isLoadErrorDismissed = current.isLoadErrorDismissed,
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+        DevicesUiState(),
+    )
+
+    fun onAction(action: DevicesAction) {
+        when (action) {
+            DevicesAction.Open,
+            DevicesAction.RefreshClicked,
+            -> refresh()
+            is DevicesAction.SignOutClicked -> askToSignOut(action.device)
+            DevicesAction.SignOutOthersClicked -> askToSignOutOthers()
+            DevicesAction.ConfirmationAccepted -> confirm()
+            DevicesAction.ConfirmationDismissed -> local.update { it.copy(confirmation = null) }
+            // The error stays in the state: a dismissed banner must not turn "not updated" into
+            // "current", so the list keeps a quiet marker until a refresh succeeds.
+            DevicesAction.LoadErrorDismissed -> local.update { it.copy(isLoadErrorDismissed = true) }
+        }
+    }
+
+    private fun refresh() {
+        if (local.value.isRefreshing || local.value.isBusy) return
+        local.update { it.copy(isRefreshing = true, isLoadErrorDismissed = false) }
+        viewModelScope.launch {
+            val result = refreshDeviceSessions()
+            val failure = (result as? AppResult.Failure)?.error
+            local.update {
+                it.copy(
+                    isRefreshing = false,
+                    isLoading = false,
+                    loadError = failure?.toLoadError(),
+                    isLoadErrorDismissed = false,
+                )
+            }
+            if (failure == DeviceSessionError.SessionEnded) {
+                _effects.send(DevicesEffect.SessionEnded)
+            }
+        }
+    }
+
+    private fun askToSignOut(device: DeviceUi) {
+        if (device.isCurrent || local.value.isBusy) return
+        local.update { it.copy(confirmation = DeviceRevocationConfirmation.One(device)) }
+    }
+
+    private fun askToSignOutOthers() {
+        val count = state.value.otherDevices.size
+        if (count == 0 || local.value.isBusy) return
+        local.update { it.copy(confirmation = DeviceRevocationConfirmation.Others(count)) }
+    }
+
+    private fun confirm() {
+        when (val confirmation = local.value.confirmation) {
+            null -> Unit
+            is DeviceRevocationConfirmation.One -> revoke(confirmation.device)
+            is DeviceRevocationConfirmation.Others -> revokeOthers()
+        }
+    }
+
+    private fun revoke(device: DeviceUi) {
+        local.update { it.copy(confirmation = null, revokingDeviceId = device.id) }
+        viewModelScope.launch {
+            val result = revokeDeviceSession(deviceSessionId = device.id)
+            local.update { it.copy(revokingDeviceId = null) }
+            when (result) {
+                is AppResult.Success -> _effects.send(DevicesEffect.SignedOut(device.name))
+                is AppResult.Failure -> when (result.error) {
+                    DeviceSessionError.SessionEnded -> _effects.send(DevicesEffect.SessionEnded)
+                    // Another device (or a double tap) ended it first: the wanted end state.
+                    DeviceSessionError.NotFound -> _effects.send(DevicesEffect.SignedOut(device.name))
+                    else -> _effects.send(DevicesEffect.SignOutFailed)
+                }
+            }
+        }
+    }
+
+    private fun revokeOthers() {
+        local.update { it.copy(confirmation = null, isRevokingOthers = true) }
+        viewModelScope.launch {
+            val result = revokeOtherDeviceSessions()
+            local.update { it.copy(isRevokingOthers = false) }
+            when (result) {
+                is AppResult.Success -> _effects.send(DevicesEffect.OthersSignedOut(result.data))
+                is AppResult.Failure -> if (result.error == DeviceSessionError.SessionEnded) {
+                    _effects.send(DevicesEffect.SessionEnded)
+                } else {
+                    _effects.send(DevicesEffect.OthersSignOutFailed)
+                }
+            }
+        }
+    }
+}
+
+/** What the user is doing on the screen, separately from the list the repository owns. */
+private data class LocalState(
+    val isLoading: Boolean = true,
+    val isRefreshing: Boolean = false,
+    val loadError: DevicesLoadError? = null,
+    val confirmation: DeviceRevocationConfirmation? = null,
+    val revokingDeviceId: String? = null,
+    val isRevokingOthers: Boolean = false,
+    val isLoadErrorDismissed: Boolean = false,
+) {
+    val isBusy: Boolean get() = revokingDeviceId != null || isRevokingOthers
+}
+
+private fun DeviceSession.toUi(now: Instant, timeZone: TimeZone, today: LocalDate): DeviceUi = DeviceUi(
+    id = id,
+    name = deviceName,
+    platform = platform,
+    osVersion = osVersion,
+    appVersion = appVersion,
+    activity = lastSeenAt.toActivity(now, timeZone, today),
+    isCurrent = isCurrent,
+    isStale = isStaleAt(now),
+)
+
+/**
+ * How long ago the device was seen, in the coarsest unit that stays true.
+ *
+ * The first hour is measured, because "20 minutes ago" matters when the user has just signed in on
+ * another phone; after that the calendar decides, so a session at 23:50 reads "Yesterday" at 00:30
+ * rather than "1 hour ago".
+ */
+private fun Instant.toActivity(now: Instant, timeZone: TimeZone, today: LocalDate): DeviceActivityUi {
+    val elapsed = now - this
+    if (elapsed < 1.hours) {
+        val minutes = elapsed.inWholeMinutes.toInt().coerceAtLeast(1)
+        return if (elapsed < 2.minutes) DeviceActivityUi.Now else DeviceActivityUi.Minutes(minutes)
+    }
+    val date = MetoDateTimeFormatter.localDate(this, timeZone)
+    val daysAgo = date.daysUntil(today)
+    return when {
+        daysAgo <= 0 -> DeviceActivityUi.Hours(elapsed.inWholeHours.toInt())
+        daysAgo == 1 -> DeviceActivityUi.Yesterday
+        daysAgo < 7 -> DeviceActivityUi.Days(daysAgo)
+        // Weeks up to the month after which the row says "Inactive" instead.
+        else -> DeviceActivityUi.Weeks(daysAgo / 7)
+    }
+}
+
+private fun DeviceSessionError.toLoadError(): DevicesLoadError = when (this) {
+    DeviceSessionError.Network -> DevicesLoadError.Network
+    DeviceSessionError.SessionEnded,
+    DeviceSessionError.SessionExpired,
+    -> DevicesLoadError.SessionEnded
+    DeviceSessionError.NotFound,
+    DeviceSessionError.Unknown,
+    -> DevicesLoadError.Unknown
+}

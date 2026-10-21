@@ -20,6 +20,8 @@ import com.metoly.metochat.core.data.notification.UnsupportedPushMessaging
 import com.metoly.metochat.core.data.settings.DevicePreferencesDataSource
 import com.metoly.metochat.core.data.settings.JvmDevicePreferencesDataSource
 import com.metoly.metochat.core.data.sticker.JvmStickerBackgroundRemover
+import com.metoly.metochat.core.data.user.DeviceIdentity
+import com.metoly.metochat.core.data.user.JvmDeviceIdentity
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.media.video.NoVideoToolkit
 import com.metoly.metochat.core.domain.media.video.VideoToolkit
@@ -50,4 +52,5 @@ internal actual val platformDataModule: Module = module {
     single<StickerBackgroundRemover> { JvmStickerBackgroundRemover }
     // Desktop has no OS push channel: messages are announced inside the window (ADR 0013).
     single<PushMessaging> { UnsupportedPushMessaging }
+    single<DeviceIdentity> { JvmDeviceIdentity(preferences = get()) }
 }

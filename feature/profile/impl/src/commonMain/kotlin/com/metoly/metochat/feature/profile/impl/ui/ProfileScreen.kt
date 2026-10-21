@@ -74,6 +74,7 @@ import org.koin.compose.viewmodel.koinViewModel
 @Composable
 internal fun ProfileDestination(
     onOpenStorage: () -> Unit,
+    onOpenDevices: () -> Unit,
     viewModel: ProfileViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -176,6 +177,7 @@ internal fun ProfileDestination(
             onOpenNotificationSettings = openNotificationSettings,
             canPromptForNotifications = !hasAnsweredThePrompt,
             onOpenStorage = onOpenStorage,
+            onOpenDevices = onOpenDevices,
         )
     }
 }
@@ -183,8 +185,8 @@ internal fun ProfileDestination(
 /**
  * The "Profile" tab: who is signed in (with the photo they can change), the settings that open in
  * glass sheets — profile information, bio, personal data export (ADR 0037), account deletion
- * (ADR 0036), theme (ADR 0035), notifications (ADR 0013) — the storage screen (ADR 0014), and
- * logging out.
+ * (ADR 0036), theme (ADR 0035), notifications (ADR 0013) — the storage (ADR 0014) and devices
+ * (ADR 0038) screens, and logging out.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -196,6 +198,7 @@ internal fun ProfileScreen(
     onOpenNotificationSettings: (() -> Unit)?,
     canPromptForNotifications: Boolean,
     onOpenStorage: () -> Unit,
+    onOpenDevices: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val bottomBarInset = LocalMetoBottomBarInset.current
@@ -214,6 +217,7 @@ internal fun ProfileScreen(
                 state = state,
                 onAction = onAction,
                 onOpenStorage = onOpenStorage,
+                onOpenDevices = onOpenDevices,
                 bottomBarInset = bottomBarInset,
                 modifier = Modifier.fillMaxSize().metoBackdropSource(profileBackdrop),
             )
@@ -256,6 +260,7 @@ private fun ProfilePage(
     state: ProfileUiState,
     onAction: (ProfileAction) -> Unit,
     onOpenStorage: () -> Unit,
+    onOpenDevices: () -> Unit,
     bottomBarInset: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -273,7 +278,12 @@ private fun ProfilePage(
         ) {
             ProfileHeader(state = state, onAction = onAction)
             Spacer(Modifier.height(MetoSpacing.xl))
-            ProfileSettingsGroup(state = state, onAction = onAction, onOpenStorage = onOpenStorage)
+            ProfileSettingsGroup(
+                state = state,
+                onAction = onAction,
+                onOpenStorage = onOpenStorage,
+                onOpenDevices = onOpenDevices,
+            )
             Spacer(Modifier.height(MetoSpacing.xl))
             MetoPrimaryButton(
                 text = stringResource(Res.string.profile_action_sign_out),

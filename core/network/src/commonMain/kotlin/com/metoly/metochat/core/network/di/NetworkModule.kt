@@ -30,6 +30,8 @@ import com.metoly.metochat.core.network.sticker.SupabaseStickerLibraryBackupRemo
 import com.metoly.metochat.core.network.realtime.RealtimeChannelSupervisor
 import com.metoly.metochat.core.network.realtime.RealtimeConnection
 import com.metoly.metochat.core.network.realtime.SharedRealtimeChannels
+import com.metoly.metochat.core.network.user.DeviceSessionRemoteDataSource
+import com.metoly.metochat.core.network.user.SupabaseDeviceSessionRemoteDataSource
 import com.metoly.metochat.core.network.user.SupabaseUserRemoteDataSource
 import com.metoly.metochat.core.network.user.UserRemoteDataSource
 import io.github.jan.supabase.SupabaseClient
@@ -51,6 +53,7 @@ public val networkModule: Module = module {
     single { SharedRealtimeChannels(supervisor = get()) }
 
     singleOf(::SupabaseUserRemoteDataSource) { bind<UserRemoteDataSource>() }
+    singleOf(::SupabaseDeviceSessionRemoteDataSource) { bind<DeviceSessionRemoteDataSource>() }
     singleOf(::SupabaseFriendRemoteDataSource) { bind<FriendRemoteDataSource>() }
     singleOf(::SupabaseConversationRemoteDataSource) { bind<ConversationRemoteDataSource>() }
     singleOf(::SupabaseGroupRemoteDataSource) { bind<GroupRemoteDataSource>() }

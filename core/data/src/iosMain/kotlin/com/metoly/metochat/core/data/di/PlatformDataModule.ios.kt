@@ -16,6 +16,8 @@ import com.metoly.metochat.core.data.media.recording.IosVoiceRecorder
 import com.metoly.metochat.core.data.settings.DevicePreferencesDataSource
 import com.metoly.metochat.core.data.settings.IosDevicePreferencesDataSource
 import com.metoly.metochat.core.data.sticker.IosStickerBackgroundRemover
+import com.metoly.metochat.core.data.user.DeviceIdentity
+import com.metoly.metochat.core.data.user.IosDeviceIdentity
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.media.video.VideoToolkit
@@ -39,4 +41,5 @@ internal actual val platformDataModule: Module = module {
     single<AudioInspector> { IosAudioInspector() }
     single<VoiceRecorder> { IosVoiceRecorder(files = get(), scope = get(named(APPLICATION_SCOPE))) }
     single<StickerBackgroundRemover> { IosStickerBackgroundRemover() }
+    single<DeviceIdentity> { IosDeviceIdentity(preferences = get()) }
 }
