@@ -70,7 +70,8 @@ internal val MaxTapOriginAge = 1_500.milliseconds
 private const val MIN_INITIAL_RADIUS_PX = 0.5f
 private const val RIM_PEAK_ALPHA = 0.24f
 private const val MIN_VISIBLE_ALPHA = 0.005f
-private val IosCurtainSettleDelay = 80.milliseconds
+private val IosCurtainSettleDelay = 90.milliseconds
+private val OrphanPreArmCleanupDelay = 500.milliseconds
 private val RimStrokeWidth = 1.5.dp
 
 /**
@@ -166,15 +167,26 @@ public class ThemeTransitionController internal constructor(
         preArmJob = scope.launch {
             // `_UIReplicantView` (`snapshotViewAfterScreenUpdates(false)`) takes ~50ms on iOS to
             // populate its IOSurface slot in CARenderServer; keeping all app state untouched for
-            // 80ms means the live Metal view and the replicant match pixel-for-pixel (`0/255`).
+            // 90ms means the live Metal view and the replicant match pixel-for-pixel (`0/255`).
             delay(IosCurtainSettleDelay)
             activeNativeReveal?.activateOverlayMasks()
             onCommitSelection()
-            repeat(2) { withFrameNanos { } }
+            // Only clean up if no `LaunchedEffect` transition claimed the pre-armed curtain (for
+            // example, a no-op callback). Never use a 2-frame race here or it can tear down the
+            // curtain right before `runIosWindowTransition` starts!
+            delay(OrphanPreArmCleanupDelay)
             if (isPreArmedWaitingForCommit) {
                 finishReveal()
             }
         }
+    }
+
+    internal fun claimPreArmedCurtain(): Boolean {
+        val claimed = isPreArmedWaitingForCommit
+        isPreArmedWaitingForCommit = false
+        preArmJob?.cancel()
+        preArmJob = null
+        return claimed
     }
 
     internal fun consumeTapOrigin(): Offset? {
@@ -368,8 +380,7 @@ private suspend fun ThemeTransitionController.runIosWindowTransition(
     state: HostThemeDisplayState,
     req: RevealRequest,
 ) {
-    val usedPreArmed = isPreArmedWaitingForCommit
-    isPreArmedWaitingForCommit = false
+    val usedPreArmed = claimPreArmedCurtain()
     val scaleFactor = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
     val skipReveal = req.darkTheme == state.displayedDarkTheme || req.reduceMotion || scaleFactor == 0f
     val handle = if (skipReveal) {
@@ -401,7 +412,7 @@ private suspend fun ThemeTransitionController.runIosWindowTransition(
     state.displayedDarkTheme = req.darkTheme
 
     // Let CAMetalLayer render & present the new theme + icon + label invisibly behind the curtain.
-    repeat(2) { withFrameNanos { } }
+    repeat(3) { withFrameNanos { } }
     runSweepAnimation(
         barFlipFraction = armedBarFlipFraction,
         nativeHandle = handle,
