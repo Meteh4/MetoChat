@@ -19,6 +19,8 @@ import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.media.recording.AndroidVoiceRecorder
 import com.metoly.metochat.core.data.notification.AndroidPushMessaging
+import com.metoly.metochat.core.data.settings.AndroidDevicePreferencesDataSource
+import com.metoly.metochat.core.data.settings.DevicePreferencesDataSource
 import com.metoly.metochat.core.data.sticker.AndroidStickerBackgroundRemover
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.media.video.VideoToolkit
@@ -46,6 +48,9 @@ internal actual val platformDataModule: Module = module {
     }
 
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
+    // Eager so SharedPreferences starts loading on a background thread during Application.onCreate
+    // instead of blocking MainActivity's first frame on awaitLoadedLocked() (ADR 0035, R-PERF-1).
+    single<DevicePreferencesDataSource>(createdAtStart = true) { AndroidDevicePreferencesDataSource(androidContext()) }
     single<NetworkMonitor> { AndroidNetworkMonitor(context = androidContext(), scope = get(named(APPLICATION_SCOPE))) }
     single<VideoInspector> { AndroidVideoInspector(androidContext()) }
     single<VideoToolkit> { AndroidVideoToolkit(context = androidContext(), ioDispatcher = get(named(IO_DISPATCHER))) }

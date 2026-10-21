@@ -27,6 +27,8 @@ public fun MetoChatTheme(
 ) {
     val dynamicScheme = if (dynamicColor) platformDynamicColorScheme(darkTheme) else null
     val colorScheme = dynamicScheme ?: if (darkTheme) DarkColorScheme else LightColorScheme
+    val transitionController = LocalThemeTransitionController.current
+    SystemBarsEffect(darkTheme = transitionController?.barsDarkTheme ?: darkTheme)
     MaterialTheme(
         colorScheme = colorScheme,
         motionScheme = MotionScheme.expressive(),

@@ -19,11 +19,15 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
+import com.metoly.metochat.core.designsystem.theme.LocalThemeTransitionController
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.MetoThemeTransitionPlane
+import com.metoly.metochat.core.designsystem.theme.SystemBarsEffect
 
 /**
  * The app's modal bottom sheet, with a liquid-glass surface over the screen beneath it.
@@ -49,8 +53,9 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 /**
  * Remembers a [SheetState] for [MetoGlassModalBottomSheet].
  */
+// Material 3 1.12-alpha03 deprecates rememberModalBottomSheetState while ModalBottomSheet still expects this state.
 @OptIn(ExperimentalMaterial3Api::class)
-@Suppress("DEPRECATION") // Material 3 1.12-alpha03 deprecates rememberModalBottomSheetState while ModalBottomSheet still expects this state.
+@Suppress("DEPRECATION")
 @Composable
 public fun rememberMetoModalBottomSheetState(
     skipPartiallyExpanded: Boolean = false,
@@ -84,15 +89,23 @@ public fun MetoGlassModalBottomSheet(
         tonalElevation = 0.dp,
         dragHandle = null,
     ) {
-        MetoGlassSurface(
+        val transitionController = LocalThemeTransitionController.current
+        val targetBarsDark = colors.surface.luminance() < DARK_SURFACE_LUMINANCE
+        SystemBarsEffect(darkTheme = transitionController?.barsDarkTheme ?: targetBarsDark)
+        MetoThemeTransitionPlane(
             modifier = Modifier.fillMaxWidth(),
-            shape = shape,
-            tint = MetoGlassDefaults.chromeTint,
-            fullyBlurred = true,
-            useOverlayBackdrop = true,
+            clipShape = shape,
         ) {
-            CompositionLocalProvider(LocalMetoToastLayer provides layer) {
-                SheetBody(coveredToasts = coveredToasts, content = content)
+            MetoGlassSurface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = shape,
+                tint = MetoGlassDefaults.chromeTint,
+                fullyBlurred = true,
+                useOverlayBackdrop = true,
+            ) {
+                CompositionLocalProvider(LocalMetoToastLayer provides layer) {
+                    SheetBody(coveredToasts = coveredToasts, content = content)
+                }
             }
         }
     }

@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
@@ -42,7 +43,10 @@ import androidx.compose.ui.util.lerp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.theme.LocalThemeTransitionController
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.MetoThemeTransitionPlane
+import com.metoly.metochat.core.designsystem.theme.SystemBarsEffect
 import org.jetbrains.compose.resources.DrawableResource
 
 /**
@@ -107,6 +111,9 @@ public fun MetoAlertDialog(
         onDismissRequest = dismissIfAllowed,
         properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false),
     ) {
+        val transitionController = LocalThemeTransitionController.current
+        val targetBarsDark = MaterialTheme.colorScheme.surface.luminance() < DARK_SURFACE_LUMINANCE
+        SystemBarsEffect(darkTheme = transitionController?.barsDarkTheme ?: targetBarsDark)
         CompositionLocalProvider(LocalMetoToastLayer provides layer) {
             Box(
                 // A tap outside the card dismisses (no semantics of its own: the card has them).
@@ -182,7 +189,8 @@ private fun DialogCard(title: String, modifier: Modifier, content: @Composable (
         animationSpec = MaterialTheme.motionScheme.fastSpatialSpec(),
         label = "dialogAppearance",
     )
-    MetoGlassSurface(
+    val cardShape = MaterialTheme.shapes.extraLarge
+    MetoThemeTransitionPlane(
         modifier = modifier
             .padding(horizontal = MetoSpacing.xl, vertical = MetoSpacing.xl)
             .imePadding()
@@ -193,15 +201,21 @@ private fun DialogCard(title: String, modifier: Modifier, content: @Composable (
                 scaleX = scale
                 scaleY = scale
                 alpha = appearance
-            }
-            .pointerInput(Unit) { detectTapGestures { } }
-            .semantics { paneTitle = title },
-        shape = MaterialTheme.shapes.extraLarge,
-        tint = MetoGlassDefaults.chromeTint,
-        fullyBlurred = true,
-        useOverlayBackdrop = true,
+            },
+        clipShape = cardShape,
     ) {
-        content()
+        MetoGlassSurface(
+            modifier = Modifier
+                .fillMaxWidth()
+                .pointerInput(Unit) { detectTapGestures { } }
+                .semantics { paneTitle = title },
+            shape = cardShape,
+            tint = MetoGlassDefaults.chromeTint,
+            fullyBlurred = true,
+            useOverlayBackdrop = true,
+        ) {
+            content()
+        }
     }
 }
 

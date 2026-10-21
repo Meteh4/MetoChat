@@ -423,6 +423,7 @@
       <w>cfbundleurlschemes</w>
       <w>cfbundleurltypes</w>
       <w>cff</w>
+      <w>cfprefsd</w>
       <w>cgiiosuaeiouaeiouaeiouaei</w>
       <w>cgiiosuaiueeeeaaaiiiooouu</w>
       <w>chain</w>
@@ -2582,6 +2583,7 @@
       <w>tablet</w>
       <w>tabs</w>
       <w>tabsashistoryitems</w>
+      <w>tailrec</w>
       <w>take</w>
       <w>takes</w>
       <w>talk</w>
@@ -2740,6 +2742,10 @@
       <w>uint</w>
       <w>uistate</w>
       <w>uisupportedinterfaceorientations</w>
+      <w>uiuserinterfacestyle</w>
+      <w>uiuserinterfacestyledark</w>
+      <w>uiuserinterfacestylelight</w>
+      <w>uiuserinterfacestyleunspecified</w>
       <w>uiviewcontroller</w>
       <w>uiviewcontrollerrepresentable</w>
       <w>uiwindow</w>

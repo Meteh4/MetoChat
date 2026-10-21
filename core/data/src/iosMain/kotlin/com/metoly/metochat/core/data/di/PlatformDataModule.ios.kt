@@ -13,6 +13,8 @@ import com.metoly.metochat.core.data.media.IosVideoTranscoder
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.media.recording.IosVoiceRecorder
+import com.metoly.metochat.core.data.settings.DevicePreferencesDataSource
+import com.metoly.metochat.core.data.settings.IosDevicePreferencesDataSource
 import com.metoly.metochat.core.data.sticker.IosStickerBackgroundRemover
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
@@ -29,6 +31,7 @@ import org.koin.dsl.module
 // entry point (`initKoin(nativeSignIn:location:push:)`), not here.
 internal actual val platformDataModule: Module = module {
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
+    single<DevicePreferencesDataSource> { IosDevicePreferencesDataSource() }
     single<NetworkMonitor> { IosNetworkMonitor(scope = get(named(APPLICATION_SCOPE))) }
     single<VideoInspector> { IosVideoInspector() }
     single<VideoToolkit> { IosVideoToolkit(ioDispatcher = get(named(IO_DISPATCHER))) }

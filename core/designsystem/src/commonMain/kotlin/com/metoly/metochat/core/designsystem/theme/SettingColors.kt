@@ -22,6 +22,9 @@ public object MetoSettingColors {
     /** What this device keeps. */
     public val Storage: Color = Color(0xFF3D8BFF)
 
+    /** How this device paints the app (System / Light / Dark). */
+    public val Appearance: Color = Color(0xFFFF4F7B)
+
     /** The people of a group. */
     public val Members: Color = Color(0xFF1FB36B)
 }

@@ -13,6 +13,8 @@ import com.metoly.metochat.core.domain.notification.usecase.ObservePushChannelUs
 import com.metoly.metochat.core.domain.notification.usecase.ObservePushPermissionUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
+import com.metoly.metochat.core.domain.settings.usecase.ObserveThemePreferenceUseCase
+import com.metoly.metochat.core.domain.settings.usecase.SetThemePreferenceUseCase
 import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.RemoveAvatarUseCase
@@ -26,6 +28,7 @@ import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.notification.NotificationError
 import com.metoly.metochat.core.model.notification.NotificationPreferences
+import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.user.ProfileError
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.model.user.UsernameAvailability
@@ -64,6 +67,8 @@ internal class ProfileViewModel(
     observePushPermission: ObservePushPermissionUseCase,
     observePushChannel: ObservePushChannelUseCase,
     private val syncPushRegistration: SyncPushRegistrationUseCase,
+    observeThemePreference: ObserveThemePreferenceUseCase,
+    private val setThemePreference: SetThemePreferenceUseCase,
     private val updateProfileDetails: UpdateProfileDetailsUseCase,
     private val updateBio: UpdateBioUseCase,
     private val updateAvatar: UpdateAvatarUseCase,
@@ -107,6 +112,10 @@ internal class ProfileViewModel(
 
     private val signingOut = combine(isSigningOut, isSignOutConfirmationVisible) { busy, confirming -> busy to confirming }
     private val editing = combine(sheet, isAvatarUpdating) { openSheet, avatarBusy -> openSheet to avatarBusy }
+    private val themePreference = observeThemePreference()
+    private val appSettings = combine(notifications, themePreference) { notificationSettings, theme ->
+        notificationSettings to theme
+    }
 
     val state: StateFlow<ProfileUiState> =
         combine(
@@ -114,8 +123,14 @@ internal class ProfileViewModel(
             observeCurrentUserProfile(),
             signingOut,
             editing,
-            notifications,
-        ) { authState, profile, (signOutBusy, signOutConfirming), (openSheet, avatarBusy), notificationSettings ->
+            appSettings,
+        ) {
+                authState,
+                profile,
+                (signOutBusy, signOutConfirming),
+                (openSheet, avatarBusy),
+                (notificationSettings, theme),
+            ->
             val user = (authState as? AuthState.SignedIn)?.user
             val fullName = profile?.displayName ?: user?.displayName
             val (firstName, lastName) = profile.names(fullName)
@@ -133,8 +148,13 @@ internal class ProfileViewModel(
                 isSigningOut = signOutBusy,
                 isSignOutConfirmationVisible = signOutConfirming,
                 notifications = notificationSettings,
+                theme = theme,
             )
-        }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), ProfileUiState())
+        }.stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            ProfileUiState(theme = themePreference.value),
+        )
 
     init {
         viewModelScope.launch {
@@ -157,6 +177,8 @@ internal class ProfileViewModel(
             ProfileAction.OpenDetailsClicked -> openSheet(ProfileSheet.Details())
             ProfileAction.OpenBioClicked -> openSheet(ProfileSheet.Bio())
             ProfileAction.OpenNotificationsClicked -> openSheet(ProfileSheet.Notifications)
+            ProfileAction.OpenThemeClicked -> openSheet(ProfileSheet.Theme)
+            is ProfileAction.SheetRestored -> restoreSheet(action.sheet)
             ProfileAction.SheetDismissed -> dismissSheet()
             ProfileAction.FirstNameEdited -> updateDetailsSheet { copy(firstNameError = null) }
             ProfileAction.LastNameEdited -> updateDetailsSheet { copy(lastNameError = null) }
@@ -175,6 +197,7 @@ internal class ProfileViewModel(
             is ProfileAction.FriendRequestsToggled -> save(current().copy(friendRequestsEnabled = action.enabled))
             is ProfileAction.MessagePreviewToggled -> save(current().copy(previewEnabled = action.enabled))
             is ProfileAction.NotificationPermissionAnswered -> onPermissionAnswered(action.granted)
+            is ProfileAction.ThemeSelected -> selectTheme(action.theme)
         }
     }
 
@@ -186,6 +209,12 @@ internal class ProfileViewModel(
         sheet.value = target
     }
 
+    private fun restoreSheet(saved: ProfileSheet) {
+        if (sheet.value == null) {
+            sheet.value = saved.sanitizedAfterProcessDeath()
+        }
+    }
+
     /** A sheet with a save on its way stays: closing it would hide where the answer lands. */
     private fun dismissSheet() {
         if (!isBusyInSheet()) sheet.value = null
@@ -194,7 +223,13 @@ internal class ProfileViewModel(
     private fun isBusyInSheet(): Boolean = when (val open = sheet.value) {
         is ProfileSheet.Details -> open.isSaving
         is ProfileSheet.Bio -> open.isSaving
-        ProfileSheet.Photo, ProfileSheet.Notifications, null -> false
+        ProfileSheet.Photo, ProfileSheet.Notifications, ProfileSheet.Theme, null -> false
+    }
+
+    private fun selectTheme(theme: ThemePreference) {
+        viewModelScope.launch {
+            setThemePreference(theme)
+        }
     }
 
     private inline fun updateDetailsSheet(transform: ProfileSheet.Details.() -> ProfileSheet.Details) {

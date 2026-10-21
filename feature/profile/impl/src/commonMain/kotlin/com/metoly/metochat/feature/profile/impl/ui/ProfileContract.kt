@@ -6,6 +6,7 @@ import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.notification.PushPermission
 import com.metoly.metochat.core.model.notification.PushPlatform
+import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.user.ProfileError
 import kotlinx.serialization.Serializable
 
@@ -38,6 +39,7 @@ internal data class ProfileUiState(
     val isSigningOut: Boolean = false,
     val isSignOutConfirmationVisible: Boolean = false,
     val notifications: NotificationSettingsUiState = NotificationSettingsUiState(),
+    val theme: ThemePreference = ThemePreference.Default,
 )
 
 /** The glass bottom sheets of the profile screen; one is open at a time. */
@@ -71,6 +73,10 @@ internal sealed interface ProfileSheet {
     /** The notification settings, as they were on the screen before (ADR 0013). */
     @Serializable
     data object Notifications : ProfileSheet
+
+    /** How this device chooses between light and dark surfaces (ADR 0035). */
+    @Serializable
+    data object Theme : ProfileSheet
 }
 
 /** Why a field of the details or bio sheet was refused; the sheet words it per field. */
@@ -152,6 +158,13 @@ internal sealed interface ProfileAction {
     data object OpenNotificationsClicked : ProfileAction
 
     @Serializable
+    data object OpenThemeClicked : ProfileAction
+
+    /** Restores an open sheet from saved UI state after OS process death. */
+    @Serializable
+    data class SheetRestored(val sheet: ProfileSheet) : ProfileAction
+
+    @Serializable
     data object SheetDismissed : ProfileAction
 
     // Profile information
@@ -206,6 +219,11 @@ internal sealed interface ProfileAction {
     /** The user answered the system prompt (asked by the screen right before this). */
     @Serializable
     data class NotificationPermissionAnswered(val granted: Boolean) : ProfileAction
+
+    // Appearance
+
+    @Serializable
+    data class ThemeSelected(val theme: ThemePreference) : ProfileAction
 }
 
 @Serializable
@@ -252,3 +270,14 @@ internal enum class NotificationFailureReason {
     Device,
     Unknown,
 }
+
+/** Clears transient in-flight network flags that lost their coroutine during OS process death. */
+internal fun ProfileSheet.sanitizedAfterProcessDeath(): ProfileSheet = when (this) {
+    is ProfileSheet.Details -> copy(
+        usernameAvailability = UsernameAvailabilityUi.Unknown,
+        isSaving = false,
+    )
+    is ProfileSheet.Bio -> copy(isSaving = false)
+    ProfileSheet.Photo, ProfileSheet.Notifications, ProfileSheet.Theme -> this
+}
+

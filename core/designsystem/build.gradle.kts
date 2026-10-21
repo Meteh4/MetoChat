@@ -18,6 +18,9 @@ kotlin {
             implementation(libs.haze.blur.materials)
             implementation(libs.compose.material3.adaptive)
         }
+        androidMain.dependencies {
+            implementation(libs.androidx.core.ktx)
+        }
     }
 }
 

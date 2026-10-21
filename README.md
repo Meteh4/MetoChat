@@ -14,7 +14,8 @@ Navigation 3, Koin and Supabase.
   - Forgot password: email code + new password
   - Native Google and Apple sign-in (Credential Manager / GoogleSignIn-iOS / AuthenticationServices), browser OAuth as fallback
   - Live password requirements, field-level validation, persistent sessions with auto refresh
-- **Home**: Chats, Groups and Profile tabs (Navigation 3), friends (add friend, requests) and new chats
+- **Home**: Chats, Groups and Profile tabs (Navigation 3), friends (add friend, requests), new chats,
+  and per-device **System / Light / Dark** theme preference ([ADR 0035](./docs/adr/0035-theme-preference.md))
 - **Chats**: live chat list (last message preview, unread badge, typing, online status, seen ticks)
   - Pinned chats lead the list, per participant; a long press on a chat pins or unpins it
     ([ADR 0032](./docs/adr/0032-conversation-pinning.md))

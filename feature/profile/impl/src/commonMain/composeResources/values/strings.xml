@@ -102,4 +102,14 @@
         <item quantity="one">%1$d file</item>
         <item quantity="other">%1$d files</item>
     </plurals>
+
+    <!-- Appearance: how this device renders light and dark surfaces (ADR 0035). -->
+    <string name="profile_theme_title">Theme</string>
+    <string name="profile_theme_subtitle">Applies across the app on this device.</string>
+    <string name="profile_theme_system">System</string>
+    <string name="profile_theme_system_description">Follows this device\'s light or dark setting</string>
+    <string name="profile_theme_light">Light</string>
+    <string name="profile_theme_light_description">Always uses light surfaces</string>
+    <string name="profile_theme_dark">Dark</string>
+    <string name="profile_theme_dark_description">Always uses dark surfaces</string>
 </resources>
