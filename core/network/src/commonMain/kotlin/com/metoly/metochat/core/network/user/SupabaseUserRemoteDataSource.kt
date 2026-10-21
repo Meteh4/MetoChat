@@ -26,7 +26,6 @@ import io.ktor.http.HttpHeaders
 import io.ktor.http.contentType
 import io.ktor.utils.io.asByteWriteChannel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.map
 import kotlinx.io.RawSink
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.buildJsonObject
@@ -134,11 +133,10 @@ internal class SupabaseUserRemoteDataSource(
     }
 
     override fun observeDataExportSignals(userId: String): Flow<Unit> =
-        sharedChannels.observeBroadcast(
+        sharedChannels.signals(
             topic = RealtimeTopics.inbox(userId),
             event = RealtimeTopics.DATA_EXPORT_CHANGED,
-            replayOnConfigured = true,
-        ).map { }
+        )
 
     private suspend fun selectSingleProfile(column: String, value: String): ProfileDto? =
         supabase.postgrest.from(PROFILES_TABLE)
