@@ -9,6 +9,7 @@ import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -35,8 +36,11 @@ internal class SupabaseDeviceSessionRemoteDataSource(
                 put("p_device_id", deviceId)
                 put("p_device_name", deviceName)
                 put("p_platform", platform)
-                put("p_os_version", osVersion ?: JsonNull)
-                put("p_app_version", appVersion ?: JsonNull)
+                // Both are nullable on the RPC. Wrapping the string explicitly keeps the
+                // expression typed as JsonElement; `osVersion ?: JsonNull` would widen to Any
+                // (the common supertype of String and JsonNull) and no `put` overload accepts it.
+                put("p_os_version", osVersion?.let(::JsonPrimitive) ?: JsonNull)
+                put("p_app_version", appVersion?.let(::JsonPrimitive) ?: JsonNull)
             },
         )
     }
