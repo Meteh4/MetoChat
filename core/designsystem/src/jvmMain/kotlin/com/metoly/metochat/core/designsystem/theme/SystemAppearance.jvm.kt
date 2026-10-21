@@ -4,6 +4,7 @@ package com.metoly.metochat.core.designsystem.theme
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
+import java.awt.Toolkit
 import java.awt.Window
 import javax.swing.RootPaneContainer
 
@@ -11,6 +12,7 @@ private const val MAC_WINDOW_APPEARANCE_KEY = "apple.awt.application.appearance"
 private const val MAC_APPEARANCE_SYSTEM = "system"
 private const val MAC_APPEARANCE_LIGHT = "NSAppearanceNameAqua"
 private const val MAC_APPEARANCE_DARK = "NSAppearanceNameDarkAqua"
+private const val WIN_DYNAMIC_WINDOW_PROPERTY = "win.dynamic.showwindow"
 
 @Composable
 internal actual fun SystemBarsEffect(darkTheme: Boolean): Unit = Unit
@@ -29,3 +31,9 @@ public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?) {
         }
     }
 }
+
+@Composable
+internal actual fun rememberIsReduceMotionEnabled(): Boolean =
+    runCatching {
+        Toolkit.getDefaultToolkit().getDesktopProperty(WIN_DYNAMIC_WINDOW_PROPERTY) == false
+    }.getOrDefault(false)

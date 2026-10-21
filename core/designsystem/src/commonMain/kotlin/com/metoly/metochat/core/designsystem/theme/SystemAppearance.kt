@@ -26,3 +26,7 @@ internal expect fun SystemBarsEffect(darkTheme: Boolean)
 @Composable
 @Suppress("unused")
 public expect fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?)
+
+/** Returns `true` when the user enabled the operating system's Reduce / Remove Motion setting. */
+@Composable
+internal expect fun rememberIsReduceMotionEnabled(): Boolean

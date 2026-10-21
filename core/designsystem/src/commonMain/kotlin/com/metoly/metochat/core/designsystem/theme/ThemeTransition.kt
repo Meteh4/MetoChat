@@ -16,9 +16,11 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.MotionDurationScale
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
@@ -50,6 +52,7 @@ import kotlin.time.TimeSource
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 
 internal const val REVEAL_DURATION_MILLIS: Int = 420
 internal const val STAR_ORIGIN_X_FRACTION: Float = 0.12f
@@ -64,15 +67,15 @@ private val RimStrokeWidth = 1.5.dp
 /**
  * Coordinates the multi-window GPU circular reveal when `MetoChat` switches themes (ADR 0035 §5).
  *
- * Both the root window (`App`) and any separate overlay window (`MetoGlassModalBottomSheet`)
- * register a [TransitionPlaneHandle] against this single shared clock:
+ * Both the root window (`App`) and separate overlay windows (`MetoGlassModalBottomSheet`,
+ * `MetoAlertDialog`) register a [TransitionPlaneHandle] against this single shared clock:
  * 1. While the old theme is still drawn, every active plane captures its composited GPU
- *    [GraphicsLayer] into an [ImageBitmap] in parallel.
+ *    [GraphicsLayer] into an [ImageBitmap] in parallel (skipped completely when Reduce Motion is on).
  * 2. The underlying theme switches in **one single recomposition** (`R-MOT-4`, `R-PERF-5`), never
  *    interpolating 36 `ColorScheme` slots per frame.
- * 3. Each plane erases its old snapshot outward from [revealOriginOnScreen] using
- *    [ClipOp.Difference] purely in the draw phase at native display refresh rate (`60/120Hz`),
- *    keeping touch input 100% live and interruptible throughout.
+ * 3. Each plane records its live content + [ClipOp.Difference]-masked snapshot cleanly inside its
+ *    [GraphicsLayer], then draws the transient `1.5.dp` refractive rim **outside** the recorded
+ *    layer so rapid mid-flight interruptions never bake a static ring scar into the next snapshot.
  */
 @Stable
 public class ThemeTransitionController internal constructor(
@@ -128,7 +131,7 @@ public class ThemeTransitionController internal constructor(
     }
 
     internal fun unregisterPlane(plane: TransitionPlaneHandle) {
-        plane.snapshot = null
+        plane.clearSnapshot()
         planes.remove(plane)
     }
 
@@ -136,7 +139,7 @@ public class ThemeTransitionController internal constructor(
         isRevealing = false
         barsDarkTheme = null
         revealMaxRadius = 0f
-        planes.forEach { plane -> plane.snapshot = null }
+        planes.forEach(TransitionPlaneHandle::clearSnapshot)
     }
 
     internal fun reset() {
@@ -152,7 +155,7 @@ public val LocalThemeTransitionController: ProvidableCompositionLocal<ThemeTrans
 
 /**
  * Root host that wraps [MetoChatTheme] and orchestrates GPU circular-reveal theme transitions across
- * both the root window and any open modal glass sheets.
+ * both the root window and any open modal glass sheets or dialogs.
  */
 @Composable
 public fun MetoThemeTransitionHost(
@@ -163,6 +166,7 @@ public fun MetoThemeTransitionHost(
 ) {
     val controller = remember { ThemeTransitionController() }
     var displayedDarkTheme by remember { mutableStateOf(darkTheme) }
+    val reduceMotion by rememberUpdatedState(rememberIsReduceMotionEnabled())
 
     DisposableEffect(controller) {
         onDispose { controller.reset() }
@@ -172,6 +176,7 @@ public fun MetoThemeTransitionHost(
         controller.runRevealTransition(
             previousDarkTheme = displayedDarkTheme,
             targetDarkTheme = darkTheme,
+            reduceMotion = reduceMotion,
             onCommitDisplayedTheme = { next -> displayedDarkTheme = next },
         )
     }
@@ -184,9 +189,8 @@ public fun MetoThemeTransitionHost(
 }
 
 /**
- * Registers one window surface (the root content plane or an overlay modal sheet) with
- * [LocalThemeTransitionController] so the reveal wave crosses window boundaries with sub-pixel
- * continuity. When no controller is provided, renders [content] with zero overhead.
+ * Registers one window surface (the root content plane, a modal bottom sheet, or an alert dialog)
+ * with [LocalThemeTransitionController] so the reveal wave crosses window boundaries seamlessly.
  */
 @Composable
 public fun MetoThemeTransitionPlane(
@@ -232,14 +236,17 @@ public fun MetoThemeTransitionPlane(
 private suspend fun ThemeTransitionController.runRevealTransition(
     previousDarkTheme: Boolean,
     targetDarkTheme: Boolean,
+    reduceMotion: Boolean,
     onCommitDisplayedTheme: (Boolean) -> Unit,
 ) {
-    if (targetDarkTheme == previousDarkTheme) {
+    val tapOrigin = consumeTapOrigin()
+    val scaleFactor = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
+    if (targetDarkTheme == previousDarkTheme || reduceMotion || scaleFactor == 0f) {
         finishReveal()
+        onCommitDisplayedTheme(targetDarkTheme)
         return
     }
 
-    val tapOrigin = consumeTapOrigin()
     val captured = captureAllPlanes()
     val bounds = unionScreenBounds()
     val originOnScreen = tapOrigin ?: bounds?.let(::starOriginIn)
@@ -289,9 +296,13 @@ private suspend fun ThemeTransitionController.captureAllPlanes(): Boolean = coro
             async { plane to plane.captureSnapshot() }
         }.awaitAll()
         var anyCaptured = false
-        captured.forEach { (plane, bitmap) ->
-            plane.snapshot = bitmap
-            if (bitmap != null) anyCaptured = true
+        captured.forEach { (plane, result) ->
+            if (result != null) {
+                plane.installSnapshot(bitmap = result.first, capturedSize = result.second)
+                anyCaptured = true
+            } else {
+                plane.clearSnapshot()
+            }
         }
         anyCaptured
     }
@@ -332,25 +343,30 @@ private fun Modifier.themeTransitionDraw(
         drawContent()
     } else {
         val dstSize = IntSize(widthPx, heightPx)
+        if (plane.snapshot != null && plane.capturedSize != dstSize) {
+            // Window resized or rotated mid-transition: drop stale aspect snapshot cleanly.
+            plane.clearSnapshot()
+        }
+        val activeFrame = buildRevealFrameOrNull(plane, dstSize, controller, rimColor)
+        if (activeFrame != null) {
+            prepareClipPaths(paths = paths, frame = activeFrame, clipShape = clipShape)
+        }
         plane.graphicsLayer.record(
             density = this,
             layoutDirection = layoutDirection,
             size = dstSize,
         ) {
             this@drawWithContent.drawContent()
-            if (plane.snapshot != null && controller.isRevealing) {
-                drawPlaneRevealOverlay(
-                    plane = plane,
-                    dstSize = dstSize,
-                    controller = controller,
-                    paths = paths,
-                    clipShape = clipShape,
-                    rimColor = rimColor,
-                )
+            if (activeFrame != null) {
+                drawClippedSnapshot(frame = activeFrame, paths = paths, hasOuterClip = clipShape != null)
             }
         }
         plane.hasRecordedFrame = true
         drawLayer(plane.graphicsLayer)
+        // Drawn outside graphicsLayer so interrupting mid-flight never bakes a frozen ring scar.
+        if (activeFrame != null) {
+            drawRevealRim(frame = activeFrame, paths = paths, hasOuterClip = clipShape != null)
+        }
     }
 }
 
@@ -368,23 +384,32 @@ private class RevealFrame(
     val rimColor: Color,
 )
 
-private fun DrawScope.drawPlaneRevealOverlay(
+private fun buildRevealFrameOrNull(
     plane: TransitionPlaneHandle,
     dstSize: IntSize,
     controller: ThemeTransitionController,
-    paths: PlaneClipPaths,
-    clipShape: Shape?,
     rimColor: Color,
+): RevealFrame? {
+    val snapshot = plane.snapshot
+    return if (snapshot != null && controller.isRevealing) {
+        RevealFrame(
+            snapshot = snapshot,
+            dstSize = dstSize,
+            localCenter = controller.revealOriginOnScreen - plane.originOnScreen,
+            radius = controller.currentRadiusPx,
+            progress = controller.progressFraction,
+            rimColor = rimColor,
+        )
+    } else {
+        null
+    }
+}
+
+private fun DrawScope.prepareClipPaths(
+    paths: PlaneClipPaths,
+    frame: RevealFrame,
+    clipShape: Shape?,
 ) {
-    val snapshot = plane.snapshot ?: return
-    val frame = RevealFrame(
-        snapshot = snapshot,
-        dstSize = dstSize,
-        localCenter = controller.revealOriginOnScreen - plane.originOnScreen,
-        radius = controller.currentRadiusPx,
-        progress = controller.progressFraction,
-        rimColor = rimColor,
-    )
     paths.revealOval.reset()
     if (frame.radius > 0f) {
         paths.revealOval.addOval(Rect(center = frame.localCenter, radius = frame.radius))
@@ -398,27 +423,37 @@ private fun DrawScope.drawPlaneRevealOverlay(
                 density = this,
             ),
         )
-        clipPath(paths.outerShape) {
-            drawClippedSnapshotAndRim(frame = frame, revealClipPath = paths.revealOval)
-        }
-    } else {
-        drawClippedSnapshotAndRim(frame = frame, revealClipPath = paths.revealOval)
     }
 }
 
-private fun DrawScope.drawClippedSnapshotAndRim(
+private fun DrawScope.drawClippedSnapshot(
     frame: RevealFrame,
-    revealClipPath: Path,
+    paths: PlaneClipPaths,
+    hasOuterClip: Boolean,
 ) {
-    clipPath(revealClipPath, ClipOp.Difference) {
-        drawImage(
-            image = frame.snapshot,
-            dstSize = frame.dstSize,
-        )
+    if (hasOuterClip) {
+        clipPath(paths.outerShape) {
+            clipPath(paths.revealOval, ClipOp.Difference) {
+                drawImage(image = frame.snapshot, dstSize = frame.dstSize)
+            }
+        }
+    } else {
+        clipPath(paths.revealOval, ClipOp.Difference) {
+            drawImage(image = frame.snapshot, dstSize = frame.dstSize)
+        }
     }
-    if (frame.radius > 0f) {
-        val rimAlpha = RIM_PEAK_ALPHA * (1f - frame.progress.coerceIn(0f, 1f))
-        if (rimAlpha > MIN_VISIBLE_ALPHA) {
+}
+
+private fun DrawScope.drawRevealRim(
+    frame: RevealFrame,
+    paths: PlaneClipPaths,
+    hasOuterClip: Boolean,
+) {
+    if (frame.radius <= 0f) return
+    val rimAlpha = RIM_PEAK_ALPHA * (1f - frame.progress.coerceIn(0f, 1f))
+    if (rimAlpha <= MIN_VISIBLE_ALPHA) return
+    if (hasOuterClip) {
+        clipPath(paths.outerShape) {
             drawCircle(
                 color = frame.rimColor.copy(alpha = rimAlpha),
                 radius = frame.radius,
@@ -426,6 +461,13 @@ private fun DrawScope.drawClippedSnapshotAndRim(
                 style = Stroke(width = RimStrokeWidth.toPx()),
             )
         }
+    } else {
+        drawCircle(
+            color = frame.rimColor.copy(alpha = rimAlpha),
+            radius = frame.radius,
+            center = frame.localCenter,
+            style = Stroke(width = RimStrokeWidth.toPx()),
+        )
     }
 }
 
@@ -434,11 +476,24 @@ internal class TransitionPlaneHandle(
 ) {
     var originOnScreen: Offset = Offset.Zero
     var size: IntSize = IntSize.Zero
+    var capturedSize: IntSize = IntSize.Zero
+        private set
     var hasRecordedFrame: Boolean = false
     var snapshot: ImageBitmap? by mutableStateOf(null)
+        private set
 
     val isCapturable: Boolean
         get() = hasRecordedFrame && size.width > 0 && size.height > 0
+
+    fun installSnapshot(bitmap: ImageBitmap, capturedSize: IntSize) {
+        snapshot = bitmap
+        this.capturedSize = capturedSize
+    }
+
+    fun clearSnapshot() {
+        snapshot = null
+        capturedSize = IntSize.Zero
+    }
 
     fun screenBoundsOrNull(): Rect? {
         if (size.width <= 0 || size.height <= 0) return null
@@ -448,11 +503,13 @@ internal class TransitionPlaneHandle(
         )
     }
 
-    suspend fun captureSnapshot(): ImageBitmap? {
+    suspend fun captureSnapshot(): Pair<ImageBitmap, IntSize>? {
+        val targetSize = size
         if (!isCapturable) return null
-        return runCatching { graphicsLayer.toImageBitmap() }
+        val bitmap = runCatching { graphicsLayer.toImageBitmap() }
             .getOrNull()
             ?.takeIf { it.width > 0 && it.height > 0 }
+        return bitmap?.let { it to targetSize }
     }
 }
 

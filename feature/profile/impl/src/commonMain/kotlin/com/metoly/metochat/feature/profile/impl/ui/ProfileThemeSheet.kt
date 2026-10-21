@@ -28,8 +28,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionOnScreen
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoRadioButton
@@ -127,6 +129,7 @@ private fun ThemeOptionTile(
     val haptics = rememberMetoHaptics()
     val themeTransition = LocalThemeTransitionController.current
     val density = LocalDensity.current
+    val layoutDirection = LocalLayoutDirection.current
     var tileOriginOnScreen by remember { mutableStateOf(Offset.Unspecified) }
     var tileSize by remember { mutableStateOf(IntSize.Zero) }
     var lastPressLocalOffset by remember { mutableStateOf(Offset.Unspecified) }
@@ -161,6 +164,7 @@ private fun ThemeOptionTile(
                     tileSize = tileSize,
                     lastPressLocalOffset = lastPressLocalOffset,
                     radioInsetPx = with(density) { (MetoSpacing.md + RadioIndicatorHalfSize).toPx() },
+                    layoutDirection = layoutDirection,
                 )?.let { origin -> themeTransition?.recordTapOrigin(origin) }
                 lastPressLocalOffset = Offset.Unspecified
                 haptics.selectionChanged()
@@ -176,20 +180,24 @@ private fun ThemeOptionTile(
     )
 }
 
-private fun resolveTileTapOrigin(
+internal fun resolveTileTapOrigin(
     tileOriginOnScreen: Offset,
     tileSize: IntSize,
     lastPressLocalOffset: Offset,
     radioInsetPx: Float,
+    layoutDirection: LayoutDirection = LayoutDirection.Ltr,
 ): Offset? {
     if (tileOriginOnScreen == Offset.Unspecified) return null
     val localOrigin = if (lastPressLocalOffset != Offset.Unspecified) {
         lastPressLocalOffset
     } else {
-        Offset(
-            x = (tileSize.width - radioInsetPx).coerceAtLeast(0f),
-            y = tileSize.height / 2f,
-        )
+        val width = tileSize.width.toFloat()
+        val radioX = if (layoutDirection == LayoutDirection.Rtl) {
+            radioInsetPx.coerceIn(0f, width)
+        } else {
+            (width - radioInsetPx).coerceIn(0f, width)
+        }
+        Offset(x = radioX, y = tileSize.height / 2f)
     }
     return tileOriginOnScreen + localOrigin
 }

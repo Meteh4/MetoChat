@@ -2,6 +2,9 @@
 
 package com.metoly.metochat.feature.profile.impl.ui
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
@@ -166,6 +169,30 @@ class ProfileThemeViewModelTest {
 
         assertEquals(ThemePreference.Dark, themeStore.themePreference.value)
         assertEquals(ThemePreference.Dark, viewModel.state.value.theme)
+    }
+
+    @Test
+    fun `resolveTileTapOrigin mirrors keyboard fallback radio center between LTR and RTL`() {
+        val tileOrigin = Offset(x = 100f, y = 500f)
+        val tileSize = IntSize(width = 800, height = 120)
+
+        val ltrFallback = resolveTileTapOrigin(
+            tileOriginOnScreen = tileOrigin,
+            tileSize = tileSize,
+            lastPressLocalOffset = Offset.Unspecified,
+            radioInsetPx = 42f,
+            layoutDirection = LayoutDirection.Ltr,
+        )
+        val rtlFallback = resolveTileTapOrigin(
+            tileOriginOnScreen = tileOrigin,
+            tileSize = tileSize,
+            lastPressLocalOffset = Offset.Unspecified,
+            radioInsetPx = 42f,
+            layoutDirection = LayoutDirection.Rtl,
+        )
+
+        assertEquals(Offset(x = 858f, y = 560f), ltrFallback)
+        assertEquals(Offset(x = 142f, y = 560f), rtlFallback)
     }
 
     private fun TestScope.createViewModel(

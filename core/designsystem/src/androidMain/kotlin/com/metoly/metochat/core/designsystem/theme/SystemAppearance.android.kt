@@ -5,12 +5,14 @@ package com.metoly.metochat.core.designsystem.theme
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.provider.Settings
 import android.view.View
 import android.view.Window
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.window.DialogWindowProvider
@@ -51,6 +53,16 @@ internal actual fun SystemBarsEffect(darkTheme: Boolean) {
 
 @Composable
 public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?): Unit = Unit
+
+@Composable
+internal actual fun rememberIsReduceMotionEnabled(): Boolean {
+    if (LocalInspectionMode.current) return false
+    val context = LocalContext.current
+    val scale = runCatching {
+        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+    }.getOrDefault(1f)
+    return scale == 0f
+}
 
 private class HostWindow(
     val window: Window,

@@ -6,9 +6,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
+import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
+import platform.UIKit.UIAccessibilityReduceMotionStatusDidChangeNotification
 import platform.UIKit.UIApplication
 import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIWindow
@@ -46,6 +51,25 @@ public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?) {
             center.removeObserver(observer)
         }
     }
+}
+
+@Composable
+internal actual fun rememberIsReduceMotionEnabled(): Boolean {
+    var reduceMotion by remember { mutableStateOf(UIAccessibilityIsReduceMotionEnabled()) }
+    DisposableEffect(Unit) {
+        val center = NSNotificationCenter.defaultCenter
+        val observer = center.addObserverForName(
+            name = UIAccessibilityReduceMotionStatusDidChangeNotification,
+            `object` = null,
+            queue = NSOperationQueue.mainQueue,
+        ) { _ ->
+            reduceMotion = UIAccessibilityIsReduceMotionEnabled()
+        }
+        onDispose {
+            center.removeObserver(observer)
+        }
+    }
+    return reduceMotion
 }
 
 private fun applyIosUserInterfaceStyle(darkThemeOverride: Boolean?) {

@@ -53,8 +53,9 @@ import com.metoly.metochat.core.designsystem.theme.SystemBarsEffect
 /**
  * Remembers a [SheetState] for [MetoGlassModalBottomSheet].
  */
+// Material 3 1.12-alpha03 deprecates rememberModalBottomSheetState while ModalBottomSheet still expects this state.
 @OptIn(ExperimentalMaterial3Api::class)
-@Suppress("DEPRECATION") // Material 3 1.12-alpha03 deprecates rememberModalBottomSheetState while ModalBottomSheet still expects this state.
+@Suppress("DEPRECATION")
 @Composable
 public fun rememberMetoModalBottomSheetState(
     skipPartiallyExpanded: Boolean = false,

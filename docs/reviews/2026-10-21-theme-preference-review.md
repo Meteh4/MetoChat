@@ -223,3 +223,40 @@ Kararlar: **D1 = (A) Canlı önizleme paneli açık kalır**, **D2 = (A) Sade te
 | **P2-6** Kenar durum testleri | (1) `SignOutConfirmed` sonrası temanın korunması, (2) `"  DARK\n"` tel formatı toleransı, (3) `WindowBarStack` iç içe tema sırası, (4) `SheetRestored` + `isSaving` temizliği birim testleri eklendi. | `WindowBarStackTest.kt`, `DefaultThemePreferencesRepositoryTest.kt`, `ProfileThemeViewModelTest.kt` |
 | **P2-7** `dynamicColor` kapsam kararı (D3) | Marka yüzeyleri ve `MetoSettingColors` mücevher disklerinin kontrast kalibrasyonunu korumak amacıyla `dynamicColor` anahtarının v1 kapsam dışı bırakıldığı `ADR 0035`'e işlendi. | `docs/adr/0035-theme-preference.md` |
 
+---
+
+## 9. İkinci Tur Kıdemli Analist İncelemesi — Dal Son Durum & `Eclipse Reveal` Denetimi (`d9c21c0`)
+
+**Denetlenen Kapsam:** `9f8d923..d9c21c0` arasındaki tüm **64 dosya** (`+2811 / -68`), iOS enum düzeltmesi (`cb2030d`), `ThemeTransition.kt` çift düzlemli GPU dairesel geçiş mimarisi (`d9c21c0`) ve açık PR `#14` uyumluluğu.
+
+### 9.1 Genel Değerlendirme
+
+- **Derleme, Mimari Sınırlar & PR `#14` Uyumluluğu:** **Kusursuz (`P0 = 0`)**. `core:model` → `core:domain` → `core:data` → `core:designsystem` → `feature:profile:impl` → `:shared` bağımlılık yönü tamamen temizdir; `UIUserInterfaceStyle` iOS cinterop enum sorunu `cb2030d` ile kapatılmıştır; PR `#14` ile `git apply --check` sıfır çakışmayla geçmektedir.
+- **Performans & Render Mimarisi:** `displayedDarkTheme` iki fazlı mandalı sayesinde `ColorScheme` geçiş başına **yalnızca 1 kez** recompose edilmekte, `LocalMetoOverlayBackdropState` doğrudan `MetoThemeTransitionPlane` içinde kaldığı için `MetoGlassModalBottomSheet` ilk kareden itibaren nihai temanın gerçek bulanıklığını (stale blur olmadan) örneklemektedir.
+
+### 9.2 Tespit Edilen Kalan Kusurlar (`4 P1 + 2 P2`)
+
+| # | Önem | Dosya : Satır | Bulgu & Kök Neden | Kusursuz Çözüm |
+| :--- | :--- | :--- | :--- | :--- |
+| **R2-P1-1** | **P1** *(Görsel Artefakt)* | `ThemeTransition.kt:287-305, 349-368` | **Ardışık tıklamada "Donmuş Halka İzi" (`Frozen Scar Ring`):** `plane.graphicsLayer.record { ... }` hem alt içeriği hem maskelenmiş `snapshot`'ı hem de `1.5.dp` mor kırılma halkasını (`drawCircle`) **aynı `GraphicsLayer` içine** kaydediyor. Kullanıcı `420ms` dolmadan ikinci kez temayı değiştirdiğinde `toImageBitmap()` önceki dalganın mor çizgisini statik piksel olarak yeni `snapshot`'a mühürlüyor; ikinci dalga o yarıçapı geçene kadar ekranda iki halka görünüyor. | `plane.graphicsLayer.record { ... }` yalnızca canlı içerik + `ClipOp.Difference` ile kırpılmış `snapshot`'ı kaydetmeli; `drawCircle` sıvı-cam halkası `drawLayer(plane.graphicsLayer)` çağrısından **sonra** doğrudan `DrawScope` üzerine çizilmelidir. |
+| **R2-P1-2** | **P1** *(Erişilebilirlik & Bellek)* | `ThemeTransition.kt:151-157, 198-246` | **iOS / Android `Reduce Motion` ("Hareketi Azalt") İhlali & Boşa `20+ MB` GPU Readback:** Compose Multiplatform iOS'ta `UIAccessibilityIsReduceMotionEnabled()` ayarını `MotionDurationScale`'e otomatik bağlamadığı için vestibüler hassasiyetli kullanıcılarda tam ekran parlak dalga yine çalışıyor (**WCAG 2.2 SC 2.3.3**). Android'de ise `ANIMATOR_DURATION_SCALE == 0f` iken animasyon `0ms` sürse bile öncesinde `captureAllPlanes()` çalışıp çift tam ekran `ImageBitmap` ayırıyor. | `SystemAppearance.{kt,android.kt,ios.kt,jvm.kt}` üzerinden platform yerel `isReduceMotionEnabled()` kontrolü + `coroutineContext[MotionDurationScale]?.scaleFactor == 0f` kısa devresi eklenmeli; aktifken `captureAllPlanes()` hiç çağrılmadan `0ms` anlık geçiş yapılmalıdır. |
+| **R2-P1-3** | **P1** *(Pencere Boyutlandırma / Rotasyon)* | `ThemeTransition.kt:279-307, 370-389` | **`420ms` Sürerken Pencere Resize / Ekran Döndürmede Görüntü Sünmesi (`Aspect Stretch`):** Masaüstünde pencere kenarı sürüklenirken veya katlanabilir cihaz açılırken `dstSize` değiştiğinde eski boyutta yakalanmış `snapshot` yeni `dstSize` dikdörtgenine sündürülerek çiziliyor ve eski `maxRadius` yeni köşelere yetişemiyor. | `TransitionPlaneHandle` yakalama anındaki `capturedSize: IntSize`'ı saklamalı; çizim anında `plane.capturedSize != dstSize` olduğunda bayat katman anında düşürülüp (`finishReveal()`) temiz canlı içerik gösterilmelidir. |
+| **R2-P1-4** | **P1** *(Çoklu Pencere Bütünlüğü)* | `MetoAlertDialog.kt:129-140` | **`MetoAlertDialog` Penceresinin Dairesel Geçiş Dışında Kalması:** `MetoGlassModalBottomSheet` `MetoThemeTransitionPlane` ile sarıldığı halde `MetoAlertDialog` (`DialogWindowProvider`) sarılmamıştır. Örneğin *Log out* onay diyaloğu açıkken OS teması değiştiğinde arka plan `420ms` dalgayla dönüşürken diyalog kartı `0ms`'de anında sıçrar. | `MetoAlertDialog` içindeki kartı `MetoThemeTransitionPlane(clipShape = MaterialTheme.shapes.extraLarge)` ile sarıp `SystemBarsEffect`'i `transitionController?.barsDarkTheme` ile senkronize edin. |
+| **R2-P2-1** | **P2** *(RTL Yerelleştirme)* | `ProfileThemeSheet.kt:169-192` | **RTL Dillerde Ters Radyo Merkezi:** `resolveTileTapOrigin` klavye/TalkBack geri dönüşünde her zaman sağ kenarı (`tileSize.width - radioInsetPx`) hedefliyor; `LayoutDirection.Rtl`'de radyo düğmesi sol kenardadır (`x = radioInsetPx`). | `resolveTileTapOrigin`'e `layoutDirection: LayoutDirection` parametresi ekleyip birim testle doğrulayın. |
+| **R2-P2-2** | **P2** *(Stil Hijyeni)* | `MetoGlassModalBottomSheet.kt:57` | `@Suppress("DEPRECATION")` satırı `141` karakter (`> 140`). | Yorumu üst satıra alıp tüm dal genelinde `<= 120` karakter standardına indirin. |
+
+---
+
+## 10. Ek 2 — İkinci Tur Düzeltmeleri (Tam Kapanış)
+
+| Bulgu | Uygulanan Kapanış | Dosya(lar) |
+| :--- | :--- | :--- |
+| **R2-P1-1** Donmuş Halka İzi (`Frozen Scar Ring`) | `drawRevealRim` (`1.5.dp` kırılma halkası) `plane.graphicsLayer.record { ... }` dışına, `drawLayer(plane.graphicsLayer)` sonrasına taşındı; ardışık kesmelerde yeni `snapshot` içine asla halka izi kazınmıyor. | `ThemeTransition.kt` |
+| **R2-P1-2** `Reduce Motion` & GPU Readback | `SystemAppearance.{kt,android.kt,ios.kt,jvm.kt}` üzerinden platform yerel `rememberIsReduceMotionEnabled()` (`ANIMATOR_DURATION_SCALE == 0f`, `UIAccessibilityIsReduceMotionEnabled()` + canlı bildirim dinleyicisi, AWT masaüstü özelliği) + `MotionDurationScale == 0f` kontrolü eklendi; aktifken `captureAllPlanes()` tamamen atlanıp `0` bellek / `0ms` geçiş yapılıyor. | `SystemAppearance.{kt,android.kt,ios.kt,jvm.kt}`, `ThemeTransition.kt` |
+| **R2-P1-3** Pencere Resize / Ekran Dönüşü | `TransitionPlaneHandle.capturedSize` eklendi; çizim sırasında `plane.capturedSize != dstSize` saptandığında eski boyuttaki snapshot sündürülmeden anında temizleniyor. | `ThemeTransition.kt` |
+| **R2-P1-4** `MetoAlertDialog` Çoklu Pencere Katılımı | `DialogCard` tam kart sınırlarında `MetoThemeTransitionPlane(clipShape = cardShape)` ile sarıldı ve `Dialog` penceresinin `SystemBarsEffect` çağrısı dalga saatiyle senkronize edildi. | `MetoAlertDialog.kt` |
+| **R2-P2-1** RTL Klavye / Ekran Okuyucu Merkezi | `resolveTileTapOrigin` içine `layoutDirection: LayoutDirection` desteği eklendi (`Ltr` sağ radyo merkezi, `Rtl` sol radyo merkezi) ve `ProfileThemeViewModelTest` ile doğrulandı. | `ProfileThemeSheet.kt`, `ProfileThemeViewModelTest.kt` |
+| **R2-P2-2** Satır Uzunluğu & Dokümantasyon Hijyeni | `MetoGlassModalBottomSheet.kt` satır uzunluğu düzeltildi (`0` satır `> 140` tüm dal genelinde) ve `ADR 0035 §5` güncellendi. | `MetoGlassModalBottomSheet.kt`, `docs/adr/0035-theme-preference.md` |
+
+
+

@@ -84,22 +84,24 @@ palette before swiping or tapping outside to dismiss. `ProfileDestination` persi
 `ProfileSheet` across OS process death via `rememberSaveable`, sanitizing transient `isSaving` flags
 on restoration.
 
-### 5. Dual-plane GPU circular reveal ("Eclipse Reveal", `core:designsystem`)
+### 5. Multi-plane GPU circular reveal ("Eclipse Reveal", `core:designsystem`)
 
 Interpolating 36 `ColorScheme` colors with `animateColorAsState` would recompose the entire screen
 tree and every Haze glass surface on every frame (`R-MOT-4`, `R-PERF-5`) while washing `#131318` ↔
 `#FBF8FF` through mid-gray mud. Instead, `MetoThemeTransitionHost` (`ThemeTransition.kt`) and
-`MetoThemeTransitionPlane` drive a shared-clock GPU snapshot reveal across **both** the root `App`
-window and any open `MetoGlassModalBottomSheet` (`DialogWindowProvider`) window:
+`MetoThemeTransitionPlane` drive a shared-clock GPU snapshot reveal across the root `App` window and
+any open overlay window (`MetoGlassModalBottomSheet`, `MetoAlertDialog`):
 
 - Before `displayedDarkTheme` changes, every registered plane captures its hardware `GraphicsLayer`
   (`toImageBitmap()`) concurrently, then switches the underlying theme in **one single
-  recomposition**.
-- Each plane clips out an expanding circle centered at `revealOriginOnScreen - plane.originOnScreen`
-  using `ClipOp.Difference` with a subtle `1.5.dp` refractive primary rim at native `60/120Hz` purely
-  in `DrawScope`, so the wave crosses seamlessly from the bottom sheet into the screen behind it.
-- Touch taps radiate from the exact fingertip pixel (`PointerEventPass.Initial`), keyboard and
-  screen-reader activations radiate from the selected `MetoRadioButton`, and OS-triggered `System`
-  changes radiate from the center of `MetoStarBackdrop` (`x = 12%, y = 14%`). Input remains 100%
-  unblocked and mid-flight re-taps capture the composited partial wave without jumping.
+  recomposition**. When the operating system's Reduce / Remove Motion setting is enabled
+  (`ANIMATOR_DURATION_SCALE == 0f`, `UIAccessibilityIsReduceMotionEnabled()`, or
+  `MotionDurationScale == 0f`), bitmap capture is skipped completely and the switch happens in `0ms`.
+- Each plane records its live content + `ClipOp.Difference` masked snapshot inside its
+  `GraphicsLayer` and draws the `1.5.dp` refractive primary rim **outside** the recorded layer, so
+  rapid mid-flight interruptions capture the partial wave cleanly without baking frozen ring marks.
+  If a window resizes or rotates mid-wave, stale-aspect snapshots drop immediately.
+- Touch taps radiate from the exact fingertip pixel (`PointerEventPass.Initial`), LTR/RTL keyboard
+  and screen-reader activations radiate from the selected `MetoRadioButton`, and OS-triggered
+  `System` changes radiate from the center of `MetoStarBackdrop` (`x = 12%, y = 14%`).
 
