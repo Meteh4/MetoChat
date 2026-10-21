@@ -15,6 +15,10 @@ import com.metoly.metochat.core.domain.notification.usecase.ObservePushChannelUs
 import com.metoly.metochat.core.domain.notification.usecase.ObservePushPermissionUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
+import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
+import com.metoly.metochat.core.domain.presence.usecase.ObservePresenceVisibilityUseCase
+import com.metoly.metochat.core.domain.presence.usecase.RefreshPresenceVisibilityUseCase
+import com.metoly.metochat.core.domain.presence.usecase.SetPresenceVisibilityUseCase
 import com.metoly.metochat.core.domain.settings.repository.ThemePreferencesRepository
 import com.metoly.metochat.core.domain.settings.usecase.ObserveThemePreferenceUseCase
 import com.metoly.metochat.core.domain.settings.usecase.SetThemePreferenceUseCase
@@ -72,6 +76,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
@@ -323,6 +328,9 @@ class ProfileDataExportViewModelTest {
                 AppResult.Success(Unit)
             override suspend fun revokeOthers(): AppResult<Int, DeviceSessionError> = AppResult.Success(0)
         }
+        val presenceRepository = object : PresenceRepository {
+            override fun observeOnlineUserIds(): Flow<Set<UserId>> = emptyFlow()
+        }
         val viewModel = ProfileViewModel(
             observeAuthState = ObserveAuthStateUseCase(sessionRepository),
             observeCurrentUserProfile = ObserveCurrentUserProfileUseCase(userRepository),
@@ -338,7 +346,7 @@ class ProfileDataExportViewModelTest {
             updateAvatar = UpdateAvatarUseCase(profileRepository),
             removeAvatar = RemoveAvatarUseCase(profileRepository),
             checkUsernameAvailability = CheckUsernameAvailabilityUseCase(profileRepository),
-            signOut = SignOutUseCase(sessionRepository, pushRegistration),
+            signOut = SignOutUseCase(sessionRepository, pushRegistration, presenceRepository),
             sendAccountDeletionCode = SendAccountDeletionCodeUseCase(sessionRepository),
             deleteAccount = DeleteAccountUseCase(profileRepository, sessionRepository),
             observeLatestDataExportJob = ObserveLatestDataExportJobUseCase(dataExportRepository),
@@ -347,6 +355,9 @@ class ProfileDataExportViewModelTest {
             downloadDataExportArchive = DownloadDataExportArchiveUseCase(dataExportRepository),
             observeDeviceSessions = ObserveDeviceSessionsUseCase(deviceSessionRepository),
             refreshDeviceSessions = RefreshDeviceSessionsUseCase(deviceSessionRepository),
+            observePresenceVisibility = ObservePresenceVisibilityUseCase(presenceRepository),
+            refreshPresenceVisibility = RefreshPresenceVisibilityUseCase(presenceRepository),
+            setPresenceVisibility = SetPresenceVisibilityUseCase(presenceRepository),
         )
         backgroundScope.launch { viewModel.state.collect {} }
         harness.viewModel = viewModel

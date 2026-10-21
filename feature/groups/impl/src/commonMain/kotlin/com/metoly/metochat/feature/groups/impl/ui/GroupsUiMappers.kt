@@ -4,6 +4,7 @@ package com.metoly.metochat.feature.groups.impl.ui
 
 import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 
 internal fun ConversationPreview.toGroupRowUi(): GroupRowUi = GroupRowUi(
@@ -14,17 +15,24 @@ internal fun ConversationPreview.toGroupRowUi(): GroupRowUi = GroupRowUi(
     photoPath = groupPhotoPath,
 )
 
-internal fun UserProfile.toGroupFriendUi(): GroupFriendUi = GroupFriendUi(
+internal fun UserProfile.toGroupFriendUi(
+    onlineUserIds: Set<UserId> = emptySet(),
+): GroupFriendUi = GroupFriendUi(
     id = id.value,
     title = displayName?.takeIf(String::isNotBlank) ?: "@$username",
     handle = "@$username",
     avatarUrl = avatarUrl,
+    isOnline = id in onlineUserIds,
 )
 
-internal fun ConversationParticipant.toGroupMemberUi(): GroupMemberUi = GroupMemberUi(
+internal fun ConversationParticipant.toGroupMemberUi(
+    onlineUserIds: Set<UserId> = emptySet(),
+    currentUserId: UserId? = null,
+): GroupMemberUi = GroupMemberUi(
     id = profile.id.value,
     title = profile.displayName?.takeIf(String::isNotBlank) ?: "@${profile.username}",
     handle = "@${profile.username}",
     avatarUrl = profile.avatarUrl,
     role = role,
+    isOnline = if (profile.id == currentUserId) null else profile.id in onlineUserIds,
 )

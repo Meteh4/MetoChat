@@ -33,4 +33,7 @@ public object MetoSettingColors {
 
     /** Signed-in devices & sessions (ADR 0038). */
     public val Sessions: Color = Color(0xFF64748B)
+
+    /** Audience visibility & presence privacy controls (ADR 0039). */
+    public val Privacy: Color = Color(0xFF14B8A6)
 }

@@ -150,7 +150,7 @@
     <string name="profile_data_export_description">Request a portable .zip archive containing your profile, friend connections, blocked accounts, conversations, messages, stickers, and 24-hour signed media links.</string>
     <string name="profile_data_export_privacy_caption">Archives are generated asynchronously and remain available for 24 hours. You can request one export every 24 hours.</string>
     <string name="profile_data_export_included_section">WHAT IS INCLUDED</string>
-    <string name="profile_data_export_included_profile">Account identity, profile details, and notification preferences</string>
+    <string name="profile_data_export_included_profile">Account identity, profile details, presence privacy, and notification preferences</string>
     <string name="profile_data_export_included_social">Friends, friend requests, and accounts you have blocked</string>
     <string name="profile_data_export_included_messages">Conversations, visible messages, reactions, stars, and poll votes</string>
     <string name="profile_data_export_included_media">Sticker packs and 24-hour signed download links for media</string>
@@ -254,4 +254,18 @@
     <string name="profile_devices_loading">Loading your devices…</string>
     <string name="profile_devices_empty_title">No devices yet</string>
     <string name="profile_devices_empty_body">Devices appear here as soon as you sign in on them.</string>
+
+    <!-- Presence & last-seen privacy (ADR 0039) -->
+    <string name="profile_presence_privacy_title">Last seen &amp; online</string>
+    <string name="profile_presence_privacy_subtitle">Choose who can see when you are online or were last active.</string>
+    <string name="profile_presence_privacy_everyone">Everyone</string>
+    <string name="profile_presence_privacy_everyone_description">Anyone on MetoChat who hasn\'t blocked or been blocked by you</string>
+    <string name="profile_presence_privacy_friends">Friends</string>
+    <string name="profile_presence_privacy_friends_description">Only accepted friends can see your online status and last seen</string>
+    <string name="profile_presence_privacy_nobody">Nobody</string>
+    <string name="profile_presence_privacy_nobody_description">Hide your online status and last seen from everyone</string>
+    <string name="profile_presence_privacy_reciprocity_note">If you don\'t share your last seen and online status with someone, you won\'t be able to see theirs either. Blocked accounts never see each other\'s status.</string>
+    <string name="profile_presence_privacy_error_network">You are offline. Presence privacy changes need a connection.</string>
+    <string name="profile_presence_privacy_error_session_expired">Your session expired. Sign in again to change privacy settings.</string>
+    <string name="profile_presence_privacy_error_unknown">Couldn\'t save your privacy setting. Please try again.</string>
 </resources>

@@ -6,6 +6,13 @@
     <string name="ui_paging_load_failed">Couldn’t load more</string>
     <string name="ui_paging_retry">Retry</string>
     <string name="ui_connectivity_waiting">Waiting for network…</string>
+    <!-- Shared presence and last-seen status texts (ADR 0039). -->
+    <string name="ui_presence_online">Online</string>
+    <string name="ui_presence_last_seen_just_now">Last seen just now</string>
+    <string name="ui_presence_last_seen_minutes_ago">Last seen %1$dm ago</string>
+    <string name="ui_presence_last_seen_today_at">Last seen today at %1$s</string>
+    <string name="ui_presence_last_seen_yesterday_at">Last seen yesterday at %1$s</string>
+    <string name="ui_presence_last_seen_on_date">Last seen %1$s</string>
     <!-- In-app notification banner: the foreground counterpart of a push notification. -->
     <string name="ui_notification_new_message">New message</string>
     <string name="ui_notification_photo">Photo</string>

@@ -22,6 +22,7 @@ import com.metoly.metochat.core.domain.group.usecase.RenameGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.UpdateGroupMemberRoleUseCase
 import com.metoly.metochat.core.domain.group.usecase.UpdateGroupPhotoUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
+import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
@@ -71,6 +72,7 @@ internal class GroupsViewModel(
     loadMoreFriends: LoadMoreFriendsUseCase,
     searchFriends: SearchFriendsUseCase,
     observeConnectivity: ObserveConnectivityUseCase,
+    observeOnlineUsers: ObserveOnlineUsersUseCase,
     observeCurrentUserProfile: ObserveCurrentUserProfileUseCase,
     private val createGroup: CreateGroupUseCase,
     private val renameGroup: RenameGroupUseCase,
@@ -171,14 +173,20 @@ internal class GroupsViewModel(
     private val pagingStatus = combine(groupsLoadMore.status, friendsLoadMore.status) { group, friend ->
         group to friend
     }
+    private val presenceAndConnectivity = combine(
+        observeConnectivity().onStart { emit(true) },
+        observeOnlineUsers().onStart { emit(emptySet()) },
+    ) { online, onlineUsers ->
+        online to onlineUsers
+    }
 
     val state: StateFlow<GroupsUiState> = combine(
         pages,
         pagingStatus,
-        observeConnectivity().onStart { emit(true) },
+        presenceAndConnectivity,
         observeCurrentUserProfile(),
         local,
-    ) { page, (groupLoadStatus, friendLoadStatus), online, currentUser, localState ->
+    ) { page, (groupLoadStatus, friendLoadStatus), (online, onlineUsers), currentUser, localState ->
         val (groupPage, friendPage, search) = page
         val visibleGroups = groupPage.items.filter { it.kind == ConversationKind.Group }
         val groupRows = visibleGroups.map { it.toGroupRowUi() }.toImmutableList()
@@ -190,7 +198,7 @@ internal class GroupsViewModel(
             !search.isLoaded -> emptyList()
             else -> MetoUserSearch.filter(friendPage.items, search.query)
         }
-        val friendOptions = shownFriends.map { it.toGroupFriendUi() }.toImmutableList()
+        val friendOptions = shownFriends.map { it.toGroupFriendUi(onlineUsers) }.toImmutableList()
         val canLoadMoreFriends = if (search.isActive) search.hasMore else friendPage.hasMore
         // The pager's status while the list itself is shown, the search's own one while a query runs.
         val friendLoadMoreStatus = if (search.isActive) search.status else friendLoadStatus
@@ -207,7 +215,9 @@ internal class GroupsViewModel(
                 isCreating = active.isCreating,
                 friendQuery = search.query,
                 hasFriends = friendPage.items.isNotEmpty(),
-                selectedFriends = active.selectedFriends.values.toImmutableList(),
+                selectedFriends = active.selectedFriends.values
+                    .map { it.copy(isOnline = UserId(it.id) in onlineUsers) }
+                    .toImmutableList(),
                 photoUri = active.photo?.uri,
             )
             is GroupsLocalDialog.Manage -> {
@@ -218,7 +228,7 @@ internal class GroupsViewModel(
                     val memberIds = group.participants.mapTo(mutableSetOf()) { it.profile.id.value }
                     val members = group.participants
                         .sortedByDescending { it.role == ConversationRole.Admin }
-                        .map { it.toGroupMemberUi() }
+                        .map { it.toGroupMemberUi(onlineUserIds = onlineUsers, currentUserId = currentUser?.id) }
                     GroupDialogUi.Manage(
                         groupId = active.groupId,
                         title = group.title.orEmpty(),
@@ -232,7 +242,9 @@ internal class GroupsViewModel(
                         friends = friendOptions.filterNot { it.id in memberIds }.toImmutableList(),
                         isFriendsLoading = if (search.isActive) !search.isLoaded else !friendPage.isLoaded,
                         selectedFriendIds = active.selectedFriends.keys,
-                        selectedFriends = active.selectedFriends.values.toImmutableList(),
+                        selectedFriends = active.selectedFriends.values
+                            .map { it.copy(isOnline = UserId(it.id) in onlineUsers) }
+                            .toImmutableList(),
                         canLoadMoreFriends = canLoadMoreFriends,
                         friendLoadMoreStatus = friendLoadMoreStatus,
                         isAddingMembers = active.isAddingMembers,

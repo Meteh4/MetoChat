@@ -43,6 +43,7 @@ val chatFeatureModule: Module = module {
             observeMessages = get(),
             observeTypingUsers = get(),
             observeOnlineUsers = get(),
+            observeUserPresence = get(),
             loadOlderMessages = get(),
             searchMessages = get(),
             sendMessage = get(),
@@ -111,7 +112,27 @@ val chatFeatureModule: Module = module {
     }
     // What another screen asks of a chat (the contact info's "search in chat"): one for the app.
     single { ChatOpenIntents() }
-    factoryOf(::ContactInfoUseCases)
+    factory {
+        ContactInfoUseCases(
+            getUserProfile = get(),
+            observeConversation = get(),
+            observeConversations = get(),
+            observeOnlineUsers = get(),
+            observeUserPresence = get(),
+            observePresenceVisibility = get(),
+            observeRelationship = get(),
+            sendFriendRequest = get(),
+            respondToFriendRequest = get(),
+            removeFriend = get(),
+            blockUser = get(),
+            reportUser = get(),
+            observeConversationMedia = get(),
+            observeGroups = get(),
+            setConversationMuted = get(),
+            deleteConversation = get(),
+            createDirectConversation = get(),
+        )
+    }
     viewModel { (userId: String, conversationId: String?) ->
         ContactInfoViewModel(
             userId = UserId(userId),

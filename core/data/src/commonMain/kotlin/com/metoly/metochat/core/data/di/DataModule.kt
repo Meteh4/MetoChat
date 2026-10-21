@@ -204,12 +204,17 @@ public val dataModule: Module = module {
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
     }
-    single<PresenceRepository> {
+    // Eager: foreground presence heartbeats and clean disconnects run automatically for the signed-in
+    // account without waiting for a specific screen to observe peer status (ADR 0039).
+    single<PresenceRepository>(createdAtStart = true) {
         SupabasePresenceRepository(
             remote = get(),
             sessionRepository = get(),
+            liveUpdates = get(),
             network = get(),
+            preferences = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
+            clock = get(),
         )
     }
     single<LocalFileStore> { FileKitLocalFileStore() }

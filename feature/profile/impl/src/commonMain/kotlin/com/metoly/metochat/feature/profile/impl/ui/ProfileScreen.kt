@@ -138,6 +138,9 @@ internal fun ProfileDestination(
             ProfileEffect.NotificationsHiddenBySystem -> scope.launch {
                 toastState.show(getString(Res.string.profile_notifications_hidden_by_system), MetoToastKind.Error)
             }
+            is ProfileEffect.PresenceVisibilityFailed -> scope.launch {
+                toastState.show(getString(effect.error.message()), MetoToastKind.Error)
+            }
             ProfileEffect.DeleteAccountCodeSent -> scope.launch {
                 toastState.show(getString(Res.string.profile_delete_account_code_sent), MetoToastKind.Success)
             }
@@ -325,6 +328,11 @@ private fun ProfileSheets(
         ProfileSheet.Theme -> ProfileThemeSheet(
             theme = state.theme,
             onAction = onAction,
+        )
+        ProfileSheet.PresencePrivacy -> ProfilePresencePrivacySheet(
+            visibility = state.presenceVisibility,
+            onSelect = { selected -> onAction(ProfileAction.PresenceVisibilitySelected(selected)) },
+            onDismiss = { onAction(ProfileAction.SheetDismissed) },
         )
         is ProfileSheet.DeleteAccount -> ProfileDeleteAccountSheet(
             sheet = sheet,

@@ -10,8 +10,10 @@ import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.friend.ReportReason
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.notification.MuteDuration
+import com.metoly.metochat.core.model.presence.PresenceVisibility
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.time.DateLabel
+import com.metoly.metochat.core.ui.time.PresenceStatusLabel
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.serialization.Serializable
@@ -38,6 +40,8 @@ internal data class ContactInfoUi(
     val profile: ContactProfileUi? = null,
     val isUnavailable: Boolean = false,
     val isOnline: Boolean = false,
+    val presenceStatus: PresenceStatusLabel? = null,
+    val ownPresenceRestriction: OwnPresenceRestrictionUi? = null,
     val conversationId: String? = null,
     val muteEnd: MuteEndUi? = null,
     val relationship: RelationshipUi = RelationshipUi.Unknown,
@@ -50,6 +54,32 @@ internal data class ContactInfoUi(
 ) {
     val isMuted: Boolean get() = muteEnd != null
     val isLoading: Boolean get() = profile == null && !isUnavailable
+}
+
+/**
+ * Self-caused reciprocity explanation when presence is hidden strictly due to the viewer's own
+ * visibility setting — computed exclusively from viewer-owned fields so zero information about the
+ * contact's private settings or block state is ever disclosed.
+ */
+@Serializable
+internal enum class OwnPresenceRestrictionUi {
+    HiddenBecauseNobody,
+    HiddenBecauseFriendsOnly,
+}
+
+internal fun resolveOwnPresenceRestriction(
+    ownVisibility: PresenceVisibility,
+    relationship: RelationshipUi,
+    isBlockedByMe: Boolean,
+): OwnPresenceRestrictionUi? {
+    if (isBlockedByMe) return null
+    return when {
+        ownVisibility == PresenceVisibility.NOBODY -> OwnPresenceRestrictionUi.HiddenBecauseNobody
+        ownVisibility == PresenceVisibility.FRIENDS &&
+            relationship != RelationshipUi.Friends &&
+            relationship != RelationshipUi.Unknown -> OwnPresenceRestrictionUi.HiddenBecauseFriendsOnly
+        else -> null
+    }
 }
 
 /** Until when the chat is muted, ready for display. */
@@ -250,6 +280,8 @@ internal data class ContactSurroundings(
     val media: ContactMediaUi,
     val groups: ImmutableList<CommonGroupUi>,
     val isOnline: Boolean,
+    val presenceStatus: PresenceStatusLabel? = null,
+    val ownVisibility: PresenceVisibility = PresenceVisibility.EVERYONE,
 )
 
 /** What the screen alone decides: the open dialog, the running action, the photo full screen. */

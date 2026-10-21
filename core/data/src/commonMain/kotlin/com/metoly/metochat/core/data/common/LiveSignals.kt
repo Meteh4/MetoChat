@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.retryWhen
  * of ending: an ended signal flow would silently stop every live update of the screen. Every new
  * subscription signals at once when joined, so the caller refetches what it missed.
  */
-internal fun Flow<Unit>.keepListening(log: Logger, description: String): Flow<Unit> =
+internal fun <T> Flow<T>.keepListening(log: Logger, description: String): Flow<T> =
     retryWhen { error, attempt ->
         val wait = retryDelay(attempt.toInt())
         log.w(error) { "Live updates of $description failed; listening again in $wait" }

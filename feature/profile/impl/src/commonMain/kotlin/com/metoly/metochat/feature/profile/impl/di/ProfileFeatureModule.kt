@@ -41,6 +41,9 @@ val profileFeatureModule: Module = module {
             downloadDataExportArchive = get(),
             observeDeviceSessions = get(),
             refreshDeviceSessions = get(),
+            observePresenceVisibility = get(),
+            refreshPresenceVisibility = get(),
+            setPresenceVisibility = get(),
         )
     }
     // Spelled out: the view model's time zone is a default of its own, not something Koin resolves.

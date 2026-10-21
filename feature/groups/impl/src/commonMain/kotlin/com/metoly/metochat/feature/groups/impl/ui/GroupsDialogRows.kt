@@ -80,6 +80,7 @@ internal fun GroupFriendSelectionRow(
         title = friend.title,
         avatarUrl = friend.avatarUrl,
         supportingText = friend.handle,
+        isOnline = friend.isOnline,
         onClick = {
             haptics.toggled(!selected)
             onClick()
@@ -113,6 +114,7 @@ internal fun GroupMemberRow(
         title = member.title,
         avatarUrl = member.avatarUrl,
         supportingText = member.handle,
+        isOnline = if (isCurrentUser) null else member.isOnline,
         onClick = onOpen,
         enabled = enabled,
         trailing = {

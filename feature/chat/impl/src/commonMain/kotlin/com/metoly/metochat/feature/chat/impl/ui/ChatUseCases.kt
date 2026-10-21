@@ -37,6 +37,7 @@ import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
+import com.metoly.metochat.core.domain.presence.usecase.ObserveUserPresenceUseCase
 
 /** Everything the chat screen can do, grouped to keep the ViewModel constructor readable. */
 internal class ChatUseCases(
@@ -44,6 +45,7 @@ internal class ChatUseCases(
     val observeMessages: ObserveMessagesUseCase,
     val observeTypingUsers: ObserveTypingUsersUseCase,
     val observeOnlineUsers: ObserveOnlineUsersUseCase,
+    val observeUserPresence: ObserveUserPresenceUseCase,
     val loadOlderMessages: LoadOlderMessagesUseCase,
     val searchMessages: SearchMessagesUseCase,
     val sendMessage: SendMessageUseCase,

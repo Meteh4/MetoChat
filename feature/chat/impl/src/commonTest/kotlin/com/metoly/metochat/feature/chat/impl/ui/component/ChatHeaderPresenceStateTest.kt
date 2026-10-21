@@ -1,0 +1,89 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.feature.chat.impl.ui.component
+
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationKind
+import com.metoly.metochat.core.model.conversation.ConversationParticipant
+import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.core.ui.time.PresenceStatusLabel
+import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+class ChatHeaderPresenceStateTest {
+
+    private val me = UserProfile(id = UserId("me"), username = "me", displayName = "Me")
+    private val alice = UserProfile(id = UserId("alice"), username = "alice", displayName = "Alice")
+    private val bob = UserProfile(id = UserId("bob"), username = "bob", displayName = "Bob")
+
+    @Test
+    fun `group header excludes viewer from onlineMemberCount and updates subtitle states cleanly`() {
+        val group = ConversationPreview(
+            id = ConversationId("group-1"),
+            kind = ConversationKind.Group,
+            title = "Design Team",
+            participants = listOf(
+                ConversationParticipant(profile = me, role = ConversationRole.Admin),
+                ConversationParticipant(profile = alice, role = ConversationRole.Admin),
+                ConversationParticipant(profile = bob, role = ConversationRole.Member),
+            ),
+        )
+
+        // Only self is online -> onlineMemberCount is 0 -> "3 members".
+        val noneOtherOnline = group.toChatHeaderUi(onlineUserIds = setOf(me.id), viewerId = me.id)!!
+        assertEquals(0, noneOtherOnline.onlineMemberCount)
+        assertEquals(
+            GroupSubtitleState.MembersOnly(memberCount = 3),
+            resolveGroupSubtitleState(peer = noneOtherOnline, isPeerTyping = false),
+        )
+
+        // Alice and Bob are online -> onlineMemberCount is 2 -> "3 members · 2 online".
+        val twoOnline = group.toChatHeaderUi(
+            onlineUserIds = setOf(me.id, alice.id, bob.id),
+            viewerId = me.id,
+        )!!
+        assertEquals(2, twoOnline.onlineMemberCount)
+        assertEquals(
+            GroupSubtitleState.MembersWithOnline(memberCount = 3, onlineCount = 2),
+            resolveGroupSubtitleState(peer = twoOnline, isPeerTyping = false),
+        )
+
+        // Typing overrides online count cleanly until typing stops.
+        assertEquals(
+            GroupSubtitleState.Typing,
+            resolveGroupSubtitleState(peer = twoOnline, isPeerTyping = true),
+        )
+    }
+
+    @Test
+    fun `direct peer header prioritizes typing over presence and falls back to handle when hidden`() {
+        assertEquals(
+            PeerStatusState.Typing,
+            resolvePeerStatusState(
+                isPeerOnline = true,
+                peerPresenceStatus = PresenceStatusLabel.Online,
+                isPeerTyping = true,
+            ),
+        )
+        assertEquals(
+            PeerStatusState.ActivePresence(PresenceStatusLabel.MinutesAgo(5)),
+            resolvePeerStatusState(
+                isPeerOnline = false,
+                peerPresenceStatus = PresenceStatusLabel.MinutesAgo(5),
+                isPeerTyping = false,
+            ),
+        )
+        assertEquals(
+            PeerStatusState.HandleFallback,
+            resolvePeerStatusState(
+                isPeerOnline = false,
+                peerPresenceStatus = null,
+                isPeerTyping = false,
+            ),
+        )
+    }
+}

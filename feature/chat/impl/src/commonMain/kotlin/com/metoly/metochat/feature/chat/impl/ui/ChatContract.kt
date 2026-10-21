@@ -16,6 +16,7 @@ import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.core.ui.time.PresenceStatusLabel
 import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
@@ -195,6 +196,7 @@ internal data class ChatSearchUi(
 internal data class ChatUiState(
     val peer: ChatPeerUi? = null,
     val isPeerOnline: Boolean = false,
+    val peerPresenceStatus: PresenceStatusLabel? = null,
     val isPeerTyping: Boolean = false,
     val isUnavailable: Boolean = false,
     val isLoading: Boolean = true,

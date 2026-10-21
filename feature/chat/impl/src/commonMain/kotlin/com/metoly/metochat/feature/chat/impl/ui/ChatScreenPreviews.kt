@@ -58,7 +58,29 @@ private fun ChatConversationDarkPreview() {
 @Preview
 @Composable
 private fun ChatConversationLightPreview() {
-    ChatPreview(ChatUiState(peer = PreviewPeer, isLoading = false, items = PreviewItems), darkTheme = false)
+    ChatPreview(
+        ChatUiState(
+            peer = PreviewPeer,
+            peerPresenceStatus = com.metoly.metochat.core.ui.time.PresenceStatusLabel.MinutesAgo(5),
+            isLoading = false,
+            items = PreviewItems,
+        ),
+        darkTheme = false,
+    )
+}
+
+@Preview
+@Composable
+private fun ChatLastSeenYesterdayDarkPreview() {
+    ChatPreview(
+        ChatUiState(
+            peer = PreviewPeer,
+            peerPresenceStatus = com.metoly.metochat.core.ui.time.PresenceStatusLabel.YesterdayAt("21:40"),
+            isLoading = false,
+            items = PreviewItems,
+        ),
+        darkTheme = true,
+    )
 }
 
 @Preview

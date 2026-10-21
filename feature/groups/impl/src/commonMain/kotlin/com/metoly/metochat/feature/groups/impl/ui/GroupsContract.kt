@@ -47,6 +47,7 @@ internal data class GroupFriendUi(
     val title: String,
     val handle: String,
     val avatarUrl: String?,
+    val isOnline: Boolean = false,
 )
 
 @Immutable
@@ -57,6 +58,7 @@ internal data class GroupMemberUi(
     val handle: String,
     val avatarUrl: String?,
     val role: ConversationRole,
+    val isOnline: Boolean? = null,
 )
 
 @Immutable

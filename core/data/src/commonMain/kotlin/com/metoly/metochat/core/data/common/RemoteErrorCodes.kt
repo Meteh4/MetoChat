@@ -67,5 +67,8 @@ internal object RemoteErrorCodes {
     /** The device session to revoke is not a live session of the caller (ADR 0038). */
     const val DEVICE_SESSION_NOT_FOUND: String = "MC029"
 
+    /** `set_presence_visibility`: visibility is not `everyone`, `friends`, or `nobody` (ADR 0039). */
+    const val INVALID_PRESENCE_VISIBILITY: String = "MC030"
+
     const val NOT_AUTHENTICATED: String = "MC401"
 }
