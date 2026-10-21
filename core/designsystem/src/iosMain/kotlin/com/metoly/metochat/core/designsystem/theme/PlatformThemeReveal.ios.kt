@@ -60,9 +60,18 @@ internal actual fun startPlatformWindowReveal(
     rimColor: Color,
 ): PlatformWindowRevealHandle? {
     val windows = findActiveIosWindows()
-    val topWindow = windows.lastOrNull()
-    val geometry = resolveScreenRevealGeometry(topWindow, tapOriginOnScreenPx, density) ?: return null
+    val topWindow = windows.lastOrNull() ?: return null
+    return resolveScreenRevealGeometry(topWindow, tapOriginOnScreenPx, density)?.let { geometry ->
+        mountOpaqueCurtainOnTopWindow(windows = windows, topWindow = topWindow, geometry = geometry, rimColor = rimColor)
+    }
+}
 
+private fun mountOpaqueCurtainOnTopWindow(
+    windows: List<UIWindow>,
+    topWindow: UIWindow,
+    geometry: IosRevealGeometry,
+    rimColor: Color,
+): PlatformWindowRevealHandle? {
     val previousOverlay = activeIosRevealOverlay
     previousOverlay?.hideRimForCapture()
 
@@ -134,11 +143,11 @@ private class IosRevealGeometry(
 }
 
 private fun resolveScreenRevealGeometry(
-    topWindow: UIWindow?,
+    topWindow: UIWindow,
     tapOriginOnScreenPx: Offset?,
     density: Float,
 ): IosRevealGeometry? {
-    val screenBounds = topWindow?.screen?.bounds ?: return null
+    val screenBounds = topWindow.screen.bounds
     val screenWidthPt = screenBounds.useContents { size.width }
     val screenHeightPt = screenBounds.useContents { size.height }
     val safeDensity = density.coerceAtLeast(1f)
