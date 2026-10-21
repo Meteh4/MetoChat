@@ -105,13 +105,19 @@ internal actual fun rememberIsReduceMotionEnabled(): Boolean {
     return reduceMotion
 }
 
+private const val MAX_APP_WINDOW_LEVEL = 10_000.0
+
 internal fun findActiveIosWindows(): List<UIWindow> {
     val result = ArrayList<UIWindow>()
     UIApplication.sharedApplication.connectedScenes.forEach { scene ->
         val windowScene = scene as? UIWindowScene ?: return@forEach
         windowScene.windows.forEach { entry ->
             val window = entry as? UIWindow ?: return@forEach
-            if (window.rootViewController != null && window.alpha > 0.0) {
+            val isVisibleAppWindow = !window.hidden &&
+                window.alpha > 0.0 &&
+                window.windowLevel < MAX_APP_WINDOW_LEVEL &&
+                window.subviews.isNotEmpty()
+            if (isVisibleAppWindow) {
                 result.add(window)
             }
         }

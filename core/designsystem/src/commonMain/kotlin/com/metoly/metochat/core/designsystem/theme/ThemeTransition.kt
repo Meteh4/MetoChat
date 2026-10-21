@@ -12,14 +12,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
@@ -195,35 +192,17 @@ public fun MetoThemeTransitionHost(
         onDispose { controller.reset() }
     }
 
-    SideEffect {
-        applySyncReveal(controller = controller, state = hostState, req = request)
+    LaunchedEffect(request.darkTheme, request.darkThemeOverride) {
+        if (usesNativeWindowReveal) {
+            controller.runIosWindowTransition(state = hostState, req = request)
+        } else {
+            controller.runComposePlaneTransition(state = hostState, req = request)
+        }
     }
-
-    ThemeTransitionSweepEffects(controller = controller, state = hostState, req = request)
 
     CompositionLocalProvider(LocalThemeTransitionController provides controller) {
         MetoChatTheme(darkTheme = hostState.displayedDarkTheme, dynamicColor = dynamicColor) {
             MetoThemeTransitionPlane(modifier = modifier, content = content)
-        }
-    }
-}
-
-@Composable
-private fun ThemeTransitionSweepEffects(
-    controller: ThemeTransitionController,
-    state: HostThemeDisplayState,
-    req: RevealRequest,
-) {
-    val latestReq by rememberUpdatedState(req)
-    if (usesNativeWindowReveal) {
-        LaunchedEffect(state.nativeSweepToken) {
-            if (state.nativeSweepToken > 0) {
-                controller.runPreArmedNativeSweep(state = state, req = latestReq)
-            }
-        }
-    } else {
-        LaunchedEffect(req.darkTheme, req.darkThemeOverride) {
-            controller.runComposePlaneTransition(state = state, req = req)
         }
     }
 }
@@ -234,7 +213,6 @@ private class HostThemeDisplayState(
 ) {
     var displayedDarkTheme: Boolean by mutableStateOf(initialDarkTheme)
     var displayedOverride: Boolean? by mutableStateOf(initialOverride)
-    var nativeSweepToken: Int by mutableIntStateOf(0)
 }
 
 private class RevealRequest(
@@ -244,34 +222,6 @@ private class RevealRequest(
     val density: Float,
     val rimColor: Color,
 )
-
-private fun applySyncReveal(
-    controller: ThemeTransitionController,
-    state: HostThemeDisplayState,
-    req: RevealRequest,
-) {
-    if (usesNativeWindowReveal && req.darkTheme != state.displayedDarkTheme) {
-        val armed = !req.reduceMotion && controller.armNativeRevealSynchronously(
-            previousDarkTheme = state.displayedDarkTheme,
-            density = req.density,
-            rimColor = req.rimColor,
-        )
-        if (armed) {
-            state.displayedDarkTheme = req.darkTheme
-            state.nativeSweepToken++
-        } else {
-            controller.finishReveal()
-            state.displayedOverride = req.darkThemeOverride
-            state.displayedDarkTheme = req.darkTheme
-        }
-    } else if (
-        req.darkTheme == state.displayedDarkTheme &&
-        !controller.isRevealing &&
-        state.displayedOverride != req.darkThemeOverride
-    ) {
-        state.displayedOverride = req.darkThemeOverride
-    }
-}
 
 /**
  * Registers one window surface (the root content plane, a modal bottom sheet, or an alert dialog)
@@ -345,19 +295,38 @@ private fun ThemeTransitionController.armNativeRevealSynchronously(
     return true
 }
 
-private suspend fun ThemeTransitionController.runPreArmedNativeSweep(
+private suspend fun ThemeTransitionController.runIosWindowTransition(
     state: HostThemeDisplayState,
     req: RevealRequest,
 ) {
-    val handle = activeNativeReveal ?: return
     val scaleFactor = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
-    if (scaleFactor == 0f) {
-        state.displayedOverride = req.darkThemeOverride
+    val skipReveal = req.darkTheme == state.displayedDarkTheme || req.reduceMotion || scaleFactor == 0f
+    val armed = !skipReveal && armNativeRevealSynchronously(
+        previousDarkTheme = state.displayedDarkTheme,
+        density = req.density,
+        rimColor = req.rimColor,
+    )
+    val handle = activeNativeReveal
+    if (!armed || handle == null) {
         finishReveal()
+        state.displayedOverride = req.darkThemeOverride
+        state.displayedDarkTheme = req.darkTheme
         return
     }
-    // Wait one VSync so the single new-theme Metal frame presents completely hidden under t=0.
-    withFrameNanos { }
+
+    // CRITICAL ON iOS:
+    // 1. Skia's CAMetalLayer uses `presentsWithTransaction = false` (scans out 1 VSync ahead of
+    //    CoreAnimation UIView subviews). Waiting 2 VSyncs BEFORE flipping theme guarantees the
+    //    opaque old-theme UIView curtain is physically on the display first.
+    // 2. Flipping BOTH `displayedOverride` (`UIWindow.overrideUserInterfaceStyle` /
+    //    `traitCollectionDidChange`) and `displayedDarkTheme` together BEHIND that opaque curtain
+    //    and waiting 2 more VSyncs ensures Metal swapchain invalidation & Haze blurs settle 100%
+    //    invisibly so zero state or trait mutations occur during the 420ms 120Hz sweep.
+    repeat(2) { withFrameNanos { } }
+    state.displayedOverride = req.darkThemeOverride
+    state.displayedDarkTheme = req.darkTheme
+
+    repeat(2) { withFrameNanos { } }
     runSweepAnimation(
         barFlipFraction = armedBarFlipFraction,
         nativeHandle = handle,
@@ -428,7 +397,9 @@ private suspend fun ThemeTransitionController.runSweepAnimation(
         if (!didFlipBars && value >= barFlipFraction) {
             didFlipBars = true
             barsDarkTheme = req.darkTheme
-            state.displayedOverride = req.darkThemeOverride
+            if (state.displayedOverride != req.darkThemeOverride) {
+                state.displayedOverride = req.darkThemeOverride
+            }
         }
     }
     state.displayedOverride = req.darkThemeOverride

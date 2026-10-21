@@ -153,13 +153,17 @@ private fun attachWindowSlices(
     rimUiColor: UIColor,
 ): List<WindowSliceOverlay> = captured.mapIndexed { index, (window, snapshotView) ->
     val isTopmost = index == captured.lastIndex
-    val liveOverlayView = if (index > 0) window.rootViewController?.view else null
+    val liveOverlayViews = if (index > 0) {
+        window.subviews.mapNotNull { it as? UIView }
+    } else {
+        emptyList()
+    }
     val winOriginX = window.frame.useContents { origin.x }
     val winOriginY = window.frame.useContents { origin.y }
     WindowSliceOverlay(
         bounds = window.bounds,
         snapshotView = snapshotView,
-        liveOverlayView = liveOverlayView,
+        liveOverlayViews = liveOverlayViews,
         localCenterX = originScreenPtX - winOriginX,
         localCenterY = originScreenPtY - winOriginY,
         rimUiColor = if (isTopmost) rimUiColor else null,
@@ -180,7 +184,7 @@ private fun captureFallbackImageView(window: UIWindow, bounds: CValue<CGRect>): 
 private class WindowSliceOverlay(
     private val bounds: CValue<CGRect>,
     snapshotView: UIView,
-    private val liveOverlayView: UIView?,
+    private val liveOverlayViews: List<UIView>,
     private val localCenterX: Double,
     private val localCenterY: Double,
     rimUiColor: UIColor?,
@@ -191,15 +195,15 @@ private class WindowSliceOverlay(
         path = buildEvenOddMaskPath(bounds, localCenterX, localCenterY, MIN_INITIAL_RADIUS_PT).CGPath
     }
 
-    // Translucent sheet/dialog windows (`index > 0`) mask their live root view to the interior of
+    // Translucent sheet/dialog windows (`index > 0`) mask their live subviews to the interior of
     // the circle so outside pixels never composite live scrim + snapshot scrim together.
-    private val innerLiveMaskLayer: CAShapeLayer? = liveOverlayView?.let { liveView ->
-        CAShapeLayer().apply {
-            frame = bounds
+    private val innerLiveMasks: List<Pair<UIView, CAShapeLayer>> = liveOverlayViews.map { liveView ->
+        val liveMask = CAShapeLayer().apply {
+            frame = liveView.bounds
             path = buildCirclePath(localCenterX, localCenterY, MIN_INITIAL_RADIUS_PT).CGPath
-        }.also { liveMask ->
-            liveView.layer.mask = liveMask
         }
+        liveView.layer.mask = liveMask
+        liveView to liveMask
     }
 
     private val maskedSnapshotHost = UIView(frame = bounds).apply {
@@ -227,7 +231,7 @@ private class WindowSliceOverlay(
     fun update(radiusPt: Double, rimOpacity: Float) {
         val circlePath = buildCirclePath(localCenterX, localCenterY, radiusPt).CGPath
         outerMaskLayer.path = buildEvenOddMaskPath(bounds, localCenterX, localCenterY, radiusPt).CGPath
-        innerLiveMaskLayer?.path = circlePath
+        innerLiveMasks.forEach { (_, liveMask) -> liveMask.path = circlePath }
         rimLayer?.let { rim ->
             rim.path = circlePath
             rim.opacity = rimOpacity
@@ -239,8 +243,10 @@ private class WindowSliceOverlay(
     }
 
     fun remove() {
-        if (liveOverlayView?.layer?.mask === innerLiveMaskLayer) {
-            liveOverlayView.layer.mask = null
+        innerLiveMasks.forEach { (liveView, liveMask) ->
+            if (liveView.layer.mask === liveMask) {
+                liveView.layer.mask = null
+            }
         }
         containerView.removeFromSuperview()
     }
