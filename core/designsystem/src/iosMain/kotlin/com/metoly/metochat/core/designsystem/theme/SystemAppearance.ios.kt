@@ -72,6 +72,20 @@ internal actual fun rememberIsReduceMotionEnabled(): Boolean {
     return reduceMotion
 }
 
+internal fun findActiveIosWindows(): List<UIWindow> {
+    val result = ArrayList<UIWindow>()
+    UIApplication.sharedApplication.connectedScenes.forEach { scene ->
+        val windowScene = scene as? UIWindowScene ?: return@forEach
+        windowScene.windows.forEach { entry ->
+            val window = entry as? UIWindow ?: return@forEach
+            if (window.rootViewController != null && window.alpha > 0.0) {
+                result.add(window)
+            }
+        }
+    }
+    return result
+}
+
 private fun applyIosUserInterfaceStyle(darkThemeOverride: Boolean?) {
     val style = darkThemeOverride.toUiStyle()
     UIApplication.sharedApplication.connectedScenes.forEach { scene ->

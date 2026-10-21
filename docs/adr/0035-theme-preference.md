@@ -92,11 +92,19 @@ tree and every Haze glass surface on every frame (`R-MOT-4`, `R-PERF-5`) while w
 `MetoThemeTransitionPlane` drive a shared-clock GPU snapshot reveal across the root `App` window and
 any open overlay window (`MetoGlassModalBottomSheet`, `MetoAlertDialog`):
 
-- Before `displayedDarkTheme` changes, every registered plane captures its hardware `GraphicsLayer`
-  (`toImageBitmap()`) concurrently, then switches the underlying theme in **one single
-  recomposition**. When the operating system's Reduce / Remove Motion setting is enabled
-  (`ANIMATOR_DURATION_SCALE == 0f`, `UIAccessibilityIsReduceMotionEnabled()`, or
-  `MotionDurationScale == 0f`), bitmap capture is skipped completely and the switch happens in `0ms`.
+- Before `displayedDarkTheme` changes, the active platform backend captures the current screen:
+  - **iOS (`PlatformThemeReveal.ios.kt`):** captures every visible `UIWindow` in the active
+    `UIWindowScene` via zero-copy `CARenderServer` surface replication (`snapshotViewAfterScreenUpdates(false)`,
+    with `UIGraphicsImageRenderer` fallback) wrapped in masked `UIView` slices — preserving Metal
+    `CAMetalLayer(framebufferOnly = true)` output, `Haze` backdrop blurs, `AVPlayerLayer` chat
+    videos, and separate `ModalBottomSheet` / `Dialog` overlay windows at native `60/120Hz`
+    ProMotion.
+  - **Android & Desktop (`ThemeTransition.kt`):** captures every registered plane's hardware
+    `GraphicsLayer` concurrently, waits two VSyncs (`repeat(2) { withFrameNanos { } }`) so the
+    single new-theme recomposition renders cleanly hidden behind the `t = 0` snapshot, and sweeps
+    the circle at display refresh rate.
+  - When the operating system's Reduce / Remove Motion setting is enabled, snapshot capture is
+    skipped completely (`0ms`).
 - Each plane records its live content + `ClipOp.Difference` masked snapshot inside its
   `GraphicsLayer` and draws the `1.5.dp` refractive primary rim **outside** the recorded layer, so
   rapid mid-flight interruptions capture the partial wave cleanly without baking frozen ring marks.

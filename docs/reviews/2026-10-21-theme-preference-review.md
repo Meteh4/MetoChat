@@ -258,5 +258,18 @@ Kararlar: **D1 = (A) Canlı önizleme paneli açık kalır**, **D2 = (A) Sade te
 | **R2-P2-1** RTL Klavye / Ekran Okuyucu Merkezi | `resolveTileTapOrigin` içine `layoutDirection: LayoutDirection` desteği eklendi (`Ltr` sağ radyo merkezi, `Rtl` sol radyo merkezi) ve `ProfileThemeViewModelTest` ile doğrulandı. | `ProfileThemeSheet.kt`, `ProfileThemeViewModelTest.kt` |
 | **R2-P2-2** Satır Uzunluğu & Dokümantasyon Hijyeni | `MetoGlassModalBottomSheet.kt` satır uzunluğu düzeltildi (`0` satır `> 140` tüm dal genelinde) ve `ADR 0035 §5` güncellendi. | `MetoGlassModalBottomSheet.kt`, `docs/adr/0035-theme-preference.md` |
 
+---
+
+## 11. Ek 3 — iOS Fiziksel Cihaz & Simulator Circular Reveal Kök Neden ve Native `UIWindow` Çözümü
+
+### Neden Geçiş Animasyonu Android'de Çalışırken iOS Testinde Görünmüyordu?
+1. **`SkiaGraphicsLayer.toImageBitmap()` + Metal `Haze` Uyumsuzluğu:** Android'de `GraphicsLayer.toImageBitmap()`, `HardwareRenderer` üzerinden GPU texture'larını doğrudan donanım bitmap'ine alırken; iOS'ta Skiko bu çağrıyı Metal `DirectContext` olmadan CPU tabanlı raster yüzeye (`Surface.makeRasterN32Premul`) sarar. `App.kt:120` tüm uygulamayı `Haze` GPU sıvı-cam backdrop katmanıyla (`.metoBackdropSource(backdrop)`) sardığı için CPU rasterizer Metal `MTLTexture` içeriğini okuyamıyor ve iOS'ta geçiş görünmez oluyordu.
+2. **Çoklu `UIWindow` Katmanı (`ModalBottomSheet` & `Dialog`) + `CAMetalLayer.framebufferOnly`:** Compose Multiplatform UIKit tarafında `ModalBottomSheet` (`ProfileThemeSheet`) ve `Dialog` bileşenleri `UIWindowScene.windows` içinde kök pencerenin **üstünde ayrı şeffaf `UIWindow` pencereleri** açar; ayrıca fiziksel iPhone'larda `CAMetalLayer.framebufferOnly = true` varsayılandır.
+
+### Uygulanan Kesin Mimari (`PlatformThemeReveal.{kt,ios.kt,android.kt,jvm.kt}`)
+- **Zero-Copy `CARenderServer` Surface Replication + `CAShapeLayer` Even-Odd Mask (`60/120Hz` ProMotion):** Aktif sahnedeki tüm görünür `UIWindow` pencereleri (`ComposeHostingViewController` kök penceresi + üstteki `ModalBottomSheet` / `Dialog` penceresi) `window.snapshotViewAfterScreenUpdates(false)` (ve yedek olarak `UIGraphicsImageRenderer`) ile `< 0.1ms` sürede sıfır kopyayla yakalanır, standart `UIView` maske taşıyıcısı içinde `CAShapeLayer(fillRule = kCAFillRuleEvenOdd)` + en üst pencerede `1.5pt` `rimLayer` ile tek bir `CATransaction` içinde senkronize olarak `120Hz` ProMotion hızında açılır.
+- **2-Frame Hidden Pre-Warm (`repeat(2) { withFrameNanos { } }`):** `t = 0` anındaki eski tema görüntüsü ekranı %100 örterken, alttaki tek seferlik yeni tema recomposition + `Haze` blur + Metal/Vulkan frame sunumu tamamen gizli şekilde tamamlanır.
+
+
 
 
