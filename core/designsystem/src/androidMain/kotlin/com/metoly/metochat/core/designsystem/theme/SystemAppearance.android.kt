@@ -60,11 +60,13 @@ private class HostWindow(
 private fun resolveHostWindow(view: View): HostWindow? {
     val dialogWindow = generateSequence(view.parent) { it.parent }
         .firstNotNullOfOrNull { parent -> (parent as? DialogWindowProvider)?.window }
-    if (dialogWindow != null) {
-        return HostWindow(window = dialogWindow, isActivityWindow = false)
+    return if (dialogWindow != null) {
+        HostWindow(window = dialogWindow, isActivityWindow = false)
+    } else {
+        view.context.findActivity()?.window?.let { activityWindow ->
+            HostWindow(window = activityWindow, isActivityWindow = true)
+        }
     }
-    val activityWindow = view.context.findActivity()?.window ?: return null
-    return HostWindow(window = activityWindow, isActivityWindow = true)
 }
 
 private fun applyWindowAppearance(

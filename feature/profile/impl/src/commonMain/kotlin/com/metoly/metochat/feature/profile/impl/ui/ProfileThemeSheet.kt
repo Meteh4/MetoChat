@@ -2,6 +2,8 @@
 
 package com.metoly.metochat.feature.profile.impl.ui
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -14,15 +16,28 @@ import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionOnScreen
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoRadioButton
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.LocalThemeTransitionController
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.settings.ThemePreference
@@ -39,11 +54,13 @@ import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.stringResource
 
+private val RadioIndicatorHalfSize = 10.dp
+
 /**
  * The theme preference glass sheet (`docs/adr/0035-theme-preference.md`).
  *
- * Stays open when the user taps an option so the entire app re-renders live underneath the blurred
- * glass surface; the user sees the new palette immediately and dismisses when satisfied.
+ * Stays open when the user taps an option so the entire app eclipses outward from the user's
+ * fingertip across both this glass sheet and the underlying screen simultaneously.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,7 +92,6 @@ internal fun ProfileThemeSheetContent(
     onSelect: (ThemePreference) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val haptics = rememberMetoHaptics()
     Column(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
@@ -91,31 +107,91 @@ internal fun ProfileThemeSheetContent(
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
         ) {
             ThemePreference.entries.forEach { option ->
-                val isSelected = theme == option
-                MetoSettingTile(
-                    title = stringResource(option.labelResource()),
-                    icon = option.iconResource(),
-                    tint = MetoSettingColors.Appearance,
-                    supportingText = stringResource(option.descriptionResource()),
-                    selected = isSelected,
-                    role = Role.RadioButton,
-                    onClick = {
-                        if (!isSelected) {
-                            haptics.selectionChanged()
-                            onSelect(option)
-                        }
-                    },
-                    trailing = {
-                        MetoRadioButton(
-                            selected = isSelected,
-                            onClick = null,
-                        )
-                    },
+                ThemeOptionTile(
+                    option = option,
+                    isSelected = theme == option,
+                    onSelect = onSelect,
                 )
             }
         }
         Spacer(Modifier.height(MetoSpacing.lg))
     }
+}
+
+@Composable
+private fun ThemeOptionTile(
+    option: ThemePreference,
+    isSelected: Boolean,
+    onSelect: (ThemePreference) -> Unit,
+) {
+    val haptics = rememberMetoHaptics()
+    val themeTransition = LocalThemeTransitionController.current
+    val density = LocalDensity.current
+    var tileOriginOnScreen by remember { mutableStateOf(Offset.Unspecified) }
+    var tileSize by remember { mutableStateOf(IntSize.Zero) }
+    var lastPressLocalOffset by remember { mutableStateOf(Offset.Unspecified) }
+
+    MetoSettingTile(
+        title = stringResource(option.labelResource()),
+        icon = option.iconResource(),
+        tint = MetoSettingColors.Appearance,
+        supportingText = stringResource(option.descriptionResource()),
+        selected = isSelected,
+        role = Role.RadioButton,
+        modifier = Modifier
+            .onGloballyPositioned { coordinates ->
+                if (coordinates.isAttached) {
+                    tileOriginOnScreen = coordinates.positionOnScreen()
+                    tileSize = coordinates.size
+                }
+            }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(
+                        requireUnconsumed = false,
+                        pass = PointerEventPass.Initial,
+                    )
+                    lastPressLocalOffset = down.position
+                }
+            },
+        onClick = {
+            if (!isSelected) {
+                resolveTileTapOrigin(
+                    tileOriginOnScreen = tileOriginOnScreen,
+                    tileSize = tileSize,
+                    lastPressLocalOffset = lastPressLocalOffset,
+                    radioInsetPx = with(density) { (MetoSpacing.md + RadioIndicatorHalfSize).toPx() },
+                )?.let { origin -> themeTransition?.recordTapOrigin(origin) }
+                lastPressLocalOffset = Offset.Unspecified
+                haptics.selectionChanged()
+                onSelect(option)
+            }
+        },
+        trailing = {
+            MetoRadioButton(
+                selected = isSelected,
+                onClick = null,
+            )
+        },
+    )
+}
+
+private fun resolveTileTapOrigin(
+    tileOriginOnScreen: Offset,
+    tileSize: IntSize,
+    lastPressLocalOffset: Offset,
+    radioInsetPx: Float,
+): Offset? {
+    if (tileOriginOnScreen == Offset.Unspecified) return null
+    val localOrigin = if (lastPressLocalOffset != Offset.Unspecified) {
+        lastPressLocalOffset
+    } else {
+        Offset(
+            x = (tileSize.width - radioInsetPx).coerceAtLeast(0f),
+            y = tileSize.height / 2f,
+        )
+    }
+    return tileOriginOnScreen + localOrigin
 }
 
 internal fun ThemePreference.labelResource(): StringResource = when (this) {

@@ -38,8 +38,8 @@ import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
-import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.MetoThemeTransitionHost
 import com.metoly.metochat.core.designsystem.theme.PlatformThemeOverrideEffect
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.notification.PushMessaging
@@ -65,7 +65,10 @@ fun App() {
     val uiState by appViewModel.uiState.collectAsStateWithLifecycle()
     val darkTheme = uiState.theme.isDarkTheme()
     PlatformThemeOverrideEffect(darkThemeOverride = uiState.theme.darkThemeOverride)
-    MetoChatTheme(darkTheme = darkTheme) {
+    MetoThemeTransitionHost(
+        darkTheme = darkTheme,
+        modifier = Modifier.fillMaxSize(),
+    ) {
         // Started = visible: renews live updates after the app was in the background.
         LifecycleStartEffect(appViewModel) {
             appViewModel.onForegroundChanged(isInForeground = true)

@@ -24,7 +24,9 @@ import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
+import com.metoly.metochat.core.designsystem.theme.LocalThemeTransitionController
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.MetoThemeTransitionPlane
 import com.metoly.metochat.core.designsystem.theme.SystemBarsEffect
 
 /**
@@ -86,16 +88,23 @@ public fun MetoGlassModalBottomSheet(
         tonalElevation = 0.dp,
         dragHandle = null,
     ) {
-        SystemBarsEffect(darkTheme = colors.surface.luminance() < DARK_SURFACE_LUMINANCE)
-        MetoGlassSurface(
+        val transitionController = LocalThemeTransitionController.current
+        val targetBarsDark = colors.surface.luminance() < DARK_SURFACE_LUMINANCE
+        SystemBarsEffect(darkTheme = transitionController?.barsDarkTheme ?: targetBarsDark)
+        MetoThemeTransitionPlane(
             modifier = Modifier.fillMaxWidth(),
-            shape = shape,
-            tint = MetoGlassDefaults.chromeTint,
-            fullyBlurred = true,
-            useOverlayBackdrop = true,
+            clipShape = shape,
         ) {
-            CompositionLocalProvider(LocalMetoToastLayer provides layer) {
-                SheetBody(coveredToasts = coveredToasts, content = content)
+            MetoGlassSurface(
+                modifier = Modifier.fillMaxWidth(),
+                shape = shape,
+                tint = MetoGlassDefaults.chromeTint,
+                fullyBlurred = true,
+                useOverlayBackdrop = true,
+            ) {
+                CompositionLocalProvider(LocalMetoToastLayer provides layer) {
+                    SheetBody(coveredToasts = coveredToasts, content = content)
+                }
             }
         }
     }
