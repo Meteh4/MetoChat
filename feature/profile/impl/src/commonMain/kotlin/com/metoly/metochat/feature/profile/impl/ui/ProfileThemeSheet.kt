@@ -159,24 +159,20 @@ private fun ThemeOptionTile(
             },
         onClick = {
             if (!isSelected) {
-                resolveTileTapOrigin(
+                val origin = resolveTileTapOrigin(
                     tileOriginOnScreen = tileOriginOnScreen,
                     tileSize = tileSize,
                     lastPressLocalOffset = lastPressLocalOffset,
                     radioInsetPx = with(density) { (MetoSpacing.md + RadioIndicatorHalfSize).toPx() },
                     layoutDirection = layoutDirection,
-                )?.let { origin -> themeTransition?.recordTapOrigin(origin) }
+                )
                 lastPressLocalOffset = Offset.Unspecified
                 haptics.selectionChanged()
-                onSelect(option)
+                themeTransition?.dispatchThemeSelection(origin) { onSelect(option) }
+                    ?: onSelect(option)
             }
         },
-        trailing = {
-            MetoRadioButton(
-                selected = isSelected,
-                onClick = null,
-            )
-        },
+        trailing = { MetoRadioButton(selected = isSelected, onClick = null) },
     )
 }
 

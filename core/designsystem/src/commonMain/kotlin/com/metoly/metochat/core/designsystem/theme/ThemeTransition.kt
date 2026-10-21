@@ -17,6 +17,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.withFrameNanos
@@ -51,10 +52,14 @@ import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 internal const val REVEAL_DURATION_MILLIS: Int = 420
 internal const val STAR_ORIGIN_X_FRACTION: Float = 0.12f
@@ -65,6 +70,7 @@ internal val MaxTapOriginAge = 1_500.milliseconds
 private const val MIN_INITIAL_RADIUS_PX = 0.5f
 private const val RIM_PEAK_ALPHA = 0.24f
 private const val MIN_VISIBLE_ALPHA = 0.005f
+private val IosCurtainSettleDelay = 80.milliseconds
 private val RimStrokeWidth = 1.5.dp
 
 /**
@@ -91,6 +97,12 @@ public class ThemeTransitionController internal constructor(
 
     private var pendingTapOrigin: Offset? = null
     private var pendingTapMark: TimeMark? = null
+    private var preArmJob: Job? = null
+    internal var hostScope: CoroutineScope? = null
+    internal var hostDisplayedDarkTheme: Boolean = false
+    internal var hostDensity: Float = 1f
+    internal var hostReduceMotion: Boolean = false
+    internal var isPreArmedWaitingForCommit: Boolean = false
     internal var activeNativeReveal: PlatformWindowRevealHandle? = null
     internal var armedBarFlipFraction: Float = 0f
 
@@ -118,6 +130,53 @@ public class ThemeTransitionController internal constructor(
         }
     }
 
+    /**
+     * Captures and displays the native `UIWindow` snapshot curtain **before** [onCommitSelection]
+     * mutates any ViewModel/DataStore state on iOS, preventing intermediate icon/subtitle changes
+     * or `CAMetalLayer` direct-scanout blinks from ever reaching the display.
+     */
+    public fun dispatchThemeSelection(
+        originOnScreen: Offset?,
+        onCommitSelection: () -> Unit,
+    ) {
+        if (originOnScreen != null && originOnScreen != Offset.Unspecified) {
+            recordTapOrigin(originOnScreen)
+        }
+        val scope = hostScope
+        if (!usesNativeWindowReveal || scope == null || hostReduceMotion) {
+            onCommitSelection()
+            return
+        }
+        preArmJob?.cancel()
+        val upcomingRim = if (!hostDisplayedDarkTheme) {
+            DarkColorScheme.primary
+        } else {
+            LightColorScheme.primary
+        }
+        val armed = armNativeRevealSynchronously(
+            previousDarkTheme = hostDisplayedDarkTheme,
+            density = hostDensity,
+            rimColor = upcomingRim,
+        )
+        if (!armed) {
+            onCommitSelection()
+            return
+        }
+        isPreArmedWaitingForCommit = true
+        preArmJob = scope.launch {
+            // `_UIReplicantView` (`snapshotViewAfterScreenUpdates(false)`) takes ~50ms on iOS to
+            // populate its IOSurface slot in CARenderServer; keeping all app state untouched for
+            // 80ms means the live Metal view and the replicant match pixel-for-pixel (`0/255`).
+            delay(IosCurtainSettleDelay)
+            activeNativeReveal?.activateOverlayMasks()
+            onCommitSelection()
+            repeat(2) { withFrameNanos { } }
+            if (isPreArmedWaitingForCommit) {
+                finishReveal()
+            }
+        }
+    }
+
     internal fun consumeTapOrigin(): Offset? {
         val origin = pendingTapOrigin
         val mark = pendingTapMark
@@ -140,6 +199,7 @@ public class ThemeTransitionController internal constructor(
     }
 
     internal fun finishReveal(disposeNativeOverlay: Boolean = true) {
+        isPreArmedWaitingForCommit = false
         isPendingCapture = false
         isRevealing = false
         barsDarkTheme = null
@@ -152,6 +212,9 @@ public class ThemeTransitionController internal constructor(
     }
 
     internal fun reset() {
+        preArmJob?.cancel()
+        preArmJob = null
+        hostScope = null
         pendingTapOrigin = null
         pendingTapMark = null
         finishReveal(disposeNativeOverlay = true)
@@ -175,11 +238,17 @@ public fun MetoThemeTransitionHost(
     content: @Composable () -> Unit,
 ) {
     val controller = remember { ThemeTransitionController() }
+    val hostScope = rememberCoroutineScope()
     val hostState = remember { HostThemeDisplayState(darkTheme, darkThemeOverride) }
     val reduceMotion = rememberIsReduceMotionEnabled()
     val density = LocalDensity.current.density
     val rimColor = if (darkTheme) DarkColorScheme.primary else LightColorScheme.primary
     val request = RevealRequest(darkTheme, darkThemeOverride, reduceMotion, density, rimColor)
+
+    controller.hostScope = hostScope
+    controller.hostDisplayedDarkTheme = hostState.displayedDarkTheme
+    controller.hostDensity = density
+    controller.hostReduceMotion = reduceMotion
 
     // On Android/Desktop, freeze plane draw on Frame -1's display list while toImageBitmap() runs.
     if (!usesNativeWindowReveal) {
@@ -299,33 +368,39 @@ private suspend fun ThemeTransitionController.runIosWindowTransition(
     state: HostThemeDisplayState,
     req: RevealRequest,
 ) {
+    val usedPreArmed = isPreArmedWaitingForCommit
+    isPreArmedWaitingForCommit = false
     val scaleFactor = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
     val skipReveal = req.darkTheme == state.displayedDarkTheme || req.reduceMotion || scaleFactor == 0f
-    val armed = !skipReveal && armNativeRevealSynchronously(
-        previousDarkTheme = state.displayedDarkTheme,
-        density = req.density,
-        rimColor = req.rimColor,
-    )
-    val handle = activeNativeReveal
-    if (!armed || handle == null) {
+    val handle = if (skipReveal) {
+        null
+    } else if (usedPreArmed) {
+        activeNativeReveal
+    } else {
+        val armed = armNativeRevealSynchronously(
+            previousDarkTheme = state.displayedDarkTheme,
+            density = req.density,
+            rimColor = req.rimColor,
+        )
+        if (armed) activeNativeReveal else null
+    }
+    if (handle == null) {
         finishReveal()
         state.displayedOverride = req.darkThemeOverride
         state.displayedDarkTheme = req.darkTheme
         return
     }
 
-    // CRITICAL ON iOS:
-    // 1. Skia's CAMetalLayer uses `presentsWithTransaction = false` (scans out 1 VSync ahead of
-    //    CoreAnimation UIView subviews). Waiting 2 VSyncs BEFORE flipping theme guarantees the
-    //    opaque old-theme UIView curtain is physically on the display first.
-    // 2. Flipping BOTH `displayedOverride` (`UIWindow.overrideUserInterfaceStyle` /
-    //    `traitCollectionDidChange`) and `displayedDarkTheme` together BEHIND that opaque curtain
-    //    and waiting 2 more VSyncs ensures Metal swapchain invalidation & Haze blurs settle 100%
-    //    invisibly so zero state or trait mutations occur during the 420ms 120Hz sweep.
-    repeat(2) { withFrameNanos { } }
+    if (!usedPreArmed) {
+        // OS Control Center toggle without a prior tap: wait for `_UIReplicantView` (~50ms) to
+        // populate in CARenderServer before activating overlay masks & flipping Metal theme.
+        delay(IosCurtainSettleDelay)
+        handle.activateOverlayMasks()
+    }
     state.displayedOverride = req.darkThemeOverride
     state.displayedDarkTheme = req.darkTheme
 
+    // Let CAMetalLayer render & present the new theme + icon + label invisibly behind the curtain.
     repeat(2) { withFrameNanos { } }
     runSweepAnimation(
         barFlipFraction = armedBarFlipFraction,

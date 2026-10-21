@@ -25,6 +25,7 @@ import platform.UIKit.UIWindow
 private const val MIN_INITIAL_RADIUS_PT = 0.5
 private const val RIM_STROKE_WIDTH_PT = 1.5
 private const val RIM_PEAK_OPACITY = 0.24f
+private const val WARMUP_OVERLAY_OPACITY = 0.004f
 
 private var activeIosRevealOverlay: IosMultiWindowRevealHandle? = null
 
@@ -154,7 +155,9 @@ private fun attachWindowSlices(
 ): List<WindowSliceOverlay> = captured.mapIndexed { index, (window, snapshotView) ->
     val isTopmost = index == captured.lastIndex
     val liveOverlayViews = if (index > 0) {
-        window.subviews.mapNotNull { it as? UIView }
+        window.subviews.mapNotNull { sub ->
+            (sub as? UIView)?.takeIf { it.tag != IOS_COMPOSITOR_ANCHOR_TAG }
+        }
     } else {
         emptyList()
     }
@@ -195,14 +198,14 @@ private class WindowSliceOverlay(
         path = buildEvenOddMaskPath(bounds, localCenterX, localCenterY, MIN_INITIAL_RADIUS_PT).CGPath
     }
 
-    // Translucent sheet/dialog windows (`index > 0`) mask their live subviews to the interior of
-    // the circle so outside pixels never composite live scrim + snapshot scrim together.
+    // Translucent sheet/dialog windows (`index > 0`) warm up their `_UIReplicantView` slot at
+    // near-zero opacity (`0.004f`) without hiding the live sheet until [activateOverlayMasks] fires
+    // atomically right when the new theme commits — preventing both sheet dropout and double scrim.
     private val innerLiveMasks: List<Pair<UIView, CAShapeLayer>> = liveOverlayViews.map { liveView ->
         val liveMask = CAShapeLayer().apply {
             frame = liveView.bounds
             path = buildCirclePath(localCenterX, localCenterY, MIN_INITIAL_RADIUS_PT).CGPath
         }
-        liveView.layer.mask = liveMask
         liveView to liveMask
     }
 
@@ -217,15 +220,22 @@ private class WindowSliceOverlay(
             fillColor = UIColor.clearColor.CGColor
             strokeColor = color.CGColor
             lineWidth = RIM_STROKE_WIDTH_PT
-            opacity = RIM_PEAK_OPACITY
+            opacity = 0f
             path = buildCirclePath(localCenterX, localCenterY, MIN_INITIAL_RADIUS_PT).CGPath
         }
     }
 
     val containerView: UIView = UIView(frame = bounds).apply {
         userInteractionEnabled = false
+        layer.opacity = if (liveOverlayViews.isEmpty()) 1f else WARMUP_OVERLAY_OPACITY
         addSubview(maskedSnapshotHost)
         rimLayer?.let(layer::addSublayer)
+    }
+
+    fun activateOverlayMask() {
+        containerView.layer.opacity = 1f
+        innerLiveMasks.forEach { (liveView, liveMask) -> liveView.layer.mask = liveMask }
+        rimLayer?.opacity = RIM_PEAK_OPACITY
     }
 
     fun update(radiusPt: Double, rimOpacity: Float) {
@@ -261,6 +271,14 @@ private class IosMultiWindowRevealHandle(
     override val windowBoundsPxHeight: Float = geometry.windowBoundsPx.y
     private val maxRadiusPt: Double = geometry.maxRadiusPt
     override val maxRadiusPx: Float = geometry.maxRadiusPx
+
+    override fun activateOverlayMasks() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        slices.forEach(WindowSliceOverlay::activateOverlayMask)
+        CATransaction.commit()
+        CATransaction.flush()
+    }
 
     override fun updateProgress(fraction: Float) {
         val clamped = fraction.coerceIn(0f, 1f)

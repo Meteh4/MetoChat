@@ -1,4 +1,5 @@
 @file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 
 package com.metoly.metochat.core.designsystem.theme
 
@@ -11,14 +12,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIAccessibilityReduceMotionStatusDidChangeNotification
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
+import platform.UIKit.UIColor
 import platform.UIKit.UIScreen
 import platform.UIKit.UIUserInterfaceStyle
+import platform.UIKit.UIView
 import platform.UIKit.UIWindow
 import platform.UIKit.UIWindowDidBecomeVisibleNotification
 import platform.UIKit.UIWindowScene
@@ -106,6 +110,8 @@ internal actual fun rememberIsReduceMotionEnabled(): Boolean {
 }
 
 private const val MAX_APP_WINDOW_LEVEL = 10_000.0
+internal const val IOS_COMPOSITOR_ANCHOR_TAG: Long = 0x4D45544FL
+private const val ANCHOR_ALPHA = 0.004
 
 internal fun findActiveIosWindows(): List<UIWindow> {
     val result = ArrayList<UIWindow>()
@@ -118,11 +124,27 @@ internal fun findActiveIosWindows(): List<UIWindow> {
                 window.windowLevel < MAX_APP_WINDOW_LEVEL &&
                 window.subviews.isNotEmpty()
             if (isVisibleAppWindow) {
+                ensureCompositorAnchor(window)
                 result.add(window)
             }
         }
     }
     return result
+}
+
+/**
+ * Keeps a passive `1x1pt` nearly-transparent view attached to [window] so Apple Silicon's `IOMFB`
+ * display controller stays in `CARenderServer` composited mode instead of dropping into detached
+ * direct `CAMetalLayer` scanout (which otherwise ignores new `UIView` overlays for ~45ms).
+ */
+private fun ensureCompositorAnchor(window: UIWindow) {
+    if (window.viewWithTag(IOS_COMPOSITOR_ANCHOR_TAG) != null) return
+    val anchor = UIView(frame = CGRectMake(0.0, 0.0, 1.0, 1.0)).apply {
+        tag = IOS_COMPOSITOR_ANCHOR_TAG
+        userInteractionEnabled = false
+        backgroundColor = UIColor.colorWithWhite(white = 0.5, alpha = ANCHOR_ALPHA)
+    }
+    window.addSubview(anchor)
 }
 
 private fun readIosScreenDarkTheme(): Boolean =
@@ -138,6 +160,7 @@ private fun applyIosUserInterfaceStyle(darkThemeOverride: Boolean?) {
         val windowScene = scene as? UIWindowScene ?: return@forEach
         windowScene.windows.forEach { entry ->
             val window = entry as? UIWindow ?: return@forEach
+            ensureCompositorAnchor(window)
             if (window.overrideUserInterfaceStyle != style) {
                 window.overrideUserInterfaceStyle = style
             }

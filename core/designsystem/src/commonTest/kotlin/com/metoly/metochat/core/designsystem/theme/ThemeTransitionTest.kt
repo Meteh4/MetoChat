@@ -78,4 +78,16 @@ class ThemeTransitionTest {
         assertTrue(threshold in 0.25f..0.75f)
         assertEquals(0f, barFlipProgressThreshold(origin, bounds, maxRadius = 0f))
     }
+
+    @Test
+    fun `dispatchThemeSelection records origin and invokes commit callback immediately when unattached`() {
+        val controller = ThemeTransitionController()
+        val tap = Offset(420f, 960f)
+        var committed = false
+
+        controller.dispatchThemeSelection(tap) { committed = true }
+
+        assertTrue(committed)
+        assertEquals(tap, controller.consumeTapOrigin())
+    }
 }

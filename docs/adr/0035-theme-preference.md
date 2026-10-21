@@ -96,17 +96,14 @@ any open overlay window (`MetoGlassModalBottomSheet`, `MetoAlertDialog`):
   - `PlatformThemeOverrideEffect` is gated inside `MetoThemeTransitionHost` until `barFlipFraction`,
     while `rememberDeviceSystemDarkTheme()` reads `UIScreen.mainScreen.traitCollection` directly so
     status bars / `UIWindow.overrideUserInterfaceStyle` never jump 1 frame ahead of snapshot capture.
-  - **iOS (`PlatformThemeReveal.ios.kt` + `ThemeTransition.kt`):** Skia's `CAMetalLayer` uses
-    `presentsWithTransaction = false` (scanning out 1 VSync ahead of `CATransaction` subviews), and
-    mutating `UIWindow.overrideUserInterfaceStyle` fires `traitCollectionDidChange` on
-    `ComposeHostingViewController`. Therefore `runIosWindowTransition`:
-    1. Attaches the masked old-theme `UIWindow` curtain across all visible non-hidden app windows
-       while `displayedDarkTheme` is **still** on the old theme and waits `repeat(2) { withFrameNanos { } }`
-       so `CARenderServer` physically scans out the curtain first;
-    2. Flips **both** `displayedDarkTheme` and `displayedOverride` invisibly behind that opaque
-       curtain and waits `repeat(2) { withFrameNanos { } }` for Metal & `Haze` blurs to settle;
-    3. Sweeps `CAShapeLayer` masks at pure `60/120Hz` ProMotion with zero recompositions or trait
-       changes during the wave.
+  - **iOS (`PlatformThemeReveal.ios.kt` + `ThemeTransition.kt` + `ProfileThemeSheet.kt`):**
+    `window.snapshotViewAfterScreenUpdates(false)` (`_UIReplicantView`) requires ~`50ms` in
+    `CARenderServer` before its `IOSurface` slot renders non-empty pixels. Therefore
+    `ThemeTransitionController.dispatchThemeSelection` pre-captures the untouched screen **before**
+    mutating any ViewModel/DataStore state (`onSelect`), waits `80ms` while the live Metal view and
+    replicant match pixel-for-pixel (`0/255`), atomically activates `activateOverlayMasks()` and
+    commits both `displayedDarkTheme` and `displayedOverride` invisibly behind the opaque curtain,
+    waits `repeat(2) { withFrameNanos { } }`, and sweeps `CAShapeLayer` masks at `60/120Hz` ProMotion.
   - **Android & Desktop (`ThemeTransition.kt`):** freezes `Frame 0` on `Frame -1`'s recorded GPU
     display list while `toImageBitmap()` completes on the RenderThread, then draws live content in
     `ClipOp.Intersect` and snapshot content in `ClipOp.Difference` with zero double-alpha flash.

@@ -14,6 +14,7 @@ internal interface PlatformWindowRevealHandle {
     val windowBoundsPxWidth: Float
     val windowBoundsPxHeight: Float
     val maxRadiusPx: Float
+    fun activateOverlayMasks() {}
     fun updateProgress(fraction: Float)
     fun dispose()
 }
