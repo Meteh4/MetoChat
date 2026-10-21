@@ -124,8 +124,9 @@ internal fun ProfileSettingsGroup(
             title = stringResource(Res.string.profile_action_delete_account),
             onClick = { onAction(ProfileAction.DeleteAccountClicked) },
             icon = MetoIcons.Delete,
+            tint = MaterialTheme.colorScheme.error,
+            titleColor = MaterialTheme.colorScheme.error,
             supportingText = stringResource(Res.string.profile_delete_account_row_subtitle),
-            isDestructive = true,
             enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
         Spacer(Modifier.height(MetoSpacing.sm))

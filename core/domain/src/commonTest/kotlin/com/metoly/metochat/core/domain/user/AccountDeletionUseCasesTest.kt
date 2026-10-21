@@ -47,7 +47,7 @@ class AccountDeletionUseCasesTest {
             useCase(email = "   ", currentAccountEmail = "me@example.com", code = "12345678"),
         )
         assertEquals(
-            AppResult.Failure(AccountDeletionError.InvalidEmail(EmailValidationError.InvalidFormat)),
+            AppResult.Failure(AccountDeletionError.InvalidEmail(EmailValidationError.Invalid)),
             useCase(email = "not-an-email", currentAccountEmail = "me@example.com", code = "12345678"),
         )
         assertTrue(profile.deletedAccounts.isEmpty())

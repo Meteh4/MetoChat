@@ -554,7 +554,13 @@ internal class ProfileViewModel(
         viewModelScope.launch {
             // On success DeleteAccountUseCase signs out and the app root transitions to Auth,
             // disposing this screen while SessionLocalDataOwner erases local Room + file caches.
-            when (val result = deleteAccount(email = email, code = code)) {
+            when (
+                val result = deleteAccount(
+                    email = email,
+                    currentAccountEmail = state.value.email,
+                    code = code,
+                )
+            ) {
                 is AppResult.Success -> {
                     deleteCodeCooldownJob?.cancel()
                     sheet.value = null
@@ -617,7 +623,7 @@ private data class AccountActionsState(
 
 private fun EmailValidationError.toDeleteEmailError(): DeleteAccountEmailError = when (this) {
     EmailValidationError.Blank -> DeleteAccountEmailError.Blank
-    EmailValidationError.InvalidFormat -> DeleteAccountEmailError.InvalidFormat
+    EmailValidationError.Invalid -> DeleteAccountEmailError.InvalidFormat
 }
 
 private fun CodeValidationError.toDeleteCodeError(): DeleteAccountCodeError = when (this) {

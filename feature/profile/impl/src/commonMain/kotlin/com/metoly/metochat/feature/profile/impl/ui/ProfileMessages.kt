@@ -81,7 +81,7 @@ internal fun bioErrorMessage(): StringResource = Res.string.profile_error_bio_to
 internal fun AccountDeletionError.message(): StringResource = when (this) {
     is AccountDeletionError.InvalidEmail -> when (reason) {
         EmailValidationError.Blank -> Res.string.profile_error_delete_email_blank
-        EmailValidationError.InvalidFormat -> Res.string.profile_error_delete_email_invalid
+        EmailValidationError.Invalid -> Res.string.profile_error_delete_email_invalid
     }
     AccountDeletionError.EmailMismatch -> Res.string.profile_error_delete_email_mismatch
     is AccountDeletionError.InvalidCode -> when (reason) {
