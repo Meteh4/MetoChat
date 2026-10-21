@@ -70,6 +70,7 @@ import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversatio
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
+import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
@@ -80,7 +81,9 @@ import com.metoly.metochat.core.domain.message.usecase.LoadStarredMessagesUseCas
 import com.metoly.metochat.core.domain.message.usecase.ObserveConversationMediaUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
+import com.metoly.metochat.core.domain.message.usecase.ReadComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SaveComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
@@ -184,6 +187,9 @@ public val domainModule: Module = module {
     factoryOf(::SetConversationArchivedUseCase)
     factoryOf(::ObserveTypingUsersUseCase)
     factoryOf(::SetTypingUseCase)
+    factoryOf(::ReadComposerDraftUseCase)
+    factoryOf(::SaveComposerDraftUseCase)
+    factoryOf(::ClearComposerDraftUseCase)
 
     factoryOf(::DownloadMediaUseCase)
     factoryOf(::GetPlayableUrlUseCase)

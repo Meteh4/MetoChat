@@ -17,6 +17,7 @@ import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.PreviewVideoUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
@@ -24,7 +25,9 @@ import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
+import com.metoly.metochat.core.domain.message.usecase.ReadComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SaveComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
@@ -62,6 +65,18 @@ internal class ChatUseCases(
     val media: ChatMediaUseCases,
     val stickers: ChatStickerUseCases,
     val peer: ChatPeerUseCases,
+    val composerDraft: ChatComposerDraftUseCases,
+)
+
+/**
+ * The unsent text of this chat: read when the screen opens, written after the typing pause, and
+ * cleared once it is sent (ADR 0034). It lives on the device only, next to — never inside — the
+ * outbox.
+ */
+internal class ChatComposerDraftUseCases(
+    val read: ReadComposerDraftUseCase,
+    val save: SaveComposerDraftUseCase,
+    val clear: ClearComposerDraftUseCase,
 )
 
 /** The other side of a direct chat: where the signed-in user stands with them (ADR 0029). */

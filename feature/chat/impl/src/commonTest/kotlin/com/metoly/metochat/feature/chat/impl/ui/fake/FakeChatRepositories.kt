@@ -9,6 +9,7 @@ import com.metoly.metochat.core.domain.conversation.repository.ConversationRepos
 import com.metoly.metochat.core.domain.media.library.DeviceMediaSaver
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
+import com.metoly.metochat.core.domain.message.repository.ComposerDraftRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
@@ -25,6 +26,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordedAudio
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.ComposerDraft
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
@@ -308,5 +310,29 @@ class FakeDeviceMediaSaver : DeviceMediaSaver {
     override suspend fun save(uri: String, fileName: String, isVideo: Boolean): EmptyResult<MediaSaveError> {
         saved += Triple(uri, fileName, isVideo)
         return result
+    }
+}
+
+/**
+ * The composer drafts of every conversation in memory, as the device stores them (ADR 0034).
+ * [writes] keeps the order of the saves and clears, which is what the screen's debounce decides.
+ */
+class FakeComposerDraftRepository : ComposerDraftRepository {
+
+    val drafts = mutableMapOf<ConversationId, ComposerDraft>()
+
+    /** Every write, in order: the draft saved, or `null` for a cleared one. */
+    val writes = mutableListOf<Pair<ConversationId, ComposerDraft?>>()
+
+    override suspend fun readDraft(conversationId: ConversationId): ComposerDraft? = drafts[conversationId]
+
+    override suspend fun saveDraft(conversationId: ConversationId, draft: ComposerDraft) {
+        drafts[conversationId] = draft
+        writes += conversationId to draft
+    }
+
+    override suspend fun clearDraft(conversationId: ConversationId) {
+        drafts.remove(conversationId)
+        writes += conversationId to null
     }
 }

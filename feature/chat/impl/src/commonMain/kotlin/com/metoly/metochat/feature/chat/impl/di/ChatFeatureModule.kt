@@ -7,6 +7,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.feature.chat.impl.navigation.ChatEntryProviderInstaller
+import com.metoly.metochat.feature.chat.impl.ui.ChatComposerDraftUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatMediaUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatOpenIntents
 import com.metoly.metochat.feature.chat.impl.ui.ChatPeerUseCases
@@ -63,9 +64,11 @@ val chatFeatureModule: Module = module {
             media = get(),
             stickers = get(),
             peer = get(),
+            composerDraft = get(),
         )
     }
     factoryOf(::ChatPeerUseCases)
+    factoryOf(::ChatComposerDraftUseCases)
     factoryOf(::MediaViewerUseCases)
     // Ids arrive as Strings: Koin cannot look up parameters by value-class type.
     viewModel { (conversationId: String) ->
@@ -74,7 +77,7 @@ val chatFeatureModule: Module = module {
             useCases = get(),
             clock = get(),
             downloads = get(),
-            downloadScope = get(named(APPLICATION_SCOPE)),
+            applicationScope = get(named(APPLICATION_SCOPE)),
             chatIntents = get(),
         )
     }

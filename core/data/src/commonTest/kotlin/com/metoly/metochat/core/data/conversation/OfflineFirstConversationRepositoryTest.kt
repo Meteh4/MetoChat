@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.conversation
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.data.fake.FakeComposerDraftDao
 import com.metoly.metochat.core.data.fake.FakeConversationDao
 import com.metoly.metochat.core.data.fake.FakeConversationRemote
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
@@ -13,6 +14,7 @@ import com.metoly.metochat.core.data.fake.FakePagingStateDao
 import com.metoly.metochat.core.data.fake.FakePendingReadDao
 import com.metoly.metochat.core.data.fake.ImmediateTransactions
 import com.metoly.metochat.core.data.fake.NoGroupRemote
+import com.metoly.metochat.core.database.entity.ComposerDraftEntity
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import kotlin.test.Test
@@ -37,6 +39,7 @@ import kotlinx.coroutines.test.runTest
 class OfflineFirstConversationRepositoryTest {
 
     private val conversations = FakeConversationDao()
+    private val drafts = FakeComposerDraftDao()
     private val remote = FakeConversationRemote(rows = { conversations.rows.value.values.toList() })
     private val isOnline = FakeNetworkMonitor(isOnline = true)
     private val pendingReads = FakePendingReadDao()
@@ -52,6 +55,7 @@ class OfflineFirstConversationRepositoryTest {
         conversations = conversations,
         messages = FakeMessageDao(),
         outbox = FakeOutboxDao(),
+        drafts = drafts,
         pendingReads = pendingReads,
         pagingStates = FakePagingStateDao(),
         transactions = ImmediateTransactions,
@@ -61,6 +65,26 @@ class OfflineFirstConversationRepositoryTest {
         // The repository's own background loops live as long as the app, not as long as a test.
         applicationScope = backgroundScope,
     )
+
+    @Test
+    fun deletingAChatForgetsItsComposerDraft() = runTest {
+        conversations.store(id = CHAT, activityMicros = 1_000)
+        drafts.upsert(
+            ComposerDraftEntity(
+                conversationId = CHAT,
+                text = "Half a thought",
+                replyJson = null,
+                updatedAtMicros = 5_000,
+            ),
+        )
+        val repository = repository()
+
+        val result = repository.deleteConversation(ConversationId(CHAT))
+
+        assertIs<AppResult.Success<Unit>>(result)
+        assertEquals(listOf(CHAT), remote.deleteCalls)
+        assertNull(drafts.get(CHAT))
+    }
 
     @Test
     fun anArchivedChatLeavesTheChatListAndAppearsInTheArchive() = runTest {

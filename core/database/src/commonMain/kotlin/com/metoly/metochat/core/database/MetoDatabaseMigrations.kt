@@ -223,6 +223,26 @@ internal object MetoDatabaseMigrations {
         connection.execSQL("ALTER TABLE `conversations` ADD COLUMN `archived_at_micros` INTEGER")
     }
 
+    /**
+     * 13 → 14, the composer drafts: the unsent text of each conversation, with the reply it quotes,
+     * so leaving a chat does not throw it away (ADR 0034). A draft is typed by the user and exists
+     * nowhere else, so it is created as a table of its own; nothing stored before is dropped — the
+     * outbox must survive every schema change.
+     */
+    val MIGRATION_13_14: Migration = Migration(13, 14) { connection ->
+        connection.execSQL(
+            """
+            CREATE TABLE IF NOT EXISTS `composer_drafts` (
+                `conversation_id` TEXT NOT NULL,
+                `text` TEXT NOT NULL,
+                `reply_json` TEXT,
+                `updated_at_micros` INTEGER NOT NULL,
+                PRIMARY KEY(`conversation_id`)
+            )
+            """.trimIndent(),
+        )
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -236,6 +256,7 @@ internal object MetoDatabaseMigrations {
         MIGRATION_10_11,
         MIGRATION_11_12,
         MIGRATION_12_13,
+        MIGRATION_13_14,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

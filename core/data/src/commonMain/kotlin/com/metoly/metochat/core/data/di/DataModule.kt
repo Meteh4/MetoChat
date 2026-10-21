@@ -24,6 +24,7 @@ import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.media.PersistentMediaFileRepository
 import com.metoly.metochat.core.data.media.SupabaseMediaRepository
 import com.metoly.metochat.core.data.message.MessagePreparer
+import com.metoly.metochat.core.data.message.OfflineFirstComposerDraftRepository
 import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
 import com.metoly.metochat.core.data.message.OutboxWriter
 import com.metoly.metochat.core.data.message.SupabaseTypingRepository
@@ -53,6 +54,7 @@ import com.metoly.metochat.core.domain.location.repository.LocationRepository
 import com.metoly.metochat.core.domain.media.library.DeviceMediaSaver
 import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
+import com.metoly.metochat.core.domain.message.repository.ComposerDraftRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
 import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
@@ -145,6 +147,7 @@ public val dataModule: Module = module {
             conversations = get(),
             messages = get(),
             outbox = get(),
+            drafts = get(),
             pendingReads = get(),
             pagingStates = get(),
             transactions = get(),
@@ -164,6 +167,7 @@ public val dataModule: Module = module {
             conversations = get(),
             messages = get(),
             outbox = get(),
+            drafts = get(),
             pendingReads = get(),
             pagingStates = get(),
             transactions = get(),
@@ -248,6 +252,10 @@ public val dataModule: Module = module {
             applicationScope = get(named(APPLICATION_SCOPE)),
             clock = get(),
         )
+    }
+    // The composer's unsent text (ADR 0034): device-local, written when typing pauses.
+    single<ComposerDraftRepository> {
+        OfflineFirstComposerDraftRepository(drafts = get(), owner = get(), clock = get())
     }
     single<TypingRepository> { SupabaseTypingRepository(remote = get(), sessionRepository = get()) }
 

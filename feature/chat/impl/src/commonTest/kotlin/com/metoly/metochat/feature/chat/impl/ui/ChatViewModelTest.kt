@@ -21,6 +21,7 @@ import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.video.NoVideoToolkit
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
+import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
@@ -28,7 +29,9 @@ import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
+import com.metoly.metochat.core.domain.message.usecase.ReadComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.SaveComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
@@ -52,7 +55,10 @@ import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationKind
+import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
@@ -63,12 +69,14 @@ import com.metoly.metochat.core.model.media.StoredMediaFile
 import com.metoly.metochat.core.model.message.AudioAttachment
 import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.ComposerDraft
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
@@ -82,6 +90,7 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.DateLabel
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeComposerDraftRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConnectivityRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeFriendRepository
@@ -137,6 +146,9 @@ class ChatViewModelTest {
     private companion object {
         /** Longer than the view model's stop timeout. */
         const val STOPPED_FOR_MILLIS = 10_000L
+
+        /** Longer than the pause after which the composer draft is written (ADR 0034). */
+        const val DRAFT_PAUSE_MILLIS = 1_000L
     }
 
     private val dispatcher = StandardTestDispatcher()
@@ -157,6 +169,7 @@ class ChatViewModelTest {
     private val stickers = FakeStickerLibraryRepository()
     private val notifications = FakeNotificationRepository()
     private val notificationCenter = FakeInAppNotificationCenter()
+    private val composerDrafts = FakeComposerDraftRepository()
 
     @BeforeTest
     fun setUp() {
@@ -174,6 +187,16 @@ class ChatViewModelTest {
         lastActivityAt = now,
         unreadCount = unreadCount,
         mutedUntil = mutedUntil,
+    )
+
+    /** The same chat as a group with [jane] in it, so a quoted message can carry her name. */
+    private fun groupPreview(vararg others: UserProfile) = ConversationPreview(
+        id = conversationId,
+        peer = null,
+        lastActivityAt = now,
+        kind = ConversationKind.Group,
+        title = "Weekend plans",
+        participants = others.map { profile -> ConversationParticipant(profile = profile, role = ConversationRole.Member) },
     )
 
     private fun message(n: Int, sender: String = "jane") = Message(
@@ -268,12 +291,17 @@ class ChatViewModelTest {
                     observeRelationship = ObserveUserRelationshipUseCase(friends),
                     blockUser = BlockUserUseCase(friends),
                 ),
+                composerDraft = ChatComposerDraftUseCases(
+                    read = ReadComposerDraftUseCase(composerDrafts),
+                    save = SaveComposerDraftUseCase(composerDrafts),
+                    clear = ClearComposerDraftUseCase(composerDrafts),
+                ),
             ),
             clock = object : Clock {
                 override fun now(): Instant = now
             },
             downloads = MediaDownloads(),
-            downloadScope = backgroundScope,
+            applicationScope = backgroundScope,
             timeZone = { TimeZone.UTC },
             mappingDispatcher = dispatcher,
         )
@@ -341,7 +369,7 @@ class ChatViewModelTest {
         val (viewModel, effects) = createViewModel()
         advanceUntilIdle()
 
-        viewModel.onAction(ChatAction.InputChanged(hasText = true))
+        viewModel.onAction(ChatAction.InputChanged(text = "Hello"))
         runCurrent()
         viewModel.onAction(ChatAction.SendMessage("  Hello  "))
         runCurrent()
@@ -349,6 +377,135 @@ class ChatViewModelTest {
         assertEquals(listOf<MessageDraft>(MessageDraft.Text("Hello")), messages.sent)
         assertEquals(listOf(true, false), typing.signals)
         assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun aDraftIsWrittenOnceTypingPausesAndClearedWhenItIsSent() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.InputChanged(text = "Half a thought"))
+        runCurrent()
+        // Still typing: nothing is written yet.
+        assertTrue(composerDrafts.writes.isEmpty())
+
+        advanceTimeBy(DRAFT_PAUSE_MILLIS.milliseconds)
+        runCurrent()
+        assertEquals(listOf<ComposerDraft?>(ComposerDraft("Half a thought")), composerDrafts.writes.map { it.second })
+
+        viewModel.onAction(ChatAction.SendMessage("Half a thought"))
+        advanceUntilIdle()
+
+        assertNull(composerDrafts.drafts[conversationId])
+        assertEquals(listOf<ComposerDraft?>(ComposerDraft("Half a thought"), null), composerDrafts.writes.map { it.second })
+    }
+
+    @Test
+    fun theRestoredReplyNamesItsSenderInAGroup() = runTest(dispatcher) {
+        val quoted = message(1)
+        composerDrafts.drafts[conversationId] = ComposerDraft(text = "Half a thought", replyTo = quoted.toReplyPreview())
+        val (viewModel, _) = createViewModel()
+        messages.timeline.emit(timeline(quoted))
+        advanceUntilIdle()
+
+        // Once the group's members are known, the bar says who is quoted.
+        conversations.conversation.value = AppResult.Success(groupPreview(jane))
+        advanceUntilIdle()
+
+        val reply = (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply
+        assertEquals("Jane Doe", reply?.senderName)
+        assertEquals(quoted.id.value, reply?.messageId)
+    }
+
+    @Test
+    fun theRestoredReplyFollowsTheMessageItQuotes() = runTest(dispatcher) {
+        val quoted = message(1)
+        composerDrafts.drafts[conversationId] = ComposerDraft(text = "Half a thought", replyTo = quoted.toReplyPreview())
+        val (viewModel, _) = createViewModel()
+        messages.timeline.emit(timeline(quoted))
+        advanceUntilIdle()
+        assertEquals("Message 1", (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply?.text)
+
+        // The quoted message is edited: the bar above the field says what it says now.
+        val edited = quoted.copy(content = MessageContent.Text("Message 1, fixed"))
+        messages.timeline.emit(timeline(edited))
+        advanceUntilIdle()
+        assertEquals("Message 1, fixed", (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply?.text)
+
+        // …and is deleted for everyone: the bar says that instead of quoting text nobody can read.
+        val deleted = quoted.copy(content = MessageContent.Deleted)
+        messages.timeline.emit(timeline(deleted))
+        advanceUntilIdle()
+        assertEquals(MessageKind.Deleted, (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply?.kind)
+    }
+
+    @Test
+    fun cancellingAnEditGivesTheFieldBackToTheDraft() = runTest(dispatcher) {
+        val quoted = message(1)
+        val mine = message(2, sender = "me")
+        composerDrafts.drafts[conversationId] = ComposerDraft(text = "Half a thought", replyTo = quoted.toReplyPreview())
+        val (viewModel, effects) = createViewModel()
+        messages.timeline.emit(timeline(quoted, mine))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.StartEdit(mine.id.value))
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.CancelComposerMode)
+        advanceUntilIdle()
+
+        // The edited text was never a draft: the chat's own draft (and its quote) come back.
+        assertEquals(ChatEffect.RestoreComposerDraft("Half a thought"), effects.last())
+        val reply = (viewModel.state.value.composerMode as? ComposerModeUi.Replying)?.reply
+        assertEquals(quoted.id.value, reply?.messageId)
+        assertEquals(ComposerDraft(text = "Half a thought", replyTo = quoted.toReplyPreview()), composerDrafts.drafts[conversationId])
+    }
+
+    @Test
+    fun leavingTheChatKeepsWhatWasJustTyped() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.InputChanged(text = "Half a thought"))
+        // The screen goes away before the typing pause elapsed (back press, another app).
+        viewModel.onAction(ChatAction.VisibilityChanged(isVisible = false))
+        advanceUntilIdle()
+
+        assertEquals(ComposerDraft("Half a thought"), composerDrafts.drafts[conversationId])
+    }
+
+    @Test
+    fun theStoredDraftComesBackWhenTheChatOpens() = runTest(dispatcher) {
+        val quoted = message(1)
+        composerDrafts.drafts[conversationId] = ComposerDraft(text = "Half a thought", replyTo = quoted.toReplyPreview())
+        val (viewModel, effects) = createViewModel()
+        messages.timeline.emit(timeline(quoted))
+        advanceUntilIdle()
+
+        assertEquals(listOf<ChatEffect>(ChatEffect.RestoreComposerDraft("Half a thought")), effects)
+        val mode = viewModel.state.value.composerMode as? ComposerModeUi.Replying
+        assertEquals(quoted.id.value, mode?.reply?.messageId)
+
+        // The field reports what it was given once: that is not typing and not a new draft.
+        viewModel.onAction(ChatAction.InputChanged(text = "Half a thought"))
+        advanceTimeBy(DRAFT_PAUSE_MILLIS.milliseconds)
+        runCurrent()
+        assertTrue(typing.signals.isEmpty())
+        assertTrue(composerDrafts.writes.isEmpty())
+    }
+
+    @Test
+    fun cancellingTheRestoredReplyKeepsTheTextButForgetsTheQuote() = runTest(dispatcher) {
+        val quoted = message(1)
+        composerDrafts.drafts[conversationId] = ComposerDraft(text = "Half a thought", replyTo = quoted.toReplyPreview())
+        val (viewModel, _) = createViewModel()
+        messages.timeline.emit(timeline(quoted))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.CancelComposerMode)
+        advanceTimeBy(DRAFT_PAUSE_MILLIS.milliseconds)
+        runCurrent()
+
+        assertEquals(ComposerDraft(text = "Half a thought", replyTo = null), composerDrafts.drafts[conversationId])
     }
 
     @Test
@@ -1072,7 +1229,7 @@ class ChatViewModelTest {
         advanceUntilIdle()
 
         viewModel.onAction(ChatAction.StartReply(key(quoted)))
-        runCurrent()
+        advanceUntilIdle()
         val mode = viewModel.state.value.composerMode as? ComposerModeUi.Replying
         assertEquals(quoted.id.value, mode?.reply?.messageId)
 

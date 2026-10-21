@@ -25,6 +25,7 @@ import com.metoly.metochat.core.data.paging.TimeKey
 import com.metoly.metochat.core.data.paging.toResult
 import com.metoly.metochat.core.data.paging.toStoredKey
 import com.metoly.metochat.core.database.LocalTransactions
+import com.metoly.metochat.core.database.dao.ComposerDraftDao
 import com.metoly.metochat.core.database.dao.ConversationDao
 import com.metoly.metochat.core.database.dao.MessageDao
 import com.metoly.metochat.core.database.dao.OutboxDao
@@ -67,6 +68,7 @@ internal class OfflineFirstGroupRepository(
     private val conversations: ConversationDao,
     private val messages: MessageDao,
     private val outbox: OutboxDao,
+    private val drafts: ComposerDraftDao,
     private val pendingReads: PendingReadDao,
     private val pagingStates: PagingStateDao,
     private val transactions: LocalTransactions,
@@ -297,6 +299,8 @@ internal class OfflineFirstGroupRepository(
                 conversations.delete(listOf(conversationId.value))
                 messages.deleteConversation(conversationId.value)
                 outbox.deleteConversation(conversationId.value)
+                // The chat is gone for this user: its unsent text goes with it (ADR 0034).
+                drafts.delete(conversationId.value)
                 pendingReads.deleteConversation(conversationId.value)
                 pagingStates.delete(OfflineFirstMessageRepository.LIST_KEY_PREFIX + conversationId.value)
             }

@@ -84,8 +84,8 @@ private val MessageInputTransformation: InputTransformation = InputTransformatio
  * send / record buttons all inside it. It floats over the message list (which shows through).
  *
  * - The text stays in [state] (R-PERF-10): typing recomposes only this composable, and
- *   [ComposerActions.onHasTextChanged] reports edits (for the typing indicator) without putting
- *   the text into the ViewModel state.
+ *   [ComposerActions.onTextChanged] reports edits (for the typing indicator and the stored draft)
+ *   without putting the text into the ViewModel state.
  * - The attachment button opens the attachment choices in the glass header ([AttachChoices]) and
  *   turns into a close button while they show; a choice closes them again.
  * - Picked files show above the text; the text becomes their caption.
@@ -112,15 +112,15 @@ internal fun ChatComposer(
 ) {
     val hasText by remember(state) { derivedStateOf { state.text.isNotBlank() } }
     val isRecording by remember(recording) { derivedStateOf { recording() != null } }
-    val currentOnHasTextChanged by rememberUpdatedState(actions.onHasTextChanged)
+    val currentOnTextChanged by rememberUpdatedState(actions.onTextChanged)
     val editing = mode as? ComposerModeUi.Editing
 
     LaunchedEffect(state) {
-        // Every edit counts (typing heartbeat), not only blank/non-blank switches.
+        // Every edit counts (typing heartbeat and the draft), not only blank/non-blank switches.
         snapshotFlow { state.text.toString() }
             .distinctUntilChanged()
             .drop(1)
-            .collect { text -> currentOnHasTextChanged(text.isNotBlank()) }
+            .collect { text -> currentOnTextChanged(text) }
     }
 
     // An emptied caption is a valid edit (it removes the caption).
@@ -267,7 +267,8 @@ private fun AnimatedContentTransitionScope<*>.iconSwap(motion: MotionScheme): Co
 @Immutable
 internal class ComposerActions(
     val onSend: (text: String) -> Unit,
-    val onHasTextChanged: (hasText: Boolean) -> Unit,
+    /** The field's text as it changed: the typing indicator and the chat's stored draft follow it. */
+    val onTextChanged: (text: String) -> Unit,
     val onRemoveAttachment: (key: String) -> Unit,
     /** A staged photo or video was tapped: the media editor opens on it. */
     val onOpenAttachment: (key: String) -> Unit,

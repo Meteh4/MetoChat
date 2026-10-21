@@ -5,12 +5,14 @@ package com.metoly.metochat.core.data.fake
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.database.LocalTransactions
+import com.metoly.metochat.core.database.dao.ComposerDraftDao
 import com.metoly.metochat.core.database.dao.MediaFileDao
 import com.metoly.metochat.core.database.dao.MessageDao
 import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.database.dao.OutboxDao
 import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.dao.PendingReadDao
+import com.metoly.metochat.core.database.entity.ComposerDraftEntity
 import com.metoly.metochat.core.database.entity.MediaFileEntity
 import com.metoly.metochat.core.database.entity.MessageEntity
 import com.metoly.metochat.core.database.entity.MetadataEntity
@@ -56,6 +58,22 @@ internal class FakeMessageDao : MessageDao {
 
     override suspend fun deleteConversation(conversationId: String) {
         rows.update { current -> current.filterValues { it.conversationId != conversationId } }
+    }
+}
+
+/** The `composer_drafts` table in memory: one row per conversation, replaced on every write. */
+internal class FakeComposerDraftDao : ComposerDraftDao {
+
+    val rows = MutableStateFlow<Map<String, ComposerDraftEntity>>(emptyMap())
+
+    override suspend fun get(conversationId: String): ComposerDraftEntity? = rows.value[conversationId]
+
+    override suspend fun upsert(draft: ComposerDraftEntity) {
+        rows.update { current -> current + (draft.conversationId to draft) }
+    }
+
+    override suspend fun delete(conversationId: String) {
+        rows.update { current -> current - conversationId }
     }
 }
 
