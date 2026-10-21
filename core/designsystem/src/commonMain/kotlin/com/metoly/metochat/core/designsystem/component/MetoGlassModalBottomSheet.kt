@@ -19,11 +19,13 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.SystemBarsEffect
 
 /**
  * The app's modal bottom sheet, with a liquid-glass surface over the screen beneath it.
@@ -84,6 +86,7 @@ public fun MetoGlassModalBottomSheet(
         tonalElevation = 0.dp,
         dragHandle = null,
     ) {
+        SystemBarsEffect(darkTheme = colors.surface.luminance() < DARK_SURFACE_LUMINANCE)
         MetoGlassSurface(
             modifier = Modifier.fillMaxWidth(),
             shape = shape,

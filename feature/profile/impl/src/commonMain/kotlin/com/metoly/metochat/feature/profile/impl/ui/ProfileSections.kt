@@ -39,6 +39,7 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_body
 import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row
 import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row_description
+import com.metoly.metochat.feature.profile.impl.resources.profile_theme_title
 import org.jetbrains.compose.resources.stringResource
 
 /**
@@ -84,9 +85,9 @@ internal fun ProfileHeader(state: ProfileUiState, onAction: (ProfileAction) -> U
 /**
  * The settings of the profile as the app's tiles (R-COMP-47), each lit in its subject's color, in
  * two groups. The account group holds the profile information and the bio (sheets that edit them),
- * and the settings group holds the notifications (a sheet with the switches) and the storage (a
- * screen of its own, ADR 0014). The bio tile shows the bio itself, so the profile reads at a
- * glance; without one it invites the user to write it.
+ * and the settings group holds the device theme (ADR 0035), the notifications (a sheet with the
+ * switches), and the storage (a screen of its own, ADR 0014). Both the bio and theme tiles preview
+ * their current value directly on the row.
  */
 @Composable
 internal fun ProfileSettingsGroup(
@@ -116,6 +117,13 @@ internal fun ProfileSettingsGroup(
         )
         Spacer(Modifier.height(MetoSpacing.sm))
         ProfileGroupCaption(stringResource(Res.string.profile_group_app))
+        MetoDisclosureRow(
+            title = stringResource(Res.string.profile_theme_title),
+            onClick = { onAction(ProfileAction.OpenThemeClicked) },
+            icon = state.theme.iconResource(),
+            tint = MetoSettingColors.Appearance,
+            supportingText = stringResource(state.theme.labelResource()),
+        )
         MetoDisclosureRow(
             title = stringResource(Res.string.profile_notifications_title),
             onClick = { onAction(ProfileAction.OpenNotificationsClicked) },

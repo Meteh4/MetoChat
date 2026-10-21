@@ -31,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.paneTitle
@@ -43,6 +44,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.SystemBarsEffect
 import org.jetbrains.compose.resources.DrawableResource
 
 /**
@@ -107,6 +109,7 @@ public fun MetoAlertDialog(
         onDismissRequest = dismissIfAllowed,
         properties = DialogProperties(dismissOnClickOutside = false, usePlatformDefaultWidth = false),
     ) {
+        SystemBarsEffect(darkTheme = MaterialTheme.colorScheme.surface.luminance() < DARK_SURFACE_LUMINANCE)
         CompositionLocalProvider(LocalMetoToastLayer provides layer) {
             Box(
                 // A tap outside the card dismisses (no semantics of its own: the card has them).

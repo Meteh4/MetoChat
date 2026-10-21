@@ -23,8 +23,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -56,6 +58,7 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_
 import com.metoly.metochat.feature.profile.impl.resources.profile_photo_pick_failed
 import com.metoly.metochat.feature.profile.impl.resources.profile_title
 import kotlinx.coroutines.launch
+import kotlinx.serialization.json.Json
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -78,6 +81,21 @@ internal fun ProfileDestination(
     // user answered it, only the system settings can change the answer, so the row sends them there
     // instead of offering a button that would silently do nothing.
     var hasAnsweredThePrompt by rememberSaveable { mutableStateOf(false) }
+    // Keeps an open profile sheet alive across OS process death without carrying stale in-flight
+    // spinner flags (ADR 0035).
+    var savedSheetJson by rememberSaveable { mutableStateOf<String?>(null) }
+    var didRestoreSheet by remember { mutableStateOf(false) }
+    if (!didRestoreSheet) {
+        didRestoreSheet = true
+        if (state.sheet == null) {
+            savedSheetJson
+                ?.let { raw -> runCatching { Json.decodeFromString<ProfileSheet>(raw) }.getOrNull() }
+                ?.let { restored -> viewModel.onAction(ProfileAction.SheetRestored(restored)) }
+        }
+    }
+    LaunchedEffect(state.sheet) {
+        savedSheetJson = state.sheet?.let { open -> Json.encodeToString<ProfileSheet>(open) }
+    }
     val pickPhoto = rememberProfilePhotoPicker(
         onPicked = { viewModel.onAction(ProfileAction.PhotoPicked(it)) },
         onFailed = { failure ->
@@ -130,7 +148,7 @@ internal fun ProfileDestination(
 
 /**
  * The "Profile" tab: who is signed in (with the photo they can change), the settings that open in
- * glass sheets — profile information, bio, notifications — the storage screen, and logging out.
+ * glass sheets — profile information, bio, theme, notifications — the storage screen, and logging out.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -249,6 +267,10 @@ private fun ProfileSheets(
             onRequestNotificationPermission = onRequestNotificationPermission,
             onOpenNotificationSettings = onOpenNotificationSettings,
             canPromptForNotifications = canPromptForNotifications,
+        )
+        ProfileSheet.Theme -> ProfileThemeSheet(
+            theme = state.theme,
+            onAction = onAction,
         )
         null -> Unit
     }

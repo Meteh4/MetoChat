@@ -25,7 +25,9 @@ import com.metoly.metochat.core.designsystem.resources.ic_close
 import com.metoly.metochat.core.designsystem.resources.ic_collections
 import com.metoly.metochat.core.designsystem.resources.ic_content_copy
 import com.metoly.metochat.core.designsystem.resources.ic_content_cut
+import com.metoly.metochat.core.designsystem.resources.ic_contrast
 import com.metoly.metochat.core.designsystem.resources.ic_crop
+import com.metoly.metochat.core.designsystem.resources.ic_dark_mode
 import com.metoly.metochat.core.designsystem.resources.ic_delete
 import com.metoly.metochat.core.designsystem.resources.ic_description
 import com.metoly.metochat.core.designsystem.resources.ic_done_all
@@ -44,6 +46,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_history
 import com.metoly.metochat.core.designsystem.resources.ic_image
 import com.metoly.metochat.core.designsystem.resources.ic_keyboard_arrow_down
 import com.metoly.metochat.core.designsystem.resources.ic_keyboard_hide
+import com.metoly.metochat.core.designsystem.resources.ic_light_mode
 import com.metoly.metochat.core.designsystem.resources.ic_location_on
 import com.metoly.metochat.core.designsystem.resources.ic_lock
 import com.metoly.metochat.core.designsystem.resources.ic_logout
@@ -178,4 +181,9 @@ public object MetoIcons {
     public val ContentCut: DrawableResource get() = Res.drawable.ic_content_cut
     public val VolumeOff: DrawableResource get() = Res.drawable.ic_volume_off
     public val VolumeUp: DrawableResource get() = Res.drawable.ic_volume_up
+
+    // Display theme choices (ADR 0035).
+    public val Contrast: DrawableResource get() = Res.drawable.ic_contrast
+    public val LightMode: DrawableResource get() = Res.drawable.ic_light_mode
+    public val DarkMode: DrawableResource get() = Res.drawable.ic_dark_mode
 }

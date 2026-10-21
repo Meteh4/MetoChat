@@ -420,6 +420,7 @@ cfbundleurlname
 cfbundleurlschemes
 cfbundleurltypes
 cff
+cfprefsd
 cgiiosuaeiouaeiouaeiouaei
 cgiiosuaiueeeeaaaiiiooouu
 chain
@@ -2579,6 +2580,7 @@ tables
 tablet
 tabs
 tabsashistoryitems
+tailrec
 take
 takes
 talk
@@ -2737,6 +2739,10 @@ uilaunchscreen
 uint
 uistate
 uisupportedinterfaceorientations
+uiuserinterfacestyle
+uiuserinterfacestyledark
+uiuserinterfacestylelight
+uiuserinterfacestyleunspecified
 uiviewcontroller
 uiviewcontrollerrepresentable
 uiwindow

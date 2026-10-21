@@ -32,6 +32,7 @@ import com.metoly.metochat.core.data.notification.InAppNotificationDecider
 import com.metoly.metochat.core.data.notification.OfflineFirstNotificationRepository
 import com.metoly.metochat.core.data.notification.RealtimeInAppNotificationCenter
 import com.metoly.metochat.core.data.presence.SupabasePresenceRepository
+import com.metoly.metochat.core.data.settings.DefaultThemePreferencesRepository
 import com.metoly.metochat.core.data.sticker.OfflineFirstStickerLibraryRepository
 import com.metoly.metochat.core.data.sticker.StickerAnimationNormalizer
 import com.metoly.metochat.core.data.sticker.StickerFileImporter
@@ -59,6 +60,7 @@ import com.metoly.metochat.core.domain.notification.repository.InAppNotification
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
 import com.metoly.metochat.core.domain.notification.repository.PushRegistrationRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
+import com.metoly.metochat.core.domain.settings.repository.ThemePreferencesRepository
 import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository
 import com.metoly.metochat.core.domain.user.repository.ProfileRepository
 import com.metoly.metochat.core.domain.user.repository.UserRepository
@@ -284,6 +286,14 @@ public val dataModule: Module = module {
             network = get(),
             liveUpdates = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+
+    // Device-local appearance preference (ADR 0035): survives restarts, process death, and sign-out.
+    single<ThemePreferencesRepository> {
+        DefaultThemePreferencesRepository(
+            store = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
         )
     }
 }

@@ -11,9 +11,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
@@ -26,7 +26,6 @@ import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import kotlinx.coroutines.launch
 
 /**
  * MetoChat's circular radio button, the single-choice sibling of [MetoCheckbox] (see
@@ -93,10 +92,19 @@ public fun MetoRadioButton(
         animationSpec = motion.fastSpatialSpec(),
         label = "metoRadioButtonPress",
     )
-    // One-shot pop on activation (grow past size, then settle), started from the click itself,
-    // so keyboard and accessibility activations bounce too, not only touches.
-    val clickScope = rememberCoroutineScope()
+    // One-shot pop on live false -> true selection (grow past size, then settle), skipping the
+    // initial composition frame (R-MOT-3) so parent-driven tiles (`onClick == null`), direct clicks,
+    // keyboard, and accessibility activations all share the exact same spring choreography.
     val clickPop = remember { Animatable(1f) }
+    val wasSelected = remember { booleanArrayOf(selected) }
+    LaunchedEffect(selected) {
+        val becameSelected = !wasSelected[0] && selected
+        wasSelected[0] = selected
+        if (becameSelected) {
+            clickPop.animateTo(CLICK_POP_SCALE, motion.fastSpatialSpec())
+            clickPop.animateTo(1f, motion.fastSpatialSpec())
+        }
+    }
     // The circular wash inside the ring while pressed: the custom replacement for a ripple.
     val pressedWash by animateFloatAsState(
         targetValue = if (isPressed && onClick != null) 1f else 0f,
@@ -118,10 +126,6 @@ public fun MetoRadioButton(
                         onClick = {
                             if (!selected) {
                                 haptics.selectionChanged()
-                                clickScope.launch {
-                                    clickPop.animateTo(CLICK_POP_SCALE, motion.fastSpatialSpec())
-                                    clickPop.animateTo(1f, motion.fastSpatialSpec())
-                                }
                             }
                             onClick()
                         },

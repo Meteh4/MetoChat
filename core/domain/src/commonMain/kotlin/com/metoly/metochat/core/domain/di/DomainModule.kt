@@ -88,6 +88,8 @@ import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
 import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
+import com.metoly.metochat.core.domain.settings.usecase.ObserveThemePreferenceUseCase
+import com.metoly.metochat.core.domain.settings.usecase.SetThemePreferenceUseCase
 import com.metoly.metochat.core.domain.sticker.CreateStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.DeleteStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.ImportStickerFilesUseCase
@@ -222,4 +224,7 @@ public val domainModule: Module = module {
     factoryOf(::ObservePushChannelUseCase)
     factoryOf(::SyncPushRegistrationUseCase)
     factoryOf(::RemovePushRegistrationUseCase)
+
+    factoryOf(::ObserveThemePreferenceUseCase)
+    factoryOf(::SetThemePreferenceUseCase)
 }

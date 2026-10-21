@@ -32,7 +32,7 @@ public object MetoGlassDefaults {
 }
 
 private const val CHROME_TINT_ALPHA = 0.25f
-private const val DARK_SURFACE_LUMINANCE = 0.5f
+internal const val DARK_SURFACE_LUMINANCE = 0.5f
 private const val GLASS_OUTLINE_ALPHA = 0.2f
 
 /** Liquid glass uses its lit rim; frosted and opaque glass share the navigation bar's outline. */

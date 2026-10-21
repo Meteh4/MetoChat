@@ -17,6 +17,8 @@ import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.media.recording.JvmVoiceRecorder
 import com.metoly.metochat.core.data.notification.UnsupportedPushMessaging
+import com.metoly.metochat.core.data.settings.DevicePreferencesDataSource
+import com.metoly.metochat.core.data.settings.JvmDevicePreferencesDataSource
 import com.metoly.metochat.core.data.sticker.JvmStickerBackgroundRemover
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.media.video.NoVideoToolkit
@@ -35,6 +37,7 @@ internal actual val platformDataModule: Module = module {
     single<NativeIdTokenSource> { UnsupportedNativeIdTokenSource }
 
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
+    single<DevicePreferencesDataSource> { JvmDevicePreferencesDataSource() }
     single<NetworkMonitor> { JvmNetworkMonitor(scope = get(named(APPLICATION_SCOPE))) }
     // No video toolkit in the JDK: videos are sent as picked, without a thumbnail (ADR 0028).
     single<VideoInspector> { NoVideoInspector }

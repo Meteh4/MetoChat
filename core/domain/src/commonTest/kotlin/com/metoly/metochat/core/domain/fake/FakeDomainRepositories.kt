@@ -5,6 +5,7 @@ package com.metoly.metochat.core.domain.fake
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.domain.auth.repository.SessionRepository
+import com.metoly.metochat.core.domain.settings.repository.ThemePreferencesRepository
 import com.metoly.metochat.core.domain.user.repository.ProfileRepository
 import com.metoly.metochat.core.domain.user.repository.UserRepository
 import com.metoly.metochat.core.model.auth.AuthError
@@ -12,6 +13,7 @@ import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.auth.AuthUser
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.user.ProfileDetails
 import com.metoly.metochat.core.model.user.ProfileError
 import com.metoly.metochat.core.model.user.UserId
@@ -84,3 +86,18 @@ class FakeProfileRepository(
         return availability
     }
 }
+
+internal class FakeThemePreferencesRepository(
+    initial: ThemePreference = ThemePreference.Default,
+) : ThemePreferencesRepository {
+    private val state = MutableStateFlow(initial)
+    val savedPreferences = mutableListOf<ThemePreference>()
+
+    override val themePreference: StateFlow<ThemePreference> = state
+
+    override suspend fun setThemePreference(theme: ThemePreference) {
+        savedPreferences += theme
+        state.value = theme
+    }
+}
+

@@ -24,6 +24,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil3.compose.setSingletonImageLoaderFactory
 import com.metoly.metochat.app.AppViewModel
 import com.metoly.metochat.app.RootState
+import com.metoly.metochat.app.darkThemeOverride
+import com.metoly.metochat.app.isDarkTheme
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.LocalMetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoLoadingScreen
@@ -38,6 +40,7 @@ import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.PlatformThemeOverrideEffect
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.model.notification.InAppNotification
@@ -58,9 +61,11 @@ import org.koin.compose.viewmodel.koinViewModel
 fun App() {
     val mediaRepository = koinInject<MediaRepository>()
     setSingletonImageLoaderFactory { context -> createMetoImageLoader(context, mediaRepository) }
-    MetoChatTheme {
-        val appViewModel = koinViewModel<AppViewModel>()
-        val rootState by appViewModel.rootState.collectAsStateWithLifecycle()
+    val appViewModel = koinViewModel<AppViewModel>()
+    val uiState by appViewModel.uiState.collectAsStateWithLifecycle()
+    val darkTheme = uiState.theme.isDarkTheme()
+    PlatformThemeOverrideEffect(darkThemeOverride = uiState.theme.darkThemeOverride)
+    MetoChatTheme(darkTheme = darkTheme) {
         // Started = visible: renews live updates after the app was in the background.
         LifecycleStartEffect(appViewModel) {
             appViewModel.onForegroundChanged(isInForeground = true)
@@ -68,7 +73,7 @@ fun App() {
         }
         AppToastLayer {
             AppNotificationLayer(appViewModel) {
-                Crossfade(targetState = rootState, label = "RootState") { root ->
+                Crossfade(targetState = uiState.root, label = "RootState") { root ->
                     when (root) {
                         RootState.Loading -> MetoLoadingScreen()
                         RootState.Auth, RootState.Main -> RootNavigation(root = root, appViewModel = appViewModel)
