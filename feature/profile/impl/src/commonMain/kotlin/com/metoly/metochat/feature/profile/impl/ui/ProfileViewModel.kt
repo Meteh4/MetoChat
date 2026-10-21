@@ -79,12 +79,15 @@ import kotlin.time.Duration.Companion.milliseconds
  * The Devices row (ADR 0038) only counts the sessions the repository already follows: the list
  * itself lives on its own screen, which asks the server again when it opens.
  *
- * This class is large (24 use cases, ~790 lines) and the size is **accepted debt**, not an
+ * This class is large (23 use cases, ~800 lines) and the size is **accepted debt**, not an
  * oversight: the review's register (R-13, `docs/reviews/2026-10-21-device-sessions-review.md`)
  * records the split that should happen next — data export and notification settings are the two
  * self-contained halves — and the reason it was not attempted blind. A parameter holder would hide
  * the same graph without shrinking the state machine. Do the split with a compiler in the loop,
  * the next time this file changes behaviour.
+ *
+ * One concrete cost is already paid: Koin's generated `viewModelOf(::ProfileViewModel)` stops at 22
+ * constructor parameters, so the DI module spells this class's definition out by name.
  */
 internal class ProfileViewModel(
     observeAuthState: ObserveAuthStateUseCase,

@@ -26,7 +26,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -92,8 +91,10 @@ internal class SupabaseDeviceSessionRepository(
                             .collect { refreshForOwner(userId, quiet = true) }
                     }
                     launch {
+                        // `isAppInForeground` is a StateFlow: it already emits only on change, and
+                        // applying `distinctUntilChanged` to it is deprecated precisely because it
+                        // cannot have an effect.
                         liveUpdates.isAppInForeground
-                            .distinctUntilChanged()
                             .collectLatest { inForeground -> followForeground(inForeground) }
                     }
                 }

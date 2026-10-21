@@ -9,12 +9,40 @@ import com.metoly.metochat.feature.profile.impl.ui.devices.DevicesViewModel
 import com.metoly.metochat.feature.profile.impl.ui.storage.StorageViewModel
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.viewModel
-import org.koin.core.module.dsl.viewModelOf
 import org.koin.core.qualifier.named
 import org.koin.dsl.module
 
 val profileFeatureModule: Module = module {
-    viewModelOf(::ProfileViewModel)
+    // Spelled out rather than `viewModelOf(::ProfileViewModel)`: Koin generates that overload only
+    // up to 22 constructor parameters, and this view model takes 23 (see review R-13). An explicit
+    // definition is the honest form of the same thing and says which collaborator is which.
+    viewModel {
+        ProfileViewModel(
+            observeAuthState = get(),
+            observeCurrentUserProfile = get(),
+            observeNotificationPreferences = get(),
+            updateNotificationPreferences = get(),
+            observePushPermission = get(),
+            observePushChannel = get(),
+            syncPushRegistration = get(),
+            observeThemePreference = get(),
+            setThemePreference = get(),
+            updateProfileDetails = get(),
+            updateBio = get(),
+            updateAvatar = get(),
+            removeAvatar = get(),
+            checkUsernameAvailability = get(),
+            signOut = get(),
+            sendAccountDeletionCode = get(),
+            deleteAccount = get(),
+            observeLatestDataExportJob = get(),
+            refreshLatestDataExportJob = get(),
+            requestDataExport = get(),
+            downloadDataExportArchive = get(),
+            observeDeviceSessions = get(),
+            refreshDeviceSessions = get(),
+        )
+    }
     // Spelled out: the view model's time zone is a default of its own, not something Koin resolves.
     viewModel {
         StorageViewModel(
