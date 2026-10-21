@@ -57,6 +57,7 @@ If you prefer the dashboard, apply the same values by hand:
 | Email OTP length | Authentication > Sign In / Providers > Email | 6 (the app accepts 6 to 10 digits) |
 | "Confirm signup" template | Authentication > Emails | Must contain `{{ .Token }}` (see `templates/confirmation.html`) |
 | "Reset password" template | Authentication > Emails | Must contain `{{ .Token }}` (see `templates/recovery.html`) |
+| "Reauthentication" template | Authentication > Emails | Must contain `{{ .Token }}` (see `templates/reauthentication.html`, used by account deletion — ADR 0036) |
 
 The app verifies **codes**, not magic links: if a template only contains `{{ .ConfirmationURL }}`,
 users receive a link the app cannot complete. Always include `{{ .Token }}`.
@@ -177,6 +178,7 @@ If a provider is not enabled in Supabase, the app shows "This sign-in method is 
 | `sticker_pack_items` | Account-owned sticker metadata and private Storage path; deleted stickers remain as tombstones. | Select/insert/update: own `user_id`; composite foreign key keeps every item in the same user's pack. |
 | `device_tokens` | Push registrations: one row per app installation (`platform` `android`/`ios`/`desktop`, `token` = Firebase Installation ID or APNs device token, `updated_at` refreshed by every registration). Unique on `(platform, token)`, so re-registering moves a device to the account that just signed in. | Select/insert/update/delete: own rows only (writes go through the RPCs below). |
 | `notification_preferences` | One row per account: `messages_enabled`, `groups_enabled`, `friend_requests_enabled`, `preview_enabled` (defaults, materialized on first read by `get_notification_preferences`). | Select/update: own row only (writes go through the RPC below). |
+| `message_tombstones` | Minimal PII-free tombstone rows (`message_id`, `conversation_id`, `deleted_at`) written when hard-deleting a user's messages during account deletion so surviving group members' `get_message_changes` delta sync evicts those messages from Room (`20261030120000_account_deletion.sql`, [ADR 0036](../docs/adr/0036-account-deletion.md)). | Select: conversation participants only. No direct writes. |
 
 Social-graph and chat writes go through `security definer` RPCs that enforce the rules atomically (no self-friendship, chats only between friends, one direct chat per pair). Sticker backups use authenticated table upserts protected by the RLS policies below:
 
@@ -208,6 +210,7 @@ Social-graph and chat writes go through `security definer` RPCs that enforce the
 | `set_conversation_muted(p_conversation_id, p_muted_until)` | Chat menu ("Mute notifications"): `null` switches a conversation's notifications back on. |
 | `set_conversation_pinned(p_conversation_id, p_pinned)` | Chat list ("Pin chat" / "Unpin chat"): pins the chat for this participant only, so it leads the list; `false` unpins it ([ADR 0032](../docs/adr/0032-conversation-pinning.md)). |
 | `set_conversation_archived(p_conversation_id, p_archived)` | Chat list ("Archive chat" / "Unarchive chat"): moves the chat to this participant's Archive, keeping the first archive instant; `false` brings it back to the chat list. A new message does not unarchive it ([ADR 0033](../docs/adr/0033-conversation-archive.md)). |
+| `delete_account(p_email, p_code)` | Profile ("Delete account"): verifies the signed-in user's email (`MC022`) and fresh `auth.reauthenticate()` one-time code (`MC023`), purges all Storage objects (`avatars`, `sticker-library`, `chat-media`), deletes 1:1 conversations, exits groups (recording `message_tombstones` for hard-erased messages and transferring admin if needed), and deletes `auth.users` ([ADR 0036](../docs/adr/0036-account-deletion.md)). |
 | `get_unread_message_count(p_user_id)` | `send-push` only (app icon badge). Service role; not callable by the app. |
 
 Every list RPC clamps `p_limit` to 1–100 and returns the first page when called without a cursor (`20261010120000_pagination.sql`, [ADR 0004](../docs/adr/0004-offline-first-pagination.md)). The app stores these pages in its device database, so it also works offline.
@@ -459,6 +462,7 @@ select * from public.device_tokens where user_id = '<user>';      -- what is reg
 | Google / Apple (native) | Platform SDK returns an ID token, then `signInWith(IDToken) { provider; idToken; nonce; accessToken }` |
 | Google / Apple (browser fallback) | `signInWith(Google/Apple)`, callback handled by `exchangeCodeForSession` |
 | Sign out | `signOut()`, falling back to clearing the local session when offline; also clears native provider state |
+| Delete account | `reauthenticate()` sends a one-time code to the signed-in user's email, then `postgrest.rpc("delete_account", { p_email, p_code })` verifies the code and erases all server data and `auth.users`, followed by local `signOut()` and `LocalDataEraser.eraseAll()` ([ADR 0036](../docs/adr/0036-account-deletion.md)) |
 
 ## 7. Troubleshooting
 

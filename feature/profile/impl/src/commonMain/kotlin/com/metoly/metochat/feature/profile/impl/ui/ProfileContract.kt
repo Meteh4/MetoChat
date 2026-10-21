@@ -7,6 +7,7 @@ import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.notification.PushPermission
 import com.metoly.metochat.core.model.notification.PushPlatform
 import com.metoly.metochat.core.model.settings.ThemePreference
+import com.metoly.metochat.core.model.user.AccountDeletionError
 import com.metoly.metochat.core.model.user.ProfileError
 import kotlinx.serialization.Serializable
 
@@ -38,9 +39,14 @@ internal data class ProfileUiState(
     val sheet: ProfileSheet? = null,
     val isSigningOut: Boolean = false,
     val isSignOutConfirmationVisible: Boolean = false,
+    val isDeleteAccountConfirmationVisible: Boolean = false,
+    val isSendingDeleteAccountCode: Boolean = false,
     val notifications: NotificationSettingsUiState = NotificationSettingsUiState(),
     val theme: ThemePreference = ThemePreference.Default,
-)
+) {
+    val isDeletingAccount: Boolean
+        get() = isSendingDeleteAccountCode || (sheet as? ProfileSheet.DeleteAccount)?.isDeleting == true
+}
 
 /** The glass bottom sheets of the profile screen; one is open at a time. */
 @Serializable
@@ -77,6 +83,35 @@ internal sealed interface ProfileSheet {
     /** How this device chooses between light and dark surfaces (ADR 0035). */
     @Serializable
     data object Theme : ProfileSheet
+
+    /**
+     * Second-stage email + OTP verification glass sheet for permanent account deletion (ADR 0036).
+     */
+    @Immutable
+    @Serializable
+    data class DeleteAccount(
+        val emailError: DeleteAccountEmailError? = null,
+        val codeError: DeleteAccountCodeError? = null,
+        val resendSecondsRemaining: Int = 0,
+        val isResendingCode: Boolean = false,
+        val isDeleting: Boolean = false,
+    ) : ProfileSheet
+}
+
+/** Why the email confirmation field of the account-deletion sheet was refused (ADR 0036). */
+@Serializable
+internal enum class DeleteAccountEmailError {
+    Blank,
+    InvalidFormat,
+    Mismatch,
+}
+
+/** Why the OTP verification code field of the account-deletion sheet was refused (ADR 0036). */
+@Serializable
+internal enum class DeleteAccountCodeError {
+    Blank,
+    InvalidFormat,
+    InvalidOrExpired,
 }
 
 /** Why a field of the details or bio sheet was refused; the sheet words it per field. */
@@ -202,6 +237,32 @@ internal sealed interface ProfileAction {
     @Serializable
     data object SignOutDismissed : ProfileAction
 
+    // Delete account (ADR 0036)
+
+    /** Opens the first-stage destructive warning dialog. */
+    @Serializable
+    data object DeleteAccountClicked : ProfileAction
+
+    /** Dismisses the first-stage destructive warning dialog. */
+    @Serializable
+    data object DeleteAccountConfirmationDismissed : ProfileAction
+
+    /** Confirms the first-stage dialog: sends a verification code to the user's email and opens the sheet. */
+    @Serializable
+    data object RequestDeleteAccountCode : ProfileAction
+
+    @Serializable
+    data object DeleteAccountEmailEdited : ProfileAction
+
+    @Serializable
+    data object DeleteAccountCodeEdited : ProfileAction
+
+    @Serializable
+    data object ResendDeleteAccountCode : ProfileAction
+
+    @Serializable
+    data class ConfirmDeleteAccount(val email: String, val code: String) : ProfileAction
+
     // Notifications
 
     @Serializable
@@ -251,6 +312,14 @@ internal sealed interface ProfileEffect {
     /** Notifications were switched on, but the system still hides them. */
     @Serializable
     data object NotificationsHiddenBySystem : ProfileEffect
+
+    /** A verification code for account deletion was sent to the user's email (ADR 0036). */
+    @Serializable
+    data object DeleteAccountCodeSent : ProfileEffect
+
+    /** Sending a code or deleting the account failed for a non-field reason (ADR 0036). */
+    @Serializable
+    data class DeleteAccountFailed(val error: AccountDeletionError) : ProfileEffect
 }
 
 /** Which part of the profile a confirmed change was about; the screen words it. */
@@ -278,6 +347,11 @@ internal fun ProfileSheet.sanitizedAfterProcessDeath(): ProfileSheet = when (thi
         isSaving = false,
     )
     is ProfileSheet.Bio -> copy(isSaving = false)
+    is ProfileSheet.DeleteAccount -> copy(
+        resendSecondsRemaining = 0,
+        isResendingCode = false,
+        isDeleting = false,
+    )
     ProfileSheet.Photo, ProfileSheet.Notifications, ProfileSheet.Theme -> this
 }
 

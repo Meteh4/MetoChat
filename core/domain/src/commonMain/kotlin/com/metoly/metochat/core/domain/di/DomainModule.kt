@@ -105,10 +105,12 @@ import com.metoly.metochat.core.domain.sticker.RemoveStickerUseCase
 import com.metoly.metochat.core.domain.sticker.RenameStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
+import com.metoly.metochat.core.domain.user.usecase.DeleteAccountUseCase
 import com.metoly.metochat.core.domain.user.usecase.GetUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.RemoveAvatarUseCase
 import com.metoly.metochat.core.domain.user.usecase.SearchUserByUsernameUseCase
+import com.metoly.metochat.core.domain.user.usecase.SendAccountDeletionCodeUseCase
 import com.metoly.metochat.core.domain.user.usecase.UpdateAvatarUseCase
 import com.metoly.metochat.core.domain.user.usecase.UpdateBioUseCase
 import com.metoly.metochat.core.domain.user.usecase.UpdateProfileDetailsUseCase
@@ -137,6 +139,8 @@ public val domainModule: Module = module {
     factoryOf(::UpdateAvatarUseCase)
     factoryOf(::RemoveAvatarUseCase)
     factoryOf(::CheckUsernameAvailabilityUseCase)
+    factoryOf(::SendAccountDeletionCodeUseCase)
+    factoryOf(::DeleteAccountUseCase)
     factoryOf(::ObserveIncomingFriendRequestsUseCase)
     factoryOf(::LoadMoreIncomingFriendRequestsUseCase)
     factoryOf(::ObserveFriendsUseCase)

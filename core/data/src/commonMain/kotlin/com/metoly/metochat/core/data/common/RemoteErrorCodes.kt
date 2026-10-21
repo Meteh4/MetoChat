@@ -42,5 +42,11 @@ internal object RemoteErrorCodes {
     /** `register_device_token`: the platform or the push target is not usable. */
     const val INVALID_DEVICE_TOKEN: String = "MC020"
 
+    /** `delete_account`: entered email does not match the signed-in account's email (ADR 0036). */
+    const val ACCOUNT_DELETION_EMAIL_MISMATCH: String = "MC022"
+
+    /** `delete_account`: reauthentication OTP code is missing, wrong, or expired (ADR 0036). */
+    const val ACCOUNT_DELETION_INVALID_CODE: String = "MC023"
+
     const val NOT_AUTHENTICATED: String = "MC401"
 }

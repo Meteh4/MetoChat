@@ -39,6 +39,10 @@ content_path = "./supabase/templates/confirmation.html"
 subject = "Reset your MetoChat password"
 content_path = "./supabase/templates/recovery.html"
 
+[auth.email.template.reauthentication]
+subject = "Confirm your MetoChat account deletion"
+content_path = "./supabase/templates/reauthentication.html"
+
 # Notification pushes (ADR 0013). The SQL triggers post the event with a shared secret in a header
 # (`x-metochat-push-secret`), so the function must not require a JWT; the secret is what authorizes
 # the caller. `supabase/README.md` lists the secrets the function reads.

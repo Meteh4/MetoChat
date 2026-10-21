@@ -22,9 +22,12 @@ import com.metoly.metochat.core.domain.settings.repository.ThemePreferencesRepos
 import com.metoly.metochat.core.domain.settings.usecase.ObserveThemePreferenceUseCase
 import com.metoly.metochat.core.domain.settings.usecase.SetThemePreferenceUseCase
 import com.metoly.metochat.core.domain.user.repository.ProfileRepository
+import com.metoly.metochat.core.domain.user.repository.UserRepository
 import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
+import com.metoly.metochat.core.domain.user.usecase.DeleteAccountUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.RemoveAvatarUseCase
+import com.metoly.metochat.core.domain.user.usecase.SendAccountDeletionCodeUseCase
 import com.metoly.metochat.core.domain.user.usecase.UpdateAvatarUseCase
 import com.metoly.metochat.core.domain.user.usecase.UpdateBioUseCase
 import com.metoly.metochat.core.domain.user.usecase.UpdateProfileDetailsUseCase
@@ -33,13 +36,17 @@ import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.auth.AuthUser
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.notification.NotificationError
 import com.metoly.metochat.core.model.notification.NotificationPreferences
 import com.metoly.metochat.core.model.notification.PushPermission
 import com.metoly.metochat.core.model.notification.PushPlatform
 import com.metoly.metochat.core.model.settings.ThemePreference
+import com.metoly.metochat.core.model.user.AccountDeletionError
+import com.metoly.metochat.core.model.user.ProfileDetails
 import com.metoly.metochat.core.model.user.ProfileError
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.model.user.UsernameAvailability
 import kotlin.test.AfterTest
@@ -203,24 +210,30 @@ class ProfileThemeViewModelTest {
             override val authState: StateFlow<AuthState> = MutableStateFlow(
                 AuthState.SignedIn(AuthUser(id = "user-1", email = "user@example.com")),
             )
-            override val externalAuthErrors: Flow<AuthError> = emptyFlow()
-            override suspend fun signOut() = Unit
+            override suspend fun sendReauthenticationCode(): EmptyResult<AuthError> = AppResult.Success(Unit)
+            override suspend fun signOut(): EmptyResult<AuthError> = AppResult.Success(Unit)
+        }
+        val userRepository = object : UserRepository {
+            override fun observeCurrentUserProfile(): Flow<UserProfile?> = flowOf(null)
+            override suspend fun findByUsername(username: String): AppResult<UserProfile?, FriendError> =
+                AppResult.Success(null)
+            override suspend fun getProfile(userId: UserId): AppResult<UserProfile?, FriendError> =
+                AppResult.Success(null)
         }
         val profileRepository = object : ProfileRepository {
-            override fun observeCurrentUserProfile(): Flow<UserProfile?> = flowOf(null)
-            override suspend fun updateDetails(
-                firstName: String,
-                lastName: String,
-                username: String,
-            ): EmptyResult<ProfileError> = AppResult.Success(Unit)
-
-            override suspend fun updateBio(bio: String): EmptyResult<ProfileError> = AppResult.Success(Unit)
+            override suspend fun updateDetails(details: ProfileDetails): EmptyResult<ProfileError> =
+                AppResult.Success(Unit)
+            override suspend fun updateBio(bio: String?): EmptyResult<ProfileError> = AppResult.Success(Unit)
             override suspend fun updateAvatar(photo: LocalFile): EmptyResult<ProfileError> = AppResult.Success(Unit)
             override suspend fun removeAvatar(): EmptyResult<ProfileError> = AppResult.Success(Unit)
             override suspend fun checkUsernameAvailability(
                 username: String,
             ): AppResult<UsernameAvailability, ProfileError> =
                 AppResult.Success(UsernameAvailability.Available)
+            override suspend fun deleteAccount(
+                email: String,
+                code: String,
+            ): EmptyResult<AccountDeletionError> = AppResult.Success(Unit)
         }
         val notificationRepository = object : NotificationRepository {
             override fun observePreferences(): Flow<AppResult<NotificationPreferences, NotificationError>> =
@@ -249,7 +262,7 @@ class ProfileThemeViewModelTest {
         }
         val viewModel = ProfileViewModel(
             observeAuthState = ObserveAuthStateUseCase(sessionRepository),
-            observeCurrentUserProfile = ObserveCurrentUserProfileUseCase(profileRepository),
+            observeCurrentUserProfile = ObserveCurrentUserProfileUseCase(userRepository),
             observeNotificationPreferences = ObserveNotificationPreferencesUseCase(notificationRepository),
             updateNotificationPreferences = UpdateNotificationPreferencesUseCase(notificationRepository),
             observePushPermission = ObservePushPermissionUseCase(pushMessaging),
@@ -262,7 +275,9 @@ class ProfileThemeViewModelTest {
             updateAvatar = UpdateAvatarUseCase(profileRepository),
             removeAvatar = RemoveAvatarUseCase(profileRepository),
             checkUsernameAvailability = CheckUsernameAvailabilityUseCase(profileRepository),
-            signOut = SignOutUseCase(sessionRepository),
+            signOut = SignOutUseCase(sessionRepository, pushRegistration),
+            sendAccountDeletionCode = SendAccountDeletionCodeUseCase(sessionRepository),
+            deleteAccount = DeleteAccountUseCase(profileRepository, sessionRepository),
         )
         if (collectState) backgroundScope.launch { viewModel.state.collect {} }
         return viewModel

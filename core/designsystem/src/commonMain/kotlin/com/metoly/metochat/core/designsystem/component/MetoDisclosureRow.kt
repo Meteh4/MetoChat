@@ -33,6 +33,7 @@ public fun MetoDisclosureRow(
     modifier: Modifier = Modifier,
     icon: DrawableResource? = null,
     tint: Color = MaterialTheme.colorScheme.primary,
+    titleColor: Color = MaterialTheme.colorScheme.onSurface,
     supportingText: String? = null,
     enabled: Boolean = true,
 ) {
@@ -43,6 +44,7 @@ public fun MetoDisclosureRow(
         onClick = onClick,
         icon = icon,
         tint = tint,
+        titleColor = titleColor,
         supportingText = supportingText,
         enabled = enabled,
         trailing = {

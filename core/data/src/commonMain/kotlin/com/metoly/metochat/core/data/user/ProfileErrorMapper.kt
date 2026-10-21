@@ -2,8 +2,10 @@
 
 package com.metoly.metochat.core.data.user
 
+import com.metoly.metochat.core.data.common.RemoteErrorCodes
 import com.metoly.metochat.core.data.common.RemoteFailure
 import com.metoly.metochat.core.data.common.toRemoteFailure
+import com.metoly.metochat.core.model.user.AccountDeletionError
 import com.metoly.metochat.core.model.user.ProfileError
 import com.metoly.metochat.core.network.media.StorageRejectedException
 import io.github.jan.supabase.postgrest.exception.PostgrestRestException
@@ -32,4 +34,17 @@ internal fun Throwable.toProfileError(): ProfileError = when (this) {
             RemoteFailure.Unknown -> ProfileError.Unknown
         }
     }
+}
+
+internal fun Throwable.toAccountDeletionError(): AccountDeletionError = toRemoteFailure().toAccountDeletionError()
+
+internal fun RemoteFailure.toAccountDeletionError(): AccountDeletionError = when (this) {
+    is RemoteFailure.Domain -> when (code) {
+        RemoteErrorCodes.ACCOUNT_DELETION_EMAIL_MISMATCH -> AccountDeletionError.EmailMismatch
+        RemoteErrorCodes.ACCOUNT_DELETION_INVALID_CODE -> AccountDeletionError.InvalidOrExpiredCode
+        else -> AccountDeletionError.Unknown
+    }
+    RemoteFailure.SessionExpired -> AccountDeletionError.SessionExpired
+    RemoteFailure.Network -> AccountDeletionError.Network
+    RemoteFailure.Unknown -> AccountDeletionError.Unknown
 }

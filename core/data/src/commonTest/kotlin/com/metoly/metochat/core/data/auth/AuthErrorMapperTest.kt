@@ -24,6 +24,14 @@ class AuthErrorMapperTest {
             AuthError.InvalidOrExpiredCode,
             authErrorFromCallbackCode(errorCode = "otp_expired", error = "access_denied"),
         )
+        assertEquals(
+            AuthError.InvalidOrExpiredCode,
+            authErrorFromCallbackCode(errorCode = "reauthentication_not_valid", error = null),
+        )
+        assertEquals(
+            AuthError.InvalidOrExpiredCode,
+            authErrorFromCallbackCode(errorCode = "reauth_nonce_missing", error = null),
+        )
     }
 
     @Test

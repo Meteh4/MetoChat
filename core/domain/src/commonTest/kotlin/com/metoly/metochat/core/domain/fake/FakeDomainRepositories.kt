@@ -14,6 +14,7 @@ import com.metoly.metochat.core.model.auth.AuthUser
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.settings.ThemePreference
+import com.metoly.metochat.core.model.user.AccountDeletionError
 import com.metoly.metochat.core.model.user.ProfileDetails
 import com.metoly.metochat.core.model.user.ProfileError
 import com.metoly.metochat.core.model.user.UserId
@@ -24,13 +25,29 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.flowOf
 
-class FakeSessionRepository(signedInUserId: String?) : SessionRepository {
+class FakeSessionRepository(
+    signedInUserId: String?,
+    var reauthenticationResult: EmptyResult<AuthError> = AppResult.Success(Unit),
+) : SessionRepository {
+
+    var signOutCalls: Int = 0
+        private set
+    var sendReauthenticationCodeCalls: Int = 0
+        private set
 
     override val authState: StateFlow<AuthState> = MutableStateFlow(
         if (signedInUserId == null) AuthState.SignedOut else AuthState.SignedIn(AuthUser(id = signedInUserId)),
     )
 
-    override suspend fun signOut(): EmptyResult<AuthError> = AppResult.Success(Unit)
+    override suspend fun signOut(): EmptyResult<AuthError> {
+        signOutCalls++
+        return AppResult.Success(Unit)
+    }
+
+    override suspend fun sendReauthenticationCode(): EmptyResult<AuthError> {
+        sendReauthenticationCodeCalls++
+        return reauthenticationResult
+    }
 }
 
 class FakeUserRepository(
@@ -53,12 +70,14 @@ class FakeUserRepository(
 class FakeProfileRepository(
     private val detailsResult: EmptyResult<ProfileError> = AppResult.Success(Unit),
     private val availability: AppResult<UsernameAvailability, ProfileError> = AppResult.Success(UsernameAvailability.Available),
+    private val deleteAccountResult: EmptyResult<AccountDeletionError> = AppResult.Success(Unit),
 ) : ProfileRepository {
 
     val savedDetails: MutableList<ProfileDetails> = mutableListOf()
     val savedBios: MutableList<String?> = mutableListOf()
     val uploadedPhotos: MutableList<LocalFile> = mutableListOf()
     val checkedUsernames: MutableList<String> = mutableListOf()
+    val deletedAccounts: MutableList<Pair<String, String>> = mutableListOf()
     var removedAvatars: Int = 0
 
     override suspend fun updateDetails(details: ProfileDetails): EmptyResult<ProfileError> {
@@ -84,6 +103,11 @@ class FakeProfileRepository(
     override suspend fun checkUsernameAvailability(username: String): AppResult<UsernameAvailability, ProfileError> {
         checkedUsernames += username
         return availability
+    }
+
+    override suspend fun deleteAccount(email: String, code: String): EmptyResult<AccountDeletionError> {
+        deletedAccounts += email to code
+        return deleteAccountResult
     }
 }
 

@@ -46,6 +46,7 @@ fun friendRequest(id: String, requester: UserProfile): FriendRequest =
 class FakeSessionRepository : SessionRepository {
     override val authState: StateFlow<AuthState> = MutableStateFlow(AuthState.SignedIn(AuthUser(id = MY_USER_ID)))
     override suspend fun signOut(): EmptyResult<AuthError> = AppResult.Success(Unit)
+    override suspend fun sendReauthenticationCode(): EmptyResult<AuthError> = AppResult.Success(Unit)
 }
 
 class FakeUserRepository(private val users: List<UserProfile> = emptyList()) : UserRepository {

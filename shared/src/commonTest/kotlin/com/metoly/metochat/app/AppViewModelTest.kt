@@ -90,16 +90,18 @@ class AppViewModelTest {
     ): AppViewModel {
         val sessionRepository = object : SessionRepository {
             override val authState: StateFlow<AuthState> = authFlow
-            override val externalAuthErrors: Flow<com.metoly.metochat.core.model.auth.AuthError> = emptyFlow()
-            override suspend fun signOut() = Unit
+            override suspend fun signOut() = com.metoly.metochat.core.common.AppResult.Success(Unit)
+            override suspend fun sendReauthenticationCode() = com.metoly.metochat.core.common.AppResult.Success(Unit)
         }
         val connectivityRepository = object : ConnectivityRepository {
             override val isOnline: StateFlow<Boolean> = MutableStateFlow(true)
             override fun setAppInForeground(isInForeground: Boolean) = Unit
         }
         val notificationCenter = object : InAppNotificationCenter {
-            override val notifications: Flow<InAppNotification> = emptyFlow()
-            override fun setActiveConversation(id: com.metoly.metochat.core.model.conversation.ConversationId?) = Unit
+            override fun observeNotifications(): Flow<InAppNotification> = emptyFlow()
+            override fun setActiveConversation(conversationId: com.metoly.metochat.core.model.conversation.ConversationId?) = Unit
+            override val activeConversation: StateFlow<com.metoly.metochat.core.model.conversation.ConversationId?> =
+                MutableStateFlow(null)
         }
         val themeRepository = object : ThemePreferencesRepository {
             override val themePreference: StateFlow<ThemePreference> = themeFlow

@@ -2,9 +2,22 @@
 
 package com.metoly.metochat.feature.profile.impl.ui
 
+import com.metoly.metochat.core.model.user.AccountDeletionError
 import com.metoly.metochat.core.model.user.ProfileError
+import com.metoly.metochat.core.model.validation.CodeValidationError
+import com.metoly.metochat.core.model.validation.EmailValidationError
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_bio_too_long
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_delete_code_blank
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_delete_code_expired
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_delete_code_invalid
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_delete_email_blank
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_delete_email_delivery
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_delete_email_invalid
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_delete_email_limit
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_delete_email_mismatch
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_delete_failed
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_delete_rate_limited
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_first_name_blank
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_name_too_long
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_name_too_short
@@ -64,3 +77,34 @@ internal fun ProfileFieldError.usernameMessage(): StringResource = when (this) {
 }
 
 internal fun bioErrorMessage(): StringResource = Res.string.profile_error_bio_too_long
+
+internal fun AccountDeletionError.message(): StringResource = when (this) {
+    is AccountDeletionError.InvalidEmail -> when (reason) {
+        EmailValidationError.Blank -> Res.string.profile_error_delete_email_blank
+        EmailValidationError.Invalid -> Res.string.profile_error_delete_email_invalid
+    }
+    AccountDeletionError.EmailMismatch -> Res.string.profile_error_delete_email_mismatch
+    is AccountDeletionError.InvalidCode -> when (reason) {
+        CodeValidationError.Blank -> Res.string.profile_error_delete_code_blank
+        CodeValidationError.Invalid -> Res.string.profile_error_delete_code_invalid
+    }
+    AccountDeletionError.InvalidOrExpiredCode -> Res.string.profile_error_delete_code_expired
+    AccountDeletionError.RateLimited -> Res.string.profile_error_delete_rate_limited
+    AccountDeletionError.EmailSendLimitReached -> Res.string.profile_error_delete_email_limit
+    AccountDeletionError.EmailDeliveryFailed -> Res.string.profile_error_delete_email_delivery
+    AccountDeletionError.SessionExpired -> Res.string.profile_error_session_expired
+    AccountDeletionError.Network -> Res.string.profile_error_network
+    AccountDeletionError.Unknown -> Res.string.profile_error_delete_failed
+}
+
+internal fun DeleteAccountEmailError.message(): StringResource = when (this) {
+    DeleteAccountEmailError.Blank -> Res.string.profile_error_delete_email_blank
+    DeleteAccountEmailError.InvalidFormat -> Res.string.profile_error_delete_email_invalid
+    DeleteAccountEmailError.Mismatch -> Res.string.profile_error_delete_email_mismatch
+}
+
+internal fun DeleteAccountCodeError.message(): StringResource = when (this) {
+    DeleteAccountCodeError.Blank -> Res.string.profile_error_delete_code_blank
+    DeleteAccountCodeError.InvalidFormat -> Res.string.profile_error_delete_code_invalid
+    DeleteAccountCodeError.InvalidOrExpired -> Res.string.profile_error_delete_code_expired
+}

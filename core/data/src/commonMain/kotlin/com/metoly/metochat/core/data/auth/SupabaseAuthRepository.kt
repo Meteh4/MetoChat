@@ -86,6 +86,11 @@ internal class SupabaseAuthRepository(
         return AppResult.Success(Unit)
     }
 
+    override suspend fun sendReauthenticationCode(): EmptyResult<AuthError> =
+        runAuth("sendReauthenticationCode") {
+            auth.reauthenticate()
+        }
+
     // endregion
 
     // region EmailAuthRepository
