@@ -14,6 +14,7 @@ import com.metoly.metochat.core.database.dao.ProfileDao
 import com.metoly.metochat.core.domain.user.MAX_AVATAR_SOURCE_BYTES
 import com.metoly.metochat.core.domain.user.repository.ProfileRepository
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.user.AccountDeletionError
 import com.metoly.metochat.core.model.user.ProfileDetails
 import com.metoly.metochat.core.model.user.ProfileError
 import com.metoly.metochat.core.model.user.UsernameAvailability
@@ -89,6 +90,18 @@ internal class OfflineFirstProfileRepository(
             onFailure = { error ->
                 log.w(error) { "Checking a username failed" }
                 AppResult.Failure(error.toProfileError())
+            },
+        )
+    }
+
+    override suspend fun deleteAccount(email: String, code: String): EmptyResult<AccountDeletionError> {
+        if (owner.userId.value == null) return AppResult.Failure(AccountDeletionError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(AccountDeletionError.Network)
+        return suspendRunCatching { remote.deleteAccount(email = email, code = code) }.fold(
+            onSuccess = { AppResult.Success(Unit) },
+            onFailure = { error ->
+                log.w(error) { "Deleting the account failed" }
+                AppResult.Failure(error.toAccountDeletionError())
             },
         )
     }

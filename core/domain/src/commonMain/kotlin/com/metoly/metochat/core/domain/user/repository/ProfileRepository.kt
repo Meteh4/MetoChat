@@ -5,6 +5,7 @@ package com.metoly.metochat.core.domain.user.repository
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.model.user.AccountDeletionError
 import com.metoly.metochat.core.model.user.ProfileDetails
 import com.metoly.metochat.core.model.user.ProfileError
 import com.metoly.metochat.core.model.user.UsernameAvailability
@@ -34,4 +35,10 @@ public interface ProfileRepository {
 
     /** Asks the server whether an already normalized username is free. */
     public suspend fun checkUsernameAvailability(username: String): AppResult<UsernameAvailability, ProfileError>
+
+    /**
+     * Permanently deletes the signed-in user's account and all associated server data after
+     * verifying [email] and the reauthentication OTP [code] (ADR 0036).
+     */
+    public suspend fun deleteAccount(email: String, code: String): EmptyResult<AccountDeletionError>
 }

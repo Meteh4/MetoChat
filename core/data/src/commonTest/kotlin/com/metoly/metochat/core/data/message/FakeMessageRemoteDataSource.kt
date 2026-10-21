@@ -31,6 +31,8 @@ internal class FakeSessionRepository(userId: String?) : SessionRepository {
         MutableStateFlow(if (userId == null) AuthState.SignedOut else AuthState.SignedIn(AuthUser(id = userId)))
 
     override suspend fun signOut(): EmptyResult<AuthError> = AppResult.Success(Unit)
+
+    override suspend fun sendReauthenticationCode(): EmptyResult<AuthError> = AppResult.Success(Unit)
 }
 
 /** An in-memory `messages` table that answers like the RPCs. */

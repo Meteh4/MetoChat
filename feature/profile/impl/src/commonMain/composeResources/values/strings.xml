@@ -9,6 +9,34 @@
     <string name="profile_error_sign_out">Couldn't log out. Please try again.</string>
     <string name="profile_action_save">Save</string>
 
+    <!-- Account deletion / right to be forgotten (ADR 0036). -->
+    <string name="profile_action_delete_account">Delete account</string>
+    <string name="profile_delete_account_row_subtitle">Permanently erase your account and data</string>
+    <string name="profile_delete_account_confirm_title">Delete account?</string>
+    <string name="profile_delete_account_confirm_body">Your profile, messages, photos, voice notes, stickers, and friend connections will be permanently deleted. This action cannot be undone. We will send a verification code to your email to confirm.</string>
+    <string name="profile_delete_account_confirm_send_code">Send code</string>
+    <string name="profile_delete_account_sheet_title">Confirm account deletion</string>
+    <string name="profile_delete_account_sheet_subtitle">Enter your account email (%1$s) and the verification code we sent to permanently delete your account.</string>
+    <string name="profile_delete_account_sheet_subtitle_no_email">Enter your account email and the verification code we sent to permanently delete your account.</string>
+    <string name="profile_delete_account_email_label">Email address</string>
+    <string name="profile_delete_account_email_supporting">Type %1$s to confirm</string>
+    <string name="profile_delete_account_code_label">Verification code</string>
+    <string name="profile_delete_account_code_supporting">Enter the verification code from your email</string>
+    <string name="profile_delete_account_resend">Resend code</string>
+    <string name="profile_delete_account_resend_cooldown">Resend code in %1$ds</string>
+    <string name="profile_delete_account_code_sent">A verification code was sent to your email.</string>
+    <string name="profile_delete_account_submit">Delete account permanently</string>
+    <string name="profile_error_delete_email_blank">Enter your account email address</string>
+    <string name="profile_error_delete_email_invalid">Enter a valid email address</string>
+    <string name="profile_error_delete_email_mismatch">Doesn't match your signed-in account email</string>
+    <string name="profile_error_delete_code_blank">Enter the verification code</string>
+    <string name="profile_error_delete_code_invalid">Enter the 6–10 digit code from your email</string>
+    <string name="profile_error_delete_code_expired">The verification code is invalid or has expired.</string>
+    <string name="profile_error_delete_email_limit">Too many verification emails sent. Please wait a minute or use the latest code in your inbox.</string>
+    <string name="profile_error_delete_email_delivery">Couldn't send the verification email. Please try again later.</string>
+    <string name="profile_error_delete_rate_limited">Too many attempts. Please wait a moment and try again.</string>
+    <string name="profile_error_delete_failed">Couldn't delete your account. Please try again.</string>
+
     <!-- The editable profile (ADR 0017): the photo, the sections and their glass sheets. -->
     <string name="profile_avatar_edit">Change profile photo</string>
     <string name="profile_group_account">Account</string>

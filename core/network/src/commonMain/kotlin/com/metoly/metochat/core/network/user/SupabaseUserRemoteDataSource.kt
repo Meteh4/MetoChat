@@ -11,6 +11,8 @@ import io.github.jan.supabase.postgrest.query.PostgrestUpdate
 import io.github.jan.supabase.storage.BucketApi
 import io.github.jan.supabase.storage.storage
 import io.ktor.http.ContentType
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 
 internal class SupabaseUserRemoteDataSource(private val supabase: SupabaseClient) : UserRemoteDataSource {
 
@@ -52,6 +54,19 @@ internal class SupabaseUserRemoteDataSource(private val supabase: SupabaseClient
         if (paths.isNotEmpty()) avatars.delete(paths)
     }
 
+    override suspend fun deleteAccount(email: String, code: String) {
+        supabase.postgrest.rpc(
+            function = DELETE_ACCOUNT_RPC,
+            parameters = DeleteAccountParams(email = email, code = code),
+        )
+    }
+
+    @Serializable
+    private data class DeleteAccountParams(
+        @SerialName("p_email") val email: String,
+        @SerialName("p_code") val code: String,
+    )
+
     private suspend fun selectSingleProfile(column: String, value: String): ProfileDto? =
         supabase.postgrest.from(PROFILES_TABLE)
             .select(Columns.list(*ProfileDto.COLUMNS)) {
@@ -74,5 +89,6 @@ internal class SupabaseUserRemoteDataSource(private val supabase: SupabaseClient
 
     private companion object {
         const val PROFILES_TABLE = "profiles"
+        const val DELETE_ACCOUNT_RPC = "delete_account"
     }
 }

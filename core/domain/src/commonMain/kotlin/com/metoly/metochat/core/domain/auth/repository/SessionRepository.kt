@@ -13,4 +13,10 @@ public interface SessionRepository {
     public val authState: StateFlow<AuthState>
 
     public suspend fun signOut(): EmptyResult<AuthError>
+
+    /**
+     * Sends a one-time reauthentication code to the signed-in user's verified email address
+     * (used before irreversible actions such as account deletion, ADR 0036).
+     */
+    public suspend fun sendReauthenticationCode(): EmptyResult<AuthError>
 }

@@ -4,6 +4,7 @@ package com.metoly.metochat.feature.profile.impl.ui
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
@@ -85,6 +86,49 @@ private fun ProfileThemeSheetDarkPreview() {
         ProfileThemeSheetContent(
             theme = ThemePreference.Dark,
             onSelect = {},
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(MetoSpacing.lg),
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ProfileDeleteAccountSheetLightPreview() {
+    MetoChatTheme(darkTheme = false) {
+        ProfileDeleteAccountSheetContent(
+            sheet = ProfileSheet.DeleteAccount(resendSecondsRemaining = 45),
+            accountEmail = "metin@example.com",
+            emailState = rememberTextFieldState("metin@example.com"),
+            codeState = rememberTextFieldState("123456"),
+            canSubmit = true,
+            canResend = false,
+            onResend = {},
+            onSubmit = {},
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(MetoSpacing.lg),
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ProfileDeleteAccountSheetDarkPreview() {
+    MetoChatTheme(darkTheme = true) {
+        ProfileDeleteAccountSheetContent(
+            sheet = ProfileSheet.DeleteAccount(
+                emailError = DeleteAccountEmailError.Mismatch,
+                codeError = DeleteAccountCodeError.InvalidOrExpired,
+            ),
+            accountEmail = "metin@example.com",
+            emailState = rememberTextFieldState("other@example.com"),
+            codeState = rememberTextFieldState("000000"),
+            canSubmit = true,
+            canResend = true,
+            onResend = {},
+            onSubmit = {},
             modifier = Modifier
                 .background(MaterialTheme.colorScheme.surfaceContainerLow)
                 .padding(MetoSpacing.lg),

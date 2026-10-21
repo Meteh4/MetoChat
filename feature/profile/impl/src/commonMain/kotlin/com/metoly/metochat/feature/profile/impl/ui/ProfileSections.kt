@@ -25,8 +25,13 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.profile_action_cancel
+import com.metoly.metochat.feature.profile.impl.resources.profile_action_delete_account
 import com.metoly.metochat.feature.profile.impl.resources.profile_action_sign_out
 import com.metoly.metochat.feature.profile.impl.resources.profile_avatar_edit
+import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_confirm_body
+import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_confirm_send_code
+import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_confirm_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_row_subtitle
 import com.metoly.metochat.feature.profile.impl.resources.profile_group_account
 import com.metoly.metochat.feature.profile.impl.resources.profile_group_app
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_title
@@ -115,6 +120,14 @@ internal fun ProfileSettingsGroup(
             tint = MetoSettingColors.Bio,
             supportingText = state.bio?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.profile_section_bio_empty),
         )
+        MetoDisclosureRow(
+            title = stringResource(Res.string.profile_action_delete_account),
+            onClick = { onAction(ProfileAction.DeleteAccountClicked) },
+            icon = MetoIcons.Delete,
+            supportingText = stringResource(Res.string.profile_delete_account_row_subtitle),
+            isDestructive = true,
+            enabled = !state.isSigningOut && !state.isDeletingAccount,
+        )
         Spacer(Modifier.height(MetoSpacing.sm))
         ProfileGroupCaption(stringResource(Res.string.profile_group_app))
         MetoDisclosureRow(
@@ -175,5 +188,30 @@ internal fun SignOutConfirmationDialog(onConfirm: () -> Unit, onDismiss: () -> U
         icon = MetoIcons.Logout,
         confirm = MetoDialogAction(text = stringResource(Res.string.profile_action_sign_out), onClick = onConfirm),
         dismiss = MetoDialogAction(text = stringResource(Res.string.profile_action_cancel), onClick = onDismiss),
+    )
+}
+
+@Composable
+internal fun DeleteAccountConfirmationDialog(
+    isSendingCode: Boolean,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    MetoAlertDialog(
+        onDismissRequest = { if (!isSendingCode) onDismiss() },
+        title = stringResource(Res.string.profile_delete_account_confirm_title),
+        body = stringResource(Res.string.profile_delete_account_confirm_body),
+        icon = MetoIcons.Delete,
+        confirm = MetoDialogAction(
+            text = stringResource(Res.string.profile_delete_account_confirm_send_code),
+            onClick = onConfirm,
+            isDestructive = true,
+            loading = isSendingCode,
+        ),
+        dismiss = MetoDialogAction(
+            text = stringResource(Res.string.profile_action_cancel),
+            onClick = onDismiss,
+            enabled = !isSendingCode,
+        ),
     )
 }

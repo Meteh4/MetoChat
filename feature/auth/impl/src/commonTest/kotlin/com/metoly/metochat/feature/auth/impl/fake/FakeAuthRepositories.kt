@@ -54,6 +54,8 @@ class FakeAuthRepositories :
         return AppResult.Success(Unit)
     }
 
+    override suspend fun sendReauthenticationCode(): EmptyResult<AuthError> = AppResult.Success(Unit)
+
     override suspend fun signIn(email: String, password: String): EmptyResult<AuthError> {
         signInCalls += email to password
         return signInResult

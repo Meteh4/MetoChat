@@ -38,4 +38,10 @@ public interface UserRemoteDataSource {
 
     /** Deletes profile photos the user uploaded earlier (on a best-effort basis; the caller logs failures). */
     public suspend fun deleteAvatars(paths: List<String>)
+
+    /**
+     * Permanently deletes the signed-in user's account and all associated data via `delete_account`
+     * after verifying [email] and the reauthentication OTP [code] (ADR 0036).
+     */
+    public suspend fun deleteAccount(email: String, code: String)
 }

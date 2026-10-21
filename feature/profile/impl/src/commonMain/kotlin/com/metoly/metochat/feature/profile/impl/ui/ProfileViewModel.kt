@@ -16,8 +16,10 @@ import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPr
 import com.metoly.metochat.core.domain.settings.usecase.ObserveThemePreferenceUseCase
 import com.metoly.metochat.core.domain.settings.usecase.SetThemePreferenceUseCase
 import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
+import com.metoly.metochat.core.domain.user.usecase.DeleteAccountUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.RemoveAvatarUseCase
+import com.metoly.metochat.core.domain.user.usecase.SendAccountDeletionCodeUseCase
 import com.metoly.metochat.core.domain.user.usecase.UpdateAvatarUseCase
 import com.metoly.metochat.core.domain.user.usecase.UpdateBioUseCase
 import com.metoly.metochat.core.domain.user.usecase.UpdateProfileDetailsUseCase
@@ -29,11 +31,16 @@ import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.notification.NotificationError
 import com.metoly.metochat.core.model.notification.NotificationPreferences
 import com.metoly.metochat.core.model.settings.ThemePreference
+import com.metoly.metochat.core.model.user.AccountDeletionError
 import com.metoly.metochat.core.model.user.ProfileError
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.model.user.UsernameAvailability
+import com.metoly.metochat.core.model.validation.CodeValidationError
+import com.metoly.metochat.core.model.validation.EmailValidationError
 import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -75,6 +82,8 @@ internal class ProfileViewModel(
     private val removeAvatar: RemoveAvatarUseCase,
     private val checkUsernameAvailability: CheckUsernameAvailabilityUseCase,
     private val signOut: SignOutUseCase,
+    private val sendAccountDeletionCode: SendAccountDeletionCodeUseCase,
+    private val deleteAccount: DeleteAccountUseCase,
 ) : ViewModel() {
 
     private val _effects = Channel<ProfileEffect>(Channel.BUFFERED)
@@ -82,6 +91,9 @@ internal class ProfileViewModel(
 
     private val isSigningOut = MutableStateFlow(false)
     private val isSignOutConfirmationVisible = MutableStateFlow(false)
+    private val isDeleteAccountConfirmationVisible = MutableStateFlow(false)
+    private val isSendingDeleteAccountCode = MutableStateFlow(false)
+    private var deleteCodeCooldownJob: Job? = null
     private val isSavingNotifications = MutableStateFlow(false)
     private val sheet = MutableStateFlow<ProfileSheet?>(null)
     private val isAvatarUpdating = MutableStateFlow(false)
@@ -110,7 +122,19 @@ internal class ProfileViewModel(
         )
     }
 
-    private val signingOut = combine(isSigningOut, isSignOutConfirmationVisible) { busy, confirming -> busy to confirming }
+    private val accountActions = combine(
+        isSigningOut,
+        isSignOutConfirmationVisible,
+        isDeleteAccountConfirmationVisible,
+        isSendingDeleteAccountCode,
+    ) { signOutBusy, signOutConfirming, deleteConfirming, sendingDeleteCode ->
+        AccountActionsState(
+            isSigningOut = signOutBusy,
+            isSignOutConfirmationVisible = signOutConfirming,
+            isDeleteAccountConfirmationVisible = deleteConfirming,
+            isSendingDeleteAccountCode = sendingDeleteCode,
+        )
+    }
     private val editing = combine(sheet, isAvatarUpdating) { openSheet, avatarBusy -> openSheet to avatarBusy }
     private val themePreference = observeThemePreference()
     private val appSettings = combine(notifications, themePreference) { notificationSettings, theme ->
@@ -121,13 +145,13 @@ internal class ProfileViewModel(
         combine(
             observeAuthState(),
             observeCurrentUserProfile(),
-            signingOut,
+            accountActions,
             editing,
             appSettings,
         ) {
                 authState,
                 profile,
-                (signOutBusy, signOutConfirming),
+                account,
                 (openSheet, avatarBusy),
                 (notificationSettings, theme),
             ->
@@ -145,8 +169,10 @@ internal class ProfileViewModel(
                 avatarUrl = profile?.avatarUrl ?: user?.avatarUrl,
                 isAvatarUpdating = avatarBusy,
                 sheet = openSheet,
-                isSigningOut = signOutBusy,
-                isSignOutConfirmationVisible = signOutConfirming,
+                isSigningOut = account.isSigningOut,
+                isSignOutConfirmationVisible = account.isSignOutConfirmationVisible,
+                isDeleteAccountConfirmationVisible = account.isDeleteAccountConfirmationVisible,
+                isSendingDeleteAccountCode = account.isSendingDeleteAccountCode,
                 notifications = notificationSettings,
                 theme = theme,
             )
@@ -186,12 +212,22 @@ internal class ProfileViewModel(
             is ProfileAction.SaveDetails -> saveDetails(action.firstName, action.lastName, action.username)
             ProfileAction.BioEdited -> updateBioSheet { copy(error = null) }
             is ProfileAction.SaveBio -> saveBio(action.bio)
-            ProfileAction.SignOutClicked -> if (!isSigningOut.value) isSignOutConfirmationVisible.value = true
+            ProfileAction.SignOutClicked ->
+                if (!isSigningOut.value && !isAccountDeletionBusy()) isSignOutConfirmationVisible.value = true
             ProfileAction.SignOutConfirmed -> {
                 isSignOutConfirmationVisible.value = false
                 signOutUser()
             }
             ProfileAction.SignOutDismissed -> isSignOutConfirmationVisible.value = false
+            ProfileAction.DeleteAccountClicked ->
+                if (!isSigningOut.value && !isAccountDeletionBusy()) isDeleteAccountConfirmationVisible.value = true
+            ProfileAction.DeleteAccountConfirmationDismissed ->
+                if (!isSendingDeleteAccountCode.value) isDeleteAccountConfirmationVisible.value = false
+            ProfileAction.RequestDeleteAccountCode -> requestDeleteAccountCode()
+            ProfileAction.DeleteAccountEmailEdited -> updateDeleteAccountSheet { copy(emailError = null) }
+            ProfileAction.DeleteAccountCodeEdited -> updateDeleteAccountSheet { copy(codeError = null) }
+            ProfileAction.ResendDeleteAccountCode -> resendDeleteAccountCode()
+            is ProfileAction.ConfirmDeleteAccount -> confirmDeleteAccount(action.email, action.code)
             is ProfileAction.MessagesToggled -> save(current().copy(messagesEnabled = action.enabled))
             is ProfileAction.GroupsToggled -> save(current().copy(groupsEnabled = action.enabled))
             is ProfileAction.FriendRequestsToggled -> save(current().copy(friendRequestsEnabled = action.enabled))
@@ -217,14 +253,21 @@ internal class ProfileViewModel(
 
     /** A sheet with a save on its way stays: closing it would hide where the answer lands. */
     private fun dismissSheet() {
-        if (!isBusyInSheet()) sheet.value = null
+        if (!isBusyInSheet()) {
+            deleteCodeCooldownJob?.cancel()
+            sheet.value = null
+        }
     }
 
     private fun isBusyInSheet(): Boolean = when (val open = sheet.value) {
         is ProfileSheet.Details -> open.isSaving
         is ProfileSheet.Bio -> open.isSaving
+        is ProfileSheet.DeleteAccount -> open.isDeleting || open.isResendingCode
         ProfileSheet.Photo, ProfileSheet.Notifications, ProfileSheet.Theme, null -> false
     }
+
+    private fun isAccountDeletionBusy(): Boolean =
+        isSendingDeleteAccountCode.value || (sheet.value as? ProfileSheet.DeleteAccount)?.isDeleting == true
 
     private fun selectTheme(theme: ThemePreference) {
         viewModelScope.launch {
@@ -238,6 +281,12 @@ internal class ProfileViewModel(
 
     private inline fun updateBioSheet(transform: ProfileSheet.Bio.() -> ProfileSheet.Bio) {
         sheet.update { open -> if (open is ProfileSheet.Bio) transform(open) else open }
+    }
+
+    private inline fun updateDeleteAccountSheet(
+        transform: ProfileSheet.DeleteAccount.() -> ProfileSheet.DeleteAccount,
+    ) {
+        sheet.update { open -> if (open is ProfileSheet.DeleteAccount) transform(open) else open }
     }
 
     // Photo
@@ -420,13 +469,127 @@ internal class ProfileViewModel(
     // Sign out
 
     private fun signOutUser() {
-        if (isSigningOut.value) return
+        if (isSigningOut.value || isAccountDeletionBusy()) return
         isSigningOut.value = true
         viewModelScope.launch {
             // On success the app root switches to the auth graph and this screen is disposed.
             if (signOut() is AppResult.Failure) {
                 isSigningOut.value = false
                 _effects.send(ProfileEffect.SignOutFailed)
+            }
+        }
+    }
+
+    // Delete account (ADR 0036)
+
+    private fun requestDeleteAccountCode() {
+        if (isSendingDeleteAccountCode.value || isSigningOut.value) return
+        isSendingDeleteAccountCode.value = true
+        viewModelScope.launch {
+            when (val result = sendAccountDeletionCode()) {
+                is AppResult.Success -> {
+                    isSendingDeleteAccountCode.value = false
+                    isDeleteAccountConfirmationVisible.value = false
+                    sheet.value = ProfileSheet.DeleteAccount(
+                        resendSecondsRemaining = DELETE_CODE_COOLDOWN_SECONDS,
+                    )
+                    startDeleteCodeCooldown()
+                    _effects.send(ProfileEffect.DeleteAccountCodeSent)
+                }
+                is AppResult.Failure -> {
+                    isSendingDeleteAccountCode.value = false
+                    if (result.error == AccountDeletionError.EmailSendLimitReached) {
+                        isDeleteAccountConfirmationVisible.value = false
+                        sheet.value = ProfileSheet.DeleteAccount(
+                            resendSecondsRemaining = DELETE_CODE_COOLDOWN_SECONDS,
+                        )
+                        startDeleteCodeCooldown()
+                    }
+                    _effects.send(ProfileEffect.DeleteAccountFailed(result.error))
+                }
+            }
+        }
+    }
+
+    private fun resendDeleteAccountCode() {
+        val open = sheet.value as? ProfileSheet.DeleteAccount ?: return
+        if (open.isDeleting || open.isResendingCode || open.resendSecondsRemaining > 0) return
+        sheet.value = open.copy(codeError = null, isResendingCode = true)
+        viewModelScope.launch {
+            when (val result = sendAccountDeletionCode()) {
+                is AppResult.Success -> {
+                    updateDeleteAccountSheet {
+                        copy(
+                            isResendingCode = false,
+                            resendSecondsRemaining = DELETE_CODE_COOLDOWN_SECONDS,
+                        )
+                    }
+                    startDeleteCodeCooldown()
+                    _effects.send(ProfileEffect.DeleteAccountCodeSent)
+                }
+                is AppResult.Failure -> {
+                    updateDeleteAccountSheet {
+                        copy(
+                            isResendingCode = false,
+                            resendSecondsRemaining = if (result.error == AccountDeletionError.EmailSendLimitReached) {
+                                DELETE_CODE_COOLDOWN_SECONDS
+                            } else {
+                                resendSecondsRemaining
+                            },
+                        )
+                    }
+                    if (result.error == AccountDeletionError.EmailSendLimitReached) {
+                        startDeleteCodeCooldown()
+                    }
+                    _effects.send(ProfileEffect.DeleteAccountFailed(result.error))
+                }
+            }
+        }
+    }
+
+    private fun confirmDeleteAccount(email: String, code: String) {
+        val open = sheet.value as? ProfileSheet.DeleteAccount ?: return
+        if (open.isDeleting || open.isResendingCode) return
+        sheet.value = open.copy(emailError = null, codeError = null, isDeleting = true)
+        viewModelScope.launch {
+            // On success DeleteAccountUseCase signs out and the app root transitions to Auth,
+            // disposing this screen while SessionLocalDataOwner erases local Room + file caches.
+            when (val result = deleteAccount(email = email, code = code)) {
+                is AppResult.Success -> {
+                    deleteCodeCooldownJob?.cancel()
+                    sheet.value = null
+                }
+                is AppResult.Failure -> when (val error = result.error) {
+                    is AccountDeletionError.InvalidEmail -> updateDeleteAccountSheet {
+                        copy(emailError = error.reason.toDeleteEmailError(), isDeleting = false)
+                    }
+                    AccountDeletionError.EmailMismatch -> updateDeleteAccountSheet {
+                        copy(emailError = DeleteAccountEmailError.Mismatch, isDeleting = false)
+                    }
+                    is AccountDeletionError.InvalidCode -> updateDeleteAccountSheet {
+                        copy(codeError = error.reason.toDeleteCodeError(), isDeleting = false)
+                    }
+                    AccountDeletionError.InvalidOrExpiredCode -> updateDeleteAccountSheet {
+                        copy(codeError = DeleteAccountCodeError.InvalidOrExpired, isDeleting = false)
+                    }
+                    else -> {
+                        updateDeleteAccountSheet { copy(isDeleting = false) }
+                        _effects.send(ProfileEffect.DeleteAccountFailed(error))
+                    }
+                }
+            }
+        }
+    }
+
+    private fun startDeleteCodeCooldown() {
+        deleteCodeCooldownJob?.cancel()
+        deleteCodeCooldownJob = viewModelScope.launch {
+            while (true) {
+                delay(1_000L)
+                val open = sheet.value as? ProfileSheet.DeleteAccount ?: break
+                val next = (open.resendSecondsRemaining - 1).coerceAtLeast(0)
+                updateDeleteAccountSheet { copy(resendSecondsRemaining = next) }
+                if (next == 0) break
             }
         }
     }
@@ -441,7 +604,25 @@ internal class ProfileViewModel(
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L
         const val USERNAME_LOOKUP_DEBOUNCE_MILLIS = 500L
+        const val DELETE_CODE_COOLDOWN_SECONDS = 60
     }
+}
+
+private data class AccountActionsState(
+    val isSigningOut: Boolean = false,
+    val isSignOutConfirmationVisible: Boolean = false,
+    val isDeleteAccountConfirmationVisible: Boolean = false,
+    val isSendingDeleteAccountCode: Boolean = false,
+)
+
+private fun EmailValidationError.toDeleteEmailError(): DeleteAccountEmailError = when (this) {
+    EmailValidationError.Blank -> DeleteAccountEmailError.Blank
+    EmailValidationError.InvalidFormat -> DeleteAccountEmailError.InvalidFormat
+}
+
+private fun CodeValidationError.toDeleteCodeError(): DeleteAccountCodeError = when (this) {
+    CodeValidationError.Blank -> DeleteAccountCodeError.Blank
+    CodeValidationError.Invalid -> DeleteAccountCodeError.InvalidFormat
 }
 
 /**

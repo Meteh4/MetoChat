@@ -52,6 +52,7 @@ import com.metoly.metochat.core.ui.permission.rememberAppSettingsOpener
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.profile_action_sign_out
+import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_code_sent
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_photo_too_large
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_sign_out
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_hidden_by_system
@@ -125,6 +126,12 @@ internal fun ProfileDestination(
             }
             ProfileEffect.NotificationsHiddenBySystem -> scope.launch {
                 toastState.show(getString(Res.string.profile_notifications_hidden_by_system), MetoToastKind.Error)
+            }
+            ProfileEffect.DeleteAccountCodeSent -> scope.launch {
+                toastState.show(getString(Res.string.profile_delete_account_code_sent), MetoToastKind.Success)
+            }
+            is ProfileEffect.DeleteAccountFailed -> scope.launch {
+                toastState.show(getString(effect.error.message()), MetoToastKind.Error)
             }
         }
     }
@@ -205,6 +212,13 @@ internal fun ProfileScreen(
             onDismiss = { onAction(ProfileAction.SignOutDismissed) },
         )
     }
+    if (state.isDeleteAccountConfirmationVisible) {
+        DeleteAccountConfirmationDialog(
+            isSendingCode = state.isSendingDeleteAccountCode,
+            onConfirm = { onAction(ProfileAction.RequestDeleteAccountCode) },
+            onDismiss = { onAction(ProfileAction.DeleteAccountConfirmationDismissed) },
+        )
+    }
 }
 
 /** The scrolling page: the header, the settings tiles and sign-out, in one form-wide column. */
@@ -235,6 +249,7 @@ private fun ProfilePage(
             MetoPrimaryButton(
                 text = stringResource(Res.string.profile_action_sign_out),
                 onClick = { onAction(ProfileAction.SignOutClicked) },
+                enabled = !state.isDeletingAccount,
                 loading = state.isSigningOut,
                 icon = { Icon(painter = painterResource(MetoIcons.Logout), contentDescription = null) },
             )
@@ -270,6 +285,11 @@ private fun ProfileSheets(
         )
         ProfileSheet.Theme -> ProfileThemeSheet(
             theme = state.theme,
+            onAction = onAction,
+        )
+        is ProfileSheet.DeleteAccount -> ProfileDeleteAccountSheet(
+            sheet = sheet,
+            accountEmail = state.email,
             onAction = onAction,
         )
         null -> Unit
