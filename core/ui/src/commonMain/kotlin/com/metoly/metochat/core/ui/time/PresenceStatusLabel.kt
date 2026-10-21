@@ -72,7 +72,8 @@ public fun PresenceStatusLabel.asString(): String = when (this) {
  * Emits immediately with zero timer wake-ups while [presence] is online or hidden (`null`
  * `lastSeenAt`), ticks on exact minute boundaries while within the first hour (`JustNow` ->
  * `1m`..`59m` -> `TodayAt`), and checks across the next 48 hours for midnight date rollovers before
- * completing cleanly so `kotlinx.coroutines.test.advanceUntilIdle()` always terminates finitely.
+ * completing cleanly so `kotlinx.coroutines.test.advanceUntilIdle()` always terminates finitely
+ * even when tests pass a fixed [Clock].
  */
 public fun presenceStatusFlow(
     presence: UserPresence,
@@ -82,18 +83,20 @@ public fun presenceStatusFlow(
     if (presence.isOnline) return flowOf(PresenceStatusLabel.Online)
     val seenAt = presence.lastSeenAt ?: return flowOf(null)
     return flow {
+        val baseNow = clock.now()
+        var waited = Duration.ZERO
         while (true) {
-            val now = clock.now()
+            val effectiveNow = maxOf(clock.now(), baseNow + waited)
             val zone = timeZoneProvider()
             emit(
                 MetoDateTimeFormatter.presenceStatus(
                     isOnline = false,
                     lastSeenAt = seenAt,
-                    now = now,
+                    now = effectiveNow,
                     timeZone = zone,
                 ),
             )
-            val elapsed = (now - seenAt).coerceAtLeast(Duration.ZERO)
+            val elapsed = (effectiveNow - seenAt).coerceAtLeast(Duration.ZERO)
             val wait = when {
                 elapsed < 60.minutes -> {
                     val intoMinute = elapsed - elapsed.inWholeMinutes.minutes
@@ -103,6 +106,7 @@ public fun presenceStatusFlow(
                 else -> break
             }
             delay(wait)
+            waited += wait
         }
     }.distinctUntilChanged()
 }

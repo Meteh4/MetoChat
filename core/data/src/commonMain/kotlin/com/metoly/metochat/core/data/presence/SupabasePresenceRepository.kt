@@ -325,7 +325,7 @@ internal class SupabasePresenceRepository(
                 delay(remaining)
                 if (activeOwnerId != ownerId) return@collectLatest
 
-                val now = clock.now()
+                val now = maxOf(clock.now(), earliestExpiry)
                 val dueIds = peerCache.value.values
                     .filter { it.presence.isOnline && it.leaseExpiresAt != null && it.leaseExpiresAt <= now }
                     .map { it.presence.userId }
@@ -512,18 +512,6 @@ internal class SupabasePresenceRepository(
         val trackSelf: Boolean,
     )
 
-    private data class CachedPeerPresence(
-        val presence: UserPresence,
-        val leaseExpiresAt: Instant?,
-    ) {
-        companion object {
-            fun hidden(userId: UserId): CachedPeerPresence = CachedPeerPresence(
-                presence = UserPresence.hidden(userId),
-                leaseExpiresAt = null,
-            )
-        }
-    }
-
     private companion object {
         const val STOP_TIMEOUT_MILLIS = 5_000L
         const val MAX_RETRY_DELAY_SECONDS = 30L
@@ -533,6 +521,18 @@ internal class SupabasePresenceRepository(
         val NoOneOnline: Set<UserId> = emptySet()
 
         fun visibilityStorageKey(userId: String): String = "presence_visibility:$userId"
+    }
+}
+
+private data class CachedPeerPresence(
+    val presence: UserPresence,
+    val leaseExpiresAt: Instant?,
+) {
+    companion object {
+        fun hidden(userId: UserId): CachedPeerPresence = CachedPeerPresence(
+            presence = UserPresence.hidden(userId),
+            leaseExpiresAt = null,
+        )
     }
 }
 

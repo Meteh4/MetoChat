@@ -36,6 +36,8 @@ import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
+import com.metoly.metochat.core.model.presence.PresenceError
+import com.metoly.metochat.core.model.presence.PresenceVisibility
 import com.metoly.metochat.core.model.presence.UserPresence
 import com.metoly.metochat.core.model.user.UserId
 import kotlin.time.Instant
@@ -43,6 +45,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.filterNotNull
 
@@ -254,8 +257,18 @@ class FakeConnectivityRepository : ConnectivityRepository {
 class FakePresenceRepository : PresenceRepository {
     val online = MutableStateFlow<Set<UserId>>(emptySet())
     val lastSeen = MutableStateFlow<Map<UserId, Instant>>(emptyMap())
+    val ownVisibility = MutableStateFlow(PresenceVisibility.Default)
 
     override fun observeOnlineUserIds(): Flow<Set<UserId>> = online
+
+    override fun observeOwnVisibility(): StateFlow<PresenceVisibility> = ownVisibility
+
+    override suspend fun setOwnVisibility(
+        visibility: PresenceVisibility,
+    ): EmptyResult<PresenceError> {
+        ownVisibility.value = visibility
+        return AppResult.Success(Unit)
+    }
 
     override fun observeUserPresence(userId: UserId): Flow<UserPresence> =
         combine(online, lastSeen) { onlineIds, seenMap ->

@@ -1583,7 +1583,7 @@ class ChatViewModelTest {
         // Disconnect transitions peer to offline and shows their last-seen minute bucket.
         presence.online.value = emptySet()
         presence.lastSeen.value = mapOf(jane.id to Instant.parse("2026-10-08T11:55:00Z"))
-        advanceUntilIdle()
+        runCurrent()
         assertFalse(viewModel.state.value.isPeerOnline)
         assertEquals(PresenceStatusLabel.MinutesAgo(5), viewModel.state.value.peerPresenceStatus)
 

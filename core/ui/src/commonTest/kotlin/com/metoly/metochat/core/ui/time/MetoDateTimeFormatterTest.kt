@@ -185,7 +185,16 @@ class MetoDateTimeFormatterTest {
 
         current = seenAt + 60.minutes
         advanceUntilIdle()
-        assertEquals(PresenceStatusLabel.TodayAt("15:00"), collected.last())
+        assertEquals(
+            listOf<PresenceStatusLabel?>(
+                PresenceStatusLabel.JustNow,
+                PresenceStatusLabel.MinutesAgo(1),
+                PresenceStatusLabel.TodayAt("15:00"),
+                PresenceStatusLabel.YesterdayAt("15:00"),
+                PresenceStatusLabel.OnDate("21 Oct"),
+            ),
+            collected,
+        )
         job.cancel()
     }
 }

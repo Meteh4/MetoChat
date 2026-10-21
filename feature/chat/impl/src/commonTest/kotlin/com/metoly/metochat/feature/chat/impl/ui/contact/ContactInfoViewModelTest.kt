@@ -51,14 +51,17 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.test.setMain
 
@@ -113,16 +116,21 @@ class ContactInfoViewModelTest {
             assertTrue(viewModel.state.value.isOnline)
             assertEquals(PresenceStatusLabel.Online, viewModel.state.value.presenceStatus)
 
-            // Peer disconnects 12 minutes before `now`.
+            // Peer disconnects 12 minutes before `now` and rolls over on minute boundary.
             presence.online.value = emptySet()
             presence.lastSeen.value = mapOf(ayse.id to Instant.parse("2026-10-21T11:48:00Z"))
-            advanceUntilIdle()
+            runCurrent()
             assertFalse(viewModel.state.value.isOnline)
             assertEquals(PresenceStatusLabel.MinutesAgo(12), viewModel.state.value.presenceStatus)
+            advanceTimeBy(1.minutes)
+            runCurrent()
+            assertEquals(PresenceStatusLabel.MinutesAgo(13), viewModel.state.value.presenceStatus)
 
-            // Viewer sets own visibility to NOBODY: shows self-caused reciprocity hint.
+            // Viewer sets own visibility to NOBODY: hides presence and shows self-caused reciprocity hint.
+            presence.lastSeen.value = emptyMap()
             presence.setOwnVisibility(PresenceVisibility.NOBODY)
             advanceUntilIdle()
+            assertNull(viewModel.state.value.presenceStatus)
             assertEquals(OwnPresenceRestrictionUi.HiddenBecauseNobody, viewModel.state.value.ownPresenceRestriction)
 
             // Viewer sets own visibility to FRIENDS for a non-friend: shows friends-only reciprocity hint.
