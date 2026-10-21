@@ -8,6 +8,7 @@ import android.content.ContextWrapper
 import android.provider.Settings
 import android.view.View
 import android.view.Window
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -53,6 +54,9 @@ internal actual fun SystemBarsEffect(darkTheme: Boolean) {
 
 @Composable
 public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?): Unit = Unit
+
+@Composable
+public actual fun rememberDeviceSystemDarkTheme(): Boolean = isSystemInDarkTheme()
 
 @Composable
 internal actual fun rememberIsReduceMotionEnabled(): Boolean {

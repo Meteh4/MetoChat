@@ -92,17 +92,17 @@ tree and every Haze glass surface on every frame (`R-MOT-4`, `R-PERF-5`) while w
 `MetoThemeTransitionPlane` drive a shared-clock GPU snapshot reveal across the root `App` window and
 any open overlay window (`MetoGlassModalBottomSheet`, `MetoAlertDialog`):
 
-- Before `displayedDarkTheme` changes, the active platform backend captures the current screen:
-  - **iOS (`PlatformThemeReveal.ios.kt`):** captures every visible `UIWindow` in the active
-    `UIWindowScene` via zero-copy `CARenderServer` surface replication (`snapshotViewAfterScreenUpdates(false)`,
-    with `UIGraphicsImageRenderer` fallback) wrapped in masked `UIView` slices — preserving Metal
-    `CAMetalLayer(framebufferOnly = true)` output, `Haze` backdrop blurs, `AVPlayerLayer` chat
-    videos, and separate `ModalBottomSheet` / `Dialog` overlay windows at native `60/120Hz`
-    ProMotion.
-  - **Android & Desktop (`ThemeTransition.kt`):** captures every registered plane's hardware
-    `GraphicsLayer` concurrently, waits two VSyncs (`repeat(2) { withFrameNanos { } }`) so the
-    single new-theme recomposition renders cleanly hidden behind the `t = 0` snapshot, and sweeps
-    the circle at display refresh rate.
+- **Zero-Blink Pre-Animation Pipeline (`App.kt` + `ThemeTransition.kt` + `PlatformThemeReveal.ios.kt`):**
+  - `PlatformThemeOverrideEffect` is gated inside `MetoThemeTransitionHost` until `barFlipFraction`,
+    while `rememberDeviceSystemDarkTheme()` reads `UIScreen.mainScreen.traitCollection` directly so
+    status bars / `UIWindow.overrideUserInterfaceStyle` never jump 1 frame ahead of snapshot capture.
+  - **iOS (`PlatformThemeReveal.ios.kt`):** latches every visible `UIWindow` synchronously inside
+    `SideEffect` (`CATransaction.flush()`) **before `Frame 0` draws**, applying complementary
+    inner/outer `CAShapeLayer` masks to translucent `ModalBottomSheet` / `Dialog` windows so `32%`
+    scrims and `72%` glass cards never double-composite.
+  - **Android & Desktop (`ThemeTransition.kt`):** freezes `Frame 0` on `Frame -1`'s recorded GPU
+    display list while `toImageBitmap()` completes on the RenderThread, then draws live content in
+    `ClipOp.Intersect` and snapshot content in `ClipOp.Difference` with zero double-alpha flash.
   - When the operating system's Reduce / Remove Motion setting is enabled, snapshot capture is
     skipped completely (`0ms`).
 - Each plane records its live content + `ClipOp.Difference` masked snapshot inside its

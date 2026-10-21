@@ -2,8 +2,8 @@
 
 package com.metoly.metochat.core.designsystem.theme
 
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.material3.MaterialTheme
@@ -12,8 +12,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.ProvidableCompositionLocal
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -62,21 +65,25 @@ internal const val STAR_ORIGIN_Y_FRACTION: Float = 0.14f
 internal const val BAR_FLIP_VERTICAL_FRACTION: Float = 0.55f
 internal val MaxTapOriginAge = 1_500.milliseconds
 
+private const val MIN_INITIAL_RADIUS_PX = 0.5f
 private const val RIM_PEAK_ALPHA = 0.24f
 private const val MIN_VISIBLE_ALPHA = 0.005f
 private val RimStrokeWidth = 1.5.dp
 
 /**
- * Coordinates the GPU circular reveal when `MetoChat` switches themes (ADR 0035 §5).
+ * Coordinates zero-blink GPU circular reveals when `MetoChat` switches themes (ADR 0035 §5).
  *
- * Two platform capture backends share the exact same [Animatable] clock, origin resolution, and
- * single-recomposition commit lifecycle:
- * - **iOS (`UIWindow` + `CAShapeLayer`):** captures the real Metal backing store of `UIWindow` via
- *   `drawViewHierarchyInRect` (including all `Haze` liquid-glass shaders and presented sheets) and
- *   drives a hardware even-odd `CAShapeLayer` mask at `60/120Hz` ProMotion.
- * - **Android / Desktop (`GraphicsLayer` planes):** captures root and `DialogWindowProvider`
- *   planes in parallel before switching `displayedDarkTheme` once, clipping each plane in
- *   `DrawScope` at display refresh rate.
+ * Eliminates pre-animation blinks across all three platforms:
+ * - **Window appearance gating:** [PlatformThemeOverrideEffect] is held on the old theme until the
+ *   wave crosses [barFlipProgressThreshold], preventing status bar / `UIWindow` chrome from
+ *   flipping 1 frame ahead of snapshot capture.
+ * - **iOS (`UIWindow` + `CAShapeLayer`):** latches every window's `IOSurface` synchronously inside
+ *   `SideEffect` **before `Frame 0` draws**, masking overlay sheets (`inner` + `outer`) with zero
+ *   double-scrim alpha.
+ * - **Android / Desktop (`GraphicsLayer` planes):** freezes `Frame 0` on `Frame -1`'s recorded GPU
+ *   display list while `toImageBitmap()` completes on the RenderThread, then clips live content to
+ *   `ClipOp.Intersect` and snapshot content to `ClipOp.Difference` so translucent glass sheets
+ *   never double-composite.
  */
 @Stable
 public class ThemeTransitionController internal constructor(
@@ -84,26 +91,24 @@ public class ThemeTransitionController internal constructor(
 ) {
 
     internal val planes = LinkedHashSet<TransitionPlaneHandle>()
-    internal val progress = Animatable(0f)
 
     private var pendingTapOrigin: Offset? = null
     private var pendingTapMark: TimeMark? = null
     internal var activeNativeReveal: PlatformWindowRevealHandle? = null
+    internal var armedBarFlipFraction: Float = 0f
 
+    internal var isPendingCapture: Boolean by mutableStateOf(false)
     internal var isRevealing: Boolean by mutableStateOf(false)
+    internal var progressFraction: Float by mutableFloatStateOf(0f)
 
     /** Non-null only while a reveal wave is sweeping across the screen. */
     internal var barsDarkTheme: Boolean? by mutableStateOf(null)
 
     internal var revealOriginOnScreen: Offset by mutableStateOf(Offset.Zero)
-
     internal var revealMaxRadius: Float by mutableStateOf(0f)
 
-    internal val progressFraction: Float
-        get() = progress.value
-
     internal val currentRadiusPx: Float
-        get() = revealMaxRadius * progress.value
+        get() = max(MIN_INITIAL_RADIUS_PX, revealMaxRadius * progressFraction)
 
     /**
      * Records the screen-space touch coordinate from which the upcoming theme switch wave should
@@ -138,6 +143,7 @@ public class ThemeTransitionController internal constructor(
     }
 
     internal fun finishReveal(disposeNativeOverlay: Boolean = true) {
+        isPendingCapture = false
         isRevealing = false
         barsDarkTheme = null
         revealMaxRadius = 0f
@@ -160,43 +166,110 @@ public val LocalThemeTransitionController: ProvidableCompositionLocal<ThemeTrans
     staticCompositionLocalOf { null }
 
 /**
- * Root host that wraps [MetoChatTheme] and orchestrates GPU circular-reveal theme transitions across
- * Android, iOS, and Desktop.
+ * Root host that wraps [MetoChatTheme] and orchestrates zero-blink GPU circular-reveal theme
+ * transitions across Android, iOS, and Desktop.
  */
 @Composable
 public fun MetoThemeTransitionHost(
     darkTheme: Boolean,
     modifier: Modifier = Modifier,
+    darkThemeOverride: Boolean? = null,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit,
 ) {
     val controller = remember { ThemeTransitionController() }
-    var displayedDarkTheme by remember { mutableStateOf(darkTheme) }
-    val reduceMotion by rememberUpdatedState(rememberIsReduceMotionEnabled())
-    val density by rememberUpdatedState(LocalDensity.current.density)
-    val rimColor by rememberUpdatedState(
-        if (darkTheme) DarkColorScheme.primary else LightColorScheme.primary,
-    )
+    val hostState = remember { HostThemeDisplayState(darkTheme, darkThemeOverride) }
+    val reduceMotion = rememberIsReduceMotionEnabled()
+    val density = LocalDensity.current.density
+    val rimColor = if (darkTheme) DarkColorScheme.primary else LightColorScheme.primary
+    val request = RevealRequest(darkTheme, darkThemeOverride, reduceMotion, density, rimColor)
+
+    // On Android/Desktop, freeze plane draw on Frame -1's display list while toImageBitmap() runs.
+    if (!usesNativeWindowReveal) {
+        controller.isPendingCapture = darkTheme != hostState.displayedDarkTheme && !reduceMotion
+    }
+
+    PlatformThemeOverrideEffect(darkThemeOverride = hostState.displayedOverride)
 
     DisposableEffect(controller) {
         onDispose { controller.reset() }
     }
 
-    LaunchedEffect(darkTheme) {
-        controller.runRevealTransition(
-            previousDarkTheme = displayedDarkTheme,
-            targetDarkTheme = darkTheme,
-            reduceMotion = reduceMotion,
-            density = density,
-            rimColor = rimColor,
-            onCommitDisplayedTheme = { next -> displayedDarkTheme = next },
-        )
+    SideEffect {
+        applySyncReveal(controller = controller, state = hostState, req = request)
     }
 
+    ThemeTransitionSweepEffects(controller = controller, state = hostState, req = request)
+
     CompositionLocalProvider(LocalThemeTransitionController provides controller) {
-        MetoChatTheme(darkTheme = displayedDarkTheme, dynamicColor = dynamicColor) {
+        MetoChatTheme(darkTheme = hostState.displayedDarkTheme, dynamicColor = dynamicColor) {
             MetoThemeTransitionPlane(modifier = modifier, content = content)
         }
+    }
+}
+
+@Composable
+private fun ThemeTransitionSweepEffects(
+    controller: ThemeTransitionController,
+    state: HostThemeDisplayState,
+    req: RevealRequest,
+) {
+    val latestReq by rememberUpdatedState(req)
+    if (usesNativeWindowReveal) {
+        LaunchedEffect(state.nativeSweepToken) {
+            if (state.nativeSweepToken > 0) {
+                controller.runPreArmedNativeSweep(state = state, req = latestReq)
+            }
+        }
+    } else {
+        LaunchedEffect(req.darkTheme, req.darkThemeOverride) {
+            controller.runComposePlaneTransition(state = state, req = req)
+        }
+    }
+}
+
+private class HostThemeDisplayState(
+    initialDarkTheme: Boolean,
+    initialOverride: Boolean?,
+) {
+    var displayedDarkTheme: Boolean by mutableStateOf(initialDarkTheme)
+    var displayedOverride: Boolean? by mutableStateOf(initialOverride)
+    var nativeSweepToken: Int by mutableIntStateOf(0)
+}
+
+private class RevealRequest(
+    val darkTheme: Boolean,
+    val darkThemeOverride: Boolean?,
+    val reduceMotion: Boolean,
+    val density: Float,
+    val rimColor: Color,
+)
+
+private fun applySyncReveal(
+    controller: ThemeTransitionController,
+    state: HostThemeDisplayState,
+    req: RevealRequest,
+) {
+    if (usesNativeWindowReveal && req.darkTheme != state.displayedDarkTheme) {
+        val armed = !req.reduceMotion && controller.armNativeRevealSynchronously(
+            previousDarkTheme = state.displayedDarkTheme,
+            density = req.density,
+            rimColor = req.rimColor,
+        )
+        if (armed) {
+            state.displayedDarkTheme = req.darkTheme
+            state.nativeSweepToken++
+        } else {
+            controller.finishReveal()
+            state.displayedOverride = req.darkThemeOverride
+            state.displayedDarkTheme = req.darkTheme
+        }
+    } else if (
+        req.darkTheme == state.displayedDarkTheme &&
+        !controller.isRevealing &&
+        state.displayedOverride != req.darkThemeOverride
+    ) {
+        state.displayedOverride = req.darkThemeOverride
     }
 }
 
@@ -217,7 +290,6 @@ public fun MetoThemeTransitionPlane(
     } else {
         val graphicsLayer = rememberGraphicsLayer()
         val plane = remember(graphicsLayer) { TransitionPlaneHandle(graphicsLayer) }
-        val paths = remember { PlaneClipPaths() }
         val rimColor = MaterialTheme.colorScheme.primary
 
         DisposableEffect(controller, plane) {
@@ -236,7 +308,6 @@ public fun MetoThemeTransitionPlane(
                 .themeTransitionDraw(
                     plane = plane,
                     controller = controller,
-                    paths = paths,
                     clipShape = clipShape,
                     rimColor = rimColor,
                 ),
@@ -246,71 +317,129 @@ public fun MetoThemeTransitionPlane(
     }
 }
 
-private suspend fun ThemeTransitionController.runRevealTransition(
+private fun ThemeTransitionController.armNativeRevealSynchronously(
     previousDarkTheme: Boolean,
-    targetDarkTheme: Boolean,
-    reduceMotion: Boolean,
     density: Float,
     rimColor: Color,
-    onCommitDisplayedTheme: (Boolean) -> Unit,
+): Boolean {
+    val handle = startPlatformWindowReveal(
+        tapOriginOnScreenPx = consumeTapOrigin(),
+        density = density,
+        rimColor = rimColor,
+    ) ?: return false
+    activeNativeReveal = handle
+    val bounds = Rect(
+        offset = Offset.Zero,
+        size = Size(handle.windowBoundsPxWidth, handle.windowBoundsPxHeight),
+    )
+    armedBarFlipFraction = barFlipProgressThreshold(
+        originOnScreen = handle.originOnScreenPx,
+        boundsOnScreen = bounds,
+        maxRadius = handle.maxRadiusPx,
+    )
+    revealOriginOnScreen = handle.originOnScreenPx
+    revealMaxRadius = handle.maxRadiusPx
+    barsDarkTheme = previousDarkTheme
+    progressFraction = 0f
+    isRevealing = true
+    return true
+}
+
+private suspend fun ThemeTransitionController.runPreArmedNativeSweep(
+    state: HostThemeDisplayState,
+    req: RevealRequest,
+) {
+    val handle = activeNativeReveal ?: return
+    val scaleFactor = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
+    if (scaleFactor == 0f) {
+        state.displayedOverride = req.darkThemeOverride
+        finishReveal()
+        return
+    }
+    // Wait one VSync so the single new-theme Metal frame presents completely hidden under t=0.
+    withFrameNanos { }
+    runSweepAnimation(
+        barFlipFraction = armedBarFlipFraction,
+        nativeHandle = handle,
+        state = state,
+        req = req,
+    )
+}
+
+private suspend fun ThemeTransitionController.runComposePlaneTransition(
+    state: HostThemeDisplayState,
+    req: RevealRequest,
 ) {
     val tapOrigin = consumeTapOrigin()
     val scaleFactor = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
-    if (targetDarkTheme == previousDarkTheme || reduceMotion || scaleFactor == 0f) {
-        finishReveal()
-        onCommitDisplayedTheme(targetDarkTheme)
-        return
-    }
-
-    val setup = if (usesNativeWindowReveal) {
-        prepareNativeReveal(tapOrigin = tapOrigin, density = density, rimColor = rimColor)
+    val skipReveal = req.darkTheme == state.displayedDarkTheme || req.reduceMotion || scaleFactor == 0f
+    val setup = if (skipReveal) {
+        null
     } else {
-        prepareComposePlanesReveal(tapOrigin = tapOrigin)
+        try {
+            prepareComposePlanesReveal(tapOrigin = tapOrigin)
+        } finally {
+            isPendingCapture = false
+        }
     }
 
     if (setup == null) {
         finishReveal()
-        onCommitDisplayedTheme(targetDarkTheme)
+        state.displayedOverride = req.darkThemeOverride
+        state.displayedDarkTheme = req.darkTheme
         return
     }
 
-    armAndRunSweep(
-        setup = setup,
-        previousDarkTheme = previousDarkTheme,
-        targetDarkTheme = targetDarkTheme,
-        onCommitDisplayedTheme = onCommitDisplayedTheme,
+    revealOriginOnScreen = setup.originOnScreen
+    revealMaxRadius = setup.maxRadius
+    barsDarkTheme = state.displayedDarkTheme
+    progressFraction = 0f
+    isRevealing = true
+    state.displayedDarkTheme = req.darkTheme
+
+    // Pre-warm the new-theme Compose + Haze draw tree for one hidden VSync before sweeping.
+    withFrameNanos { }
+    runSweepAnimation(
+        barFlipFraction = barFlipProgressThreshold(
+            originOnScreen = setup.originOnScreen,
+            boundsOnScreen = setup.boundsOnScreen,
+            maxRadius = setup.maxRadius,
+        ),
+        nativeHandle = null,
+        state = state,
+        req = req,
     )
+}
+
+private suspend fun ThemeTransitionController.runSweepAnimation(
+    barFlipFraction: Float,
+    nativeHandle: PlatformWindowRevealHandle?,
+    state: HostThemeDisplayState,
+    req: RevealRequest,
+) {
+    var didFlipBars = false
+    animate(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = tween(durationMillis = REVEAL_DURATION_MILLIS, easing = FastOutSlowInEasing),
+    ) { value, _ ->
+        progressFraction = value
+        nativeHandle?.updateProgress(value)
+        if (!didFlipBars && value >= barFlipFraction) {
+            didFlipBars = true
+            barsDarkTheme = req.darkTheme
+            state.displayedOverride = req.darkThemeOverride
+        }
+    }
+    state.displayedOverride = req.darkThemeOverride
+    finishReveal()
 }
 
 private class RevealSetup(
     val originOnScreen: Offset,
     val boundsOnScreen: Rect,
     val maxRadius: Float,
-    val nativeHandle: PlatformWindowRevealHandle?,
 )
-
-private fun ThemeTransitionController.prepareNativeReveal(
-    tapOrigin: Offset?,
-    density: Float,
-    rimColor: Color,
-): RevealSetup? {
-    val handle = startPlatformWindowReveal(
-        tapOriginOnScreenPx = tapOrigin,
-        density = density,
-        rimColor = rimColor,
-    ) ?: return null
-    activeNativeReveal = handle
-    val bounds = Rect(
-        offset = Offset.Zero,
-        size = Size(handle.windowBoundsPxWidth, handle.windowBoundsPxHeight),
-    )
-    return RevealSetup(
-        originOnScreen = handle.originOnScreenPx,
-        boundsOnScreen = bounds,
-        maxRadius = handle.maxRadiusPx,
-        nativeHandle = handle,
-    )
-}
 
 private suspend fun ThemeTransitionController.prepareComposePlanesReveal(
     tapOrigin: Offset?,
@@ -328,47 +457,10 @@ private suspend fun ThemeTransitionController.prepareComposePlanesReveal(
             originOnScreen = origin,
             boundsOnScreen = bounds,
             maxRadius = maxRadius,
-            nativeHandle = null,
         )
     } else {
         null
     }
-}
-
-private suspend fun ThemeTransitionController.armAndRunSweep(
-    setup: RevealSetup,
-    previousDarkTheme: Boolean,
-    targetDarkTheme: Boolean,
-    onCommitDisplayedTheme: (Boolean) -> Unit,
-) {
-    val barFlipFraction = barFlipProgressThreshold(
-        originOnScreen = setup.originOnScreen,
-        boundsOnScreen = setup.boundsOnScreen,
-        maxRadius = setup.maxRadius,
-    )
-    revealOriginOnScreen = setup.originOnScreen
-    revealMaxRadius = setup.maxRadius
-    barsDarkTheme = previousDarkTheme
-    progress.snapTo(0f)
-    isRevealing = true
-    onCommitDisplayedTheme(targetDarkTheme)
-
-    // Let the single new-theme recomposition, layout, Haze blur pass, and Metal/Vulkan frame
-    // presentation finish completely hidden behind the opaque t=0 snapshot before expanding.
-    repeat(2) { withFrameNanos { } }
-
-    var didFlipBars = false
-    progress.animateTo(
-        targetValue = 1f,
-        animationSpec = tween(durationMillis = REVEAL_DURATION_MILLIS, easing = FastOutSlowInEasing),
-    ) {
-        setup.nativeHandle?.updateProgress(value)
-        if (!didFlipBars && value >= barFlipFraction) {
-            didFlipBars = true
-            barsDarkTheme = targetDarkTheme
-        }
-    }
-    finishReveal()
 }
 
 private suspend fun ThemeTransitionController.captureAllPlanes(): Boolean = coroutineScope {
@@ -417,14 +509,18 @@ private fun starOriginIn(bounds: Rect): Offset = Offset(
 private fun Modifier.themeTransitionDraw(
     plane: TransitionPlaneHandle,
     controller: ThemeTransitionController,
-    paths: PlaneClipPaths,
     clipShape: Shape?,
     rimColor: Color,
 ): Modifier = drawWithContent {
+    val paths = plane.paths
     val widthPx = size.width.roundToInt()
     val heightPx = size.height.roundToInt()
     if (widthPx <= 0 || heightPx <= 0) {
         drawContent()
+    } else if (controller.isPendingCapture && plane.hasRecordedFrame) {
+        // Re-present Frame -1's exact GPU display list without recording over it while
+        // toImageBitmap() runs on the RenderThread — zero hybrid pre-animation blink.
+        drawLayer(plane.graphicsLayer)
     } else {
         val dstSize = IntSize(widthPx, heightPx)
         if (plane.snapshot != null && plane.capturedSize != dstSize) {
@@ -439,9 +535,19 @@ private fun Modifier.themeTransitionDraw(
             layoutDirection = layoutDirection,
             size = dstSize,
         ) {
-            this@drawWithContent.drawContent()
-            if (activeFrame != null) {
-                drawClippedSnapshot(frame = activeFrame, paths = paths, hasOuterClip = clipShape != null)
+            if (activeFrame == null) {
+                this@drawWithContent.drawContent()
+            } else {
+                // Complementary partition: live new theme strictly INSIDE the circle, old snapshot
+                // strictly OUTSIDE the circle — zero double-alpha flash on translucent glass sheets.
+                clipPath(paths.revealOval, ClipOp.Intersect) {
+                    this@drawWithContent.drawContent()
+                }
+                drawClippedSnapshot(
+                    frame = activeFrame,
+                    paths = paths,
+                    hasOuterClip = clipShape != null,
+                )
             }
         }
         plane.hasRecordedFrame = true
@@ -556,6 +662,7 @@ private fun DrawScope.drawRevealRim(
 internal class TransitionPlaneHandle(
     val graphicsLayer: GraphicsLayer,
 ) {
+    val paths: PlaneClipPaths = PlaneClipPaths()
     var originOnScreen: Offset = Offset.Zero
     var size: IntSize = IntSize.Zero
     var capturedSize: IntSize = IntSize.Zero

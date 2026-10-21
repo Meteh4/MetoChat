@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.designsystem.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
@@ -15,6 +16,8 @@ import platform.Foundation.NSOperationQueue
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIAccessibilityReduceMotionStatusDidChangeNotification
 import platform.UIKit.UIApplication
+import platform.UIKit.UIApplicationDidBecomeActiveNotification
+import platform.UIKit.UIScreen
 import platform.UIKit.UIUserInterfaceStyle
 import platform.UIKit.UIWindow
 import platform.UIKit.UIWindowDidBecomeVisibleNotification
@@ -39,18 +42,48 @@ public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?) {
             name = UIWindowDidBecomeVisibleNotification,
             `object` = null,
             queue = NSOperationQueue.mainQueue,
-        ) { notification ->
-            val window = notification?.`object` as? UIWindow
-            if (window != null) {
-                window.applyStyle(currentOverride.toUiStyle())
-            } else {
-                applyIosUserInterfaceStyle(currentOverride)
-            }
+        ) { _ ->
+            applyIosUserInterfaceStyle(currentOverride)
         }
         onDispose {
             center.removeObserver(observer)
         }
     }
+}
+
+/**
+ * Reads `UIScreen.mainScreen.traitCollection` directly so a temporary `UIWindow.overrideUserInterfaceStyle`
+ * held during a circular reveal never masks the operating system's real light/dark appearance when
+ * the user switches back to `System` or toggles Control Center.
+ */
+@Composable
+public actual fun rememberDeviceSystemDarkTheme(): Boolean {
+    val composeTraitDark = isSystemInDarkTheme()
+    var screenDark by remember { mutableStateOf(readIosScreenDarkTheme()) }
+
+    SideEffect {
+        val latest = readIosScreenDarkTheme()
+        if (screenDark != latest) {
+            screenDark = latest
+        }
+    }
+
+    DisposableEffect(Unit) {
+        val center = NSNotificationCenter.defaultCenter
+        val observer = center.addObserverForName(
+            name = UIApplicationDidBecomeActiveNotification,
+            `object` = null,
+            queue = NSOperationQueue.mainQueue,
+        ) { _ ->
+            screenDark = readIosScreenDarkTheme()
+        }
+        onDispose {
+            center.removeObserver(observer)
+        }
+    }
+
+    // Touch composeTraitDark so Control Center toggles in Split View / Slide Over recompose this site.
+    return if (composeTraitDark) readIosScreenDarkTheme() else screenDark
 }
 
 @Composable
@@ -86,24 +119,26 @@ internal fun findActiveIosWindows(): List<UIWindow> {
     return result
 }
 
+private fun readIosScreenDarkTheme(): Boolean =
+    UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyle.UIUserInterfaceStyleDark
+
 private fun applyIosUserInterfaceStyle(darkThemeOverride: Boolean?) {
-    val style = darkThemeOverride.toUiStyle()
+    val style = when (darkThemeOverride) {
+        null -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
+        false -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
+        true -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
+    }
     UIApplication.sharedApplication.connectedScenes.forEach { scene ->
         val windowScene = scene as? UIWindowScene ?: return@forEach
         windowScene.windows.forEach { entry ->
             val window = entry as? UIWindow ?: return@forEach
-            window.applyStyle(style)
+            if (window.overrideUserInterfaceStyle != style) {
+                window.overrideUserInterfaceStyle = style
+            }
+            val rootController = window.rootViewController
+            if (rootController != null && rootController.overrideUserInterfaceStyle != style) {
+                rootController.overrideUserInterfaceStyle = style
+            }
         }
     }
-}
-
-private fun UIWindow.applyStyle(style: UIUserInterfaceStyle) {
-    overrideUserInterfaceStyle = style
-    rootViewController?.overrideUserInterfaceStyle = style
-}
-
-private fun Boolean?.toUiStyle(): UIUserInterfaceStyle = when (this) {
-    null -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
-    false -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
-    true -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
 }

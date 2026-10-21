@@ -268,7 +268,11 @@ Kararlar: **D1 = (A) Canlı önizleme paneli açık kalır**, **D2 = (A) Sade te
 
 ### Uygulanan Kesin Mimari (`PlatformThemeReveal.{kt,ios.kt,android.kt,jvm.kt}`)
 - **Zero-Copy `CARenderServer` Surface Replication + `CAShapeLayer` Even-Odd Mask (`60/120Hz` ProMotion):** Aktif sahnedeki tüm görünür `UIWindow` pencereleri (`ComposeHostingViewController` kök penceresi + üstteki `ModalBottomSheet` / `Dialog` penceresi) `window.snapshotViewAfterScreenUpdates(false)` (ve yedek olarak `UIGraphicsImageRenderer`) ile `< 0.1ms` sürede sıfır kopyayla yakalanır, standart `UIView` maske taşıyıcısı içinde `CAShapeLayer(fillRule = kCAFillRuleEvenOdd)` + en üst pencerede `1.5pt` `rimLayer` ile tek bir `CATransaction` içinde senkronize olarak `120Hz` ProMotion hızında açılır.
-- **2-Frame Hidden Pre-Warm (`repeat(2) { withFrameNanos { } }`):** `t = 0` anındaki eski tema görüntüsü ekranı %100 örterken, alttaki tek seferlik yeni tema recomposition + `Haze` blur + Metal/Vulkan frame sunumu tamamen gizli şekilde tamamlanır.
+- **Zero-Blink Pre-Animation Pipeline (`App.kt` + `ThemeTransition.kt` + `PlatformThemeReveal.ios.kt`):**
+  1. `PlatformThemeOverrideEffect` erken `Frame 0` `SideEffect` dışından `MetoThemeTransitionHost` içine alındı; `UIWindow.overrideUserInterfaceStyle` snapshot yakalanmadan önce değil, dalga `barFlipFraction` eşiğine ulaştığında çevrilir (`rememberDeviceSystemDarkTheme()` doğrudan `UIScreen.mainScreen.traitCollection` okur).
+  2. **iOS'ta** `startPlatformWindowReveal` doğrudan `Frame 0` çiziminden **önce** senkron `SideEffect` + `CATransaction.flush()` ile kilitlenir; üstteki şeffaf `ModalBottomSheet` / `Dialog` pencerelerinde tamamlayıcı iç/dış (`innerLiveMaskLayer` + `outerMaskLayer`) maskeleme ile `%32` scrim ve `%72` cam yüzey çiftlenip kararma parlama (blink) yapmaz.
+  3. **Android & Desktop'ta** `isPendingCapture` ile `Frame 0` doğrudan `Frame -1` GPU display list üzerinde dondurulur (`drawLayer`) ve `ClipOp.Intersect` + `ClipOp.Difference` ile yarı saydam cam alt sayfalarda çift alfa parlaması sıfırlanır.
+
 
 
 

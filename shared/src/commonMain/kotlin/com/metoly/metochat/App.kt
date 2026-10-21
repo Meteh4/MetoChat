@@ -25,7 +25,6 @@ import coil3.compose.setSingletonImageLoaderFactory
 import com.metoly.metochat.app.AppViewModel
 import com.metoly.metochat.app.RootState
 import com.metoly.metochat.app.darkThemeOverride
-import com.metoly.metochat.app.isDarkTheme
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.LocalMetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoLoadingScreen
@@ -40,7 +39,7 @@ import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.MetoThemeTransitionHost
-import com.metoly.metochat.core.designsystem.theme.PlatformThemeOverrideEffect
+import com.metoly.metochat.core.designsystem.theme.rememberDeviceSystemDarkTheme
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.model.notification.InAppNotification
@@ -63,10 +62,11 @@ fun App() {
     setSingletonImageLoaderFactory { context -> createMetoImageLoader(context, mediaRepository) }
     val appViewModel = koinViewModel<AppViewModel>()
     val uiState by appViewModel.uiState.collectAsStateWithLifecycle()
-    val darkTheme = uiState.theme.isDarkTheme()
-    PlatformThemeOverrideEffect(darkThemeOverride = uiState.theme.darkThemeOverride)
+    val systemDark = rememberDeviceSystemDarkTheme()
+    val darkTheme = uiState.theme.darkThemeOverride ?: systemDark
     MetoThemeTransitionHost(
         darkTheme = darkTheme,
+        darkThemeOverride = uiState.theme.darkThemeOverride,
         modifier = Modifier.fillMaxSize(),
     ) {
         // Started = visible: renews live updates after the app was in the background.

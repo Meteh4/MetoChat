@@ -31,16 +31,13 @@ private var activeIosRevealOverlay: IosMultiWindowRevealHandle? = null
 internal actual val usesNativeWindowReveal: Boolean = true
 
 /**
- * Captures every visible `UIWindow` in the active scene (both the root `ComposeHostingViewController`
- * window and any separate `ModalBottomSheet` / `Dialog` overlay window above it) via zero-copy
- * `CARenderServer` surface replication (`snapshotViewAfterScreenUpdates(false)`, falling back to
- * `UIGraphicsImageRenderer`) and drives synchronized `CAShapeLayer` even-odd masks at `60/120Hz`.
- *
- * Why native UIKit instead of `SkiaGraphicsLayer.toImageBitmap()`:
- * On iOS, Skiko rasterizes `GraphicsLayer.toImageBitmap()` onto a CPU surface without a Metal
- * `DirectContext`, dropping GPU-backed `Haze` textures (`alpha = 0`). `snapshotViewAfterScreenUpdates`
- * references `CARenderServer`'s live Metal `IOSurface` directly — even with `CAMetalLayer.framebufferOnly`
- * enabled on physical iPhones — preserving all `Haze` blurs, `AVPlayerLayer` video, and modal sheets.
+ * Captures every visible `UIWindow` in the active scene synchronously before `Frame 0` draws any
+ * new-theme pixel and flushes a complementary pair of `CAShapeLayer` masks to `CARenderServer`:
+ * - **Outside the circle (`kCAFillRuleEvenOdd`):** the zero-copy `snapshotViewAfterScreenUpdates`
+ *   slice of the previous theme (`100%` of the old frame).
+ * - **Inside the circle (`kCAFillRuleNonZero` on translucent overlay windows):** the live
+ *   `ModalBottomSheet` / `Dialog` `rootViewController.view` so its `32%` scrim and `72%` frosted
+ *   glass are **never** stacked twice at `t = 0ms` (eliminating any pre-animation blink).
  */
 internal actual fun startPlatformWindowReveal(
     tapOriginOnScreenPx: Offset?,
@@ -49,47 +46,51 @@ internal actual fun startPlatformWindowReveal(
 ): PlatformWindowRevealHandle? {
     val windows = findActiveIosWindows()
     val geometry = resolveScreenRevealGeometry(windows.firstOrNull(), tapOriginOnScreenPx, density)
-    if (geometry == null) return null
+        ?: return null
 
-    // Hide any in-flight rim stroke before snapshotting so rapid re-taps never bake a ring mark.
+    // Flush rim opacity = 0 to WindowServer before replicating any in-flight mid-wave screen.
     val previousOverlay = activeIosRevealOverlay
     previousOverlay?.hideRimForCapture()
 
-    val rimUiColor = UIColor.colorWithRed(
-        red = rimColor.red.toDouble(),
-        green = rimColor.green.toDouble(),
-        blue = rimColor.blue.toDouble(),
-        alpha = 1.0,
-    )
-    val slices = captureWindowSlices(
-        windows = windows,
-        originScreenPtX = geometry.originScreenPtX,
-        originScreenPtY = geometry.originScreenPtY,
-        rimUiColor = rimUiColor,
-    )
+    val capturedSnapshots = captureRawWindowSnapshots(windows)
     previousOverlay?.dispose()
 
-    return slices.takeIf { it.isNotEmpty() }?.let { capturedSlices ->
+    return capturedSnapshots.takeIf { it.isNotEmpty() }?.let { snapshots ->
+        val rimUiColor = UIColor.colorWithRed(
+            red = rimColor.red.toDouble(),
+            green = rimColor.green.toDouble(),
+            blue = rimColor.blue.toDouble(),
+            alpha = 1.0,
+        )
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        val slices = attachWindowSlices(
+            captured = snapshots,
+            originScreenPtX = geometry.originScreenPtX,
+            originScreenPtY = geometry.originScreenPtY,
+            rimUiColor = rimUiColor,
+        )
+        CATransaction.commit()
+        // Latch every replicant slot in CARenderServer immediately before new-theme composition starts.
+        CATransaction.flush()
+
         IosMultiWindowRevealHandle(
-            slices = capturedSlices,
-            originOnScreenPx = geometry.originOnScreenPx,
-            windowBoundsPxWidth = geometry.windowBoundsPxWidth,
-            windowBoundsPxHeight = geometry.windowBoundsPxHeight,
-            maxRadiusPt = geometry.maxRadiusPt,
-            maxRadiusPx = geometry.maxRadiusPx,
+            slices = slices,
+            geometry = geometry,
         ).also { handle -> activeIosRevealOverlay = handle }
     }
 }
 
-private data class IosRevealGeometry(
-    val originScreenPtX: Double,
-    val originScreenPtY: Double,
+private class IosRevealGeometry(
+    val originPt: Offset,
     val maxRadiusPt: Double,
     val originOnScreenPx: Offset,
-    val windowBoundsPxWidth: Float,
-    val windowBoundsPxHeight: Float,
+    val windowBoundsPx: Offset,
     val maxRadiusPx: Float,
-)
+) {
+    val originScreenPtX: Double get() = originPt.x.toDouble()
+    val originScreenPtY: Double get() = originPt.y.toDouble()
+}
 
 private fun resolveScreenRevealGeometry(
     primaryWindow: UIWindow?,
@@ -113,15 +114,16 @@ private fun resolveScreenRevealGeometry(
     val valid = screenWidthPt > 0.0 && screenHeightPt > 0.0 && maxRadiusPt > 0.0
     return if (valid) {
         IosRevealGeometry(
-            originScreenPtX = originPtX,
-            originScreenPtY = originPtY,
+            originPt = Offset(originPtX.toFloat(), originPtY.toFloat()),
             maxRadiusPt = maxRadiusPt,
             originOnScreenPx = Offset(
                 x = (originPtX * safeDensity).toFloat(),
                 y = (originPtY * safeDensity).toFloat(),
             ),
-            windowBoundsPxWidth = (screenWidthPt * safeDensity).toFloat(),
-            windowBoundsPxHeight = (screenHeightPt * safeDensity).toFloat(),
+            windowBoundsPx = Offset(
+                x = (screenWidthPt * safeDensity).toFloat(),
+                y = (screenHeightPt * safeDensity).toFloat(),
+            ),
             maxRadiusPx = (maxRadiusPt * safeDensity).toFloat(),
         )
     } else {
@@ -129,12 +131,7 @@ private fun resolveScreenRevealGeometry(
     }
 }
 
-private fun captureWindowSlices(
-    windows: List<UIWindow>,
-    originScreenPtX: Double,
-    originScreenPtY: Double,
-    rimUiColor: UIColor,
-): List<WindowSliceOverlay> {
+private fun captureRawWindowSnapshots(windows: List<UIWindow>): List<Pair<UIWindow, UIView>> {
     val captured = ArrayList<Pair<UIWindow, UIView>>(windows.size)
     for (window in windows) {
         val bounds = window.bounds
@@ -146,19 +143,28 @@ private fun captureWindowSlices(
             ?: continue
         captured.add(window to snapshotView)
     }
-    return captured.mapIndexed { index, (window, snapshotView) ->
-        val isTopmost = index == captured.lastIndex
-        val winOriginX = window.frame.useContents { origin.x }
-        val winOriginY = window.frame.useContents { origin.y }
-        WindowSliceOverlay(
-            bounds = window.bounds,
-            snapshotView = snapshotView,
-            localCenterX = originScreenPtX - winOriginX,
-            localCenterY = originScreenPtY - winOriginY,
-            rimUiColor = if (isTopmost) rimUiColor else null,
-        ).also { slice ->
-            window.addSubview(slice.containerView)
-        }
+    return captured
+}
+
+private fun attachWindowSlices(
+    captured: List<Pair<UIWindow, UIView>>,
+    originScreenPtX: Double,
+    originScreenPtY: Double,
+    rimUiColor: UIColor,
+): List<WindowSliceOverlay> = captured.mapIndexed { index, (window, snapshotView) ->
+    val isTopmost = index == captured.lastIndex
+    val liveOverlayView = if (index > 0) window.rootViewController?.view else null
+    val winOriginX = window.frame.useContents { origin.x }
+    val winOriginY = window.frame.useContents { origin.y }
+    WindowSliceOverlay(
+        bounds = window.bounds,
+        snapshotView = snapshotView,
+        liveOverlayView = liveOverlayView,
+        localCenterX = originScreenPtX - winOriginX,
+        localCenterY = originScreenPtY - winOriginY,
+        rimUiColor = if (isTopmost) rimUiColor else null,
+    ).also { slice ->
+        window.addSubview(slice.containerView)
     }
 }
 
@@ -174,21 +180,31 @@ private fun captureFallbackImageView(window: UIWindow, bounds: CValue<CGRect>): 
 private class WindowSliceOverlay(
     private val bounds: CValue<CGRect>,
     snapshotView: UIView,
+    private val liveOverlayView: UIView?,
     private val localCenterX: Double,
     private val localCenterY: Double,
     rimUiColor: UIColor?,
 ) {
-    private val maskLayer = CAShapeLayer().apply {
+    private val outerMaskLayer = CAShapeLayer().apply {
         frame = bounds
         fillRule = kCAFillRuleEvenOdd
         path = buildEvenOddMaskPath(bounds, localCenterX, localCenterY, MIN_INITIAL_RADIUS_PT).CGPath
     }
 
-    // Wrap `_UIReplicantView` inside a standard `UIView` so CoreAnimation masks a plain `CALayer`
-    // rather than setting `.mask` directly on `_UIReplicantLayer`.
+    // Translucent sheet/dialog windows (`index > 0`) mask their live root view to the interior of
+    // the circle so outside pixels never composite live scrim + snapshot scrim together.
+    private val innerLiveMaskLayer: CAShapeLayer? = liveOverlayView?.let { liveView ->
+        CAShapeLayer().apply {
+            frame = bounds
+            path = buildCirclePath(localCenterX, localCenterY, MIN_INITIAL_RADIUS_PT).CGPath
+        }.also { liveMask ->
+            liveView.layer.mask = liveMask
+        }
+    }
+
     private val maskedSnapshotHost = UIView(frame = bounds).apply {
         addSubview(snapshotView)
-        layer.mask = maskLayer
+        layer.mask = outerMaskLayer
     }
 
     private val rimLayer: CAShapeLayer? = rimUiColor?.let { color ->
@@ -209,9 +225,11 @@ private class WindowSliceOverlay(
     }
 
     fun update(radiusPt: Double, rimOpacity: Float) {
-        maskLayer.path = buildEvenOddMaskPath(bounds, localCenterX, localCenterY, radiusPt).CGPath
+        val circlePath = buildCirclePath(localCenterX, localCenterY, radiusPt).CGPath
+        outerMaskLayer.path = buildEvenOddMaskPath(bounds, localCenterX, localCenterY, radiusPt).CGPath
+        innerLiveMaskLayer?.path = circlePath
         rimLayer?.let { rim ->
-            rim.path = buildCirclePath(localCenterX, localCenterY, radiusPt).CGPath
+            rim.path = circlePath
             rim.opacity = rimOpacity
         }
     }
@@ -221,18 +239,22 @@ private class WindowSliceOverlay(
     }
 
     fun remove() {
+        if (liveOverlayView?.layer?.mask === innerLiveMaskLayer) {
+            liveOverlayView.layer.mask = null
+        }
         containerView.removeFromSuperview()
     }
 }
 
 private class IosMultiWindowRevealHandle(
     private val slices: List<WindowSliceOverlay>,
-    override val originOnScreenPx: Offset,
-    override val windowBoundsPxWidth: Float,
-    override val windowBoundsPxHeight: Float,
-    private val maxRadiusPt: Double,
-    override val maxRadiusPx: Float,
+    geometry: IosRevealGeometry,
 ) : PlatformWindowRevealHandle {
+    override val originOnScreenPx: Offset = geometry.originOnScreenPx
+    override val windowBoundsPxWidth: Float = geometry.windowBoundsPx.x
+    override val windowBoundsPxHeight: Float = geometry.windowBoundsPx.y
+    private val maxRadiusPt: Double = geometry.maxRadiusPt
+    override val maxRadiusPx: Float = geometry.maxRadiusPx
 
     override fun updateProgress(fraction: Float) {
         val clamped = fraction.coerceIn(0f, 1f)
@@ -249,10 +271,14 @@ private class IosMultiWindowRevealHandle(
         CATransaction.setDisableActions(true)
         slices.forEach(WindowSliceOverlay::hideRim)
         CATransaction.commit()
+        CATransaction.flush()
     }
 
     override fun dispose() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         slices.forEach(WindowSliceOverlay::remove)
+        CATransaction.commit()
         if (activeIosRevealOverlay === this) {
             activeIosRevealOverlay = null
         }

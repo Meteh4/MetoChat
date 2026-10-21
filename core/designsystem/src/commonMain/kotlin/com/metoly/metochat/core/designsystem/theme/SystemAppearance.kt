@@ -27,6 +27,14 @@ internal expect fun SystemBarsEffect(darkTheme: Boolean)
 @Suppress("unused")
 public expect fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?)
 
+/**
+ * Reads the underlying operating system's own dark-appearance setting directly from the device
+ * screen/configuration so holding a temporary window override during a theme reveal never masks
+ * `System` mode resolution.
+ */
+@Composable
+public expect fun rememberDeviceSystemDarkTheme(): Boolean
+
 /** Returns `true` when the user enabled the operating system's Reduce / Remove Motion setting. */
 @Composable
 internal expect fun rememberIsReduceMotionEnabled(): Boolean

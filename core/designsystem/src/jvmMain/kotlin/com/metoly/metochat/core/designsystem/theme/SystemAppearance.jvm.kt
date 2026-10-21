@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.designsystem.theme
 
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import java.awt.Toolkit
@@ -31,6 +32,9 @@ public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?) {
         }
     }
 }
+
+@Composable
+public actual fun rememberDeviceSystemDarkTheme(): Boolean = isSystemInDarkTheme()
 
 @Composable
 internal actual fun rememberIsReduceMotionEnabled(): Boolean =
