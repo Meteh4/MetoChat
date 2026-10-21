@@ -96,14 +96,23 @@ any open overlay window (`MetoGlassModalBottomSheet`, `MetoAlertDialog`):
   - `PlatformThemeOverrideEffect` is gated inside `MetoThemeTransitionHost` until `barFlipFraction`,
     while `rememberDeviceSystemDarkTheme()` reads `UIScreen.mainScreen.traitCollection` directly so
     status bars / `UIWindow.overrideUserInterfaceStyle` never jump 1 frame ahead of snapshot capture.
-  - **iOS (`PlatformThemeReveal.ios.kt` + `ThemeTransition.kt` + `ProfileThemeSheet.kt`):**
-    `window.snapshotViewAfterScreenUpdates(false)` (`_UIReplicantView`) requires ~`50ms` in
-    `CARenderServer` before its `IOSurface` slot renders non-empty pixels. Therefore
-    `ThemeTransitionController.dispatchThemeSelection` pre-captures the untouched screen **before**
-    mutating any ViewModel/DataStore state (`onSelect`), waits `80ms` while the live Metal view and
-    replicant match pixel-for-pixel (`0/255`), atomically activates `activateOverlayMasks()` and
-    commits both `displayedDarkTheme` and `displayedOverride` invisibly behind the opaque curtain,
-    waits `repeat(2) { withFrameNanos { } }`, and sweeps `CAShapeLayer` masks at `60/120Hz` ProMotion.
+  - **iOS (`PlatformThemeReveal.ios.kt` + `SystemAppearance.ios.kt` + `ThemeTransition.kt`):**
+    `window.snapshotViewAfterScreenUpdates` (`_UIReplicantView`) is **never** used over
+    `CAMetalLayer` because `_UIReplicantView` aliases `CAMetalLayer`'s 3-buffer swapchain
+    `IOSurface` ring without copying pixels — within 3 rendered frames of flipping the theme, Skia
+    wraps around the ring buffer and overwrites the shared `IOSurface` in place, causing the
+    curtain itself to flash! Instead:
+    1. `enableMetalLayerReadback` sets `CAMetalLayer.framebufferOnly = false`
+       (`MTLTextureUsageShaderRead`) on startup and whenever a `ModalBottomSheet` window appears.
+    2. `captureFlattenedOpaqueImage` flattens all visible `UIWindow`s (`MainWindow` +
+       `SheetWindow`) once into a dedicated `opaque = true`, full-Retina `UIGraphicsImageRenderer`
+       `UIImage` (`CGImage`) with **zero shared memory** with `CAMetalLayer` and **zero multi-scrim
+       alpha stacking**, placing a single `CAShapeLayer(fillRule = kCAFillRuleEvenOdd)`-masked
+       `UIImageView` on `windows.last()`.
+    3. `dispatchThemeSelection` scans out that independent `UIImageView` for 2 VSyncs (`~16ms`)
+       before mutating ViewModel/DataStore state, lets `CAMetalLayer` render 3 frames in the new
+       theme behind the opaque curtain, and sweeps the single `CAShapeLayer` mask at `120Hz`
+       ProMotion.
   - **Android & Desktop (`ThemeTransition.kt`):** freezes `Frame 0` on `Frame -1`'s recorded GPU
     display list while `toImageBitmap()` completes on the RenderThread, then draws live content in
     `ClipOp.Intersect` and snapshot content in `ClipOp.Difference` with zero double-alpha flash.

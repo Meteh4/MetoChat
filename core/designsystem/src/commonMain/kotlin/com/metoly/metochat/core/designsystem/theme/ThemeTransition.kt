@@ -1,4 +1,4 @@
-@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection", "TooManyFunctions")
 
 package com.metoly.metochat.core.designsystem.theme
 
@@ -70,7 +70,6 @@ internal val MaxTapOriginAge = 1_500.milliseconds
 private const val MIN_INITIAL_RADIUS_PX = 0.5f
 private const val RIM_PEAK_ALPHA = 0.24f
 private const val MIN_VISIBLE_ALPHA = 0.005f
-private val IosCurtainSettleDelay = 90.milliseconds
 private val OrphanPreArmCleanupDelay = 500.milliseconds
 private val RimStrokeWidth = 1.5.dp
 
@@ -154,26 +153,50 @@ public class ThemeTransitionController internal constructor(
         } else {
             LightColorScheme.primary
         }
-        val armed = armNativeRevealSynchronously(
+        val needsReadbackFrame = primePlatformRevealReadback()
+        val syncArmed = !needsReadbackFrame && armNativeRevealSynchronously(
             previousDarkTheme = hostDisplayedDarkTheme,
             density = hostDensity,
             rimColor = upcomingRim,
         )
-        if (!armed) {
+        if (!needsReadbackFrame && !syncArmed) {
             onCommitSelection()
             return
         }
         isPreArmedWaitingForCommit = true
         preArmJob = scope.launch {
-            // `_UIReplicantView` (`snapshotViewAfterScreenUpdates(false)`) takes ~50ms on iOS to
-            // populate its IOSurface slot in CARenderServer; keeping all app state untouched for
-            // 90ms means the live Metal view and the replicant match pixel-for-pixel (`0/255`).
-            delay(IosCurtainSettleDelay)
-            activeNativeReveal?.activateOverlayMasks()
-            onCommitSelection()
-            // Only clean up if no `LaunchedEffect` transition claimed the pre-armed curtain (for
-            // example, a no-op callback). Never use a 2-frame race here or it can tear down the
-            // curtain right before `runIosWindowTransition` starts!
+            runPreArmedCommitSequence(
+                needsReadbackFrame = needsReadbackFrame,
+                upcomingRim = upcomingRim,
+                onCommitSelection = onCommitSelection,
+            )
+        }
+    }
+
+    private suspend fun runPreArmedCommitSequence(
+        needsReadbackFrame: Boolean,
+        upcomingRim: Color,
+        onCommitSelection: () -> Unit,
+    ) {
+        var ready = true
+        if (needsReadbackFrame) {
+            // Let Skia present one readable drawable (`framebufferOnly = false`) in the OLD theme.
+            withFrameNanos { }
+            ready = armNativeRevealSynchronously(
+                previousDarkTheme = hostDisplayedDarkTheme,
+                density = hostDensity,
+                rimColor = upcomingRim,
+            )
+        }
+        if (ready) {
+            // Scan out the independent opaque `UIImage` curtain for 2 VSyncs (~16ms) BEFORE
+            // mutating any ViewModel/DataStore state in `CAMetalLayer`.
+            repeat(2) { withFrameNanos { } }
+        } else {
+            isPreArmedWaitingForCommit = false
+        }
+        onCommitSelection()
+        if (ready) {
             delay(OrphanPreArmCleanupDelay)
             if (isPreArmedWaitingForCommit) {
                 finishReveal()
@@ -388,6 +411,9 @@ private suspend fun ThemeTransitionController.runIosWindowTransition(
     } else if (usedPreArmed) {
         activeNativeReveal
     } else {
+        if (primePlatformRevealReadback()) {
+            withFrameNanos { }
+        }
         val armed = armNativeRevealSynchronously(
             previousDarkTheme = state.displayedDarkTheme,
             density = req.density,
@@ -403,10 +429,8 @@ private suspend fun ThemeTransitionController.runIosWindowTransition(
     }
 
     if (!usedPreArmed) {
-        // OS Control Center toggle without a prior tap: wait for `_UIReplicantView` (~50ms) to
-        // populate in CARenderServer before activating overlay masks & flipping Metal theme.
-        delay(IosCurtainSettleDelay)
-        handle.activateOverlayMasks()
+        // OS Control Center toggle without a prior tap: scan out the independent `UIImage` curtain first.
+        repeat(2) { withFrameNanos { } }
     }
     state.displayedOverride = req.darkThemeOverride
     state.displayedDarkTheme = req.darkTheme

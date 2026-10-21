@@ -1,5 +1,4 @@
 @file:Suppress("RedundantSuppression", "SpellCheckingInspection")
-@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
 
 package com.metoly.metochat.core.designsystem.theme
 
@@ -12,20 +11,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import platform.CoreGraphics.CGRectMake
 import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
+import platform.QuartzCore.CALayer
+import platform.QuartzCore.CAMetalLayer
 import platform.UIKit.UIAccessibilityIsReduceMotionEnabled
 import platform.UIKit.UIAccessibilityReduceMotionStatusDidChangeNotification
 import platform.UIKit.UIApplication
 import platform.UIKit.UIApplicationDidBecomeActiveNotification
-import platform.UIKit.UIColor
 import platform.UIKit.UIScreen
 import platform.UIKit.UIUserInterfaceStyle
-import platform.UIKit.UIView
 import platform.UIKit.UIWindow
 import platform.UIKit.UIWindowDidBecomeVisibleNotification
 import platform.UIKit.UIWindowScene
+
+private const val MAX_APP_WINDOW_LEVEL = 10_000.0
 
 @Composable
 internal actual fun SystemBarsEffect(darkTheme: Boolean): Unit = Unit
@@ -38,8 +38,6 @@ public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?) {
         applyIosUserInterfaceStyle(darkThemeOverride)
     }
 
-    // Re-applies the active style whenever SwiftUI attaches its initial window after the first
-    // composition or presents an auxiliary UIWindow later in the session.
     DisposableEffect(Unit) {
         val center = NSNotificationCenter.defaultCenter
         val observer = center.addObserverForName(
@@ -48,6 +46,12 @@ public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?) {
             queue = NSOperationQueue.mainQueue,
         ) { _ ->
             applyIosUserInterfaceStyle(currentOverride)
+            // Skiko attaches `CAMetalLayer` during initial subview layout right after the window
+            // becomes visible; re-apply on the next main-queue turn so sheet swapchains are
+            // allocated with `framebufferOnly = false` from their very first drawable.
+            NSOperationQueue.mainQueue.addOperationWithBlock {
+                applyIosUserInterfaceStyle(currentOverride)
+            }
         }
         onDispose {
             center.removeObserver(observer)
@@ -55,11 +59,6 @@ public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?) {
     }
 }
 
-/**
- * Reads `UIScreen.mainScreen.traitCollection` directly so a temporary `UIWindow.overrideUserInterfaceStyle`
- * held during a circular reveal never masks the operating system's real light/dark appearance when
- * the user switches back to `System` or toggles Control Center.
- */
 @Composable
 public actual fun rememberDeviceSystemDarkTheme(): Boolean {
     val composeTraitDark = isSystemInDarkTheme()
@@ -86,7 +85,6 @@ public actual fun rememberDeviceSystemDarkTheme(): Boolean {
         }
     }
 
-    // Touch composeTraitDark so Control Center toggles in Split View / Slide Over recompose this site.
     return if (composeTraitDark) readIosScreenDarkTheme() else screenDark
 }
 
@@ -109,22 +107,17 @@ internal actual fun rememberIsReduceMotionEnabled(): Boolean {
     return reduceMotion
 }
 
-private const val MAX_APP_WINDOW_LEVEL = 10_000.0
-internal const val IOS_COMPOSITOR_ANCHOR_TAG: Long = 0x4D45544FL
-private const val ANCHOR_ALPHA = 0.004
-
 internal fun findActiveIosWindows(): List<UIWindow> {
     val result = ArrayList<UIWindow>()
-    UIApplication.sharedApplication.connectedScenes.forEach { scene ->
-        val windowScene = scene as? UIWindowScene ?: return@forEach
-        windowScene.windows.forEach { entry ->
-            val window = entry as? UIWindow ?: return@forEach
+    for (scene in UIApplication.sharedApplication.connectedScenes) {
+        val windowScene = scene as? UIWindowScene ?: continue
+        for (entry in windowScene.windows) {
+            val window = entry as? UIWindow ?: continue
             val isVisibleAppWindow = !window.hidden &&
                 window.alpha > 0.0 &&
                 window.windowLevel < MAX_APP_WINDOW_LEVEL &&
                 window.subviews.isNotEmpty()
             if (isVisibleAppWindow) {
-                ensureCompositorAnchor(window)
                 result.add(window)
             }
         }
@@ -133,18 +126,26 @@ internal fun findActiveIosWindows(): List<UIWindow> {
 }
 
 /**
- * Keeps a passive `1x1pt` nearly-transparent view attached to [window] so Apple Silicon's `IOMFB`
- * display controller stays in `CARenderServer` composited mode instead of dropping into detached
- * direct `CAMetalLayer` scanout (which otherwise ignores new `UIView` overlays for ~45ms).
+ * Ensures every Skiko [CAMetalLayer] in [layer]'s subtree allocates readable swapchain textures
+ * (`framebufferOnly = false`, i.e. `MTLTextureUsageShaderRead`) from startup so
+ * `UIGraphicsImageRenderer` + `drawViewHierarchyInRect` copies full Retina Metal frames cleanly on
+ * physical iPhones as well as Simulator.
+ *
+ * @return `true` if any [CAMetalLayer] transitioned from `true` to `false` during this walk.
  */
-private fun ensureCompositorAnchor(window: UIWindow) {
-    if (window.viewWithTag(IOS_COMPOSITOR_ANCHOR_TAG) != null) return
-    val anchor = UIView(frame = CGRectMake(0.0, 0.0, 1.0, 1.0)).apply {
-        tag = IOS_COMPOSITOR_ANCHOR_TAG
-        userInteractionEnabled = false
-        backgroundColor = UIColor.colorWithWhite(white = 0.5, alpha = ANCHOR_ALPHA)
+internal fun enableMetalLayerReadback(layer: CALayer): Boolean {
+    var updated = false
+    val metal = layer as? CAMetalLayer
+    if (metal != null && metal.framebufferOnly) {
+        metal.framebufferOnly = false
+        updated = true
     }
-    window.addSubview(anchor)
+    layer.sublayers?.forEach { child ->
+        if (child is CALayer && enableMetalLayerReadback(child)) {
+            updated = true
+        }
+    }
+    return updated
 }
 
 private fun readIosScreenDarkTheme(): Boolean =
@@ -156,11 +157,11 @@ private fun applyIosUserInterfaceStyle(darkThemeOverride: Boolean?) {
         false -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
         true -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
     }
-    UIApplication.sharedApplication.connectedScenes.forEach { scene ->
-        val windowScene = scene as? UIWindowScene ?: return@forEach
-        windowScene.windows.forEach { entry ->
-            val window = entry as? UIWindow ?: return@forEach
-            ensureCompositorAnchor(window)
+    for (scene in UIApplication.sharedApplication.connectedScenes) {
+        val windowScene = scene as? UIWindowScene ?: continue
+        for (entry in windowScene.windows) {
+            val window = entry as? UIWindow ?: continue
+            enableMetalLayerReadback(window.layer)
             if (window.overrideUserInterfaceStyle != style) {
                 window.overrideUserInterfaceStyle = style
             }
