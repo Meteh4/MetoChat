@@ -42,10 +42,13 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
+import com.metoly.metochat.core.ui.time.PresenceStatusLabel
+import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_open
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many
+import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many_online
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_one
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_untitled
 import com.metoly.metochat.feature.chat.impl.resources.chat_menu_mute
@@ -80,15 +83,52 @@ private const val PRESSED_SCALE = 0.96f
 private val PeerPillMinHeight = 48.dp
 private val PeerPillAvatarInset = (PeerPillMinHeight - AvatarSize) / 2
 
-private enum class PeerStatus { Typing, Online, Offline }
+internal sealed interface PeerStatusState {
+    data object Typing : PeerStatusState
+    data class ActivePresence(val label: PresenceStatusLabel) : PeerStatusState
+    data object HandleFallback : PeerStatusState
+}
+
+internal sealed interface GroupSubtitleState {
+    data object Typing : GroupSubtitleState
+    data object SingleMember : GroupSubtitleState
+    data class MembersWithOnline(val memberCount: Int, val onlineCount: Int) : GroupSubtitleState
+    data class MembersOnly(val memberCount: Int) : GroupSubtitleState
+}
+
+internal fun resolvePeerStatusState(
+    isPeerOnline: Boolean,
+    peerPresenceStatus: PresenceStatusLabel?,
+    isPeerTyping: Boolean,
+): PeerStatusState {
+    val effectivePresence = peerPresenceStatus ?: if (isPeerOnline) PresenceStatusLabel.Online else null
+    return when {
+        isPeerTyping -> PeerStatusState.Typing
+        effectivePresence != null -> PeerStatusState.ActivePresence(effectivePresence)
+        else -> PeerStatusState.HandleFallback
+    }
+}
+
+internal fun resolveGroupSubtitleState(
+    peer: ChatPeerUi,
+    isPeerTyping: Boolean,
+): GroupSubtitleState = when {
+    isPeerTyping -> GroupSubtitleState.Typing
+    peer.memberCount == 1 -> GroupSubtitleState.SingleMember
+    peer.onlineMemberCount > 0 -> GroupSubtitleState.MembersWithOnline(
+        memberCount = peer.memberCount,
+        onlineCount = peer.onlineMemberCount,
+    )
+    else -> GroupSubtitleState.MembersOnly(memberCount = peer.memberCount)
+}
 
 /**
  * Floating glass top bar, like iOS. It shows a round back button, the peer in a glass pill
- * (avatar, name and a live status line: "typing…", "Online" or the handle; a tap opens the
- * contact info, [onOpenPeer], ADR 0029), and a round button for the overflow menu (search the
- * chat, the starred messages, mute or delete). All of it is tinted glass
- * ([MetoGlassDefaults.chromeTint]) that blurs the messages scrolling under it (the nearest
- * `LocalMetoBackdropState`); the bar has no background of its own.
+ * (avatar, name and a live status line: "typing…", "Online", "Last seen …", or the handle when
+ * hidden; a tap opens the contact info, [onOpenPeer], ADR 0029 & ADR 0039), and a round button
+ * for the overflow menu (search the chat, the starred messages, mute or delete). All of it is
+ * tinted glass ([MetoGlassDefaults.chromeTint]) that blurs the messages scrolling under it (the
+ * nearest `LocalMetoBackdropState`); the bar has no background of its own.
  */
 @Composable
 internal fun ChatTopBar(
@@ -104,6 +144,7 @@ internal fun ChatTopBar(
     onUnmute: () -> Unit,
     onDeleteChat: () -> Unit,
     modifier: Modifier = Modifier,
+    peerPresenceStatus: PresenceStatusLabel? = null,
 ) {
     Row(
         modifier = modifier
@@ -125,6 +166,7 @@ internal fun ChatTopBar(
             PeerPill(
                 peer = peer,
                 isPeerOnline = isPeerOnline,
+                peerPresenceStatus = peerPresenceStatus,
                 isPeerTyping = isPeerTyping,
                 isMuted = isMuted,
                 onClick = onOpenPeer,
@@ -228,6 +270,7 @@ internal fun MessageSelectionTopBar(
 private fun PeerPill(
     peer: ChatPeerUi?,
     isPeerOnline: Boolean,
+    peerPresenceStatus: PresenceStatusLabel?,
     isPeerTyping: Boolean,
     isMuted: Boolean,
     onClick: (() -> Unit)?,
@@ -319,14 +362,23 @@ private fun PeerPill(
                         }
                     }
                     if (peer.isGroup) {
+                        val groupSubtitle = resolveGroupSubtitleState(peer = peer, isPeerTyping = isPeerTyping)
                         Text(
-                            text = when {
-                                isPeerTyping -> stringResource(Res.string.chat_status_typing)
-                                peer.memberCount == 1 -> stringResource(Res.string.chat_group_member_count_one)
-                                else -> stringResource(Res.string.chat_group_member_count_many, peer.memberCount)
+                            text = when (groupSubtitle) {
+                                GroupSubtitleState.Typing -> stringResource(Res.string.chat_status_typing)
+                                GroupSubtitleState.SingleMember -> stringResource(Res.string.chat_group_member_count_one)
+                                is GroupSubtitleState.MembersWithOnline -> stringResource(
+                                    Res.string.chat_group_member_count_many_online,
+                                    groupSubtitle.memberCount,
+                                    groupSubtitle.onlineCount,
+                                )
+                                is GroupSubtitleState.MembersOnly -> stringResource(
+                                    Res.string.chat_group_member_count_many,
+                                    groupSubtitle.memberCount,
+                                )
                             },
                             style = MaterialTheme.typography.bodySmall,
-                            color = if (isPeerTyping) {
+                            color = if (groupSubtitle is GroupSubtitleState.Typing) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
@@ -337,11 +389,11 @@ private fun PeerPill(
                     } else {
                         PeerStatusLine(
                             handle = peer.handle,
-                            status = when {
-                                isPeerTyping -> PeerStatus.Typing
-                                isPeerOnline -> PeerStatus.Online
-                                else -> PeerStatus.Offline
-                            },
+                            status = resolvePeerStatusState(
+                                isPeerOnline = isPeerOnline,
+                                peerPresenceStatus = peerPresenceStatus,
+                                isPeerTyping = isPeerTyping,
+                            ),
                         )
                     }
                 }
@@ -384,23 +436,28 @@ private fun ChatOptionsMenu(
 }
 
 @Composable
-private fun PeerStatusLine(handle: String, status: PeerStatus) {
+private fun PeerStatusLine(handle: String, status: PeerStatusState) {
     AnimatedContent(
         targetState = status,
         transitionSpec = { fadeIn() togetherWith fadeOut() },
         label = "PeerStatus",
     ) { current ->
+        val isHighlighted = current is PeerStatusState.Typing ||
+            (current is PeerStatusState.ActivePresence && current.label is PresenceStatusLabel.Online)
         Text(
             text = when (current) {
-                PeerStatus.Typing -> stringResource(Res.string.chat_status_typing)
-                PeerStatus.Online -> stringResource(Res.string.chat_status_online)
-                PeerStatus.Offline -> handle
+                PeerStatusState.Typing -> stringResource(Res.string.chat_status_typing)
+                is PeerStatusState.ActivePresence -> when (current.label) {
+                    PresenceStatusLabel.Online -> stringResource(Res.string.chat_status_online)
+                    else -> current.label.asString()
+                }
+                PeerStatusState.HandleFallback -> handle
             },
             style = MaterialTheme.typography.bodySmall,
-            color = if (current == PeerStatus.Offline) {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            } else {
+            color = if (isHighlighted) {
                 MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
             },
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

@@ -703,6 +703,7 @@ internal fun ChatScreen(
                             ChatTopBar(
                                 peer = state.peer,
                                 isPeerOnline = state.isPeerOnline,
+                                peerPresenceStatus = state.peerPresenceStatus,
                                 isPeerTyping = state.isPeerTyping,
                                 isMuted = state.isMuted,
                                 onBack = navigation.onBack,

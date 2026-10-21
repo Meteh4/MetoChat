@@ -91,6 +91,10 @@ import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
 import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
+import com.metoly.metochat.core.domain.presence.usecase.ObservePresenceVisibilityUseCase
+import com.metoly.metochat.core.domain.presence.usecase.ObserveUserPresenceUseCase
+import com.metoly.metochat.core.domain.presence.usecase.RefreshPresenceVisibilityUseCase
+import com.metoly.metochat.core.domain.presence.usecase.SetPresenceVisibilityUseCase
 import com.metoly.metochat.core.domain.settings.usecase.ObserveThemePreferenceUseCase
 import com.metoly.metochat.core.domain.settings.usecase.SetThemePreferenceUseCase
 import com.metoly.metochat.core.domain.sticker.CreateStickerPackUseCase
@@ -184,6 +188,10 @@ public val domainModule: Module = module {
     factoryOf(::ObserveArchivedUnreadCountUseCase)
     factoryOf(::CreateDirectConversationUseCase)
     factoryOf(::ObserveOnlineUsersUseCase)
+    factoryOf(::ObserveUserPresenceUseCase)
+    factoryOf(::ObservePresenceVisibilityUseCase)
+    factoryOf(::RefreshPresenceVisibilityUseCase)
+    factoryOf(::SetPresenceVisibilityUseCase)
     factoryOf(::ObserveConnectivityUseCase)
     factoryOf(::SetAppInForegroundUseCase)
 

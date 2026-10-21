@@ -16,6 +16,8 @@ import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveConversationMediaUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
+import com.metoly.metochat.core.domain.presence.usecase.ObservePresenceVisibilityUseCase
+import com.metoly.metochat.core.domain.presence.usecase.ObserveUserPresenceUseCase
 import com.metoly.metochat.core.domain.user.usecase.GetUserProfileUseCase
 
 /** What the contact info screen needs, grouped to keep the view model's constructor readable. */
@@ -24,6 +26,8 @@ internal class ContactInfoUseCases(
     val observeConversation: ObserveConversationUseCase,
     val observeConversations: ObserveConversationsUseCase,
     val observeOnlineUsers: ObserveOnlineUsersUseCase,
+    val observeUserPresence: ObserveUserPresenceUseCase,
+    val observePresenceVisibility: ObservePresenceVisibilityUseCase,
     val observeRelationship: ObserveUserRelationshipUseCase,
     val sendFriendRequest: SendFriendRequestUseCase,
     val respondToFriendRequest: RespondToFriendRequestUseCase,

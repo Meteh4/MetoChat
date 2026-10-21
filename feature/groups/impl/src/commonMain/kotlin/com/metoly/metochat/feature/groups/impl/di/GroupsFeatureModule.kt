@@ -20,6 +20,7 @@ val groupsFeatureModule: Module = module {
             loadMoreFriends = get(),
             searchFriends = get(),
             observeConnectivity = get(),
+            observeOnlineUsers = get(),
             observeCurrentUserProfile = get(),
             createGroup = get(),
             renameGroup = get(),

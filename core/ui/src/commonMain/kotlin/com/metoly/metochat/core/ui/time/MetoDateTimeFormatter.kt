@@ -2,6 +2,8 @@
 
 package com.metoly.metochat.core.ui.time
 
+import kotlin.time.Duration
+import kotlin.time.Duration.Companion.minutes
 import kotlin.time.Instant
 import kotlinx.datetime.DateTimeUnit
 import kotlinx.datetime.LocalDate
@@ -128,6 +130,37 @@ public object MetoDateTimeFormatter {
             daysAgo < DAYS_IN_WEEK -> DateLabel.Text(date.format(weekdayShort))
             date.year == today.year -> DateLabel.Text(date.format(dayMonthShort))
             else -> DateLabel.Text(date.format(dayMonthYearShort))
+        }
+    }
+
+    /**
+     * Presence subtitle for a peer in chat headers and contact info (ADR 0039).
+     *
+     * Clamps server clock skew (`lastSeenAt > now`) to [Duration.ZERO] so devices whose clock lags
+     * server time render [PresenceStatusLabel.JustNow] rather than a negative minute count. Returns
+     * `null` when offline without a visible timestamp (hidden by privacy, reciprocal `nobody`,
+     * blocked, or never connected).
+     */
+    public fun presenceStatus(
+        isOnline: Boolean,
+        lastSeenAt: Instant?,
+        now: Instant,
+        timeZone: TimeZone,
+    ): PresenceStatusLabel? {
+        if (isOnline) return PresenceStatusLabel.Online
+        val seenAt = lastSeenAt ?: return null
+        val elapsed = (now - seenAt).coerceAtLeast(Duration.ZERO)
+        if (elapsed < 1.minutes) return PresenceStatusLabel.JustNow
+        if (elapsed < 60.minutes) return PresenceStatusLabel.MinutesAgo(elapsed.inWholeMinutes.toInt())
+
+        val today = localDate(now, timeZone)
+        val seenDate = localDate(seenAt, timeZone)
+        val daysAgo = seenDate.daysUntil(today)
+        return when {
+            daysAgo <= 0 -> PresenceStatusLabel.TodayAt(time(seenAt, timeZone))
+            daysAgo == 1 -> PresenceStatusLabel.YesterdayAt(time(seenAt, timeZone))
+            seenDate.year == today.year -> PresenceStatusLabel.OnDate(seenDate.format(dayMonthShort))
+            else -> PresenceStatusLabel.OnDate(seenDate.format(dayMonthYearShort))
         }
     }
 }

@@ -6,6 +6,8 @@ import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.notification.PushPermission
 import com.metoly.metochat.core.model.notification.PushPlatform
+import com.metoly.metochat.core.model.presence.PresenceError
+import com.metoly.metochat.core.model.presence.PresenceVisibility
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.user.AccountDeletionError
 import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
@@ -48,6 +50,7 @@ internal data class ProfileUiState(
     val latestDataExportJob: DataExportJob? = null,
     val notifications: NotificationSettingsUiState = NotificationSettingsUiState(),
     val theme: ThemePreference = ThemePreference.Default,
+    val presenceVisibility: PresenceVisibility = PresenceVisibility.Default,
     val devices: ProfileDevicesUi = ProfileDevicesUi(),
 ) {
     val isDeletingAccount: Boolean
@@ -99,6 +102,10 @@ internal sealed interface ProfileSheet {
     /** How this device chooses between light and dark surfaces (ADR 0035). */
     @Serializable
     data object Theme : ProfileSheet
+
+    /** Who may see online status and last-seen activity (ADR 0039). */
+    @Serializable
+    data object PresencePrivacy : ProfileSheet
 
     /**
      * Second-stage email + OTP verification glass sheet for permanent account deletion (ADR 0036).
@@ -224,6 +231,9 @@ internal sealed interface ProfileAction {
     @Serializable
     data object OpenThemeClicked : ProfileAction
 
+    @Serializable
+    data object OpenPresencePrivacyClicked : ProfileAction
+
     /** Restores an open sheet from saved UI state after OS process death. */
     @Serializable
     data class SheetRestored(val sheet: ProfileSheet) : ProfileAction
@@ -315,6 +325,11 @@ internal sealed interface ProfileAction {
     @Serializable
     data class ThemeSelected(val theme: ThemePreference) : ProfileAction
 
+    // Presence & last-seen privacy (ADR 0039)
+
+    @Serializable
+    data class PresenceVisibilitySelected(val visibility: PresenceVisibility) : ProfileAction
+
     // DSAR data export (ADR 0037)
 
     @Serializable
@@ -364,6 +379,10 @@ internal sealed interface ProfileEffect {
     /** Notifications were switched on, but the system still hides them. */
     @Serializable
     data object NotificationsHiddenBySystem : ProfileEffect
+
+    /** Saving the presence & last-seen visibility setting failed on the server (ADR 0039). */
+    @Serializable
+    data class PresenceVisibilityFailed(val error: PresenceError) : ProfileEffect
 
     /** A verification code for account deletion was sent to the user's email (ADR 0036). */
     @Serializable
@@ -430,6 +449,10 @@ internal fun ProfileSheet.sanitizedAfterProcessDeath(): ProfileSheet = when (thi
         isDownloading = false,
         downloadProgress = null,
     )
-    ProfileSheet.Photo, ProfileSheet.Notifications, ProfileSheet.Theme -> this
+    ProfileSheet.Photo,
+    ProfileSheet.Notifications,
+    ProfileSheet.Theme,
+    ProfileSheet.PresencePrivacy,
+    -> this
 }
 

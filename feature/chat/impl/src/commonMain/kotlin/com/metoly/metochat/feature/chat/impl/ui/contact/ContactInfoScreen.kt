@@ -237,6 +237,8 @@ private fun ContactInfoSections(
             ContactHeader(
                 profile = state.profile,
                 isOnline = state.isOnline,
+                presenceStatus = state.presenceStatus,
+                ownPresenceRestriction = state.ownPresenceRestriction,
                 onOpenAvatar = { onAction(ContactInfoAction.OpenAvatar) },
             )
             ContactQuickActions(state = state, onAction = onAction)

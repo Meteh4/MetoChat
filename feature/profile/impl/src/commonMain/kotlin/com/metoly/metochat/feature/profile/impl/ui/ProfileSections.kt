@@ -44,6 +44,7 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_group_account
 import com.metoly.metochat.feature.profile.impl.resources.profile_group_app
 import com.metoly.metochat.feature.profile.impl.resources.profile_group_security
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_presence_privacy_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_section_bio
 import com.metoly.metochat.feature.profile.impl.resources.profile_section_bio_empty
 import com.metoly.metochat.feature.profile.impl.resources.profile_section_details
@@ -173,6 +174,14 @@ internal fun ProfileSettingsGroup(
             icon = MetoIcons.Devices,
             tint = MetoSettingColors.Sessions,
             supportingText = devicesSupportingText,
+            enabled = !state.isSigningOut && !state.isDeletingAccount,
+        )
+        MetoDisclosureRow(
+            title = stringResource(Res.string.profile_presence_privacy_title),
+            onClick = { onAction(ProfileAction.OpenPresencePrivacyClicked) },
+            icon = state.presenceVisibility.iconResource(),
+            tint = MetoSettingColors.Privacy,
+            supportingText = stringResource(state.presenceVisibility.labelResource()),
             enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
         Spacer(Modifier.height(MetoSpacing.sm))

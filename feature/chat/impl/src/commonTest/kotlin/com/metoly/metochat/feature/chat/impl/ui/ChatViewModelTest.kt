@@ -41,6 +41,7 @@ import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
+import com.metoly.metochat.core.domain.presence.usecase.ObserveUserPresenceUseCase
 import com.metoly.metochat.core.domain.sticker.CreateStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.DeleteStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.ImportStickerFilesUseCase
@@ -90,6 +91,7 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.DateLabel
+import com.metoly.metochat.core.ui.time.PresenceStatusLabel
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeComposerDraftRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConnectivityRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
@@ -245,6 +247,7 @@ class ChatViewModelTest {
                 observeMessages = ObserveMessagesUseCase(messages),
                 observeTypingUsers = ObserveTypingUsersUseCase(typing),
                 observeOnlineUsers = ObserveOnlineUsersUseCase(presence),
+                observeUserPresence = ObserveUserPresenceUseCase(presence),
                 loadOlderMessages = LoadOlderMessagesUseCase(messages),
                 searchMessages = SearchMessagesUseCase(messages),
                 sendMessage = SendMessageUseCase(messages),
@@ -1559,5 +1562,34 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.SearchJumpHandled)
         advanceUntilIdle()
         assertNull(viewModel.state.value.pendingJumpMessageId)
+    }
+
+    @Test
+    fun peerPresenceReflectsOnlineLastSeenAndHiddenPrivacyStates() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+
+        // Hidden by default when offline without a permitted last-seen timestamp.
+        assertFalse(viewModel.state.value.isPeerOnline)
+        assertNull(viewModel.state.value.peerPresenceStatus)
+
+        // Online peer exposes Online status immediately.
+        presence.online.value = setOf(jane.id)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isPeerOnline)
+        assertEquals(PresenceStatusLabel.Online, viewModel.state.value.peerPresenceStatus)
+
+        // Disconnect transitions peer to offline and shows their last-seen minute bucket.
+        presence.online.value = emptySet()
+        presence.lastSeen.value = mapOf(jane.id to Instant.parse("2026-10-08T11:55:00Z"))
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isPeerOnline)
+        assertEquals(PresenceStatusLabel.MinutesAgo(5), viewModel.state.value.peerPresenceStatus)
+
+        // Privacy restricted ('nobody' / non-friend 'friends' / block) clears lastSeenAt cleanly.
+        presence.lastSeen.value = emptyMap()
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.peerPresenceStatus)
     }
 }

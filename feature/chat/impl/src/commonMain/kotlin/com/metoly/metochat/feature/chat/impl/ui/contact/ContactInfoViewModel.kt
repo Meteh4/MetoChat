@@ -14,6 +14,8 @@ import com.metoly.metochat.core.model.friend.ReportReason
 import com.metoly.metochat.core.model.friend.UserRelationship
 import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.ui.time.PresenceStatusLabel
+import com.metoly.metochat.core.ui.time.presenceStatusFlow
 import com.metoly.metochat.feature.chat.impl.ui.ChatOpenIntents
 import kotlin.time.Clock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -23,6 +25,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -69,13 +72,28 @@ internal class ContactInfoViewModel(
         }
     }
 
+    private val presenceStatus: Flow<PresenceStatusLabel?> = useCases.observeUserPresence(userId)
+        .flatMapLatest { presence ->
+            presenceStatusFlow(presence = presence, clock = clock)
+        }
+        .distinctUntilChanged()
+
     private val surroundings = combine(
         media,
         useCases.observeGroups().map { result ->
             (result as? AppResult.Success)?.data?.items.orEmpty().inCommonWith(userId)
         },
-        useCases.observeOnlineUsers().map { userId in it },
-    ) { media, groups, online -> ContactSurroundings(media, groups, online) }
+        presenceStatus,
+        useCases.observePresenceVisibility(),
+    ) { media, groups, presence, ownVisibility ->
+        ContactSurroundings(
+            media = media,
+            groups = groups,
+            isOnline = presence is PresenceStatusLabel.Online,
+            presenceStatus = presence,
+            ownVisibility = ownVisibility,
+        )
+    }
 
     val state: StateFlow<ContactInfoUi> = combine(
         loadedProfile,
@@ -85,14 +103,22 @@ internal class ContactInfoViewModel(
         local,
     ) { loaded, preview, relation, around, screen ->
         val profile = preview?.peer ?: loaded?.profile
+        val relationshipUi = relation?.friendship?.toUi() ?: RelationshipUi.Unknown
+        val blockedByMe = relation?.isBlockedByMe == true
         ContactInfoUi(
             profile = profile?.toContactProfileUi(),
             isUnavailable = profile == null && loaded != null,
             isOnline = around.isOnline,
+            presenceStatus = around.presenceStatus,
+            ownPresenceRestriction = resolveOwnPresenceRestriction(
+                ownVisibility = around.ownVisibility,
+                relationship = relationshipUi,
+                isBlockedByMe = blockedByMe,
+            ),
             conversationId = preview?.id?.value,
             muteEnd = preview?.mutedUntil?.toMuteEndUi(clock.now()),
-            relationship = relation?.friendship?.toUi() ?: RelationshipUi.Unknown,
-            isBlockedByMe = relation?.isBlockedByMe == true,
+            relationship = relationshipUi,
+            isBlockedByMe = blockedByMe,
             media = around.media,
             groupsInCommon = around.groups,
             dialog = screen.dialog,

@@ -40,6 +40,8 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
+import com.metoly.metochat.core.ui.time.PresenceStatusLabel
+import com.metoly.metochat.core.ui.time.presenceStatusFlow
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.media.fileKey
@@ -411,13 +413,22 @@ internal class ChatViewModel(
         .map { (it as? ConversationState.Loaded)?.preview?.peer?.id }
         .distinctUntilChanged()
 
-    private val isPeerOnline: Flow<Boolean> = peerId.flatMapLatest { id ->
+    private val peerPresenceStatus: StateFlow<PresenceStatusLabel?> = peerId.flatMapLatest { id ->
         if (id == null) {
-            emptyFlow()
+            flowOf(null)
         } else {
-            useCases.observeOnlineUsers().map { online -> id in online }
+            useCases.observeUserPresence(id).flatMapLatest { presence ->
+                presenceStatusFlow(presence = presence, clock = clock)
+            }
         }
-    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), false)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), null)
+
+    private val presenceHeader = combine(
+        peerPresenceStatus,
+        useCases.observeOnlineUsers().onStart { emit(emptySet()) },
+    ) { directStatus, onlineUsers ->
+        directStatus to onlineUsers
+    }
 
     private val isPeerTyping: Flow<Boolean> = useCases.observeTypingUsers(conversationId)
         .map { it.isNotEmpty() }
@@ -427,16 +438,21 @@ internal class ChatViewModel(
     val state: StateFlow<ChatUiState> = combine(
         conversation,
         messages,
-        isPeerOnline,
+        presenceHeader,
         isPeerTyping,
         screen,
-    ) { conversation, messages, online, typing, screen ->
+    ) { conversation, messages, (presenceStatus, onlineUsers), typing, screen ->
         val local = screen.local
         val loaded = conversation as? ConversationState.Loaded
         val empty = messages.items.isEmpty()
+        val viewerUserId = messages.viewerId?.let(::UserId)
         ChatUiState(
-            peer = loaded?.preview?.toChatHeaderUi(),
-            isPeerOnline = online,
+            peer = loaded?.preview?.toChatHeaderUi(
+                onlineUserIds = onlineUsers,
+                viewerId = viewerUserId,
+            ),
+            isPeerOnline = presenceStatus is PresenceStatusLabel.Online,
+            peerPresenceStatus = presenceStatus,
             isPeerTyping = typing,
             isUnavailable = conversation is ConversationState.Unavailable && empty,
             isLoading = !messages.isLoaded && empty && conversation !is ConversationState.Unavailable,

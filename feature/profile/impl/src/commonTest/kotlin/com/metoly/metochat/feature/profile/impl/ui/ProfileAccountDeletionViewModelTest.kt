@@ -15,17 +15,24 @@ import com.metoly.metochat.core.domain.notification.usecase.ObservePushChannelUs
 import com.metoly.metochat.core.domain.notification.usecase.ObservePushPermissionUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
+import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
+import com.metoly.metochat.core.domain.presence.usecase.ObservePresenceVisibilityUseCase
+import com.metoly.metochat.core.domain.presence.usecase.RefreshPresenceVisibilityUseCase
+import com.metoly.metochat.core.domain.presence.usecase.SetPresenceVisibilityUseCase
 import com.metoly.metochat.core.domain.settings.repository.ThemePreferencesRepository
 import com.metoly.metochat.core.domain.settings.usecase.ObserveThemePreferenceUseCase
 import com.metoly.metochat.core.domain.settings.usecase.SetThemePreferenceUseCase
 import com.metoly.metochat.core.domain.user.repository.DataExportRepository
+import com.metoly.metochat.core.domain.user.repository.DeviceSessionRepository
 import com.metoly.metochat.core.domain.user.repository.ProfileRepository
 import com.metoly.metochat.core.domain.user.repository.UserRepository
 import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
 import com.metoly.metochat.core.domain.user.usecase.DeleteAccountUseCase
 import com.metoly.metochat.core.domain.user.usecase.DownloadDataExportArchiveUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
+import com.metoly.metochat.core.domain.user.usecase.ObserveDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveLatestDataExportJobUseCase
+import com.metoly.metochat.core.domain.user.usecase.RefreshDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.RefreshLatestDataExportJobUseCase
 import com.metoly.metochat.core.domain.user.usecase.RemoveAvatarUseCase
 import com.metoly.metochat.core.domain.user.usecase.RequestDataExportUseCase
@@ -49,6 +56,8 @@ import com.metoly.metochat.core.model.user.AccountDeletionError
 import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
 import com.metoly.metochat.core.model.user.DataExportError
 import com.metoly.metochat.core.model.user.DataExportJob
+import com.metoly.metochat.core.model.user.DeviceSession
+import com.metoly.metochat.core.model.user.DeviceSessionError
 import com.metoly.metochat.core.model.user.ProfileDetails
 import com.metoly.metochat.core.model.user.ProfileError
 import com.metoly.metochat.core.model.user.UserId
@@ -276,6 +285,16 @@ class ProfileAccountDeletionViewModelTest {
             ): AppResult<String, DataExportError> =
                 AppResult.Failure(DataExportError.Unknown)
         }
+        val deviceSessionRepository = object : DeviceSessionRepository {
+            override val sessions: StateFlow<List<DeviceSession>?> = MutableStateFlow(null)
+            override suspend fun refresh(): EmptyResult<DeviceSessionError> = AppResult.Success(Unit)
+            override suspend fun revoke(deviceSessionId: String): EmptyResult<DeviceSessionError> =
+                AppResult.Success(Unit)
+            override suspend fun revokeOthers(): AppResult<Int, DeviceSessionError> = AppResult.Success(0)
+        }
+        val presenceRepository = object : PresenceRepository {
+            override fun observeOnlineUserIds(): Flow<Set<UserId>> = emptyFlow()
+        }
         val viewModel = ProfileViewModel(
             observeAuthState = ObserveAuthStateUseCase(sessionRepository),
             observeCurrentUserProfile = ObserveCurrentUserProfileUseCase(userRepository),
@@ -291,13 +310,18 @@ class ProfileAccountDeletionViewModelTest {
             updateAvatar = UpdateAvatarUseCase(profileRepository),
             removeAvatar = RemoveAvatarUseCase(profileRepository),
             checkUsernameAvailability = CheckUsernameAvailabilityUseCase(profileRepository),
-            signOut = SignOutUseCase(sessionRepository, pushRegistration),
+            signOut = SignOutUseCase(sessionRepository, pushRegistration, presenceRepository),
             sendAccountDeletionCode = SendAccountDeletionCodeUseCase(sessionRepository),
             deleteAccount = DeleteAccountUseCase(profileRepository, sessionRepository),
             observeLatestDataExportJob = ObserveLatestDataExportJobUseCase(dataExportRepository),
             refreshLatestDataExportJob = RefreshLatestDataExportJobUseCase(dataExportRepository),
             requestDataExport = RequestDataExportUseCase(dataExportRepository),
             downloadDataExportArchive = DownloadDataExportArchiveUseCase(dataExportRepository),
+            observeDeviceSessions = ObserveDeviceSessionsUseCase(deviceSessionRepository),
+            refreshDeviceSessions = RefreshDeviceSessionsUseCase(deviceSessionRepository),
+            observePresenceVisibility = ObservePresenceVisibilityUseCase(presenceRepository),
+            refreshPresenceVisibility = RefreshPresenceVisibilityUseCase(presenceRepository),
+            setPresenceVisibility = SetPresenceVisibilityUseCase(presenceRepository),
         )
         backgroundScope.launch { viewModel.state.collect {} }
         harness.viewModel = viewModel

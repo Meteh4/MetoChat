@@ -241,6 +241,7 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
     authUser,
     profileRows,
     notificationPrefsRows,
+    presenceRows,
     deviceRows,
     deviceSessionRows,
     friendships,
@@ -269,6 +270,17 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
       new URLSearchParams({
         user_id: `eq.${userId}`,
         select: "messages_enabled,groups_enabled,friend_requests_enabled,preview_enabled,updated_at",
+        limit: "1",
+      }),
+    ),
+    // Own presence privacy setting and last server-recorded timestamp (ADR 0039). Internal runtime
+    // lease fields (`is_online`, `lease_expires_at`) are omitted.
+    restSelect<Record<string, unknown>>(
+      config,
+      "user_presence",
+      new URLSearchParams({
+        user_id: `eq.${userId}`,
+        select: "visibility,last_seen_at,updated_at",
         limit: "1",
       }),
     ),
@@ -676,8 +688,8 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
     "",
     "Included files:",
     "- export_manifest.json: Metadata and record counts for this archive.",
-    "- profile.json: Your account identity, profile details, notification settings, registered " +
-      "devices, and signed-in devices.",
+    "- profile.json: Your account identity, profile details, notification settings, presence " +
+      "privacy settings, registered devices, and signed-in devices.",
     "- social_graph.json: Your friend connections, requests, and accounts you have blocked.",
     "- conversations.json: Direct and group conversations you participate in and your per-chat settings.",
     "- messages.json: Visible messages in your conversations, attachments, polls, reactions, stars, and poll votes.",
@@ -695,6 +707,7 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
         account: authUser,
         profile,
         notification_preferences: notificationPrefsRows[0] ?? null,
+        presence_privacy: presenceRows[0] ?? null,
         registered_devices: deviceRows,
         signed_in_devices: deviceSessionRows,
       }),

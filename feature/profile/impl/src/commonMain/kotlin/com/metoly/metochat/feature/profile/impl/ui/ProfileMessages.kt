@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.feature.profile.impl.ui
 
+import com.metoly.metochat.core.model.presence.PresenceError
 import com.metoly.metochat.core.model.user.AccountDeletionError
 import com.metoly.metochat.core.model.user.DataExportError
 import com.metoly.metochat.core.model.user.ProfileError
@@ -35,6 +36,9 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_error_unknown
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_username_blank
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_username_invalid
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_username_taken
+import com.metoly.metochat.feature.profile.impl.resources.profile_presence_privacy_error_network
+import com.metoly.metochat.feature.profile.impl.resources.profile_presence_privacy_error_session_expired
+import com.metoly.metochat.feature.profile.impl.resources.profile_presence_privacy_error_unknown
 import com.metoly.metochat.feature.profile.impl.resources.profile_updated_bio
 import com.metoly.metochat.feature.profile.impl.resources.profile_updated_details
 import com.metoly.metochat.feature.profile.impl.resources.profile_updated_photo
@@ -123,5 +127,11 @@ internal fun DataExportError.message(): StringResource = when (this) {
     DataExportError.SessionExpired -> Res.string.profile_error_session_expired
     DataExportError.Network -> Res.string.profile_error_network
     DataExportError.Unknown -> Res.string.profile_error_data_export_unknown
+}
+
+internal fun PresenceError.message(): StringResource = when (this) {
+    PresenceError.Network -> Res.string.profile_presence_privacy_error_network
+    PresenceError.Unauthorized -> Res.string.profile_presence_privacy_error_session_expired
+    PresenceError.InvalidVisibility, PresenceError.Unknown -> Res.string.profile_presence_privacy_error_unknown
 }
 

@@ -42,18 +42,21 @@ private val PreviewFriends = persistentListOf(
         title = "Riley Chen",
         handle = "@rileychen",
         avatarUrl = null,
+        isOnline = true,
     ),
     GroupFriendUi(
         id = "sana",
         title = "Sana Patel",
         handle = "@sanapatel",
         avatarUrl = null,
+        isOnline = false,
     ),
     GroupFriendUi(
         id = "leo",
         title = "Leo Martin",
         handle = "@leomartin",
         avatarUrl = null,
+        isOnline = true,
     ),
 )
 
@@ -64,6 +67,7 @@ private val PreviewMembers = persistentListOf(
         handle = "@alexmorgan",
         avatarUrl = null,
         role = ConversationRole.Admin,
+        isOnline = null,
     ),
     GroupMemberUi(
         id = "riley",
@@ -71,6 +75,7 @@ private val PreviewMembers = persistentListOf(
         handle = "@rileychen",
         avatarUrl = null,
         role = ConversationRole.Admin,
+        isOnline = true,
     ),
     GroupMemberUi(
         id = "sana",
@@ -78,6 +83,7 @@ private val PreviewMembers = persistentListOf(
         handle = "@sanapatel",
         avatarUrl = null,
         role = ConversationRole.Member,
+        isOnline = false,
     ),
 )
 

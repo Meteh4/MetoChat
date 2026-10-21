@@ -6,6 +6,9 @@
     <string name="chat_status_online">Online</string>
     <string name="chat_group_member_count_one">1 member</string>
     <string name="chat_group_member_count_many">%1$d members</string>
+    <string name="chat_group_member_count_many_online">%1$d members · %2$d online</string>
+    <string name="chat_contact_presence_hidden_nobody">Online and last seen status are hidden while your status visibility is set to Nobody</string>
+    <string name="chat_contact_presence_hidden_friends_only">Online and last seen status are hidden for non-friends while your status visibility is set to Friends</string>
     <string name="chat_group_untitled">Untitled group</string>
     <string name="chat_group_event_added">%1$s added %2$s to the group</string>
     <string name="chat_group_event_added_you">You added %1$s to the group</string>

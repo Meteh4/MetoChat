@@ -5,6 +5,7 @@ package com.metoly.metochat.feature.chat.impl.ui.model
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import kotlinx.serialization.Serializable
 
@@ -14,6 +15,8 @@ import kotlinx.serialization.Serializable
  * @property title display name, group title, or the handle when there is none.
  * @property handle e.g. "@jane" for a direct chat.
  * @property memberCount number of group participants, including the signed-in user.
+ * @property onlineMemberCount number of other group participants currently permitted to appear
+ *   online to the signed-in user (excludes the viewer and hidden/blocked peers).
  * @property groupPhotoPath Storage path of the group's photo (`chat-media`), `null` without one.
  * @property userId the peer's id for a direct chat (its contact info opens from the top bar); `null` for a group.
  */
@@ -25,6 +28,7 @@ internal data class ChatPeerUi(
     val avatarUrl: String?,
     val isGroup: Boolean = false,
     val memberCount: Int = 0,
+    val onlineMemberCount: Int = 0,
     val groupPhotoPath: String? = null,
     val userId: String? = null,
 )
@@ -43,7 +47,10 @@ internal fun ConversationPreview.toGroupMemberNames(): Map<String, String> =
             )
     }
 
-internal fun ConversationPreview.toChatHeaderUi(): ChatPeerUi? = when (kind) {
+internal fun ConversationPreview.toChatHeaderUi(
+    onlineUserIds: Set<UserId> = emptySet(),
+    viewerId: UserId? = null,
+): ChatPeerUi? = when (kind) {
     ConversationKind.Direct -> peer?.toChatPeerUi()
     ConversationKind.Group -> ChatPeerUi(
         title = title.orEmpty(),
@@ -51,6 +58,9 @@ internal fun ConversationPreview.toChatHeaderUi(): ChatPeerUi? = when (kind) {
         avatarUrl = null,
         isGroup = true,
         memberCount = participants.size,
+        onlineMemberCount = participants.count { participant ->
+            participant.profile.id != viewerId && participant.profile.id in onlineUserIds
+        },
         groupPhotoPath = groupPhotoPath,
     )
 }

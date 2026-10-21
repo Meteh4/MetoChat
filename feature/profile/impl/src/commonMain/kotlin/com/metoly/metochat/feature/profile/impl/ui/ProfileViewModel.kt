@@ -13,6 +13,9 @@ import com.metoly.metochat.core.domain.notification.usecase.ObservePushChannelUs
 import com.metoly.metochat.core.domain.notification.usecase.ObservePushPermissionUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
+import com.metoly.metochat.core.domain.presence.usecase.ObservePresenceVisibilityUseCase
+import com.metoly.metochat.core.domain.presence.usecase.RefreshPresenceVisibilityUseCase
+import com.metoly.metochat.core.domain.presence.usecase.SetPresenceVisibilityUseCase
 import com.metoly.metochat.core.domain.settings.usecase.ObserveThemePreferenceUseCase
 import com.metoly.metochat.core.domain.settings.usecase.SetThemePreferenceUseCase
 import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
@@ -36,6 +39,7 @@ import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.notification.NotificationError
 import com.metoly.metochat.core.model.notification.NotificationPreferences
+import com.metoly.metochat.core.model.presence.PresenceVisibility
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.user.AccountDeletionError
 import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
@@ -113,6 +117,9 @@ internal class ProfileViewModel(
     private val downloadDataExportArchive: DownloadDataExportArchiveUseCase,
     observeDeviceSessions: ObserveDeviceSessionsUseCase,
     private val refreshDeviceSessions: RefreshDeviceSessionsUseCase,
+    observePresenceVisibility: ObservePresenceVisibilityUseCase,
+    private val refreshPresenceVisibility: RefreshPresenceVisibilityUseCase,
+    private val setPresenceVisibility: SetPresenceVisibilityUseCase,
 ) : ViewModel() {
 
     private val _effects = Channel<ProfileEffect>(Channel.BUFFERED)
@@ -166,6 +173,7 @@ internal class ProfileViewModel(
     }
     private val editing = combine(sheet, isAvatarUpdating) { openSheet, avatarBusy -> openSheet to avatarBusy }
     private val themePreference = observeThemePreference()
+    private val presenceVisibility = observePresenceVisibility()
     private val latestDataExportJob = observeLatestDataExportJob()
     private val devices = observeDeviceSessions().map { sessions ->
         ProfileDevicesUi(signedInDeviceCount = sessions?.size)
@@ -173,12 +181,14 @@ internal class ProfileViewModel(
     private val appSettings = combine(
         notifications,
         themePreference,
+        presenceVisibility,
         latestDataExportJob,
         devices,
-    ) { notificationSettings, theme, exportJob, deviceSummary ->
+    ) { notificationSettings, theme, visibility, exportJob, deviceSummary ->
         AppSettingsState(
             notifications = notificationSettings,
             theme = theme,
+            presenceVisibility = visibility,
             latestDataExportJob = exportJob,
             devices = deviceSummary,
         )
@@ -219,6 +229,7 @@ internal class ProfileViewModel(
                 latestDataExportJob = settings.latestDataExportJob,
                 notifications = settings.notifications,
                 theme = settings.theme,
+                presenceVisibility = settings.presenceVisibility,
                 devices = settings.devices,
             )
         }.stateIn(
@@ -226,6 +237,7 @@ internal class ProfileViewModel(
             SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             ProfileUiState(
                 theme = themePreference.value,
+                presenceVisibility = presenceVisibility.value,
                 latestDataExportJob = latestDataExportJob.value,
             ),
         )
@@ -233,6 +245,7 @@ internal class ProfileViewModel(
     init {
         // The row's count should be the truth as of opening the tab, not as of the app's start.
         viewModelScope.launch { refreshDeviceSessions() }
+        viewModelScope.launch { refreshPresenceVisibility() }
         viewModelScope.launch {
             observeNotificationPreferences().collect { result ->
                 if (result is AppResult.Success) storedPreferences.value = result.data
@@ -254,6 +267,7 @@ internal class ProfileViewModel(
             ProfileAction.OpenBioClicked -> openSheet(ProfileSheet.Bio())
             ProfileAction.OpenNotificationsClicked -> openSheet(ProfileSheet.Notifications)
             ProfileAction.OpenThemeClicked -> openSheet(ProfileSheet.Theme)
+            ProfileAction.OpenPresencePrivacyClicked -> openPresencePrivacySheet()
             is ProfileAction.SheetRestored -> restoreSheet(action.sheet)
             ProfileAction.SheetDismissed -> dismissSheet()
             ProfileAction.FirstNameEdited -> updateDetailsSheet { copy(firstNameError = null) }
@@ -284,6 +298,7 @@ internal class ProfileViewModel(
             is ProfileAction.MessagePreviewToggled -> save(current().copy(previewEnabled = action.enabled))
             is ProfileAction.NotificationPermissionAnswered -> onPermissionAnswered(action.granted)
             is ProfileAction.ThemeSelected -> selectTheme(action.theme)
+            is ProfileAction.PresenceVisibilitySelected -> selectPresenceVisibility(action.visibility)
             ProfileAction.OpenDataExportClicked -> openDataExportSheet()
             is ProfileAction.SelectDataExportDeliveryMethod ->
                 updateDataExportSheet { copy(deliveryMethod = action.method) }
@@ -328,7 +343,12 @@ internal class ProfileViewModel(
         is ProfileSheet.Bio -> open.isSaving
         is ProfileSheet.DeleteAccount -> open.isDeleting || open.isResendingCode
         is ProfileSheet.DataExport -> open.isRequesting || open.isDownloading
-        ProfileSheet.Photo, ProfileSheet.Notifications, ProfileSheet.Theme, null -> false
+        ProfileSheet.Photo,
+        ProfileSheet.Notifications,
+        ProfileSheet.Theme,
+        ProfileSheet.PresencePrivacy,
+        null,
+        -> false
     }
 
     private fun isAccountDeletionBusy(): Boolean =
@@ -337,6 +357,21 @@ internal class ProfileViewModel(
     private fun selectTheme(theme: ThemePreference) {
         viewModelScope.launch {
             setThemePreference(theme)
+        }
+    }
+
+    private fun openPresencePrivacySheet() {
+        if (isBusyInSheet()) return
+        openSheet(ProfileSheet.PresencePrivacy)
+        viewModelScope.launch { refreshPresenceVisibility() }
+    }
+
+    private fun selectPresenceVisibility(visibility: PresenceVisibility) {
+        viewModelScope.launch {
+            when (val result = setPresenceVisibility(visibility)) {
+                is AppResult.Success -> Unit
+                is AppResult.Failure -> _effects.send(ProfileEffect.PresenceVisibilityFailed(result.error))
+            }
         }
     }
 
@@ -771,6 +806,7 @@ private data class AccountActionsState(
 private data class AppSettingsState(
     val notifications: NotificationSettingsUiState = NotificationSettingsUiState(),
     val theme: ThemePreference = ThemePreference.Default,
+    val presenceVisibility: PresenceVisibility = PresenceVisibility.Default,
     val latestDataExportJob: DataExportJob? = null,
     val devices: ProfileDevicesUi = ProfileDevicesUi(),
 )

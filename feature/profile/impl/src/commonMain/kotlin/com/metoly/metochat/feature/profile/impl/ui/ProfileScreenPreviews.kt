@@ -12,6 +12,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.model.presence.PresenceVisibility
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
 import com.metoly.metochat.core.model.user.DataExportJob
@@ -91,6 +92,34 @@ private fun ProfileThemeSheetDarkPreview() {
     MetoChatTheme(darkTheme = true) {
         ProfileThemeSheetContent(
             theme = ThemePreference.Dark,
+            onSelect = {},
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(MetoSpacing.lg),
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ProfilePresencePrivacySheetLightPreview() {
+    MetoChatTheme(darkTheme = false) {
+        ProfilePresencePrivacySheetContent(
+            visibility = PresenceVisibility.EVERYONE,
+            onSelect = {},
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(MetoSpacing.lg),
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ProfilePresencePrivacySheetDarkPreview() {
+    MetoChatTheme(darkTheme = true) {
+        ProfilePresencePrivacySheetContent(
+            visibility = PresenceVisibility.FRIENDS,
             onSelect = {},
             modifier = Modifier
                 .background(MaterialTheme.colorScheme.surfaceContainerLow)

@@ -31,18 +31,24 @@ import com.metoly.metochat.core.designsystem.theme.MetoAttachmentColors
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
+import com.metoly.metochat.core.ui.time.PresenceStatusLabel
+import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_action_message
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_action_mute
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_action_search
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_action_unmute
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_avatar_open
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_presence_hidden_friends_only
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_presence_hidden_nobody
 import com.metoly.metochat.feature.chat.impl.resources.chat_status_online
 import org.jetbrains.compose.resources.stringResource
 
 /**
  * Who the user is: the photo, large as on the Profile tab (a tap opens it full screen), the
- * name, the handle, whether they are online right now, and their bio.
+ * name, the handle, their presence or last-seen line when allowed by privacy settings (or a calm
+ * reciprocity reminder when hidden due to the viewer's own status setting — ADR 0039), and their
+ * bio.
  */
 @Composable
 internal fun ContactHeader(
@@ -50,6 +56,8 @@ internal fun ContactHeader(
     isOnline: Boolean,
     onOpenAvatar: () -> Unit,
     modifier: Modifier = Modifier,
+    presenceStatus: PresenceStatusLabel? = null,
+    ownPresenceRestriction: OwnPresenceRestrictionUi? = null,
 ) {
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -81,14 +89,24 @@ internal fun ContactHeader(
                 shape = MaterialTheme.shapes.small,
             )
         } else {
-            ContactIdentity(profile = profile, isOnline = isOnline)
+            ContactIdentity(
+                profile = profile,
+                isOnline = isOnline,
+                presenceStatus = presenceStatus,
+                ownPresenceRestriction = ownPresenceRestriction,
+            )
         }
     }
 }
 
-/** The name, the handle under it when there is a name, "Online" while they are, and the bio. */
+/** The name, the handle under it when there is a name, "Online" / "Last seen …", and the bio. */
 @Composable
-private fun ContactIdentity(profile: ContactProfileUi, isOnline: Boolean) {
+private fun ContactIdentity(
+    profile: ContactProfileUi,
+    isOnline: Boolean,
+    presenceStatus: PresenceStatusLabel? = null,
+    ownPresenceRestriction: OwnPresenceRestrictionUi? = null,
+) {
     Text(text = profile.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
     if (profile.displayName != null) {
         Text(
@@ -99,11 +117,35 @@ private fun ContactIdentity(profile: ContactProfileUi, isOnline: Boolean) {
             overflow = TextOverflow.Ellipsis,
         )
     }
-    if (isOnline) {
-        Text(
-            text = stringResource(Res.string.chat_status_online),
+    val effectivePresence = presenceStatus ?: if (isOnline) PresenceStatusLabel.Online else null
+    when {
+        effectivePresence != null -> Text(
+            text = when (effectivePresence) {
+                PresenceStatusLabel.Online -> stringResource(Res.string.chat_status_online)
+                else -> effectivePresence.asString()
+            },
             style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.primary,
+            color = if (effectivePresence is PresenceStatusLabel.Online) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
+            },
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        ownPresenceRestriction != null -> Text(
+            text = when (ownPresenceRestriction) {
+                OwnPresenceRestrictionUi.HiddenBecauseNobody ->
+                    stringResource(Res.string.chat_contact_presence_hidden_nobody)
+                OwnPresenceRestrictionUi.HiddenBecauseFriendsOnly ->
+                    stringResource(Res.string.chat_contact_presence_hidden_friends_only)
+            },
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(horizontal = MetoSpacing.md),
         )
     }
     profile.bio?.let { bio ->
