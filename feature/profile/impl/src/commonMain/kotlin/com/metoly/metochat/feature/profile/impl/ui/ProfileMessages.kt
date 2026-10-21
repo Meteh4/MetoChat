@@ -3,11 +3,17 @@
 package com.metoly.metochat.feature.profile.impl.ui
 
 import com.metoly.metochat.core.model.user.AccountDeletionError
+import com.metoly.metochat.core.model.user.DataExportError
 import com.metoly.metochat.core.model.user.ProfileError
 import com.metoly.metochat.core.model.validation.CodeValidationError
 import com.metoly.metochat.core.model.validation.EmailValidationError
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_bio_too_long
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_data_export_in_progress
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_data_export_invalid_method
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_data_export_not_ready
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_data_export_rate_limited
+import com.metoly.metochat.feature.profile.impl.resources.profile_error_data_export_unknown
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_delete_code_blank
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_delete_code_expired
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_delete_code_invalid
@@ -108,3 +114,14 @@ internal fun DeleteAccountCodeError.message(): StringResource = when (this) {
     DeleteAccountCodeError.InvalidFormat -> Res.string.profile_error_delete_code_invalid
     DeleteAccountCodeError.InvalidOrExpired -> Res.string.profile_error_delete_code_expired
 }
+
+internal fun DataExportError.message(): StringResource = when (this) {
+    DataExportError.RateLimited -> Res.string.profile_error_data_export_rate_limited
+    DataExportError.AlreadyInProgress -> Res.string.profile_error_data_export_in_progress
+    DataExportError.ArchiveNotReady -> Res.string.profile_error_data_export_not_ready
+    DataExportError.InvalidDeliveryMethod -> Res.string.profile_error_data_export_invalid_method
+    DataExportError.SessionExpired -> Res.string.profile_error_session_expired
+    DataExportError.Network -> Res.string.profile_error_network
+    DataExportError.Unknown -> Res.string.profile_error_data_export_unknown
+}
+

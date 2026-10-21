@@ -65,4 +65,7 @@ internal interface LocalFileStore {
 
     /** Persistent app-private files of the device-local sticker library. */
     fun stickerLibraryDirectory(): String
+
+    /** Session-scoped cache directory of downloaded DSAR `.zip` data exports (ADR 0037). */
+    fun exportsDirectory(): String
 }

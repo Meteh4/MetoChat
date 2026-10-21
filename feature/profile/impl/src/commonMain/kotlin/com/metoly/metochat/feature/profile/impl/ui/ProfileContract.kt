@@ -8,6 +8,9 @@ import com.metoly.metochat.core.model.notification.PushPermission
 import com.metoly.metochat.core.model.notification.PushPlatform
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.user.AccountDeletionError
+import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
+import com.metoly.metochat.core.model.user.DataExportError
+import com.metoly.metochat.core.model.user.DataExportJob
 import com.metoly.metochat.core.model.user.ProfileError
 import kotlinx.serialization.Serializable
 
@@ -41,6 +44,7 @@ internal data class ProfileUiState(
     val isSignOutConfirmationVisible: Boolean = false,
     val isDeleteAccountConfirmationVisible: Boolean = false,
     val isSendingDeleteAccountCode: Boolean = false,
+    val latestDataExportJob: DataExportJob? = null,
     val notifications: NotificationSettingsUiState = NotificationSettingsUiState(),
     val theme: ThemePreference = ThemePreference.Default,
 ) {
@@ -95,6 +99,19 @@ internal sealed interface ProfileSheet {
         val resendSecondsRemaining: Int = 0,
         val isResendingCode: Boolean = false,
         val isDeleting: Boolean = false,
+    ) : ProfileSheet
+
+    /**
+     * Glass sheet for requesting, inspecting, and downloading a DSAR personal data archive (ADR 0037).
+     */
+    @Immutable
+    @Serializable
+    data class DataExport(
+        val deliveryMethod: DataExportDeliveryMethod = DataExportDeliveryMethod.IN_APP,
+        val isRequesting: Boolean = false,
+        val isRefreshing: Boolean = false,
+        val isDownloading: Boolean = false,
+        val downloadProgress: Float? = null,
     ) : ProfileSheet
 }
 
@@ -285,6 +302,29 @@ internal sealed interface ProfileAction {
 
     @Serializable
     data class ThemeSelected(val theme: ThemePreference) : ProfileAction
+
+    // DSAR data export (ADR 0037)
+
+    @Serializable
+    data object OpenDataExportClicked : ProfileAction
+
+    @Serializable
+    data class SelectDataExportDeliveryMethod(val method: DataExportDeliveryMethod) : ProfileAction
+
+    @Serializable
+    data object SubmitDataExportRequest : ProfileAction
+
+    @Serializable
+    data object RefreshDataExportStatus : ProfileAction
+
+    @Serializable
+    data object DownloadDataExport : ProfileAction
+
+    @Serializable
+    data object DataExportSavedToDevice : ProfileAction
+
+    @Serializable
+    data object DataExportSaveToDeviceFailed : ProfileAction
 }
 
 @Serializable
@@ -320,6 +360,26 @@ internal sealed interface ProfileEffect {
     /** Sending a code or deleting the account failed for a non-field reason (ADR 0036). */
     @Serializable
     data class DeleteAccountFailed(val error: AccountDeletionError) : ProfileEffect
+
+    /** A DSAR data export job was enqueued (ADR 0037). */
+    @Serializable
+    data class DataExportRequested(val deliveryMethod: DataExportDeliveryMethod) : ProfileEffect
+
+    /** Open the system "Save as…" file dialog for the downloaded `.zip` archive (ADR 0037). */
+    @Serializable
+    data class SaveDataExportArchive(val localPath: String, val fileName: String) : ProfileEffect
+
+    /** The user saved the downloaded `.zip` archive to their device (ADR 0037). */
+    @Serializable
+    data object DataExportSaved : ProfileEffect
+
+    /** Copying the `.zip` archive to the user's chosen destination failed (ADR 0037). */
+    @Serializable
+    data object DataExportSaveFailed : ProfileEffect
+
+    /** Requesting, refreshing, or downloading a DSAR data export failed (ADR 0037). */
+    @Serializable
+    data class DataExportFailed(val error: DataExportError) : ProfileEffect
 }
 
 /** Which part of the profile a confirmed change was about; the screen words it. */
@@ -351,6 +411,12 @@ internal fun ProfileSheet.sanitizedAfterProcessDeath(): ProfileSheet = when (thi
         resendSecondsRemaining = 0,
         isResendingCode = false,
         isDeleting = false,
+    )
+    is ProfileSheet.DataExport -> copy(
+        isRequesting = false,
+        isRefreshing = false,
+        isDownloading = false,
+        downloadProgress = null,
     )
     ProfileSheet.Photo, ProfileSheet.Notifications, ProfileSheet.Theme -> this
 }

@@ -80,11 +80,14 @@ internal class FileKitLocalFileStore : LocalFileStore {
 
     override fun stickerLibraryDirectory(): String = (FileKit.filesDir / STICKER_LIBRARY).path
 
+    override fun exportsDirectory(): String = (FileKit.cacheDir / EXPORTS).path
+
     private companion object {
         const val OUTBOX = "outbox"
         const val DOWNLOADS = "downloads"
         const val MEDIA = "media"
         const val RECORDINGS = "recordings"
         const val STICKER_LIBRARY = "sticker_library"
+        const val EXPORTS = "exports"
     }
 }

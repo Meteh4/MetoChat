@@ -105,5 +105,7 @@ internal class SessionLocalDataOwner(
         // Media another account downloaded is that account's, not this device's to keep.
         suspendRunCatching { files.delete(files.mediaDirectory()) }
             .onFailure { log.w(it) { "Deleting the downloaded media files failed" } }
+        suspendRunCatching { files.delete(files.exportsDirectory()) }
+            .onFailure { log.w(it) { "Deleting the exported data archives failed" } }
     }
 }

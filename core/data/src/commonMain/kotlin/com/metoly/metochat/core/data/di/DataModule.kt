@@ -40,6 +40,7 @@ import com.metoly.metochat.core.data.sticker.StickerFileImporter
 import com.metoly.metochat.core.data.sticker.StickerLibraryBackupSynchronizer
 import com.metoly.metochat.core.data.user.OfflineFirstProfileRepository
 import com.metoly.metochat.core.data.user.OfflineFirstUserRepository
+import com.metoly.metochat.core.data.user.SupabaseDataExportRepository
 import com.metoly.metochat.core.database.di.databaseModule
 import com.metoly.metochat.core.domain.auth.AuthCallbackHandler
 import com.metoly.metochat.core.domain.auth.repository.EmailAuthRepository
@@ -64,6 +65,7 @@ import com.metoly.metochat.core.domain.notification.repository.PushRegistrationR
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
 import com.metoly.metochat.core.domain.settings.repository.ThemePreferencesRepository
 import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository
+import com.metoly.metochat.core.domain.user.repository.DataExportRepository
 import com.metoly.metochat.core.domain.user.repository.ProfileRepository
 import com.metoly.metochat.core.domain.user.repository.UserRepository
 import com.metoly.metochat.core.network.di.networkModule
@@ -127,6 +129,15 @@ public val dataModule: Module = module {
             imageCompressor = get(),
             owner = get(),
             network = get(),
+        )
+    }
+    single<DataExportRepository> {
+        SupabaseDataExportRepository(
+            remote = get(),
+            owner = get(),
+            files = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+            ioDispatcher = get(named(IO_DISPATCHER)),
         )
     }
     single<FriendRepository> {

@@ -46,12 +46,18 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.layout.LocalMetoBottomBarInset
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
+import com.metoly.metochat.core.ui.file.rememberSaveFileAs
 import com.metoly.metochat.core.ui.permission.AppPermission
 import com.metoly.metochat.core.ui.permission.rememberAppSettingsOpener
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.profile_action_sign_out
+import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_requested_email_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_requested_in_app_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_save_failed_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_saved_toast
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_code_sent
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_photo_too_large
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_sign_out
@@ -109,6 +115,10 @@ internal fun ProfileDestination(
             }
         },
     )
+    val saveExportArchiveAs = rememberSaveFileAs(
+        onSaved = { viewModel.onAction(ProfileAction.DataExportSavedToDevice) },
+        onFailed = { viewModel.onAction(ProfileAction.DataExportSaveToDeviceFailed) },
+    )
 
     ObserveAsEvents(viewModel.effects) { effect ->
         when (effect) {
@@ -133,6 +143,23 @@ internal fun ProfileDestination(
             is ProfileEffect.DeleteAccountFailed -> scope.launch {
                 toastState.show(getString(effect.error.message()), MetoToastKind.Error)
             }
+            is ProfileEffect.DataExportRequested -> scope.launch {
+                val toastRes = when (effect.deliveryMethod) {
+                    DataExportDeliveryMethod.IN_APP -> Res.string.profile_data_export_requested_in_app_toast
+                    DataExportDeliveryMethod.EMAIL -> Res.string.profile_data_export_requested_email_toast
+                }
+                toastState.show(getString(toastRes), MetoToastKind.Success)
+            }
+            is ProfileEffect.SaveDataExportArchive -> saveExportArchiveAs(effect.localPath, effect.fileName)
+            ProfileEffect.DataExportSaved -> scope.launch {
+                toastState.show(getString(Res.string.profile_data_export_saved_toast), MetoToastKind.Success)
+            }
+            ProfileEffect.DataExportSaveFailed -> scope.launch {
+                toastState.show(getString(Res.string.profile_data_export_save_failed_toast), MetoToastKind.Error)
+            }
+            is ProfileEffect.DataExportFailed -> scope.launch {
+                toastState.show(getString(effect.error.message()), MetoToastKind.Error)
+            }
         }
     }
 
@@ -155,7 +182,9 @@ internal fun ProfileDestination(
 
 /**
  * The "Profile" tab: who is signed in (with the photo they can change), the settings that open in
- * glass sheets — profile information, bio, theme, notifications — the storage screen, and logging out.
+ * glass sheets — profile information, bio, personal data export (ADR 0037), account deletion
+ * (ADR 0036), theme (ADR 0035), notifications (ADR 0013) — the storage screen (ADR 0014), and
+ * logging out.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -290,6 +319,11 @@ private fun ProfileSheets(
         is ProfileSheet.DeleteAccount -> ProfileDeleteAccountSheet(
             sheet = sheet,
             accountEmail = state.email,
+            onAction = onAction,
+        )
+        is ProfileSheet.DataExport -> ProfileDataExportSheet(
+            sheet = sheet,
+            latestJob = state.latestDataExportJob,
             onAction = onAction,
         )
         null -> Unit

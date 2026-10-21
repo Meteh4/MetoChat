@@ -32,6 +32,10 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_confirm_send_code
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_confirm_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_row_subtitle
+import com.metoly.metochat.feature.profile.impl.resources.profile_export_data
+import com.metoly.metochat.feature.profile.impl.resources.profile_export_data_subtitle
+import com.metoly.metochat.feature.profile.impl.resources.profile_export_data_subtitle_processing
+import com.metoly.metochat.feature.profile.impl.resources.profile_export_data_subtitle_ready
 import com.metoly.metochat.feature.profile.impl.resources.profile_group_account
 import com.metoly.metochat.feature.profile.impl.resources.profile_group_app
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_title
@@ -46,6 +50,7 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row
 import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row_description
 import com.metoly.metochat.feature.profile.impl.resources.profile_theme_title
 import org.jetbrains.compose.resources.stringResource
+import kotlin.time.Clock
 
 /**
  * Who is signed in: the photo with its edit button (R-COMP-46), the handle, the name, and the
@@ -89,10 +94,11 @@ internal fun ProfileHeader(state: ProfileUiState, onAction: (ProfileAction) -> U
 
 /**
  * The settings of the profile as the app's tiles (R-COMP-47), each lit in its subject's color, in
- * two groups. The account group holds the profile information and the bio (sheets that edit them),
- * and the settings group holds the device theme (ADR 0035), the notifications (a sheet with the
- * switches), and the storage (a screen of its own, ADR 0014). Both the bio and theme tiles preview
- * their current value directly on the row.
+ * two groups. The account group holds the profile information, the bio, personal data export
+ * (ADR 0037), and permanent account deletion (ADR 0036); the settings group holds the device theme
+ * (ADR 0035), the notifications (a sheet with the switches, ADR 0013), and the storage (a screen
+ * of its own, ADR 0014). The bio, personal data export, and theme tiles preview their current state
+ * directly on the row.
  */
 @Composable
 internal fun ProfileSettingsGroup(
@@ -119,6 +125,21 @@ internal fun ProfileSettingsGroup(
             icon = MetoIcons.Notes,
             tint = MetoSettingColors.Bio,
             supportingText = state.bio?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.profile_section_bio_empty),
+        )
+        val exportSupportingText = when {
+            state.latestDataExportJob?.isActive == true ->
+                stringResource(Res.string.profile_export_data_subtitle_processing)
+            state.latestDataExportJob?.canDownloadAt(Clock.System.now()) == true ->
+                stringResource(Res.string.profile_export_data_subtitle_ready)
+            else -> stringResource(Res.string.profile_export_data_subtitle)
+        }
+        MetoDisclosureRow(
+            title = stringResource(Res.string.profile_export_data),
+            onClick = { onAction(ProfileAction.OpenDataExportClicked) },
+            icon = MetoIcons.Download,
+            tint = MetoSettingColors.DataExport,
+            supportingText = exportSupportingText,
+            enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
         MetoDisclosureRow(
             title = stringResource(Res.string.profile_action_delete_account),

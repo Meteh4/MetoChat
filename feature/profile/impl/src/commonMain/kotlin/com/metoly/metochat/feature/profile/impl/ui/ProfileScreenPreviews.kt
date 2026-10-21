@@ -13,6 +13,11 @@ import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.settings.ThemePreference
+import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
+import com.metoly.metochat.core.model.user.DataExportJob
+import com.metoly.metochat.core.model.user.DataExportStatus
+import com.metoly.metochat.core.model.user.UserId
+import kotlin.time.Instant
 
 private fun previewState(state: ProfileUiState = ProfileUiState()) = state.copy(
     username = "metin_k",
@@ -135,3 +140,54 @@ private fun ProfileDeleteAccountSheetDarkPreview() {
         )
     }
 }
+
+@Preview
+@Composable
+private fun ProfileDataExportSheetReadyPreview() {
+    MetoChatTheme(darkTheme = false) {
+        ProfileDataExportSheetContent(
+            sheet = ProfileSheet.DataExport(deliveryMethod = DataExportDeliveryMethod.IN_APP),
+            latestJob = DataExportJob(
+                id = "job-1",
+                userId = UserId("user-1"),
+                deliveryMethod = DataExportDeliveryMethod.IN_APP,
+                status = DataExportStatus.READY,
+                storagePath = "user-1/job-1/metochat-export-2026-10-21.zip",
+                fileName = "metochat-export-2026-10-21.zip",
+                sizeBytes = 1_482_240L,
+                requestedAt = Instant.parse("2026-10-21T10:00:00Z"),
+                completedAt = Instant.parse("2026-10-21T10:00:12Z"),
+                expiresAt = Instant.parse("2026-10-22T10:00:12Z"),
+                nextAllowedRequestAt = Instant.parse("2026-10-22T10:00:00Z"),
+            ),
+            onAction = {},
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(MetoSpacing.lg),
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ProfileDataExportSheetProcessingDarkPreview() {
+    MetoChatTheme(darkTheme = true) {
+        ProfileDataExportSheetContent(
+            sheet = ProfileSheet.DataExport(deliveryMethod = DataExportDeliveryMethod.EMAIL),
+            latestJob = DataExportJob(
+                id = "job-2",
+                userId = UserId("user-1"),
+                deliveryMethod = DataExportDeliveryMethod.EMAIL,
+                status = DataExportStatus.PROCESSING,
+                requestedAt = Instant.parse("2026-10-21T11:30:00Z"),
+                nextAllowedRequestAt = Instant.parse("2026-10-22T11:30:00Z"),
+            ),
+            onAction = {},
+            modifier = Modifier
+                .background(MaterialTheme.colorScheme.surfaceContainerLow)
+                .padding(MetoSpacing.lg),
+        )
+    }
+}
+
+
