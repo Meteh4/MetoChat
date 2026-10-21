@@ -11,9 +11,6 @@ import platform.Foundation.NSNotificationCenter
 import platform.Foundation.NSOperationQueue
 import platform.UIKit.UIApplication
 import platform.UIKit.UIUserInterfaceStyle
-import platform.UIKit.UIUserInterfaceStyleDark
-import platform.UIKit.UIUserInterfaceStyleLight
-import platform.UIKit.UIUserInterfaceStyleUnspecified
 import platform.UIKit.UIWindow
 import platform.UIKit.UIWindowDidBecomeVisibleNotification
 import platform.UIKit.UIWindowScene
@@ -68,7 +65,7 @@ private fun UIWindow.applyStyle(style: UIUserInterfaceStyle) {
 }
 
 private fun Boolean?.toUiStyle(): UIUserInterfaceStyle = when (this) {
-    null -> UIUserInterfaceStyleUnspecified
-    false -> UIUserInterfaceStyleLight
-    true -> UIUserInterfaceStyleDark
+    null -> UIUserInterfaceStyle.UIUserInterfaceStyleUnspecified
+    false -> UIUserInterfaceStyle.UIUserInterfaceStyleLight
+    true -> UIUserInterfaceStyle.UIUserInterfaceStyleDark
 }
