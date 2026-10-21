@@ -409,3 +409,4 @@ Re-run after the changes above, because a register that is closed on paper must 
 | English-only | no Turkish text in code, resources, migrations, ADR or this review |
 | Line length | no new line over 120 columns (the two long lines in `ProfileViewModel` predate this work) |
 | Kotlin structure | braces balanced in all ten touched files, imports all used (one known `getValue` delegate false positive), no `select("*")` in the new data source |
+| First real compile (Android Studio, macOS) | **Three errors, all missing imports** — two device use cases registered in `DomainModule` without their `import` lines, and `MetoBackTopBar` used in `DevicesScreen` without one. Fixed. The lesson is recorded because the earlier scans only proved *nothing is imported twice*, never *everything used is imported*: only a compiler closes that gap, which is exactly what R-02 says. |

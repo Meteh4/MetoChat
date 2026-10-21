@@ -109,7 +109,9 @@ import com.metoly.metochat.core.domain.user.usecase.DeleteAccountUseCase
 import com.metoly.metochat.core.domain.user.usecase.DownloadDataExportArchiveUseCase
 import com.metoly.metochat.core.domain.user.usecase.GetUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
+import com.metoly.metochat.core.domain.user.usecase.ObserveDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.ObserveLatestDataExportJobUseCase
+import com.metoly.metochat.core.domain.user.usecase.RefreshDeviceSessionsUseCase
 import com.metoly.metochat.core.domain.user.usecase.RefreshLatestDataExportJobUseCase
 import com.metoly.metochat.core.domain.user.usecase.RemoveAvatarUseCase
 import com.metoly.metochat.core.domain.user.usecase.RequestDataExportUseCase
