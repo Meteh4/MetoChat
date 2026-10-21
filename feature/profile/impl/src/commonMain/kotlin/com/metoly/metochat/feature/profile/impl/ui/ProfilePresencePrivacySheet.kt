@@ -5,12 +5,16 @@ package com.metoly.metochat.feature.profile.impl.ui
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -22,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoRadioButton
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
+import com.metoly.metochat.core.designsystem.component.rememberMetoModalBottomSheetState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
@@ -50,19 +55,27 @@ import org.jetbrains.compose.resources.stringResource
  * Selection updates immediately and stays open so the user sees the new setting reflected live;
  * server-side errors surface through a toast while snapping back to the confirmed value.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProfilePresencePrivacySheet(
     visibility: PresenceVisibility,
     onSelect: (PresenceVisibility) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    MetoGlassModalBottomSheet(onDismissRequest = onDismiss) {
+    val sheetState = rememberMetoModalBottomSheetState(skipPartiallyExpanded = true)
+    MetoGlassModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+    ) {
         ProfilePresencePrivacySheetContent(
             visibility = visibility,
             onSelect = onSelect,
             modifier = Modifier
+                .align(Alignment.CenterHorizontally)
+                .widthIn(max = MetoSpacing.formMaxWidth)
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState()),
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = MetoSpacing.lg),
         )
     }
 }
@@ -103,7 +116,7 @@ internal fun ProfilePresencePrivacySheetContent(
                             onSelect(option)
                         }
                     },
-                    trailingContent = {
+                    trailing = {
                         MetoRadioButton(
                             selected = isSelected,
                             onClick = null,
@@ -131,6 +144,7 @@ internal fun ProfilePresencePrivacySheetContent(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
+        Spacer(Modifier.height(MetoSpacing.lg))
     }
 }
 
