@@ -43,9 +43,13 @@ Run these from the repository root (the folder that contains `supabase/`). `db p
 applies only the missing ones, in file-name order. Check first with `supabase migration list` and
 `supabase db push --dry-run`.
 
-> **Migration applied by hand earlier?** If you ran a migration in the SQL Editor, the history table does not know
-> it and `db push` fails with "already exists". Mark it as applied, then push again:
-> `supabase migration repair --status applied 20261004120000`.
+> **Migration applied by hand earlier?** If you ran a migration in the SQL Editor — or unbundled it with
+> `supabase db pull`, which writes a `…_remote_schema.sql` baseline and records that instead — the history
+> table has no row for the file, and `db push` fails with "already exists" (`42P07`). `db push` trusts the
+> history table, never the schema, so this is the expected error rather than a duplicate run. Confirm the
+> objects are actually there before repairing (a table existing does not mean its functions, trigger and
+> policies do), then record it: `supabase migration repair --status applied 20261031120000`. After that
+> `supabase migration list` shows a Remote value for it and the next push skips it.
 
 > **`config push` overwrites the dashboard.** It replaces the project's auth settings with `config.toml`, where
 > Google and Apple are `enabled = false`. If you configured providers in the dashboard, do not run it (or set the
