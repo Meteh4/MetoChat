@@ -257,7 +257,7 @@ private class FrameBitmaps {
             val bitmap = bitmaps[index] ?: return null
             val pixmap = bitmap.peekPixels() ?: return null
             val dstAddr = pixmap.addr
-            val dstStride = pixmap.rowBytes.toInt()
+            val dstStride = pixmap.rowBytes
             val rowBytes = width * 4
             for (y in 0 until height) {
                 memcpy(
