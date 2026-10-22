@@ -95,7 +95,10 @@ internal class RealtimeInAppNotificationCenter(
                         hasSubscribers = hasSubscribers,
                     )
                     if (!shouldListen) return@collectLatest
-                    listen(userId)
+                    // The gate above already rejected a session-less call; this narrows the type the
+                    // compiler sees before the user id is handed to `listen`.
+                    val signedInUserId = userId ?: return@collectLatest
+                    listen(signedInUserId)
                 }
         }
     }

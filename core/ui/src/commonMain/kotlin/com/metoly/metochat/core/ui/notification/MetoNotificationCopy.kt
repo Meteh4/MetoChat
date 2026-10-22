@@ -22,6 +22,7 @@ import com.metoly.metochat.core.ui.resources.ui_notification_poll
 import com.metoly.metochat.core.ui.resources.ui_notification_sticker
 import com.metoly.metochat.core.ui.resources.ui_notification_video
 import com.metoly.metochat.core.ui.resources.ui_notification_voice
+import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -33,6 +34,7 @@ import org.jetbrains.compose.resources.stringResource
  * what arrived, so both read the wording from here.
  */
 @Immutable
+@Serializable
 public data class MetoNotificationCopy(
     /** The group's title, or the sender in a direct chat. */
     public val title: String,

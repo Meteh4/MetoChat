@@ -24,7 +24,6 @@ import org.koin.mp.KoinPlatform
 fun configureDesktopTray(onQuit: () -> Unit) {
     val koin = KoinPlatform.getKoinOrNull() ?: return
     val notifications = koin.getOrNull<DesktopNotificationService>() ?: return
-    koin.getOrNull<CoroutineScope>(named(APPLICATION_SCOPE))?.launch {
-        notifications.configureTray(labels = desktopTrayLabels(), onQuit = onQuit)
-    }
+    val scope = runCatching { koin.get<CoroutineScope>(named(APPLICATION_SCOPE)) }.getOrNull() ?: return
+    scope.launch { notifications.configureTray(labels = desktopTrayLabels(), onQuit = onQuit) }
 }
