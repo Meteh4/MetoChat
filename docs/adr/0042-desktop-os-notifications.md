@@ -119,6 +119,11 @@ its unread count. Nothing is guessed on the user's behalf to paper over it.
 
 ### 5. What the system, not the app, now owns
 
+Every AWT call is marshalled to the event dispatch thread: the tray is an AWT peer, and adding an
+icon to it from an arbitrary thread can block on X11. The service asks `SystemTray.isSupported()`
+first and treats a headless session, a tray that rejects the icon and a desktop without a notification
+area as the same, logged, non-event.
+
 The OS decides where the notification appears (a banner on Windows, a notification on macOS, the
 shell's notification list on Linux), how long it stays, and whether the user allowed it at all. The
 app cannot read that permission: AWT exposes no notification-permission API, and asking the operating
@@ -141,6 +146,11 @@ never surfaced as an error, because nothing the user did is wrong.
   blank (a notification with an empty body is legal but useless).
 - ADR 0013 §5 is superseded in its premise, not in its mechanism: the banner is still the focused
   surface, the decider still decides, the data model is unchanged.
+- **One gap this change makes visible, not creates:** `previewEnabled` is not consulted by
+  `InAppNotificationDecider`, so a user who switched message previews off still sees the text — now in
+  the OS notification centre and on the lock screen, which is the surface a bystander sees. The client
+  must honour the switch it offers (see `docs/reviews/2026-10-22-desktop-os-notifications-analysis.md`,
+  F-6/B1); until then this is the one behaviour of the feature that is not trustworthy.
 
 ## Manual verification
 

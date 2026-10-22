@@ -11,9 +11,16 @@ ADR 0013 §5 (amended), `PROJECT_RULES` §11.8 (new), `core:model` (`DesktopNoti
 **Method:** full static read of every touched file, plus ADR 0013, ADR 0040, ADR 0023 and
 `PROJECT_RULES.md`; the JVM/AWT behaviour and the Compose composition order were traced by hand,
 including the failure paths (no notification area, no tap event, window focused while a notification
-is pending). **This sandbox has no Gradle distribution and no reachable Maven repository, so
-`./gradlew :desktopApp:compileKotlin detekt allTests` could not be run.** Everything below is a static
-review; nothing here should be read as a green build or a green test run.
+is pending). **This sandbox has no JDK, no Gradle distribution and no reachable Maven repository, so
+nothing could be compiled or run.** Everything below is a static review; nothing here should be read
+as a green build or a green test run.
+
+> **Later pass.** A second, analyst-style review of the same branch
+> (`2026-10-22-desktop-os-notifications-analysis.md`) revised five further findings — an announcement
+> that could be dropped, two races around the click that owns a notification, AWT calls off the event
+> dispatch thread, and focus tracked through a single frame. All five are fixed in the branch. That
+> document is the readiness record and holds the current line numbers; the references below are from
+> this first pass.
 
 **Perspectives applied:** Senior UI designer · Senior UX designer · Senior Compose Multiplatform
 developer · Senior Kotlin developer · `engineering-desktop-app-engineer` · `engineering-sre`.
@@ -182,8 +189,10 @@ everything the user already saw as a native notification. Documented in ADR 0042
 
 ### Compile and tests (not runnable in this sandbox)
 
-`./gradlew :desktopApp:compileKotlin :shared:compileKotlinJvm detekt allTests` — **not run**: no
-Gradle distribution and no reachable Maven repository in this environment. The following were checked
+`./gradlew :desktopApp:compileKotlin :shared:compileKotlinJvm :core:data:jvmTest :shared:allTests` —
+**not run**: no JDK, no Gradle distribution and no reachable Maven repository in this environment.
+(There is no `detekt` task in this repository: no detekt/spotless/kover configuration exists — see the
+analysis document, F-9.) The following were checked
 by hand instead:
 
 - imports added/removed match the symbols used in every touched file (no unused import left in

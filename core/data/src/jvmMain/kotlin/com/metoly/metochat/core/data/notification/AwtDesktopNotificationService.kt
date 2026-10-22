@@ -5,16 +5,19 @@ package com.metoly.metochat.core.data.notification
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.domain.notification.DesktopNotification
 import com.metoly.metochat.core.domain.notification.DesktopNotificationService
+import java.awt.AWTException
 import java.awt.Color
+import java.awt.EventQueue
 import java.awt.Frame
 import java.awt.Image
 import java.awt.SystemTray
 import java.awt.TrayIcon
 import java.awt.Window
 import java.awt.image.BufferedImage
-import kotlinx.coroutines.Dispatchers
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 
 /**
  * Desktop (JVM) [DesktopNotificationService], built on the JDK's own [SystemTray] and [TrayIcon].
@@ -29,9 +32,11 @@ import kotlinx.coroutines.withContext
  * message for the shell to open ([takePendingDeepLink]), so the tap lands in the chat with the
  * app's own back stack behind it, like a push notification does (R-NAV-13).
  *
- * A desktop without a notification area (a headless session, a bare window manager) throws when the
- * tray icon is added; that is logged and the notification is skipped, because the announcement
- * already reached the app and the banner is still there when the window comes back.
+ * Every AWT call runs on the event dispatch thread ([onEventDispatchThread]): the tray is an AWT
+ * peer, and adding an icon to it from an arbitrary thread can block or misbehave on X11. AWT also
+ * throws when there is no notification area at all (a headless session, a bare window manager, a
+ * GNOME without the tray extension); that is logged and the notification is skipped, because the
+ * announcement already reached the app and the banner is still there when the window comes back.
  */
 internal class AwtDesktopNotificationService : DesktopNotificationService {
 
@@ -40,53 +45,61 @@ internal class AwtDesktopNotificationService : DesktopNotificationService {
     override val pendingDeepLink: MutableStateFlow<String?> = MutableStateFlow(null)
 
     /**
-     * The notification a tap belongs to; the tray delivers taps, not notification handles.
+     * The announcement a click belongs to; AWT reports the click, not which notification it came
+     * from.
      *
-     * A tap consumes it, so tapping the tray icon later to bring the window forward does not open a
-     * chat the user read long ago. A newer notification replaces an older one, the same way banners
-     * replace each other, so a tap always belongs to the newest message.
+     * A click consumes it, so clicking the tray icon later to bring the window forward does not open
+     * a chat the user read long ago, and a newer announcement replaces an older one the way banners
+     * replace each other. Written and read on the event dispatch thread only.
      */
     private var lastShown: DesktopNotification? = null
 
     private val trayIcon: TrayIcon by lazy {
         TrayIcon(trayIconImage(), APP_NAME).apply {
             isImageAutoSize = true
-            // Both a tap on the notification and a tap on the tray icon arrive here.
+            // Both a click on the notification and a click on the tray icon arrive here.
             addActionListener {
-                val tapped = lastShown
+                val clicked = lastShown
                 lastShown = null
-                tapped?.deepLink?.let { link -> pendingDeepLink.value = link }
+                clicked?.deepLink?.let { link -> pendingDeepLink.value = link }
                 raiseWindow()
             }
         }
     }
 
     override suspend fun show(notification: DesktopNotification) {
-        lastShown = notification
-        withContext(Dispatchers.IO) {
-            try {
+        if (!SystemTray.isSupported()) {
+            log.w { "No system tray on this desktop; the announcement stays in the chat list." }
+            return
+        }
+        try {
+            onEventDispatchThread {
                 val tray = SystemTray.getSystemTray()
                 if (trayIcon !in tray.trayIcons) tray.add(trayIcon)
                 trayIcon.displayMessage(notification.title, notification.body, TrayIcon.MessageType.NONE)
-                log.d { "Showed a desktop notification for ${notification.conversationId}." }
-            } catch (error: Exception) {
-                // AWT throws HeadlessException / UnsupportedOperationException without a tray area.
-                log.w(error) { "Could not show a desktop notification: this desktop has no notification area." }
+                // Only a notification the system accepted owns the next click.
+                lastShown = notification
             }
+            log.d { "Showed a desktop notification for ${notification.conversationId}." }
+        } catch (error: AWTException) {
+            log.w(error) { "Could not show a desktop notification: the system tray rejected the icon." }
+        } catch (error: RuntimeException) {
+            // HeadlessException, or UnsupportedOperationException on a desktop without a tray.
+            log.w(error) { "Could not show a desktop notification: this desktop has no notification area." }
         }
     }
 
     override fun takePendingDeepLink(): String? = pendingDeepLink.value.also { pendingDeepLink.value = null }
 
-    /** Brings the app forward: the user asked for it by tapping the notification. */
+    /** Brings the app forward: the user asked for it by clicking the notification. */
     private fun raiseWindow() {
         Window.getWindows()
             .filterIsInstance<Frame>()
-            .firstOrNull()
+            .firstOrNull { frame -> frame.isShowing }
             ?.let { frame ->
-                if (!frame.isVisible) frame.isVisible = true
                 frame.extendedState = frame.extendedState and Frame.ICONIFIED.inv()
                 frame.toFront()
+                frame.requestFocus()
             }
     }
 
@@ -109,5 +122,22 @@ internal class AwtDesktopNotificationService : DesktopNotificationService {
 
         /** The brand accent, matching the in-app surfaces. */
         val ACCENT: Color = Color(0x4C56AF)
+
+        /**
+         * Runs [block] on the AWT event dispatch thread and resumes when it is done. The exception a
+         * peer throws is handed back to the caller, which is the only place that can decide what a
+         * missing notification area means.
+         */
+        suspend fun onEventDispatchThread(block: () -> Unit): Unit = suspendCancellableCoroutine { continuation ->
+            EventQueue.invokeLater {
+                try {
+                    block()
+                    continuation.resume(Unit)
+                } catch (error: Exception) {
+                    // Any failure of the peer belongs to the caller, not to the event thread.
+                    continuation.resumeWithException(error)
+                }
+            }
+        }
     }
 }

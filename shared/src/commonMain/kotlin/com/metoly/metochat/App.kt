@@ -195,7 +195,10 @@ private fun AppNotificationLayer(appViewModel: AppViewModel, content: @Composabl
     val pending = pendingDesktopNotification
     if (pending != null) {
         val desktopNotification = pending.toDesktopNotification()
-        LaunchedEffect(desktopNotification) {
+        // Keyed on the announced message, not on the notification: two messages with the same words
+        // are equal field by field, and an announcement that arrives before this effect has run must
+        // still be announced instead of being mistaken for the one already on screen.
+        LaunchedEffect(desktopNotification.id) {
             desktopNotifications.show(desktopNotification)
             pendingDesktopNotification = null
         }
@@ -235,6 +238,7 @@ private fun String.toChatDeepLink(): String = "metochat://chat/$this"
 private fun InAppNotification.toDesktopNotification(): DesktopNotification {
     val copy = toNotificationCopy()
     return DesktopNotification(
+        id = id,
         title = copy.title,
         body = copy.body,
         deepLink = conversationId.value.toChatDeepLink(),
