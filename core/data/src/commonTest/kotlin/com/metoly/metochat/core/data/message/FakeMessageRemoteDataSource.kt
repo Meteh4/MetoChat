@@ -185,6 +185,23 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
 
     override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> = emptyList()
 
+    override suspend fun searchMessages(
+        conversationId: String,
+        query: String,
+        before: MessageCursorDto?,
+        limit: Int,
+    ): List<MessageDto> {
+        actionError?.let { throw it }
+        return stored
+            .filter {
+                it.conversationId == conversationId &&
+                    it.deletedAt == null &&
+                    it.body?.contains(query, ignoreCase = true) == true
+            }
+            .sortedWith(compareByDescending<MessageDto> { it.createdAt }.thenByDescending { it.id })
+            .take(limit)
+    }
+
     val unfurledUrls = mutableListOf<String>()
     val unfurledMessageIds = mutableListOf<String>()
     val unfurlResponses = mutableMapOf<String, LinkPreviewDto?>()
@@ -218,8 +235,8 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
      * through [sendMessage], which uploads a copy of its own into the target's folder.
      */
     override suspend fun forwardMessage(sourceMessageId: String, targetConversationId: String, clientId: String): MessageDto {
-        actionError?.let { throw it }
         forwarded += Triple(sourceMessageId, targetConversationId, clientId)
+        actionError?.let { throw it }
         stored.firstOrNull { it.senderId == ME && it.clientId == clientId }?.let { return it }
         val source = stored.firstOrNull { it.id == sourceMessageId }
             ?: throw IllegalStateException("No message $sourceMessageId")

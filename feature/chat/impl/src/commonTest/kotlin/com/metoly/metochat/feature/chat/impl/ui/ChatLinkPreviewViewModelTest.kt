@@ -53,6 +53,7 @@ import com.metoly.metochat.core.domain.sticker.ObserveStickerBackupStatusUseCase
 import com.metoly.metochat.core.domain.sticker.ObserveStickerPacksUseCase
 import com.metoly.metochat.core.domain.sticker.RecordStickerUseUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerBackgroundUseCase
+import com.metoly.metochat.core.domain.sticker.RemoveStickerUseCase
 import com.metoly.metochat.core.domain.sticker.RenameStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.RequestStickerBackupUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
@@ -95,6 +96,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -211,7 +213,7 @@ class ChatLinkPreviewViewModelTest {
             timeZone = { TimeZone.UTC },
             mappingDispatcher = dispatcher,
         )
-        backgroundScope.launch { vm.state.collect {} }
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
         runCurrent()
         return vm
     }

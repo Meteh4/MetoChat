@@ -48,7 +48,7 @@ class MessageEntityMapperTest {
             domain = "github.com",
             title = "GitHub",
             description = "Build software together.",
-            siteName = "GitHub",
+            siteName = "GitHub.com",
             imageUrl = "https://github.githubassets.com/assets/campaign-social.png",
         )
         val roundTripped = message(emptyList()).copy(linkPreview = preview).toEntity().toDomain()

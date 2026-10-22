@@ -197,9 +197,9 @@ internal fun MessageBubble(
     val replyActionLabel = stringResource(Res.string.chat_reply_swipe_hint)
     val textBody = message.body as? MessageBodyUi.Text
     val primaryLinkUrl = textBody?.linkPreview?.url ?: textBody?.links?.firstOrNull()?.url
-    val primaryLinkLabel = textBody?.linkPreview?.domain?.let { domain ->
-        stringResource(Res.string.chat_link_open_domain, domain)
-    } ?: stringResource(Res.string.chat_link_open_domain, primaryLinkUrl.orEmpty())
+    val primaryLinkLabel = primaryLinkUrl?.let { url ->
+        stringResource(Res.string.chat_link_open_domain, textBody?.linkPreview?.domain ?: url)
+    }
     // The highlight is colour and weight, which a screen reader cannot see; when the message calls
     // the reader by name, say so once, as a state of the bubble (F-19).
     val mentionsViewer = textBody?.mentions?.any { it.isViewer } == true
@@ -279,7 +279,7 @@ internal fun MessageBubble(
                                         },
                                     )
                                 }
-                                if (primaryLinkUrl != null && isActive && !isFailed && !isSelectionMode) {
+                                if (primaryLinkUrl != null && primaryLinkLabel != null && isActive && !isFailed && !isSelectionMode) {
                                     add(
                                         CustomAccessibilityAction(primaryLinkLabel) {
                                             callbacks.onOpenLink(primaryLinkUrl)
@@ -534,7 +534,7 @@ private fun BubbleBody(
                             isMine = message.isMine,
                             contentColor = contentColor,
                             interactive = interactive,
-                            onOpenLink = callbacks::onOpenLink,
+                            onOpenLink = callbacks.onOpenLink,
                         ),
                         style = MaterialTheme.typography.bodyLarge,
                     )
@@ -547,7 +547,7 @@ private fun BubbleBody(
                             LinkPreviewCard(
                                 preview = preview,
                                 enabled = interactive,
-                                onOpen = callbacks::onOpenLink,
+                                onOpen = callbacks.onOpenLink,
                                 modifier = Modifier.padding(top = MetoSpacing.sm, bottom = MetoSpacing.xxs),
                             )
                         }

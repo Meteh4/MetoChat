@@ -173,6 +173,7 @@ public object MessageLinks {
         return labels.all { VALID_HOST_LABEL.matches(it) }
     }
 
+    @Serializable
     private data class AuthorityParts(
         val scheme: String,
         val host: String,

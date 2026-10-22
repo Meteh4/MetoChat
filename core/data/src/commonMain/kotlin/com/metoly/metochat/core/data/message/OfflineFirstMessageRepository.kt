@@ -704,6 +704,9 @@ internal class OfflineFirstMessageRepository(
             }
             // Stored first: the timeline never shows the message twice or not at all.
             val storedDomain = stored.toDomain()
+            if (plan.request.suppressLinkPreview) {
+                attemptedUnfurlMessageIds.update { it + storedDomain.id.value }
+            }
             store.pager.insert(listOf(storedDomain.toEntity()))
             store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
             store.deliveries.update { it - clientId }
@@ -743,7 +746,12 @@ internal class OfflineFirstMessageRepository(
                     remote.unfurlMessageLink(message.id.value)?.toDomain()
                 }.onSuccess { resolved ->
                     if (resolved != null) {
-                        storeIfPresent(message.copy(linkPreview = resolved))
+                        transactions.write {
+                            val fresh = messages.get(message.id.value)?.toDomain() ?: return@write
+                            if (fresh.content == message.content && fresh.linkPreview == null) {
+                                messages.upsert(listOf(fresh.copy(linkPreview = resolved).toEntity()))
+                            }
+                        }
                     }
                 }.onFailure { error ->
                     log.w(error) { "Background link unfurl trigger failed" }

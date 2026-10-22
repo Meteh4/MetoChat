@@ -33,7 +33,6 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
-import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 
@@ -138,19 +137,26 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
         )
         gate.complete(Unit)
         advanceTimeBy(3_000)
-        advanceUntilIdle()
+        runCurrent()
 
         assertEquals("Kotlin Programming Language", timelines.last().messages.single().linkPreview?.title)
 
         // Deleting for everyone wipes local link_preview immediately:
         repository.deleteMessageForEveryone(MessageId(expectedId))
-        advanceUntilIdle()
+        runCurrent()
         assertNull(timelines.last().messages.single().linkPreview)
     }
 
     @Test
     fun `suppressLinkPreview forwards flag to send_message and skips background unfurl trigger`() = runTest {
         val repository = createRepository()
+        backgroundScope.launch {
+            repository.observeMessages(conversationId).collect { result ->
+                result.getOrNull()?.let { timelines += it }
+            }
+        }
+        runCurrent()
+
         repository.sendMessage(
             conversationId,
             MessageDraft.Text(
@@ -158,7 +164,8 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
                 suppressLinkPreview = true,
             ),
         )
-        advanceUntilIdle()
+        advanceTimeBy(3_000)
+        runCurrent()
 
         assertTrue(remote.sentRequests.single().suppressLinkPreview)
         assertTrue(remote.unfurledMessageIds.isEmpty())
