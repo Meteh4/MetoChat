@@ -3,7 +3,7 @@
 package com.metoly.metochat.core.data.notification
 
 import co.touchlab.kermit.Logger
-import com.metoly.metochat.core.domain.notification.DesktopNotification
+import com.metoly.metochat.core.model.notification.DesktopNotification
 import com.metoly.metochat.core.domain.notification.DesktopNotificationService
 import kotlinx.coroutines.flow.MutableStateFlow
 

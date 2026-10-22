@@ -273,8 +273,12 @@ reference cycle.
 **Not proven — do not treat as green:**
 
 - **Compilation.** Still no JDK and no Gradle distribution in this sandbox; the changes are reviewed,
-  not compiled. The riskiest spots are the AWT menu wiring, the `suspendCancellableCoroutine` helper on
-  the event dispatch thread, and the `KeyboardFocusManager` listeners.
+  not compiled. That is not theoretical: the first real build found a wrong-package import
+  (`core.domain.notification.DesktopNotification` instead of `core.model.notification.DesktopNotification`)
+  in the two adapters, and then a lost smart cast at the announcement gate. Both are fixed, and both
+  are exactly what a compiler catches in seconds and a static read does not — the argument for B3.
+  The remaining risky spots are the AWT menu wiring, the `suspendCancellableCoroutine` helper on the
+  event dispatch thread, and the `KeyboardFocusManager` listeners.
 - **Runtime behaviour on any OS.** Nothing was launched: no tray icon was drawn, no notification was
   posted, no click or menu entry was delivered. ADR 0042's seven-step matrix is the acceptance evidence.
 - **The new tests have never run.** They are written against the existing conventions
