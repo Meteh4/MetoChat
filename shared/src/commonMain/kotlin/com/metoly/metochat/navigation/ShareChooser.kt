@@ -138,10 +138,10 @@ internal fun ShareChooser(
                 OutlinedTextField(value = query, onValueChange = { query = it; selected = null },
                     label = { Text(stringResource(Res.string.share_search)) }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row {
-                    TextButton(onClick = { archive = false; selected = null }, modifier = Modifier.semantics { selected = !archive }) {
+                    TextButton(onClick = { archive = false; selected = null }, modifier = Modifier.semantics { this.selected = !archive }) {
                         Text(stringResource(Res.string.share_chats), color = if (!archive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
-                    TextButton(onClick = { archive = true; selected = null }, modifier = Modifier.semantics { selected = archive }) {
+                    TextButton(onClick = { archive = true; selected = null }, modifier = Modifier.semantics { this.selected = archive }) {
                         Text(stringResource(Res.string.share_archive), color = if (archive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
@@ -149,7 +149,7 @@ internal fun ShareChooser(
                     items(rows, key = { it.id.value }) { chat ->
                         val name = chat.title ?: chat.peer?.displayName ?: chat.peer?.username ?: chat.id.value
                         val isSelected = selected == chat.id.value
-                        Row(modifier = Modifier.fillMaxWidth().semantics { selected = isSelected }
+                        Row(modifier = Modifier.fillMaxWidth().semantics { this.selected = isSelected }
                             .clickable { selected = chat.id.value }.padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically) {
                             RadioButton(selected = selected == chat.id.value, onClick = null)
