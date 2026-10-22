@@ -43,7 +43,9 @@ internal actual val platformDataModule: Module = module {
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
     single<DevicePreferencesDataSource> { JvmDevicePreferencesDataSource() }
     single<NetworkMonitor> { JvmNetworkMonitor(scope = get(named(APPLICATION_SCOPE))) }
-    // No video toolkit in the JDK: videos are sent as picked, without a thumbnail (ADR 0028).
+    // The JDK has no video toolkit: a desktop video is sent exactly as it was picked, within the
+    // file limit, and the editor says so before the send (ADR 0044). Nothing is bundled and
+    // nothing has to be installed.
     single<VideoInspector> { NoVideoInspector }
     single<VideoToolkit> { NoVideoToolkit }
     single<VideoTranscoder> { NoVideoTranscoder }

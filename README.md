@@ -25,6 +25,10 @@ Navigation 3, Koin and Supabase.
     ([ADR 0033](./docs/adr/0033-conversation-archive.md))
 - **Messaging** ([ADR 0002](./docs/adr/0002-messaging-architecture.md), [ADR 0003](./docs/adr/0003-media-messages.md))
   - Text, photos and albums (up to 10), videos, voice messages (with waveform), documents, locations, polls and stickers
+  - Videos are trimmed, muted and reduced before they are sent on Android and iOS; the Desktop sends
+    them exactly as picked, within the upload limit, and says so before the send — the size in the
+    editor, the warning over the limit, and Send held back rather than a failure after the tap
+    ([ADR 0044](./docs/adr/0044-desktop-videos-as-picked.md))
   - Sticker packs made on the device — cut out of photos in a full-screen editor, or imported as PNG, WebP and GIF — privately backed up to the account ([ADR 0022](./docs/adr/0022-stickers.md))
   - Optimistic sending with upload progress, retry and discard; files in a private Supabase Storage bucket
   - Full-screen photo and video viewer with pinch zoom; documents open in the system's default app
@@ -75,6 +79,13 @@ Navigation 3, Koin and Supabase.
    - Android: `./gradlew :androidApp:assembleDebug` (or the run configuration in Android Studio)
    - Desktop: `./gradlew :desktopApp:run`
    - iOS: open [`iosApp`](./iosApp) in Xcode and run
+
+   **Desktop video** works without installing or bundling anything
+   ([ADR 0044](./docs/adr/0044-desktop-videos-as-picked.md)): a desktop video is sent exactly as it
+   was picked, so it must fit the 50 MB upload limit at the pick. The media editor says what will be
+   sent and how large it is, a video over the limit is refused with its own words before anything is
+   uploaded, and Send stays disabled while a staged video is known to be too large. To send a
+   smaller video, pick one — or trim it in another app first.
 
 ## Module structure
 

@@ -80,12 +80,14 @@ internal class MediaPreviewActions(
  * The preview: the pager of photos and videos as the backdrop, with glass over it. At the top sit
  * back, the counter, and the file's quality and tools (a photo's crop, drawing and text; a
  * video's sound and trim where videos can be edited, [canEditVideos]). The strip and the caption
- * sit at the bottom. Pages keep clear of both, so a whole photo is always in view.
+ * sit at the bottom, with [noticeOf]'s line when the current video needs a word about its size
+ * (ADR 0044). Pages keep clear of both, so a whole photo is always in view.
  */
 @Composable
 internal fun MediaEditorPreview(
     items: ImmutableList<StagedAttachmentUi>,
     posterOf: (StagedAttachmentUi) -> VideoFrameUi?,
+    noticeOf: (StagedAttachmentUi) -> VideoSendNotice?,
     canEditVideos: Boolean,
     pagerState: PagerState,
     captionState: TextFieldState,
@@ -126,6 +128,7 @@ internal fun MediaEditorPreview(
             MediaEditorBottomBar(
                 items = items,
                 posterOf = posterOf,
+                notice = current?.let(noticeOf),
                 currentIndex = pagerState.currentPage,
                 captionState = captionState,
                 onSelect = { index -> scope.launch { pagerState.animateScrollToPage(index) } },

@@ -25,7 +25,8 @@ internal data class VideoDetails(
 
     override fun equals(other: Any?): Boolean =
         other is VideoDetails && width == other.width && height == other.height &&
-            durationMillis == other.durationMillis && thumbnailJpeg contentEquals other.thumbnailJpeg
+            durationMillis == other.durationMillis &&
+            thumbnailJpeg contentEquals other.thumbnailJpeg
 
     override fun hashCode(): Int {
         var result = width ?: 0
@@ -42,7 +43,10 @@ internal data class VideoDetails(
     }
 }
 
-/** Platforms without a video toolkit (Desktop): the video is still sent, without a preview. */
+/**
+ * Platforms that cannot read a video (the Desktop, ADR 0044): a bubble shows the file's name and
+ * size instead of a thumbnail and a length, and the media editor offers no trim strip.
+ */
 internal object NoVideoInspector : VideoInspector {
     override suspend fun inspect(uri: String): VideoDetails = VideoDetails()
 }

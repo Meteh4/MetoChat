@@ -64,7 +64,10 @@ which every player of the app reads:
   is the known follow-up if sizes matter more.
 - **Desktop** — the JDK has no video toolkit (as for thumbnails): `NoVideoTranscoder`, videos go
   out as picked within the file limit, and the editor shows no video tools there
-  (`ChatUiState.canEditVideos` from `PreviewVideoUseCase.isSupported`).
+  (`ChatUiState.canEditVideos` from `PreviewVideoUseCase.isSupported`). **[ADR 0043](0043-desktop-video-transcoding.md)
+  briefly amended this** with a local `ffmpeg`, and **[ADR 0044](0044-desktop-videos-as-picked.md)
+  superseded both**: the Desktop installs nothing and bundles nothing, a picked video must fit the
+  file limit at the pick, and the editor, the composer and the refusal say so before the tap.
 
 A picked video may be as large as 2 GB (`MAX_VIDEO_SOURCE_BYTES`) where videos are compressed;
 what is uploaded must fit the file limit, checked on the output. A device whose encoder refuses a
@@ -125,8 +128,12 @@ tools — HD, sound, trim — and their toasts say about how large the video wil
   minutes; the editor would wait on it, and every reopen would start from a re-encoded copy.
 - **Compressing only when the file is over the limit** — rejected: the recipients' downloads and
   the storage are the cost on every send, and the messengers people compare with compress always.
-- **Another desktop video stack** (bundled ffmpeg, JavaFX media) — rejected for now: tens of
-  megabytes for a secondary platform; Desktop sends videos as picked, as before.
+- **Another desktop video stack** (bundled ffmpeg, JavaFX media) — rejected: tens of megabytes for a
+  secondary platform, a binary per OS and architecture to build, sign and keep patched. [ADR 0043](0043-desktop-video-transcoding.md)
+  tried the middle road — the machine's *own* `ffmpeg`, nothing bundled — and
+  [ADR 0044](0044-desktop-videos-as-picked.md) closed it: it needs something installed, "found" is
+  not "can encode", and the sender's real problem (a failed upload after the tap) is answered by a
+  limit checked at the pick.
 - **Burned-in drawing, text, stickers, crop and rotation on video** — deferred: a video
   composition on every platform; a later phase if wanted.
 - **Frames loaded by the UI with a platform loader** — rejected: the view model owns data, and the

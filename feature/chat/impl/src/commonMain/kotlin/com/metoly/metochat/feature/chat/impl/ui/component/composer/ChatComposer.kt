@@ -28,6 +28,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.MotionScheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -50,6 +51,9 @@ import androidx.compose.ui.input.key.isShiftPressed
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import com.metoly.metochat.core.designsystem.component.MetoMessageField
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -67,6 +71,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_composer_cancel
 import com.metoly.metochat.feature.chat.impl.resources.chat_composer_editing
 import com.metoly.metochat.feature.chat.impl.resources.chat_composer_editing_offline
 import com.metoly.metochat.feature.chat.impl.resources.chat_composer_replying_to
+import com.metoly.metochat.feature.chat.impl.resources.chat_composer_video_too_large
 import com.metoly.metochat.feature.chat.impl.resources.chat_input_caption_placeholder
 import com.metoly.metochat.feature.chat.impl.resources.chat_input_placeholder
 import com.metoly.metochat.feature.chat.impl.resources.chat_mention_close
@@ -113,6 +118,7 @@ internal fun ChatComposer(
     attachments: ImmutableList<StagedAttachmentUi>,
     videoPreviews: ImmutableList<VideoPreviewUi>,
     canRecordVoice: Boolean,
+    hasUnsendableVideo: Boolean = false,
     recording: () -> RecordingUi?,
     mode: ComposerModeUi,
     peerName: String,
@@ -190,6 +196,7 @@ internal fun ChatComposer(
         hasAttachments = attachments.isNotEmpty(),
         editing = editing,
         isOffline = isOffline,
+        hasUnsendableVideo = hasUnsendableVideo,
     )
     val send = {
         actions.onSend(state.text.toString())
@@ -261,6 +268,21 @@ internal fun ChatComposer(
                             onRemove = actions.onRemoveAttachment,
                             onOpen = actions.onOpenAttachment,
                             modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.md),
+                        )
+                    }
+                    AnimatedVisibility(
+                        visible = hasUnsendableVideo && !isRecording && editing == null,
+                        enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                        exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.chat_composer_video_too_large),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(start = MetoSpacing.md, end = MetoSpacing.md, top = MetoSpacing.xs)
+                                .semantics { liveRegion = LiveRegionMode.Polite },
                         )
                     }
                 }
@@ -543,7 +565,12 @@ internal fun canSendFromComposer(
     hasAttachments: Boolean,
     editing: ComposerModeUi.Editing?,
     isOffline: Boolean,
-): Boolean = (hasText || hasAttachments || editing?.isCaption == true) && (editing == null || !isOffline)
+    hasUnsendableVideo: Boolean = false,
+): Boolean =
+    (hasText || hasAttachments || editing?.isCaption == true) &&
+        (editing == null || !isOffline) &&
+        // A video that is known to be too large is not sent into a failure (ADR 0044 §4).
+        !hasUnsendableVideo
 
 internal fun composerEditTitleRes(isOffline: Boolean): StringResource =
     if (isOffline) Res.string.chat_composer_editing_offline else Res.string.chat_composer_editing

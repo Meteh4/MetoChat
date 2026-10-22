@@ -132,14 +132,20 @@ private fun AttachmentTile(
 
 /**
  * A video: the frame its sent part starts at under the play glyph and the length of that part,
- * or the video glyph and its name until it has been read (or where videos are not read).
+ * or the video glyph, its name and how large it is until it has been read (or where videos are
+ * not read at all — a device without a video toolkit, ADR 0044, where the size is the only thing
+ * that can be said about what will be sent).
  */
 @Composable
 private fun VideoTile(attachment: StagedAttachmentUi, preview: VideoPreviewUi?) {
     val edits = attachment.videoEdits
     val poster = preview?.frameAt(edits?.trimStartMillis ?: 0L)
     if (poster == null) {
-        FileTile(icon = MetoIcons.Videocam, name = attachment.file.name)
+        FileTile(
+            icon = MetoIcons.Videocam,
+            name = attachment.file.name,
+            detail = MediaFormatter.fileSize(attachment.file.sizeBytes),
+        )
         return
     }
     Box(modifier = Modifier.fillMaxSize()) {
@@ -170,7 +176,7 @@ private fun VideoTile(attachment: StagedAttachmentUi, preview: VideoPreviewUi?) 
 }
 
 @Composable
-private fun FileTile(icon: DrawableResource, name: String) {
+private fun FileTile(icon: DrawableResource, name: String, detail: String? = null) {
     Column(
         modifier = Modifier.fillMaxSize().padding(MetoSpacing.xs),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -185,5 +191,13 @@ private fun FileTile(icon: DrawableResource, name: String) {
             overflow = TextOverflow.Ellipsis,
             textAlign = TextAlign.Center,
         )
+        detail?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+            )
+        }
     }
 }

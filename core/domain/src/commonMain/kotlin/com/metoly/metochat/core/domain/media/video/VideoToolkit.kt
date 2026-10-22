@@ -4,8 +4,8 @@ package com.metoly.metochat.core.domain.media.video
 
 /**
  * The platform's reading of a picked video for the media editor's video tools (ADR 0028): its
- * facts and a row of frames for the trim strip. Platforms without a video toolkit (Desktop)
- * send videos as picked; the editor hides the tools there.
+ * facts and a row of frames for the trim strip. A device without a video toolkit sends videos as
+ * picked and the editor hides the tools there, saying so with the video's size (ADR 0044).
  */
 public interface VideoToolkit {
 

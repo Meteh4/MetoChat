@@ -61,8 +61,11 @@ public object VideoCompressionPolicy {
     /** A rate this far above the level's still passes as the level: re-encoding would gain little. */
     private const val BITRATE_HEADROOM = 1.25
 
-    /** AAC as the transcoders write it, in bits per second. */
-    private const val AUDIO_BITRATE = 128_000L
+    /**
+     * AAC as the transcoders write it, in bits per second: one constant, read by the estimate here
+     * and by the encoders' own argument lists, so the promise and the file cannot drift apart.
+     */
+    public const val AUDIO_BITRATE: Long = 128_000L
     private const val BITS_PER_BYTE = 8L
     private const val MILLIS_PER_SECOND = 1000L
 }

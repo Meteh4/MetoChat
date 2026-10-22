@@ -10,6 +10,7 @@ import com.metoly.metochat.core.domain.conversation.usecase.SetConversationArchi
 import com.metoly.metochat.core.domain.friend.usecase.BlockUserUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveUserRelationshipUseCase
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.usecase.CompressVideoUseCase
 import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
@@ -89,7 +90,7 @@ internal class ChatPeerUseCases(
 
 /**
  * Voice messages and the files of messages — downloading what this device does not hold and
- * watching what it does.
+ * watching what it does — and what this device can do to a video before it is sent.
  */
 internal class ChatMediaUseCases(
     val startVoiceRecording: StartVoiceRecordingUseCase,
@@ -100,4 +101,5 @@ internal class ChatMediaUseCases(
     val getPlayableUrl: GetPlayableUrlUseCase,
     val getOpenableFile: GetOpenableFileUseCase,
     val previewVideo: PreviewVideoUseCase,
+    val compressVideo: CompressVideoUseCase,
 )

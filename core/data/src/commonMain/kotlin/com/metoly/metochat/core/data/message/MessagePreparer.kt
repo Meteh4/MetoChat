@@ -20,6 +20,7 @@ import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordedAudio
+import com.metoly.metochat.core.model.media.VideoEdits
 import com.metoly.metochat.core.model.message.AudioAttachment
 import com.metoly.metochat.core.model.message.AudioFileAttachment
 import com.metoly.metochat.core.model.message.DocumentAttachment
@@ -38,6 +39,8 @@ import com.metoly.metochat.core.network.message.dto.NewAttachmentDto
 import com.metoly.metochat.core.network.message.dto.NewLocationDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 /**
@@ -70,6 +73,9 @@ internal class MessagePreparer(
 ) {
 
     private val log = Logger.withTag("MessagePreparer")
+
+    /** One machine: two videos sent at once are prepared one after the other (ADR 0028). */
+    private val transcodePermits = Semaphore(MAX_CONCURRENT_PREPARATIONS)
 
     /**
      * The plan of a draft without files, built without suspending (so text messages keep their
@@ -324,33 +330,73 @@ internal class MessagePreparer(
         val sourceBytes = sizeOrThrow(file, maxBytes = MessageLimits.MAX_VIDEO_SOURCE_BYTES)
         val source = inspectVideo(file.uri)
         val edits = draft.edits
-        val reencode = VideoCompressionPolicy.needsReencoding(
+        val overLimit = sourceBytes > MessageLimits.MAX_FILE_BYTES
+        // Only a re-encode makes a file smaller, and a device that cannot encode sends it as picked.
+        val reducible = videoTranscoder.isSupported
+        val reductionWanted = overLimit || VideoCompressionPolicy.needsReencoding(
             shortSide = source.shortSide,
             bitsPerSecond = VideoCompressionPolicy.bitsPerSecond(sourceBytes, source.durationMillis),
             quality = edits.quality,
         )
+        val reencode = reducible && reductionWanted
         if (!videoTranscoder.isSupported || (!reencode && edits.isIdentity)) {
-            return pickedVideo(file, sourceBytes, source, workDirectory)
+            return pickedVideo(file, sourceBytes, source, workDirectory, reducible = reducible)
         }
         val path = files.child(workDirectory, TRANSCODED_VIDEO_NAME)
         files.createDirectory(workDirectory)
-        val transcoded = suspendRunCatching { videoTranscoder.transcode(file.uri, edits, reencode, path, onProgress) }
-        transcoded.onFailure { error ->
+        var reduced = reencode
+        var sizeBytes = transcodeInto(file, sourceBytes, edits, path, reduced, onProgress)
+            ?: return pickedVideo(file, sourceBytes, source, workDirectory, reducible = reducible)
+        if (sizeBytes > MessageLimits.MAX_FILE_BYTES && !reduced && reducible) {
+            // A stream copy cannot shrink a file: reduce it after all, once.
+            log.i { "A copy is still over the file limit; reducing it instead" }
+            suspendRunCatching { files.delete(path) }
+            reduced = true
+            sizeBytes = transcodeInto(file, sourceBytes, edits, path, reduced = true, onProgress = onProgress)
+                ?: return pickedVideo(file, sourceBytes, source, workDirectory, reducible = reducible)
+        }
+        if (sizeBytes > MessageLimits.MAX_FILE_BYTES) {
+            suspendRunCatching { files.delete(path) }
+            throw MessagePreparationException(
+                if (reducible) {
+                    // It was reduced as far as this device goes and still does not fit.
+                    MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES)
+                } else {
+                    MessageError.VideoTooLargeAsPicked(MessageLimits.MAX_FILE_BYTES)
+                },
+            )
+        }
+        return SendableVideo(path, DEFAULT_VIDEO_TYPE, sizeBytes, inspectVideo(path))
+    }
+
+    /**
+     * Runs the transcoder into [path] and answers the size it wrote; `null` when it could not do
+     * it but an untouched video within the file limit can still go as picked.
+     */
+    private suspend fun transcodeInto(
+        file: LocalFile,
+        sourceBytes: Long,
+        edits: VideoEdits,
+        path: String,
+        reduced: Boolean,
+        onProgress: (Float) -> Unit,
+    ): Long? {
+        val outcome = transcodePermits.withPermit {
+            suspendRunCatching { videoTranscoder.transcode(file.uri, edits, reduced, path, onProgress) }
+        }
+        outcome.onFailure { error ->
             log.w(error) { "Transcoding a video failed" }
             suspendRunCatching { files.delete(path) }
-            // A device that cannot encode this video still sends it as it is when nothing was cut.
-            if (edits.isIdentity && sourceBytes <= MessageLimits.MAX_FILE_BYTES) {
-                return pickedVideo(file, sourceBytes, source, workDirectory)
-            }
+        }
+        val error = outcome.exceptionOrNull()
+        if (error != null) {
+            val untouchedFits = edits.isIdentity && sourceBytes <= MessageLimits.MAX_FILE_BYTES
+            if (untouchedFits) return null
             throw MessagePreparationException(MessageError.FileUnreadable, error)
         }
         val sizeBytes = runCatching { files.size(path) }.getOrDefault(0L)
-        if (sizeBytes <= 0) throw MessagePreparationException(MessageError.FileUnreadable)
-        if (sizeBytes > MessageLimits.MAX_FILE_BYTES) {
-            suspendRunCatching { files.delete(path) }
-            throw MessagePreparationException(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))
-        }
-        return SendableVideo(path, DEFAULT_VIDEO_TYPE, sizeBytes, inspectVideo(path))
+        if (sizeBytes <= 0L) throw MessagePreparationException(MessageError.FileUnreadable)
+        return sizeBytes
     }
 
     /** The picked video copied as it is, within the file limit. */
@@ -359,9 +405,17 @@ internal class MessagePreparer(
         sourceBytes: Long,
         details: VideoDetails,
         workDirectory: String,
+        reducible: Boolean,
     ): SendableVideo {
         if (sourceBytes > MessageLimits.MAX_FILE_BYTES) {
-            throw MessagePreparationException(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))
+            // Nothing here could reduce it: the sender is told that, not just that a file is large.
+            throw MessagePreparationException(
+                if (reducible) {
+                    MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES)
+                } else {
+                    MessageError.VideoTooLargeAsPicked(MessageLimits.MAX_FILE_BYTES)
+                },
+            )
         }
         val contentType = MimeTypes.of(file.mimeType, file.name)?.takeIf { it.startsWith("video/") }
         val name = "0.${MimeTypes.safeExtension(file.name, fallback = "mp4")}"
@@ -506,6 +560,10 @@ internal class MessagePreparer(
     )
 
     private companion object {
+
+        /** How many videos one machine prepares at the same time (ADR 0028). */
+        const val MAX_CONCURRENT_PREPARATIONS = 2
+
         const val JPEG_QUALITY = 82
         const val HD_JPEG_QUALITY = 92
         const val THUMBNAIL_NAME = "0_thumb.jpg"

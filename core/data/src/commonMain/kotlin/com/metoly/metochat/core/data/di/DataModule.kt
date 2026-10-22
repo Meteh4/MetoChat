@@ -23,6 +23,7 @@ import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.media.PersistentMediaFileRepository
 import com.metoly.metochat.core.data.media.SupabaseMediaRepository
+import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.message.MessagePreparer
 import com.metoly.metochat.core.data.message.OfflineFirstComposerDraftRepository
 import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
@@ -57,6 +58,7 @@ import com.metoly.metochat.core.domain.location.repository.LocationRepository
 import com.metoly.metochat.core.domain.media.library.DeviceMediaSaver
 import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
+import com.metoly.metochat.core.domain.media.video.VideoCompressor
 import com.metoly.metochat.core.domain.message.repository.ComposerDraftRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
@@ -84,6 +86,10 @@ import org.koin.dsl.module
 
 public val dataModule: Module = module {
     includes(networkModule, databaseModule, platformDataModule)
+
+    // What this device can do to a video before it is sent — the platform transcoder is the one
+    // answer, so the editor's tools and the sender limits can never disagree (ADR 0028, ADR 0044).
+    single<VideoCompressor> { get<VideoTranscoder>() }
 
     single<CoroutineScope>(named(APPLICATION_SCOPE)) { CoroutineScope(SupervisorJob() + Dispatchers.Default) }
     single<Clock> { Clock.System }

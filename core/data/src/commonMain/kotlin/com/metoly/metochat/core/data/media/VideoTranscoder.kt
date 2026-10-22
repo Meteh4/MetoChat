@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.data.media
 
+import com.metoly.metochat.core.domain.media.video.VideoCompressor
 import com.metoly.metochat.core.model.media.VideoEdits
 
 /**
@@ -9,11 +10,14 @@ import com.metoly.metochat.core.model.media.VideoEdits
  * when asked, re-encoded to the quality level's picture size and bit rate
  * (`VideoCompressionPolicy`). Platform specific; the output is always MP4 with H.264 video and
  * AAC sound, which every player of the app reads.
+ *
+ * Also the platform's [VideoCompressor], so the editor learns from the same fact whether a video
+ * can be reduced here at all (ADR 0028, ADR 0044).
  */
-internal interface VideoTranscoder {
+internal interface VideoTranscoder : VideoCompressor {
 
-    /** `false` where videos are sent as picked (Desktop). */
-    val isSupported: Boolean
+    /** `false` where videos are sent as picked (the Desktop, ADR 0044). */
+    override val isSupported: Boolean
 
     /**
      * Writes [uri] to [outputPath] with [edits] applied. With [reencode] the picture is scaled to
@@ -31,7 +35,7 @@ internal interface VideoTranscoder {
     )
 }
 
-/** Platforms without a video toolkit (Desktop): videos are sent as picked. */
+/** Platforms without a video encoder: videos are sent as picked. */
 internal object NoVideoTranscoder : VideoTranscoder {
     override val isSupported: Boolean = false
 

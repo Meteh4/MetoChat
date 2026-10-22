@@ -47,6 +47,7 @@ import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.core.ui.time.PresenceStatusLabel
 import com.metoly.metochat.core.ui.time.presenceStatusFlow
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.videoSendNotice
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.media.fileKey
@@ -481,6 +482,7 @@ internal class ChatViewModel(
         val loaded = conversation as? ConversationState.Loaded
         val empty = messages.items.isEmpty()
         val viewerUserId = messages.viewerId?.let(::UserId)
+        val canCompressVideos = useCases.media.compressVideo.isSupported
         ChatUiState(
             peer = loaded?.preview?.toChatHeaderUi(
                 onlineUserIds = onlineUsers,
@@ -498,6 +500,15 @@ internal class ChatViewModel(
             mentionCandidates = loaded?.preview?.toMentionCandidates(viewerUserId) ?: persistentListOf(),
             canRecordVoice = useCases.media.startVoiceRecording.isSupported,
             canEditVideos = useCases.media.previewVideo.isSupported,
+            canCompressVideos = canCompressVideos,
+            hasUnsendableVideo = local.attachments.any { attachment ->
+                attachment.kind == AttachmentKind.Video &&
+                    videoSendNotice(
+                        attachment = attachment,
+                        preview = local.videoPreviews.firstOrNull { it.key == attachment.key },
+                        canCompressVideos = canCompressVideos,
+                    )?.isWarning == true
+            },
             videoPreviews = local.videoPreviews,
             openingDocumentKey = local.openingDocumentKey,
             isOffline = screen.isOffline,
@@ -528,6 +539,7 @@ internal class ChatViewModel(
         ChatUiState(
             canRecordVoice = useCases.media.startVoiceRecording.isSupported,
             canEditVideos = useCases.media.previewVideo.isSupported,
+            canCompressVideos = useCases.media.compressVideo.isSupported,
         ),
     )
 
@@ -1512,7 +1524,8 @@ internal class ChatViewModel(
         localState.update { local ->
             val current = local.attachments
             val (tooLarge, fitting) = files.partition { it.sizeBytes > sizeLimitOf(it, source) }
-            if (tooLarge.isNotEmpty()) problem = MessageError.FileTooLarge(tooLarge.minOf { sizeLimitOf(it, source) })
+            val rejected = tooLarge.minByOrNull { sizeLimitOf(it, source) }
+            if (rejected != null) problem = tooLargeErrorOf(rejected, source)
             val fresh = fitting.filter { file -> current.none { it.key == file.uri } }.distinctBy { it.uri }
             val room = (MessageLimits.MAX_IMAGES - current.size).coerceAtLeast(0)
             if (fresh.size > room) problem = MessageError.TooManyFiles(MessageLimits.MAX_IMAGES)
@@ -1544,15 +1557,26 @@ internal class ChatViewModel(
     }
 
     /**
-     * A picked video may be larger than a message's file where videos are compressed before they
-     * are sent (ADR 0028); everything else must fit the file limit as it is.
+     * A picked video may be larger than a message's file where videos are reduced before they are
+     * sent (ADR 0028); a device that sends videos as picked — the Desktop — must fit the limit at
+     * the pick, which on it is the only gate there is (ADR 0044).
      */
     private fun sizeLimitOf(file: LocalFile, source: AttachSource): Long =
-        if (useCases.media.previewVideo.isSupported && attachmentKindOf(file, source) == AttachmentKind.Video) {
-            MessageLimits.MAX_VIDEO_SOURCE_BYTES
+        if (isVideo(file, source)) useCases.media.compressVideo.maxSourceBytes else MessageLimits.MAX_FILE_BYTES
+
+    /**
+     * Why [file] was left out: a video that cannot be reduced on this device is not a file that
+     * happens to be large — nothing can be done about it here, and the words say so (ADR 0044).
+     */
+    private fun tooLargeErrorOf(file: LocalFile, source: AttachSource): MessageError =
+        if (isVideo(file, source) && !useCases.media.compressVideo.isSupported) {
+            MessageError.VideoTooLargeAsPicked(MessageLimits.MAX_FILE_BYTES)
         } else {
-            MessageLimits.MAX_FILE_BYTES
+            MessageError.FileTooLarge(sizeLimitOf(file, source))
         }
+
+    private fun isVideo(file: LocalFile, source: AttachSource): Boolean =
+        attachmentKindOf(file, source) == AttachmentKind.Video
 
     /**
      * Reads a staged video for the editor's video tools (frames for the trim strip and the tiles,
