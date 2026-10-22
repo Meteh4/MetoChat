@@ -383,6 +383,54 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun aGroupMessageRecordsTheMembersItCallsByName() = runTest(dispatcher) {
+        conversations.conversation.value = AppResult.Success(groupPreview(jane))
+        messages.timeline.emit(timeline())
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.SendMessage("Hi @Jane Doe, can you look?"))
+        runCurrent()
+
+        assertEquals(
+            listOf<MessageDraft>(MessageDraft.Text("Hi @Jane Doe, can you look?", mentions = listOf(jane.id))),
+            messages.sent,
+        )
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun aDirectChatMentionsNobodyEvenWhenTheTextNamesThePeer() = runTest(dispatcher) {
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline())
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.SendMessage("@Jane Doe, can you look?"))
+        runCurrent()
+
+        assertEquals(listOf<MessageDraft>(MessageDraft.Text("@Jane Doe, can you look?")), messages.sent)
+    }
+
+    @Test
+    fun theMentionPickerOffersEveryOtherMemberOfAGroup() = runTest(dispatcher) {
+        val me = UserProfile(id = UserId("me"), username = "me", displayName = "Me Myself")
+        conversations.conversation.value = AppResult.Success(groupPreview(me, jane))
+        messages.timeline.emit(timeline())
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+
+        assertEquals(listOf("jane"), viewModel.state.value.mentionCandidates.map { it.userId })
+        assertEquals("Jane Doe", viewModel.state.value.mentionCandidates.single().insertName)
+
+        // A direct chat has nobody else to call, so it offers no picker at all.
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.mentionCandidates.isEmpty())
+    }
+
+    @Test
     fun aDraftIsWrittenOnceTypingPausesAndClearedWhenItIsSent() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
         advanceUntilIdle()

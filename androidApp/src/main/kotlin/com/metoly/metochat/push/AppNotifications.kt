@@ -24,7 +24,7 @@ internal object AppNotifications {
      * but stayed invisible distinguishable from one that never arrived.
      */
     suspend fun show(context: Context, payload: PushPayload): Boolean = when (payload.type) {
-        PushPayload.TYPE_MESSAGE -> ConversationNotifications(context).show(payload)
+        PushPayload.TYPE_MESSAGE, PushPayload.TYPE_MENTION -> ConversationNotifications(context).show(payload)
         PushPayload.TYPE_FRIEND_REQUEST -> SocialNotifications(context).showFriendRequest(payload)
         PushPayload.TYPE_GROUP_MEMBER_ADDED -> SocialNotifications(context).showGroupMemberAdded(payload)
         else -> SocialNotifications(context).showGeneric(payload)

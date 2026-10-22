@@ -18,6 +18,8 @@ import kotlinx.serialization.Serializable
  * a reply.
  * @property editedAtMicros when the text or caption was last edited, `null` if never.
  * @property reactionsJson the reactions (`List<MessageReaction>`) as JSON, `null` when there are none.
+ * @property mentionsJson the group members the message calls by name (`List<UserId>`) as JSON,
+ *   `null` when it mentions nobody (ADR 0040).
  */
 @Serializable
 @Entity(
@@ -47,4 +49,6 @@ public data class MessageEntity(
     /** Whether the signed-in user starred the message. */
     @ColumnInfo(name = "is_starred", defaultValue = "0")
     val isStarred: Boolean = false,
+    @ColumnInfo(name = "mentions_json")
+    val mentionsJson: String? = null,
 )

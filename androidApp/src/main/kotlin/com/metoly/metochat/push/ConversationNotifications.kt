@@ -124,7 +124,14 @@ internal class ConversationNotifications(private val context: Context) {
             .setKey(payload.senderId ?: parts.senderName)
             .apply { parts.avatar?.let { setIcon(IconCompat.createWithBitmap(it)) } }
             .build()
-        val message = MessagingStyle.Message(payload.preview, payload.sentAtMillis, sender).apply {
+        // A mention says so in the line itself: the sender is already above it, and "Mentioned you"
+        // is the one thing that decides whether the notification is read now (ADR 0040).
+        val text = if (payload.isMention) {
+            context.getString(R.string.notification_mention_line, payload.preview)
+        } else {
+            payload.preview
+        }
+        val message = MessagingStyle.Message(text, payload.sentAtMillis, sender).apply {
             parts.picture?.let { setData(PICTURE_MIME_TYPE, it) }
             payload.messageId?.let { extras.putString(EXTRA_MESSAGE_ID, it) }
         }
@@ -136,7 +143,13 @@ internal class ConversationNotifications(private val context: Context) {
         val icon = parts.groupPhoto ?: parts.avatar.takeUnless { thread.isGroup }
         val notification = builder(thread, style, alert)
             .setContentTitle(thread.title ?: parts.senderName)
-            .setContentText(if (thread.isGroup) "${parts.senderName}: ${payload.preview}" else payload.preview)
+            .setContentText(
+                when {
+                    payload.isMention -> payload.body
+                    thread.isGroup -> "${parts.senderName}: ${payload.preview}"
+                    else -> payload.preview
+                },
+            )
             .setLargeIcon(icon)
             .addPerson(sender)
             .build()

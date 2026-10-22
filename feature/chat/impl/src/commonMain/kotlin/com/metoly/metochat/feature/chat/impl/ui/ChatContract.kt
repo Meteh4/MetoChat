@@ -25,6 +25,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MentionCandidateUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
@@ -167,6 +168,8 @@ internal data class ChatSearchUi(
  * @property isLoading no messages to show yet (first load).
  * @property items newest first.
  * @property attachments picked files that go out with the next send.
+ * @property mentionCandidates the other members of this group, for the composer's `@` picker
+ *   (ADR 0040); empty in a direct chat.
  * @property isPeerBlocked the signed-in user has blocked the peer of this direct chat: the
  *   composer gives way to the blocked bar until they unblock (ADR 0029).
  * @property canRecordVoice this device can record voice messages (the mic button is shown).
@@ -204,6 +207,7 @@ internal data class ChatUiState(
     val canLoadOlder: Boolean = false,
     val loadOlderStatus: LoadMoreStatus = LoadMoreStatus.Idle,
     val attachments: ImmutableList<StagedAttachmentUi> = persistentListOf(),
+    val mentionCandidates: ImmutableList<MentionCandidateUi> = persistentListOf(),
     val isPeerBlocked: Boolean = false,
     val canRecordVoice: Boolean = false,
     val canEditVideos: Boolean = false,

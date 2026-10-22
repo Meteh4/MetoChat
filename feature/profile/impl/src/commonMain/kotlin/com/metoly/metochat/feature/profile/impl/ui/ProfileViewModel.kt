@@ -153,6 +153,7 @@ internal class ProfileViewModel(
             messagesEnabled = preferences.messagesEnabled,
             groupsEnabled = preferences.groupsEnabled,
             friendRequestsEnabled = preferences.friendRequestsEnabled,
+            mentionsEnabled = preferences.mentionsEnabled,
             previewEnabled = preferences.previewEnabled,
             isSaving = isSaving,
         )
@@ -295,6 +296,7 @@ internal class ProfileViewModel(
             is ProfileAction.MessagesToggled -> save(current().copy(messagesEnabled = action.enabled))
             is ProfileAction.GroupsToggled -> save(current().copy(groupsEnabled = action.enabled))
             is ProfileAction.FriendRequestsToggled -> save(current().copy(friendRequestsEnabled = action.enabled))
+            is ProfileAction.MentionsToggled -> save(current().copy(mentionsEnabled = action.enabled))
             is ProfileAction.MessagePreviewToggled -> save(current().copy(previewEnabled = action.enabled))
             is ProfileAction.NotificationPermissionAnswered -> onPermissionAnswered(action.granted)
             is ProfileAction.ThemeSelected -> selectTheme(action.theme)

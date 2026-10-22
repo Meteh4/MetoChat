@@ -128,6 +128,7 @@ private fun NotificationPreferences.toDto(): NotificationPreferencesDto = Notifi
     groupsEnabled = groupsEnabled,
     friendRequestsEnabled = friendRequestsEnabled,
     previewEnabled = previewEnabled,
+    mentionsEnabled = mentionsEnabled,
 )
 
 private fun NotificationPreferencesDto.toDomain(): NotificationPreferences = NotificationPreferences(
@@ -135,4 +136,5 @@ private fun NotificationPreferencesDto.toDomain(): NotificationPreferences = Not
     groupsEnabled = groupsEnabled,
     friendRequestsEnabled = friendRequestsEnabled,
     previewEnabled = previewEnabled,
+    mentionsEnabled = mentionsEnabled,
 )

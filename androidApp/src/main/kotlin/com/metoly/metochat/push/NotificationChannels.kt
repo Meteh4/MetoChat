@@ -16,14 +16,19 @@ import com.metoly.metochat.R
 
 /**
  * The notification channels of the app (Android 8+), one per thing the user may want to silence on
- * its own in the system settings: direct messages, group chats and friend requests (ADR 0023).
- * `messages` is the id the app has used since ADR 0013, so existing choices survive.
+ * its own in the system settings: direct messages, group chats, mentions and friend requests
+ * (ADR 0023, ADR 0040). `messages` is the id the app has used since ADR 0013, so existing choices
+ * survive.
+ *
+ * Mentions have their own channel because being called by name is a different promise than "a
+ * group had something to say": the user can keep group chatter quiet and still be reached by name.
  */
 internal object NotificationChannels {
 
     const val MESSAGES: String = "messages"
     const val GROUPS: String = "groups"
     const val FRIEND_REQUESTS: String = "friend_requests"
+    const val MENTIONS: String = "mentions"
 
     /** Creates (or refreshes the names of) the channels; called on every process start. */
     fun create(context: Context) {
@@ -43,6 +48,13 @@ internal object NotificationChannels {
                     id = GROUPS,
                     name = R.string.notification_channel_groups,
                     description = R.string.notification_channel_groups_description,
+                    importance = NotificationManager.IMPORTANCE_HIGH,
+                ),
+                channel(
+                    context,
+                    id = MENTIONS,
+                    name = R.string.notification_channel_mentions,
+                    description = R.string.notification_channel_mentions_description,
                     importance = NotificationManager.IMPORTANCE_HIGH,
                 ),
                 channel(

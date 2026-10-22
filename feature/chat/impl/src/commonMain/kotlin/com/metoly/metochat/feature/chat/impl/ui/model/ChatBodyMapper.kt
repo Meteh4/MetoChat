@@ -26,9 +26,21 @@ import kotlinx.datetime.TimeZone
 /**
  * The body of a message, ready to render. [sentAt] and [timeZone] name the copies its files get on
  * this device, the way the viewer names a saved one (see [mediaCopyName]).
+ *
+ * @param mentions the members the message calls by name; [mentionNames] says how each of them is
+ *   written after `@`, and [viewerId] makes the reader's own mention the stronger one (ADR 0040).
  */
-internal fun MessageContent.toBodyUi(sentAt: Instant, timeZone: TimeZone): MessageBodyUi = when (this) {
-    is MessageContent.Text -> MessageBodyUi.Text(body)
+internal fun MessageContent.toBodyUi(
+    sentAt: Instant,
+    timeZone: TimeZone,
+    mentions: List<UserId> = emptyList(),
+    mentionNames: Map<String, String> = emptyMap(),
+    viewerId: UserId? = null,
+): MessageBodyUi = when (this) {
+    is MessageContent.Text -> MessageBodyUi.Text(
+        text = body,
+        mentions = mentionSpans(body = body, mentions = mentions, names = mentionNames, viewerId = viewerId),
+    )
     is MessageContent.Image -> MessageBodyUi.Images(persistentListOf(image.toImageUi(sentAt, timeZone)), caption)
     is MessageContent.MultiImage -> MessageBodyUi.Images(
         images.mapIndexed { position, image -> image.toImageUi(sentAt, timeZone, position, images.size) }.toImmutableList(),
@@ -84,6 +96,36 @@ internal fun MessageContent.toBodyUi(sentAt: Instant, timeZone: TimeZone): Messa
     is MessageContent.System -> MessageBodyUi.System(event)
     MessageContent.Unsupported -> MessageBodyUi.Unsupported
     MessageContent.Deleted -> MessageBodyUi.Deleted
+}
+
+/**
+ * Where each mention sits in [text]: the `@` and the documented name of every mentioned member,
+ * found at a word boundary. A name that is no longer in the text (an edit, or a member who renamed
+ * themselves) simply has no span — the bubble then shows plain text, never a highlight of nothing.
+ */
+internal fun mentionSpans(
+    text: String,
+    mentions: List<UserId>,
+    names: Map<String, String>,
+    viewerId: UserId?,
+): ImmutableList<MentionUi> {
+    if (text.isEmpty() || mentions.isEmpty() || names.isEmpty()) return persistentListOf()
+    val spans = ArrayList<MentionUi>(mentions.size)
+    mentions.forEach { userId ->
+        val name = names[userId.value]?.takeIf { it.isNotBlank() } ?: return@forEach
+        val token = "@$name"
+        var index = text.indexOf(token, ignoreCase = true)
+        while (index >= 0) {
+            val end = index + token.length
+            val startsToken = index == 0 || !text[index - 1].isLetterOrDigit()
+            val endsToken = end == text.length || !text[end].isLetterOrDigit()
+            if (startsToken && endsToken && spans.none { span -> index < span.end && end > span.start }) {
+                spans += MentionUi(start = index, end = end, isViewer = userId == viewerId)
+            }
+            index = text.indexOf(token, startIndex = index + 1, ignoreCase = true)
+        }
+    }
+    return spans.sortedBy { it.start }.toImmutableList()
 }
 
 /** The quote shown above a reply (and in the composer while replying). */

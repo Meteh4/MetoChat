@@ -35,9 +35,11 @@ internal fun Message.toEntity(): MessageEntity = MessageEntity(
     editedAtMicros = editedAt?.toEpochMicros(),
     reactionsJson = reactions.takeIf { it.isNotEmpty() }?.let { LocalJson.encodeToString(ReactionsSerializer, it) },
     isStarred = isStarred,
+    mentionsJson = mentions.takeIf { it.isNotEmpty() }?.let { LocalJson.encodeToString(MentionsSerializer, it) },
 )
 
 private val ReactionsSerializer = ListSerializer(MessageReaction.serializer())
+private val MentionsSerializer = ListSerializer(UserId.serializer())
 
 /** Content stored by another app version that this one cannot read becomes [MessageContent.Unsupported]. */
 internal fun MessageEntity.toDomain(): Message = Message(
@@ -59,6 +61,7 @@ internal fun MessageEntity.toDomain(): Message = Message(
     editedAt = editedAtMicros?.let(::instantOfEpochMicros),
     reactions = reactionsJson?.let { json -> decodeOrNull { LocalJson.decodeFromString(ReactionsSerializer, json) } }.orEmpty(),
     isStarred = isStarred,
+    mentions = mentionsJson?.let { json -> decodeOrNull { LocalJson.decodeFromString(MentionsSerializer, json) } }.orEmpty(),
 )
 
 /** Optional parts stored by another app version that this one cannot read are left out. */

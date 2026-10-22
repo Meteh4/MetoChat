@@ -79,7 +79,11 @@ internal class MessagePreparer(
         is MessageDraft.Text -> DeliveryPlan(
             content = MessageContent.Text(draft.text),
             uploads = emptyList(),
-            request = SendMessageRequestDto(kind = MessageKindDto.TEXT, body = draft.text),
+            request = SendMessageRequestDto(
+                kind = MessageKindDto.TEXT,
+                body = draft.text,
+                mentions = draft.mentions.map { it.value },
+            ),
         )
         is MessageDraft.Location -> DeliveryPlan(
             content = MessageContent.Location(draft.point, draft.label),

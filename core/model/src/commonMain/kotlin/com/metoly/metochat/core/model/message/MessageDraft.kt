@@ -7,6 +7,7 @@ import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaQuality
 import com.metoly.metochat.core.model.media.RecordedAudio
 import com.metoly.metochat.core.model.media.VideoEdits
+import com.metoly.metochat.core.model.user.UserId
 import kotlinx.serialization.Serializable
 
 /**
@@ -16,8 +17,17 @@ import kotlinx.serialization.Serializable
 @Serializable
 public sealed interface MessageDraft {
 
+    /**
+     * A text message.
+     *
+     * @property mentions the group members the text calls by name, in the order they are mentioned
+     *   (ADR 0040); empty in a direct chat, with attachments, and when the text names nobody.
+     */
     @Serializable
-    public data class Text(val text: String) : MessageDraft
+    public data class Text(
+        val text: String,
+        val mentions: List<UserId> = emptyList(),
+    ) : MessageDraft
 
     /**
      * One photo becomes an [MessageContent.Image], 2..10 photos an [MessageContent.MultiImage].

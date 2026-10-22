@@ -12,4 +12,5 @@ public data class NotificationPreferencesDto(
     @SerialName("groups_enabled") val groupsEnabled: Boolean = true,
     @SerialName("friend_requests_enabled") val friendRequestsEnabled: Boolean = true,
     @SerialName("preview_enabled") val previewEnabled: Boolean = true,
+    @SerialName("mentions_enabled") val mentionsEnabled: Boolean = true,
 )

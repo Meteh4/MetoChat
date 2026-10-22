@@ -7,6 +7,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.StickerArt
+import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
@@ -42,6 +43,19 @@ class MessageMapperTest {
     @Test
     fun textMessage() {
         assertEquals(MessageContent.Text("Hi"), dto(MessageKindDto.TEXT, body = "Hi").toContent())
+    }
+
+    @Test
+    fun aMentionKeepsTheIdsTheServerStored() {
+        val message = dto(MessageKindDto.TEXT, body = "Hi @Ada Lovelace")
+            .copy(mentionedUserIds = listOf("ada", "ada", "grace"))
+
+        assertEquals(listOf(UserId("ada"), UserId("grace")), message.toDomain().mentions)
+    }
+
+    @Test
+    fun aMessageWithoutMentionsCarriesNone() {
+        assertEquals(emptyList(), dto(MessageKindDto.TEXT, body = "Hi").toDomain().mentions)
     }
 
     @Test

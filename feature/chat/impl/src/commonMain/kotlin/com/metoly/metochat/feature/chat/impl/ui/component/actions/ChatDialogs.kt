@@ -29,6 +29,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_delete_selected_body
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_selected_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_dialog_cancel
 import com.metoly.metochat.feature.chat.impl.resources.chat_mute_always
+import com.metoly.metochat.feature.chat.impl.resources.chat_mute_dialog_mentions_note
 import com.metoly.metochat.feature.chat.impl.resources.chat_mute_dialog_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_mute_eight_hours
 import com.metoly.metochat.feature.chat.impl.resources.chat_mute_one_hour
@@ -109,6 +110,9 @@ internal fun SelectedMessagesDeletionDialog(
  * Asks how long notifications of this chat stay off. The choices are the mutes the server
  * understands — a duration, or "until I switch them back on" (a far-future instant) — as the
  * app's tiles, one tap each.
+ *
+ * The note under the title says the one thing a mute does not silence: a message that calls the
+ * reader by name (ADR 0040), which is also why the push chooses its mention channel.
  */
 @Composable
 internal fun MuteConversationDialog(
@@ -118,6 +122,9 @@ internal fun MuteConversationDialog(
     MetoAlertDialog(
         onDismissRequest = onDismiss,
         title = stringResource(Res.string.chat_mute_dialog_title),
+        // A mention still reaches the user: saying so here is the only place they look when they
+        // choose a duration (F-04, ADR 0040).
+        body = stringResource(Res.string.chat_mute_dialog_mentions_note),
         icon = MetoIcons.NotificationsOff,
         tint = MetoSettingColors.Notifications,
         dismiss = MetoDialogAction(text = stringResource(Res.string.chat_dialog_cancel), onClick = onDismiss),

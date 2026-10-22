@@ -67,6 +67,8 @@
     <string name="groups_members_preview_one_more">%1$s and 1 other</string>
     <string name="groups_members_preview_more">%1$s and %2$d others</string>
     <string name="groups_notifications_on">On</string>
+    <!-- Under the notifications tile, exactly like the chat's mute dialog. -->
+    <string name="groups_notifications_mentions_note">Mentions still reach you unless you turn them off in Settings.</string>
     <string name="groups_notifications_muted">Muted until you turn them back on</string>
     <string name="groups_notifications_muted_until">Muted until %1$s</string>
     <string name="groups_notifications_muted_until_day">Muted until %1$s, %2$s</string>

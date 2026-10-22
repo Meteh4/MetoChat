@@ -44,6 +44,8 @@ import com.metoly.metochat.core.ui.resources.ui_notification_document
 import com.metoly.metochat.core.ui.resources.ui_notification_group_body
 import com.metoly.metochat.core.ui.resources.ui_notification_group_untitled
 import com.metoly.metochat.core.ui.resources.ui_notification_location
+import com.metoly.metochat.core.ui.resources.ui_notification_mention_body
+import com.metoly.metochat.core.ui.resources.ui_notification_mention_group_body
 import com.metoly.metochat.core.ui.resources.ui_notification_new_message
 import com.metoly.metochat.core.ui.resources.ui_notification_photo
 import com.metoly.metochat.core.ui.resources.ui_notification_photos
@@ -71,6 +73,10 @@ private val BannerElevation: Dp = 4.dp
  *
  * A newer announcement replaces the one on screen instead of queueing behind it: a burst of
  * messages should not make the user wait for banners they already read.
+ *
+ * A mention says so in the body, worded like its push (ADR 0040): the banner is the only channel
+ * while the app is on screen (and on desktop, where there is no push at all), so a mention in a
+ * muted chat has to reach the user here too.
  */
 @Stable
 public class MetoNotificationBannerState {
@@ -138,14 +144,21 @@ private fun MetoNotificationBanner(
     } else {
         sender.displayNameOrNickname()
     }
-    val body = if (notification.isGroup && sender != null) {
-        stringResource(
-            Res.string.ui_notification_group_body,
-            sender.displayNameOrNickname(),
-            notification.description(),
+    val description = notification.description()
+    val senderName = sender.displayNameOrNickname()
+    val body = when {
+        notification.isMention && notification.isGroup && sender != null -> stringResource(
+            Res.string.ui_notification_mention_group_body,
+            senderName,
+            description,
         )
-    } else {
-        notification.description()
+        notification.isMention -> stringResource(Res.string.ui_notification_mention_body, description)
+        notification.isGroup && sender != null -> stringResource(
+            Res.string.ui_notification_group_body,
+            senderName,
+            description,
+        )
+        else -> description
     }
 
     Surface(

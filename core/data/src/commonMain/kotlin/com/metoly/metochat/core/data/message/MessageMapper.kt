@@ -44,6 +44,7 @@ internal fun MessageDto.toDomain(): Message = Message(
     editedAt = editedAt,
     reactions = reactions.map { MessageReaction(userId = UserId(it.userId), emoji = it.emoji) },
     isStarred = starred,
+    mentions = mentionedUserIds.map(::UserId).distinct(),
 )
 
 /** A quote; once the quoted message was deleted for everyone it shows nothing of it. */

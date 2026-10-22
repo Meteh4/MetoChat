@@ -194,6 +194,7 @@ internal data class NotificationSettingsUiState(
     val messagesEnabled: Boolean = true,
     val groupsEnabled: Boolean = true,
     val friendRequestsEnabled: Boolean = true,
+    val mentionsEnabled: Boolean = true,
     val previewEnabled: Boolean = true,
     val isSaving: Boolean = false,
 )
@@ -312,6 +313,10 @@ internal sealed interface ProfileAction {
 
     @Serializable
     data class FriendRequestsToggled(val enabled: Boolean) : ProfileAction
+
+    /** A mention stops overriding the group switch and the chat's mute (ADR 0040). */
+    @Serializable
+    data class MentionsToggled(val enabled: Boolean) : ProfileAction
 
     @Serializable
     data class MessagePreviewToggled(val enabled: Boolean) : ProfileAction

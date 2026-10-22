@@ -4,6 +4,7 @@
 // The database triggers (`20261016120000_notifications.sql`, `20261023120000_read_receipt_push.sql`)
 // forward identifiers through pg_net:
 //   { "type": "message",            "conversation_id": …, "message_id": …, "sender_id": … }
+//     (the function turns a message that mentions a recipient into a `mention` push, ADR 0040)
 //   { "type": "friend_request",     "friendship_id": …, "requester_id": …, "addressee_id": … }
 //   { "type": "group_member_added", "conversation_id": …, "member_id": …, "actor_id": … }
 //   { "type": "conversation_read",  "conversation_id": …, "user_id": … }
@@ -18,6 +19,7 @@ import { RestClient, inFilter } from "../_shared/rest.ts";
 import {
   friendRequestNotification,
   groupMemberAddedNotification,
+  mentionNotification,
   messageNotification,
   type AttachmentRow,
   type ConversationRow,
@@ -45,6 +47,12 @@ interface DeviceRow {
 interface ParticipantRow {
   user_id: string;
   muted_until: string | null;
+}
+
+/** One row of `message_mentions`: who a message calls by name (ADR 0040). */
+interface MentionRow {
+  message_id: string;
+  user_id: string;
 }
 
 interface Recipient {
@@ -130,14 +138,12 @@ async function handleMessage(
     conversation_id: `eq.${conversationId}`,
     select: "user_id,muted_until",
   });
-  const now = Date.now();
-  const recipients = participants.filter((participant) =>
-    participant.user_id !== message.sender_id && !isMuted(participant.muted_until, now)
-  );
-  if (recipients.length === 0) return { delivered: 0, reason: "nobody_to_notify" };
+  // Everyone but the sender is a candidate; who actually receives what is decided below.
+  const others = participants.filter((participant) => participant.user_id !== message.sender_id);
+  if (others.length === 0) return { delivered: 0, reason: "nobody_to_notify" };
 
-  const recipientIds = recipients.map((participant) => participant.user_id);
-  const [senders, preferences, devices, attachment] = await Promise.all([
+  const recipientIds = others.map((participant) => participant.user_id);
+  const [senders, preferences, mentions, devices, attachment] = await Promise.all([
     rest.select<ProfileRow>("profiles", {
       id: `eq.${message.sender_id}`,
       select: "id,username,display_name,avatar_url",
@@ -148,9 +154,15 @@ async function handleMessage(
       messages_enabled: boolean;
       groups_enabled: boolean;
       preview_enabled: boolean;
+      mentions_enabled: boolean;
     }>("notification_preferences", {
       user_id: inFilter(recipientIds),
-      select: "user_id,messages_enabled,groups_enabled,preview_enabled",
+      select: "user_id,messages_enabled,groups_enabled,preview_enabled,mentions_enabled",
+    }),
+    // A mention is stored beside the message (ADR 0040); only these rows make one.
+    rest.select<MentionRow>("message_mentions", {
+      message_id: `eq.${message.id}`,
+      select: "message_id,user_id",
     }),
     loadDevices(rest, recipientIds),
     loadFirstAttachment(rest, message),
@@ -161,20 +173,43 @@ async function handleMessage(
     preferences.map((row) => [row.user_id, isGroup ? row.groups_enabled : row.messages_enabled]),
   );
   const previewAllowed = new Map(preferences.map((row) => [row.user_id, row.preview_enabled]));
+  const mentionsAllowed = new Map(preferences.map((row) => [row.user_id, row.mentions_enabled]));
+  const mentionedIds = new Set(mentions.map((row) => row.user_id));
 
-  // A missing preferences row means "everything on" (`get_notification_preferences` materializes
-  // the defaults when the app first reads them).
-  const receiving = recipients.filter((participant) => allowedBySwitch.get(participant.user_id) ?? true);
+  /**
+   * A mention of this recipient that their own switch still allows. A missing preferences row
+   * means "everything on", like the other switches.
+   */
+  const isMentioned = (participant: ParticipantRow): boolean =>
+    mentionedIds.has(participant.user_id) && (mentionsAllowed.get(participant.user_id) ?? true);
+
+  const now = Date.now();
+  // A mention is a call by name: it overrides the conversation's mute and the group switch, which
+  // are about chatter, not about being called out. Everything else follows those two.
+  const receiving = others.filter((participant) => {
+    if (isMentioned(participant)) return true;
+    if (isMuted(participant.muted_until, now)) return false;
+    return allowedBySwitch.get(participant.user_id) ?? true;
+  });
   if (receiving.length === 0) return { delivered: 0, reason: "disabled_by_preference" };
 
   const delivery = await Promise.all(receiving.map(async (participant) => {
-    const content = messageNotification({
-      message,
-      conversation,
-      sender,
-      previewEnabled: previewAllowed.get(participant.user_id) ?? true,
-      attachment,
-    });
+    const mentioned = isMentioned(participant);
+    const content = mentioned
+      ? mentionNotification({
+        message,
+        conversation,
+        sender,
+        previewEnabled: previewAllowed.get(participant.user_id) ?? true,
+        attachment,
+      })
+      : messageNotification({
+        message,
+        conversation,
+        sender,
+        previewEnabled: previewAllowed.get(participant.user_id) ?? true,
+        attachment,
+      });
     if (!content) return 0;
     return await deliver(config, rest, participant.user_id, devices, {
       title: content.title,
@@ -182,7 +217,8 @@ async function handleMessage(
       // The parts an app needs to draw the conversation itself (Android, ADR 0023); `title` and
       // `body` stay for older apps. Empty values are left out: FCM data is text only.
       data: withoutEmpty({
-        type: "message",
+        // `mention` is what puts the notification on its own Android channel (ADR 0040).
+        type: mentioned ? "mention" : "message",
         conversation_id: content.conversationId,
         message_id: message.id,
         sender_id: message.sender_id,

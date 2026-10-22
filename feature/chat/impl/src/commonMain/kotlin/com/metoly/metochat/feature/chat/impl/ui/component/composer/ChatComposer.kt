@@ -33,8 +33,11 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -48,12 +51,14 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import com.metoly.metochat.core.designsystem.component.MetoMessageField
+import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.validation.MessageValidator
 import com.metoly.metochat.feature.chat.impl.platform.sendsOnEnterKey
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_attach
+import com.metoly.metochat.feature.chat.impl.resources.chat_action_mention
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_record
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_save_edit
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_send
@@ -63,11 +68,13 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_composer_editing
 import com.metoly.metochat.feature.chat.impl.resources.chat_composer_replying_to
 import com.metoly.metochat.feature.chat.impl.resources.chat_input_caption_placeholder
 import com.metoly.metochat.feature.chat.impl.resources.chat_input_placeholder
+import com.metoly.metochat.feature.chat.impl.resources.chat_mention_close
 import com.metoly.metochat.feature.chat.impl.resources.chat_recording_send
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_you
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ReplyQuote
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MentionCandidateUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
 import com.metoly.metochat.feature.chat.impl.ui.model.VideoPreviewUi
@@ -94,6 +101,9 @@ private val MessageInputTransformation: InputTransformation = InputTransformatio
  * - With an empty field and nothing attached, the button records a voice message
  *   ([ComposerActions.onRecordRequested]); while recording, the field turns into a [RecordingBar]
  *   and the button sends the recording.
+ * - In a group, typing `@` (or tapping the `@` button) lists the other members above the field
+ *   ([MentionSuggestions]); picking one writes its name into the text, and that text is what the
+ *   sent message mentions (ADR 0040) — the composer keeps no hidden selection to drift from it.
  */
 @Composable
 internal fun ChatComposer(
@@ -104,6 +114,7 @@ internal fun ChatComposer(
     recording: () -> RecordingUi?,
     mode: ComposerModeUi,
     peerName: String,
+    mentionCandidates: ImmutableList<MentionCandidateUi>,
     isAttachMenuOpen: Boolean,
     pickers: AttachmentPickers,
     focusRequester: FocusRequester,
@@ -114,6 +125,53 @@ internal fun ChatComposer(
     val isRecording by remember(recording) { derivedStateOf { recording() != null } }
     val currentOnTextChanged by rememberUpdatedState(actions.onTextChanged)
     val editing = mode as? ComposerModeUi.Editing
+    val haptics = rememberMetoHaptics()
+
+    // What is being typed after the `@` (null when nothing is), which member is highlighted, and
+    // the fragment the user closed with Escape so it does not reopen by itself.
+    var mention by remember(state) { mutableStateOf<MentionDraft?>(null) }
+    var highlightedIndex by remember(state) { mutableIntStateOf(0) }
+    var dismissedQuery by remember(state) { mutableStateOf<String?>(null) }
+    var isFieldFocused by remember(state) { mutableStateOf(false) }
+
+    LaunchedEffect(state, mentionCandidates) {
+        snapshotFlow { Triple(state.text.toString(), state.selection.start, state.selection.end) }
+            .distinctUntilChanged()
+            .collect { (text, start, end) ->
+                val collapsed = start == end
+                val draft = if (collapsed) mentionDraftAt(text, start, mentionCandidates, dismissedQuery) else null
+                if (draft?.query != mention?.query) highlightedIndex = 0
+                mention = draft
+            }
+    }
+
+    val pickMention: (MentionCandidateUi) -> Unit = { member ->
+        val draft = mention
+        if (draft != null) {
+            val token = member.token()
+            val end = state.selection.start
+            state.edit {
+                replace(draft.start, end, token)
+                val cursor = draft.start + token.length
+                // Leave the cursor after what was just written, ready for the next word.
+                if (cursor >= length) placeCursorAfterCharAt(length - 1) else placeCursorBeforeCharAt(cursor)
+            }
+            haptics.selectionChanged()
+            dismissedQuery = null
+            mention = null
+        }
+    }
+
+    /** Writes an `@` where the cursor is, which is what opens the list in the first place. */
+    val startMention: () -> Unit = {
+        val start = state.selection.min
+        val end = state.selection.max
+        state.edit { replace(start, end, "@") }
+        dismissedQuery = null
+        mention = mentionDraftAt(state.text.toString(), state.selection.start, mentionCandidates)
+        // Tapping the button must not take the keyboard with it: the field keeps the caret.
+        focusRequester.requestFocus()
+    }
 
     LaunchedEffect(state) {
         // Every edit counts (typing heartbeat and the draft), not only blank/non-blank switches.
@@ -131,91 +189,161 @@ internal fun ChatComposer(
     }
 
     val motion = MaterialTheme.motionScheme
-    MetoMessageField(
-        state = state,
-        placeholder = stringResource(
-            if (attachments.isEmpty() || editing != null) Res.string.chat_input_placeholder else Res.string.chat_input_caption_placeholder,
-        ),
-        inputTransformation = MessageInputTransformation,
-        header = {
-            Column {
-                AnimatedVisibility(
-                    visible = isAttachMenuOpen && !isRecording,
-                    enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
-                    exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
-                ) {
-                    AttachChoices(
-                        pickers = pickers,
-                        onPickMedia = actions.onPickMedia,
-                        onTakePhoto = actions.onTakePhoto,
-                        onPickDocuments = actions.onPickDocuments,
-                        onPickAudio = actions.onPickAudio,
-                        onPickLocation = actions.onPickLocation,
-                        onPickSticker = actions.onPickSticker,
-                        onPickPoll = actions.onPickPoll,
-                    )
-                }
-                ComposerModeBar(
-                    mode = if (isRecording) ComposerModeUi.Compose else mode,
-                    peerName = peerName,
-                    onCancel = actions.onCancelMode,
+    // The one rule for "the picker is on screen": the field has the caret, no recording or attach
+    // menu is in the way, and this is a plain text send (a caption and an edit mention nobody).
+    val isMentionListVisible = mention != null && isFieldFocused && !isRecording && !isAttachMenuOpen &&
+        editing == null && attachments.isEmpty()
+    Column(
+        modifier = modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm),
+    ) {
+        // Keeps the last list while it collapses, so the rows do not vanish mid-animation.
+        val lastMention = remember { arrayOfNulls<MentionDraft>(1) }
+        if (mention != null) lastMention[0] = mention
+        AnimatedVisibility(
+            visible = isMentionListVisible,
+            enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+            exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
+        ) {
+            lastMention[0]?.let { shown ->
+                MentionSuggestions(
+                    draft = shown,
+                    highlightedIndex = highlightedIndex,
+                    onPick = pickMention,
                 )
-                AnimatedVisibility(
-                    visible = attachments.isNotEmpty() && !isRecording && editing == null,
-                    enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
-                    exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
-                ) {
-                    StagedAttachments(
-                        attachments = attachments,
-                        videoPreviews = videoPreviews,
-                        onRemove = actions.onRemoveAttachment,
-                        onOpen = actions.onOpenAttachment,
-                        modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.md),
-                    )
-                }
             }
-        },
-        replacement = if (isRecording) {
-            { RecordingBar(recording = recording, onCancel = { actions.onStopRecording(false) }) }
-        } else {
-            null
-        },
-        trailingIcon = if (editing != null || isRecording) {
-            null
-        } else {
-            { AttachButton(isMenuOpen = isAttachMenuOpen, onClick = actions.onToggleAttachMenu) }
-        },
-        action = {
-            val showMic = canRecordVoice && editing == null && !hasText && attachments.isEmpty() && !isRecording
-            ComposerButton(
-                icon = when {
-                    showMic -> ComposerIcon.Mic
-                    editing != null -> ComposerIcon.Save
-                    else -> ComposerIcon.Send
-                },
-                isRecording = isRecording,
-                enabled = isRecording || showMic || canSend,
-                onClick = {
-                    when {
-                        isRecording -> actions.onStopRecording(true)
-                        showMic -> actions.onRecordRequested()
-                        else -> send()
+        }
+        MetoMessageField(
+            state = state,
+            placeholder = stringResource(
+                if (attachments.isEmpty() || editing != null) Res.string.chat_input_placeholder else Res.string.chat_input_caption_placeholder,
+            ),
+            inputTransformation = MessageInputTransformation,
+            header = {
+                Column {
+                    AnimatedVisibility(
+                        visible = isAttachMenuOpen && !isRecording,
+                        enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                        exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
+                    ) {
+                        AttachChoices(
+                            pickers = pickers,
+                            onPickMedia = actions.onPickMedia,
+                            onTakePhoto = actions.onTakePhoto,
+                            onPickDocuments = actions.onPickDocuments,
+                            onPickAudio = actions.onPickAudio,
+                            onPickLocation = actions.onPickLocation,
+                            onPickSticker = actions.onPickSticker,
+                            onPickPoll = actions.onPickPoll,
+                        )
                     }
-                },
-            )
-        },
-        modifier = modifier
-            .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)
-            .focusRequester(focusRequester)
-            .onFocusChanged { focus -> actions.onFieldFocusChanged(focus.isFocused || focus.hasFocus) }
-            // Desktop: Enter sends, Shift+Enter is a new line (the field gets only the latter).
-            .onPreviewKeyEvent { event ->
-                val isPlainEnter = (event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed
-                if (!sendsOnEnterKey || !isPlainEnter || isRecording) return@onPreviewKeyEvent false
-                if (event.type == KeyEventType.KeyDown && canSend) send()
-                true
+                    ComposerModeBar(
+                        mode = if (isRecording) ComposerModeUi.Compose else mode,
+                        peerName = peerName,
+                        onCancel = actions.onCancelMode,
+                    )
+                    AnimatedVisibility(
+                        visible = attachments.isNotEmpty() && !isRecording && editing == null,
+                        enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                        exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
+                    ) {
+                        StagedAttachments(
+                            attachments = attachments,
+                            videoPreviews = videoPreviews,
+                            onRemove = actions.onRemoveAttachment,
+                            onOpen = actions.onOpenAttachment,
+                            modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.md),
+                        )
+                    }
+                }
             },
-    )
+            replacement = if (isRecording) {
+                { RecordingBar(recording = recording, onCancel = { actions.onStopRecording(false) }) }
+            } else {
+                null
+            },
+            trailingIcon = if (editing != null || isRecording) {
+                null
+            } else {
+                {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (mentionCandidates.isNotEmpty() && attachments.isEmpty()) {
+                            MentionButton(
+                                isListOpen = isMentionListVisible,
+                                onClick = {
+                                    val open = mention
+                                    if (open != null) {
+                                        // The same button closes it, and the fragment stays closed
+                                        // until the text around it changes (like Escape).
+                                        dismissedQuery = open.query
+                                        mention = null
+                                    } else {
+                                        startMention()
+                                    }
+                                },
+                            )
+                        }
+                        AttachButton(isMenuOpen = isAttachMenuOpen, onClick = actions.onToggleAttachMenu)
+                    }
+                }
+            },
+            action = {
+                val showMic = canRecordVoice && editing == null && !hasText && attachments.isEmpty() && !isRecording
+                ComposerButton(
+                    icon = when {
+                        showMic -> ComposerIcon.Mic
+                        editing != null -> ComposerIcon.Save
+                        else -> ComposerIcon.Send
+                    },
+                    isRecording = isRecording,
+                    enabled = isRecording || showMic || canSend,
+                    onClick = {
+                        when {
+                            isRecording -> actions.onStopRecording(true)
+                            showMic -> actions.onRecordRequested()
+                            else -> send()
+                        }
+                    },
+                )
+            },
+            modifier = Modifier
+                .fillMaxWidth()
+                .focusRequester(focusRequester)
+                .onFocusChanged { focus ->
+                    isFieldFocused = focus.isFocused || focus.hasFocus
+                    actions.onFieldFocusChanged(isFieldFocused)
+                }
+                // Desktop: Enter sends, Shift+Enter is a new line (the field gets only the latter).
+                .onPreviewKeyEvent { event ->
+                    val list = if (isMentionListVisible) mention else null
+                    if (list != null && event.type == KeyEventType.KeyDown) {
+                        when (event.key) {
+                            Key.DirectionDown, Key.DirectionUp -> {
+                                val count = list.matches.size
+                                if (count == 0) return@onPreviewKeyEvent true
+                                val step = if (event.key == Key.DirectionDown) 1 else -1
+                                highlightedIndex = (highlightedIndex + step).mod(count)
+                                return@onPreviewKeyEvent true
+                            }
+                            Key.Escape -> {
+                                dismissedQuery = list.query
+                                mention = null
+                                return@onPreviewKeyEvent true
+                            }
+                            Key.Enter, Key.NumPadEnter -> {
+                                // The list may have shrunk since the highlight moved (a member left).
+                                val picked = list.matches.getOrNull(highlightedIndex) ?: list.matches.firstOrNull()
+                                if (picked != null) pickMention(picked)
+                                return@onPreviewKeyEvent true
+                            }
+                        }
+                    }
+                    val isPlainEnter = (event.key == Key.Enter || event.key == Key.NumPadEnter) && !event.isShiftPressed
+                    if (!sendsOnEnterKey || !isPlainEnter || isRecording) return@onPreviewKeyEvent false
+                    if (event.type == KeyEventType.KeyDown && canSend) send()
+                    true
+                },
+        )
+    }
 }
 
 /** Send, record or save, inside the field's end cap; the new icon pops in as the old one shrinks away. */
@@ -308,6 +436,20 @@ private fun AttachButton(isMenuOpen: Boolean, onClick: () -> Unit) {
                 ),
             )
         }
+    }
+}
+
+/** The `@` button: opens the member list, or closes it when it is open. */
+@Composable
+private fun MentionButton(isListOpen: Boolean, onClick: () -> Unit) {
+    IconButton(onClick = onClick) {
+        Icon(
+            painter = painterResource(MetoIcons.AlternateEmail),
+            contentDescription = stringResource(
+                if (isListOpen) Res.string.chat_mention_close else Res.string.chat_action_mention,
+            ),
+            tint = if (isListOpen) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }
 

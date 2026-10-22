@@ -55,6 +55,9 @@ public data class ConversationEntity(
     val lastMessageFileName: String?,
     @ColumnInfo(name = "last_message_duration_ms")
     val lastMessageDurationMillis: Long?,
+    /** Whether the newest message calls the signed-in user by name (ADR 0040); not drawn in the list. */
+    @ColumnInfo(name = "last_message_mentions_me", defaultValue = "0")
+    val lastMessageMentionsMe: Boolean = false,
     @ColumnInfo(name = "kind", defaultValue = "'direct'")
     val kind: String = "direct",
     @ColumnInfo(name = "title")

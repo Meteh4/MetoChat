@@ -92,6 +92,8 @@
     <string name="profile_notifications_title">Notifications</string>
     <string name="profile_notifications_messages">Direct messages</string>
     <string name="profile_notifications_groups">Group messages</string>
+    <string name="profile_notifications_mentions">Mentions</string>
+    <string name="profile_notifications_mentions_description">Messages that call you by name reach you even in muted chats and when group messages are off.</string>
     <string name="profile_notifications_friend_requests">Friend requests</string>
     <string name="profile_notifications_preview">Show message text</string>
     <string name="profile_notifications_preview_description">Off: a notification says what kind of message arrived, never what it says.</string>

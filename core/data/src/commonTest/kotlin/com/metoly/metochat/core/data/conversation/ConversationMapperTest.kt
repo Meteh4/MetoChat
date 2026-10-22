@@ -100,4 +100,41 @@ class ConversationMapperTest {
         assertTrue(preview.isPinned)
         assertEquals(preview, preview.toEntity().toDomain())
     }
+
+    @Test
+    fun aMentionOfTheReaderReachesTheChatListRow() {
+        val dto = ConversationPreviewDto(
+            conversationId = "group-id",
+            createdAt = Instant.parse("2026-10-10T09:00:00Z"),
+            conversationKind = "group",
+            lastMessageId = "message-id",
+            lastMessageSenderId = "member-id",
+            lastMessageKind = "text",
+            lastMessageBody = "Ada, can you look?",
+            lastMessageCreatedAt = Instant.parse("2026-10-22T09:00:00Z"),
+            lastMessageMentionsMe = true,
+        )
+
+        val preview = dto.toDomain()
+
+        assertTrue(preview.lastMessage?.mentionsMe == true)
+        // The stored copy keeps it, like every other chat-list field (ADR 0040).
+        assertEquals(preview, preview.toEntity().toDomain())
+    }
+
+    @Test
+    fun anOlderServerWithoutTheMentionColumnReadsAsNotMentioned() {
+        val dto = ConversationPreviewDto(
+            conversationId = "group-id",
+            createdAt = Instant.parse("2026-10-10T09:00:00Z"),
+            conversationKind = "group",
+            lastMessageId = "message-id",
+            lastMessageSenderId = "member-id",
+            lastMessageKind = "text",
+            lastMessageBody = "Morning",
+            lastMessageCreatedAt = Instant.parse("2026-10-22T09:00:00Z"),
+        )
+
+        assertEquals(false, dto.toDomain().lastMessage?.mentionsMe)
+    }
 }

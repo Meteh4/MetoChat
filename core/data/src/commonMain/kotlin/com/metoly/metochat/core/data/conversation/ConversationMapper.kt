@@ -70,6 +70,7 @@ private fun ConversationPreviewDto.lastMessagePreview(): LastMessagePreview? {
         attachmentCount = (lastMessageAttachmentCount ?: 0).coerceAtLeast(0),
         fileName = lastMessageFileName,
         durationMillis = lastMessageDurationMs,
+        mentionsMe = lastMessageMentionsMe,
     )
 }
 

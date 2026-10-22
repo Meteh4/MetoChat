@@ -198,6 +198,43 @@ export function messageNotification(options: {
   };
 }
 
+/**
+ * A message that calls this recipient by name (ADR 0040).
+ *
+ * A mention is addressed to one person, so its wording names them rather than the chat: the title
+ * is the group's name (it is always a group), and the body says who called and, while previews are
+ * on, what they said. The mention rows are the only source of this notification: a message that
+ * merely contains an `@` belongs to `messageNotification`.
+ */
+export function mentionNotification(options: {
+  message: MessageRow;
+  conversation: ConversationRow | null;
+  sender: ProfileRow | null;
+  previewEnabled: boolean;
+  attachment?: AttachmentRow | null;
+}): MessageNotificationContent | null {
+  const preview = messagePreview(options.message, options.previewEnabled);
+  if (preview === null) return null;
+
+  const senderName = personName(options.sender, "Someone");
+  const title = groupTitle(options.conversation);
+  const called = `${senderName} mentioned you`;
+  const attachment = options.attachment ?? null;
+
+  return {
+    title,
+    body: options.previewEnabled ? `${called}: ${preview}` : called,
+    deepLink: `metochat://chat/${options.message.conversation_id}`,
+    conversationId: options.message.conversation_id,
+    senderName,
+    preview,
+    isGroup: true,
+    conversationTitle: title,
+    attachment: notificationAttachment(options.message, attachment, options.previewEnabled),
+    bundledStickerId: bundledStickerId(options.message, attachment, options.previewEnabled),
+  };
+}
+
 export function friendRequestNotification(requester: ProfileRow | null): NotificationContent {
   return {
     title: personName(requester, "Someone"),

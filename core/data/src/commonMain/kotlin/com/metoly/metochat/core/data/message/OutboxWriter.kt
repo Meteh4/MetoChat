@@ -13,6 +13,7 @@ import com.metoly.metochat.core.database.entity.OutboxEntity
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
@@ -92,6 +93,7 @@ private fun OutboxRecord.toEntity(): OutboxEntity = OutboxEntity(
 
 private fun OutboxEntity.toRecord(): OutboxRecord? = runCatching {
     val failure = failureJson?.let { LocalJson.decodeFromString(serializer<MessageError>(), it) }
+    val delivery = LocalJson.decodeFromString(Delivery.serializer(), deliveryJson)
     OutboxRecord(
         message = OutgoingMessage(
             clientId = ClientMessageId(clientId),
@@ -99,7 +101,10 @@ private fun OutboxEntity.toRecord(): OutboxRecord? = runCatching {
             content = LocalJson.decodeFromString(serializer<MessageContent>(), contentJson),
             createdAt = instantOfEpochMicros(createdAtMicros),
             status = failure?.let { OutgoingMessageStatus.Failed(it) } ?: OutgoingMessageStatus.Sending,
+            // The mentions are part of the draft (ADR 0040), so an outbox row written before they
+            // existed simply has none.
+            mentions = (delivery.draft as? MessageDraft.Text)?.mentions.orEmpty(),
         ),
-        delivery = LocalJson.decodeFromString(Delivery.serializer(), deliveryJson),
+        delivery = delivery,
     )
 }.getOrNull()

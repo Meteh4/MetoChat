@@ -65,7 +65,7 @@ class MetoFirebaseMessagingService : FirebaseMessagingService() {
         }
         // Between pushes the chat may still be "on screen" in a paused app (it comes back to it).
         val onScreen = payload.conversationId?.let(AndroidPushSession::isConversationOnScreen) == true
-        if (type == PushPayload.TYPE_MESSAGE && onScreen) {
+        if ((type == PushPayload.TYPE_MESSAGE || type == PushPayload.TYPE_MENTION) && onScreen) {
             log.i { "FCM delivered a message of the chat that is open; nothing to show." }
             return
         }

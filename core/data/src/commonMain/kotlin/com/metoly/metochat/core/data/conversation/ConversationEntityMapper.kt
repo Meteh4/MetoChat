@@ -40,6 +40,9 @@ internal fun ConversationPreview.toEntity(): ConversationEntity = ConversationEn
     lastMessageAttachmentCount = lastMessage?.attachmentCount ?: 0,
     lastMessageFileName = lastMessage?.fileName,
     lastMessageDurationMillis = lastMessage?.durationMillis,
+    // Kept although the chat list does not draw it: the stored copy must equal the row the server
+    // sent, so a future reader of the cache sees the same conversation the banner decided on.
+    lastMessageMentionsMe = lastMessage?.mentionsMe ?: false,
     kind = kind.value,
     title = title,
     currentUserRole = currentUserRole?.value,
@@ -99,6 +102,7 @@ private fun ConversationEntity.lastMessagePreview(): LastMessagePreview? {
         attachmentCount = lastMessageAttachmentCount,
         fileName = lastMessageFileName,
         durationMillis = lastMessageDurationMillis,
+        mentionsMe = lastMessageMentionsMe,
     )
 }
 

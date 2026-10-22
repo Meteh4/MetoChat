@@ -49,7 +49,13 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onLongClick
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
@@ -62,6 +68,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_message_deleted_mine
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_deleted_peer
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_deselect_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_failed
+import com.metoly.metochat.feature.chat.impl.resources.chat_message_mentions_you
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_retry
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_select_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_unsupported
@@ -91,6 +98,15 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private const val MAX_WIDTH_FRACTION = 0.8f
+
+/** How strongly a mentioned name stands out of the text. */
+private const val MENTION_ALPHA = 0.14f
+
+/**
+ * The reader's own mention: 18 % instead of the 28 % that failed AA once the words keep the
+ * bubble's own colour — the worst combination (own bubble, dark theme) measures 4.77:1.
+ */
+private const val MENTION_VIEWER_ALPHA = 0.18f
 private const val SENDING_ALPHA = 0.7f
 private const val HIGHLIGHT_ALPHA = 0.18f
 
@@ -174,6 +190,10 @@ internal fun MessageBubble(
         if (isSelected) Res.string.chat_message_deselect_label else Res.string.chat_message_select_label,
     )
     val replyActionLabel = stringResource(Res.string.chat_reply_swipe_hint)
+    // The highlight is colour and weight, which a screen reader cannot see; when the message calls
+    // the reader by name, say so once, as a state of the bubble (F-19).
+    val mentionsViewer = (message.body as? MessageBodyUi.Text)?.mentions?.any { it.isViewer } == true
+    val mentionDescription = stringResource(Res.string.chat_message_mentions_you)
     val highlight by animateColorAsState(
         targetValue = if (isHighlighted) colors.primary.copy(alpha = HIGHLIGHT_ALPHA) else Color.Transparent,
         animationSpec = motion.defaultEffectsSpec(),
@@ -239,6 +259,7 @@ internal fun MessageBubble(
                                     true
                                 }
                             }
+                            if (mentionsViewer) stateDescription = mentionDescription
                             customActions = if (message.messageId != null && isActive && !isSelectionMode) {
                                 listOf(
                                     CustomAccessibilityAction(replyActionLabel) {
@@ -378,6 +399,42 @@ private fun QuotedBubbleLayout(
     }
 }
 
+/**
+ * The text with every mention it carries highlighted (ADR 0040): a tint marks the called name
+ * without a badge or a second line, and the reader's own mention adds weight and an underline, so
+ * "who was this for" is answered by the eye before the words are read.
+ *
+ * The words keep the bubble's own text colour. Painting them in the accent over a tint of that same
+ * accent is what drove the span below the 4.5:1 AA floor in three of the four theme/bubble
+ * combinations (F-18): the tint alone measures 5.21–11.64:1 for the bubble's own colour, and weight
+ * plus underline is a second signal that survives colour blindness.
+ */
+@Composable
+private fun MessageBodyUi.Text.highlightedText(isMine: Boolean, contentColor: Color): AnnotatedString {
+    if (mentions.isEmpty()) return AnnotatedString(text)
+    // The bubble's own text colour is the accent on a received bubble and onPrimaryContainer on the
+    // user's own one; the reader's mention is its stronger tint, not a different colour.
+    val tint = if (isMine) contentColor else MaterialTheme.colorScheme.primary
+    val background = tint.copy(alpha = MENTION_ALPHA)
+    val viewerBackground = tint.copy(alpha = MENTION_VIEWER_ALPHA)
+    return remember(this, background, viewerBackground) {
+        buildAnnotatedString {
+            append(text)
+            mentions.forEach { mention ->
+                addStyle(
+                    SpanStyle(
+                        background = if (mention.isViewer) viewerBackground else background,
+                        fontWeight = FontWeight.SemiBold,
+                        textDecoration = if (mention.isViewer) TextDecoration.Underline else null,
+                    ),
+                    start = mention.start,
+                    end = mention.end,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun BubbleBody(
     message: MessageItemUi,
@@ -409,11 +466,17 @@ private fun BubbleBody(
             (fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.defaultEffectsSpec()))
                 .using(SizeTransform(clip = true) { _, _ -> motion.defaultSpatialSpec() })
         },
+        // The mention spans are not part of what the body *is*: the member names arrive a frame
+        // after the messages, and that must not crossfade every mentioned text into itself.
+        contentKey = { body -> if (body is MessageBodyUi.Text) body.text else body },
         label = "MessageBody",
     ) { body ->
         when (body) {
             is MessageBodyUi.Text -> Column(modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)) {
-                Text(text = body.text, style = MaterialTheme.typography.bodyLarge)
+                Text(
+                    text = body.highlightedText(isMine = message.isMine, contentColor = contentColor),
+                    style = MaterialTheme.typography.bodyLarge,
+                )
                 MessageMeta(
                     message.time,
                     message.status,

@@ -32,6 +32,8 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_error_unknown
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_friend_requests
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_groups
+import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_mentions
+import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_mentions_description
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_messages
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_no_push_disabled
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_permission_action
@@ -82,6 +84,14 @@ internal fun NotificationSettingsSection(
                     checked = settings.groupsEnabled,
                     enabled = !settings.isSaving,
                     onCheckedChange = { onAction(ProfileAction.GroupsToggled(it)) },
+                )
+                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+                NotificationSwitchRow(
+                    title = stringResource(Res.string.profile_notifications_mentions),
+                    description = stringResource(Res.string.profile_notifications_mentions_description),
+                    checked = settings.mentionsEnabled,
+                    enabled = !settings.isSaving,
+                    onCheckedChange = { onAction(ProfileAction.MentionsToggled(it)) },
                 )
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
                 NotificationSwitchRow(

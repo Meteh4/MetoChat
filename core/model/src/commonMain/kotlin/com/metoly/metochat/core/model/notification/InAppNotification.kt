@@ -23,6 +23,8 @@ import kotlinx.serialization.Serializable
  *   without a name yet, which the UI then describes itself).
  * @property text the message text (the server shortens long ones), empty for media without a caption.
  * @property attachmentCount number of files (the photos of an album).
+ * @property isMention whether that message calls the signed-in user by name, which is why it was
+ *   announced even if the chat is muted or its notifications are off (ADR 0040).
  */
 @Serializable
 public data class InAppNotification(
@@ -36,4 +38,5 @@ public data class InAppNotification(
     val attachmentCount: Int = 0,
     @Serializable(with = InstantIso8601Serializer::class)
     val receivedAt: Instant,
+    val isMention: Boolean = false,
 )
