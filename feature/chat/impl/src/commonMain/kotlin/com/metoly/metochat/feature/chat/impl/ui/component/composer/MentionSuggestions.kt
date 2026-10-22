@@ -41,6 +41,9 @@ private const val VISIBLE_ROWS = 5
 /** A name longer than this is not a mention being typed, it is an ordinary sentence with an `@`. */
 private const val MAX_QUERY_LENGTH = 32
 
+/** One row shape for the whole list, so the picker reuses its composables while scrolling. */
+private const val CONTENT_TYPE_MEMBER = "mention_member"
+
 private val RowHeight = 52.dp
 private val AvatarSize = 32.dp
 
@@ -131,7 +134,11 @@ internal fun MentionSuggestions(
             state = listState,
             modifier = Modifier.heightIn(max = RowHeight * VISIBLE_ROWS).padding(vertical = MetoSpacing.xxs),
         ) {
-            itemsIndexed(draft.matches, key = { _, member -> member.userId }) { index, member ->
+            itemsIndexed(
+                draft.matches,
+                key = { _, member -> member.userId },
+                contentType = { _, _ -> CONTENT_TYPE_MEMBER },
+            ) { index, member ->
                 MentionRow(
                     member = member,
                     isHighlighted = index == highlightedIndex,
