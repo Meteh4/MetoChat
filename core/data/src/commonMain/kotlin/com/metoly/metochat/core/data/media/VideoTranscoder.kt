@@ -12,11 +12,11 @@ import com.metoly.metochat.core.model.media.VideoEdits
  * AAC sound, which every player of the app reads.
  *
  * Also the platform's [VideoCompressor], so the editor learns from the same fact whether a video
- * can be reduced here at all (ADR 0043).
+ * can be reduced here at all (ADR 0028, ADR 0044).
  */
 internal interface VideoTranscoder : VideoCompressor {
 
-    /** `false` where videos are sent as picked (Desktop without a local `ffmpeg`, ADR 0043). */
+    /** `false` where videos are sent as picked (the Desktop, ADR 0044). */
     override val isSupported: Boolean
 
     /**
@@ -34,18 +34,6 @@ internal interface VideoTranscoder : VideoCompressor {
         onProgress: (Float) -> Unit,
     )
 }
-
-/**
- * The tools are here but cannot write H.264 (a distro build without `libx264`, ADR 0043): the app
- * says the video cannot be reduced instead of failing the send with "unreadable".
- */
-internal class EncoderUnavailableException(message: String, cause: Throwable? = null) : Exception(message, cause)
-
-/** There is not enough room on this device to write the outgoing video (ADR 0043). */
-internal class InsufficientSpaceException(
-    val neededBytes: Long,
-    val availableBytes: Long,
-) : Exception("Not enough space: $neededBytes bytes needed, $availableBytes available")
 
 /** Platforms without a video encoder: videos are sent as picked. */
 internal object NoVideoTranscoder : VideoTranscoder {

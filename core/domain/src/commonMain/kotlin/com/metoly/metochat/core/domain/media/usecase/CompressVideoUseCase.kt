@@ -6,7 +6,7 @@ import com.metoly.metochat.core.domain.media.video.VideoCompressor
 import com.metoly.metochat.core.domain.validation.MessageLimits
 
 /**
- * What this device can do to a video before it is sent (ADR 0028, ADR 0043): whether it can be
+ * What this device can do to a video before it is sent (ADR 0028, ADR 0044): whether it can be
  * trimmed and reduced at all, and how large a picked video may therefore be.
  *
  * The editor asks [isSupported] to decide between its video tools and an honest "sent as picked"

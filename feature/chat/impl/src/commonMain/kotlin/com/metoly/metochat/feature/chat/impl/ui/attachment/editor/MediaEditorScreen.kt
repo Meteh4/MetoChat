@@ -278,8 +278,7 @@ private suspend fun withSize(text: String, attachment: StagedAttachmentUi, previ
 
 /**
  * About how many bytes the staged video comes to when sent as it is staged, from what was read
- * of it; `null` until its length is known. An HDR video is never re-encoded (ADR 0043 §3), so its
- * estimate stays at the source's own rate.
+ * of it; `null` until its length is known.
  */
 internal fun StagedAttachmentUi.estimatedSentBytes(preview: VideoPreviewUi?): Long? {
     val sourceDuration = preview?.durationMillis?.takeIf { it > 0 } ?: return null
@@ -291,7 +290,5 @@ internal fun StagedAttachmentUi.estimatedSentBytes(preview: VideoPreviewUi?): Lo
         durationMillis = edits.keptDurationMillis(sourceDuration),
         quality = quality,
         muted = edits.muted,
-        // An HDR picture is copied as recorded, so the estimate cannot promise a reduction.
-        allowsReencoding = preview?.isHdr != true,
     )
 }

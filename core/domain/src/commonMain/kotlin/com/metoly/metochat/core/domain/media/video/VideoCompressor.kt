@@ -3,17 +3,13 @@
 package com.metoly.metochat.core.domain.media.video
 
 /**
- * Whether this device can rewrite a video on its way out (ADR 0028, ADR 0043): keep a part of it,
+ * Whether this device can rewrite a video on its way out (ADR 0028, ADR 0044): keep a part of it,
  * leave its sound out, and reduce its picture to the chosen quality level.
  *
- * Every phone can (Media3 Transformer, AVFoundation). The Desktop can when a local `ffmpeg` is
- * found there (`JvmVideoTranscoder`); without one it sends videos exactly as they were picked,
- * which the media editor says out loud and the sender limit accounts for
- * ([com.metoly.metochat.core.domain.media.usecase.CompressVideoUseCase.maxSourceBytes]).
- *
- * `true` here means the platform has the tools, not that a particular video will come out smaller:
- * a build without an H.264 encoder, an HDR picture and a full disk each end with their own words
- * at send time rather than a silent degrade (ADR 0043 §3).
+ * Every phone can (Media3 Transformer, AVFoundation). The Desktop cannot: the JDK has no video
+ * toolkit, and the app bundles none, so a desktop video leaves exactly as it was picked — within
+ * the file limit — and the media editor says so before the send (ADR 0044), with the limit
+ * accounted for by [com.metoly.metochat.core.domain.media.usecase.CompressVideoUseCase.maxSourceBytes].
  */
 public interface VideoCompressor {
 

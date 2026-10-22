@@ -73,10 +73,9 @@
     <string name="chat_message_unsupported">This message needs a newer version of MetoChat.</string>
     <string name="chat_error_too_many_files">You can attach up to %1$d files at once.</string>
     <string name="chat_error_file_too_large">Files can be at most %1$s.</string>
-    <string name="chat_error_video_too_large_as_picked">This video is over %1$s and cannot be made smaller on this device. Pick a smaller one or send it from another device.</string>
+    <string name="chat_error_video_too_large_as_picked">This video is over %1$s, the most one message can carry, and this device cannot make it smaller. Pick a smaller video or send it from a phone.</string>
     <string name="chat_error_unsupported_file">This file type can't be sent.</string>
     <string name="chat_error_file_unreadable">A file couldn't be read.</string>
-    <string name="chat_error_storage_full">There is not enough space on this device to prepare this message. Free some space and try again.</string>
     <string name="chat_error_invalid_location">This location is not valid.</string>
     <string name="chat_error_media_not_found">This file is no longer available.</string>
     <string name="chat_error_recording_permission">Allow microphone access in Settings to record voice messages.</string>
@@ -581,9 +580,9 @@
     <string name="chat_media_editor_trim_hint">Drag the handles to choose the part that is sent. Tap inside to look at a moment.</string>
     <string name="chat_media_editor_trim_too_large">Too large to send: keep less of the video.</string>
     <string name="chat_media_editor_trim_discard_body">The part you chose of this video will be lost.</string>
-    <!-- Videos that go out as they were picked (ADR 0043) -->
-    <string name="chat_media_editor_video_as_picked">Sent as picked, %1$s. This device cannot reduce videos.</string>
-    <string name="chat_media_editor_video_as_picked_too_large">Too large to send: %1$s, and this device cannot reduce videos (limit %2$s).</string>
+    <!-- Videos that go out as they were picked (ADR 0044) -->
+    <string name="chat_media_editor_video_as_picked">Sent as picked, %1$s. This device cannot trim or reduce videos.</string>
+    <string name="chat_media_editor_video_as_picked_too_large">Too large to send: %1$s, and this device cannot make a video smaller (limit %2$s).</string>
     <string name="chat_media_editor_video_too_large_to_send">Still too large to send: %1$s (limit %2$s). Keep less of the video.</string>
     <string name="chat_attachment_video_duration">%1$s long</string>
     <string name="chat_archived_banner">Archived. New messages wait here, out of your chat list.</string>

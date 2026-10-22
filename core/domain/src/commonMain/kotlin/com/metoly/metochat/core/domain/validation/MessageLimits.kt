@@ -46,7 +46,7 @@ public object MessageLimits {
     /**
      * A picked video may be this large where videos are reduced before they are sent
      * (ADR 0028): what is uploaded is the reduced copy, which must fit [MAX_FILE_BYTES]. A device
-     * that cannot reduce videos accepts [MAX_FILE_BYTES] only (ADR 0043).
+     * that cannot reduce videos accepts [MAX_FILE_BYTES] only (ADR 0044).
      */
     public const val MAX_VIDEO_SOURCE_BYTES: Long = 2L * 1024 * 1024 * 1024
 

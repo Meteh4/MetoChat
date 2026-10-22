@@ -35,7 +35,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.VideoPreviewUi
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** What the editor says about a staged video before it is sent (ADR 0043). */
+/** What the editor says about a staged video before it is sent (ADR 0044). */
 internal enum class VideoSendState {
 
     /** The video goes out exactly as picked, and fits: it is not reduced on this device. */
@@ -49,7 +49,7 @@ internal enum class VideoSendState {
 }
 
 /**
- * The line the media editor shows under the video (ADR 0043): which of [VideoSendState]s holds,
+ * The line the media editor shows under the video (ADR 0044): which of [VideoSendState]s holds,
  * how large the outgoing video is and the most one file may be.
  */
 @Immutable
@@ -71,7 +71,7 @@ internal data class VideoSendNotice(
  * anywhere else.
  *
  * Nothing is said while the video is still being read: the only number available then is the
- * picked file's, and a warning raised on it would be withdrawn a second later (ADR 0043 §4).
+ * picked file's, and a warning raised on it would be withdrawn a second later (ADR 0044 §4).
  */
 internal fun videoSendNotice(
     attachment: StagedAttachmentUi,

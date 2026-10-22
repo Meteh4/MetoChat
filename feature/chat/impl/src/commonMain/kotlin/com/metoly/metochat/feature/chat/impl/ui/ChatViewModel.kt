@@ -1558,14 +1558,15 @@ internal class ChatViewModel(
 
     /**
      * A picked video may be larger than a message's file where videos are reduced before they are
-     * sent (ADR 0028, ADR 0043); everything else must fit the file limit as it is.
+     * sent (ADR 0028); a device that sends videos as picked — the Desktop — must fit the limit at
+     * the pick, which on it is the only gate there is (ADR 0044).
      */
     private fun sizeLimitOf(file: LocalFile, source: AttachSource): Long =
         if (isVideo(file, source)) useCases.media.compressVideo.maxSourceBytes else MessageLimits.MAX_FILE_BYTES
 
     /**
      * Why [file] was left out: a video that cannot be reduced on this device is not a file that
-     * happens to be large — nothing can be done about it here, and the words say so (ADR 0043).
+     * happens to be large — nothing can be done about it here, and the words say so (ADR 0044).
      */
     private fun tooLargeErrorOf(file: LocalFile, source: AttachSource): MessageError =
         if (isVideo(file, source) && !useCases.media.compressVideo.isSupported) {
@@ -1601,7 +1602,6 @@ internal class ChatViewModel(
                 width = preview.width,
                 height = preview.height,
                 frames = preview.frames.map(::VideoFrameUi).toImmutableList(),
-                isHdr = preview.isHdr,
             )
             localState.update { local ->
                 if (local.attachments.none { it.key == key }) return@update local

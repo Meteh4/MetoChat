@@ -5,11 +5,9 @@ package com.metoly.metochat.core.data.message
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.media.AudioInspector
-import com.metoly.metochat.core.data.media.EncoderUnavailableException
 import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.media.ImageDimensions
 import com.metoly.metochat.core.data.media.ImageSize
-import com.metoly.metochat.core.data.media.InsufficientSpaceException
 import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.media.MimeTypes
 import com.metoly.metochat.core.data.media.NoVideoTranscoder
@@ -76,7 +74,7 @@ internal class MessagePreparer(
 
     private val log = Logger.withTag("MessagePreparer")
 
-    /** One machine: two videos sent at once are prepared one after the other (ADR 0043 §3). */
+    /** One machine: two videos sent at once are prepared one after the other (ADR 0028). */
     private val transcodePermits = Semaphore(MAX_CONCURRENT_PREPARATIONS)
 
     /**
@@ -333,9 +331,8 @@ internal class MessagePreparer(
         val source = inspectVideo(file.uri)
         val edits = draft.edits
         val overLimit = sourceBytes > MessageLimits.MAX_FILE_BYTES
-        // Only a re-encode makes a file smaller, and an HDR picture is never re-encoded: an 8-bit
-        // copy of it is worse than a large one (ADR 0043 §3).
-        val reducible = videoTranscoder.isSupported && !source.isHdr
+        // Only a re-encode makes a file smaller, and a device that cannot encode sends it as picked.
+        val reducible = videoTranscoder.isSupported
         val reductionWanted = overLimit || VideoCompressionPolicy.needsReencoding(
             shortSide = source.shortSide,
             bitsPerSecond = VideoCompressionPolicy.bitsPerSecond(sourceBytes, source.durationMillis),
@@ -351,7 +348,7 @@ internal class MessagePreparer(
         var sizeBytes = transcodeInto(file, sourceBytes, edits, path, reduced, onProgress)
             ?: return pickedVideo(file, sourceBytes, source, workDirectory, reducible = reducible)
         if (sizeBytes > MessageLimits.MAX_FILE_BYTES && !reduced && reducible) {
-            // A stream copy cannot shrink a file: reduce it after all, once (ADR 0043 §3).
+            // A stream copy cannot shrink a file: reduce it after all, once.
             log.i { "A copy is still over the file limit; reducing it instead" }
             suspendRunCatching { files.delete(path) }
             reduced = true
@@ -373,10 +370,8 @@ internal class MessagePreparer(
     }
 
     /**
-     * Runs the transcoder into [path] and answers the size it wrote; `null` when the tools could
-     * not do it but an untouched video within the file limit can still go as picked. A full disk
-     * and a build without H.264 have words of their own, so a sender is never told "unreadable"
-     * for something the app can explain (ADR 0043 §3).
+     * Runs the transcoder into [path] and answers the size it wrote; `null` when it could not do
+     * it but an untouched video within the file limit can still go as picked.
      */
     private suspend fun transcodeInto(
         file: LocalFile,
@@ -396,13 +391,8 @@ internal class MessagePreparer(
         val error = outcome.exceptionOrNull()
         if (error != null) {
             val untouchedFits = edits.isIdentity && sourceBytes <= MessageLimits.MAX_FILE_BYTES
-            when {
-                error is InsufficientSpaceException -> throw MessagePreparationException(MessageError.StorageFull, error)
-                error is EncoderUnavailableException && !untouchedFits ->
-                    throw MessagePreparationException(MessageError.VideoTooLargeAsPicked(MessageLimits.MAX_FILE_BYTES), error)
-                untouchedFits -> return null
-                else -> throw MessagePreparationException(MessageError.FileUnreadable, error)
-            }
+            if (untouchedFits) return null
+            throw MessagePreparationException(MessageError.FileUnreadable, error)
         }
         val sizeBytes = runCatching { files.size(path) }.getOrDefault(0L)
         if (sizeBytes <= 0L) throw MessagePreparationException(MessageError.FileUnreadable)
@@ -571,7 +561,7 @@ internal class MessagePreparer(
 
     private companion object {
 
-        /** How many videos one machine prepares at the same time (ADR 0043 §3). */
+        /** How many videos one machine prepares at the same time (ADR 0028). */
         const val MAX_CONCURRENT_PREPARATIONS = 2
 
         const val JPEG_QUALITY = 82

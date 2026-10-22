@@ -11,7 +11,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 /**
- * The limit that follows from what a device can do (ADR 0043): a video that cannot be reduced must
+ * The limit that follows from what a device can do (ADR 0044): a video that cannot be reduced must
  * fit the upload limit already, one that can is reduced to fit it.
  */
 class CompressVideoUseCaseTest {

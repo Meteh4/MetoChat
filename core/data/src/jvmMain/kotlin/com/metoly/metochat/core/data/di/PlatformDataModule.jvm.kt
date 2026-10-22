@@ -11,9 +11,8 @@ import com.metoly.metochat.core.data.location.DeviceLocationProvider
 import com.metoly.metochat.core.data.location.UnsupportedDeviceLocationProvider
 import com.metoly.metochat.core.data.media.AudioInspector
 import com.metoly.metochat.core.data.media.JvmAudioInspector
-import com.metoly.metochat.core.data.media.JvmVideoInspector
-import com.metoly.metochat.core.data.media.JvmVideoToolkit
-import com.metoly.metochat.core.data.media.JvmVideoTranscoder
+import com.metoly.metochat.core.data.media.NoVideoInspector
+import com.metoly.metochat.core.data.media.NoVideoTranscoder
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.media.recording.JvmVoiceRecorder
@@ -25,6 +24,7 @@ import com.metoly.metochat.core.data.sticker.JvmStickerBackgroundRemover
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.data.user.JvmDeviceIdentity
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
+import com.metoly.metochat.core.domain.media.video.NoVideoToolkit
 import com.metoly.metochat.core.domain.media.video.VideoToolkit
 import com.metoly.metochat.core.domain.notification.DesktopNotificationService
 import com.metoly.metochat.core.domain.notification.PushMessaging
@@ -43,11 +43,12 @@ internal actual val platformDataModule: Module = module {
     single<CoroutineDispatcher>(named(IO_DISPATCHER)) { Dispatchers.IO }
     single<DevicePreferencesDataSource> { JvmDevicePreferencesDataSource() }
     single<NetworkMonitor> { JvmNetworkMonitor(scope = get(named(APPLICATION_SCOPE))) }
-    // Videos are read, trimmed, muted and reduced with a local ffmpeg where there is one, and sent
-    // as picked where there is not (ADR 0043): nothing is bundled with the app.
-    single<VideoInspector> { JvmVideoInspector(ioDispatcher = get(named(IO_DISPATCHER))) }
-    single<VideoToolkit> { JvmVideoToolkit(ioDispatcher = get(named(IO_DISPATCHER))) }
-    single<VideoTranscoder> { JvmVideoTranscoder(ioDispatcher = get(named(IO_DISPATCHER))) }
+    // The JDK has no video toolkit: a desktop video is sent exactly as it was picked, within the
+    // file limit, and the editor says so before the send (ADR 0044). Nothing is bundled and
+    // nothing has to be installed.
+    single<VideoInspector> { NoVideoInspector }
+    single<VideoToolkit> { NoVideoToolkit }
+    single<VideoTranscoder> { NoVideoTranscoder }
     single<AudioInspector> { JvmAudioInspector }
     single<VoiceRecorder> { JvmVoiceRecorder(files = get(), scope = get(named(APPLICATION_SCOPE))) }
     // Desktop computers rarely know where they are: the location picker starts from the map.

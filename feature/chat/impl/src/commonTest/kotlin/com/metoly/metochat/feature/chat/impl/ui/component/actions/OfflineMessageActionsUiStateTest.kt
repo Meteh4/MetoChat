@@ -103,7 +103,7 @@ class OfflineMessageActionsUiStateTest {
         )
 
         // A staged video that is known to be too large holds the send back, with a reason on
-        // screen (ADR 0043 §4).
+        // screen (ADR 0044 §4).
         assertFalse(
             canSendFromComposer(
                 hasText = true,

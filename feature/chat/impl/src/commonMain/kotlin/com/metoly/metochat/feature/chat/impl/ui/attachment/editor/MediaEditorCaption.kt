@@ -33,7 +33,7 @@ import org.jetbrains.compose.resources.stringResource
  * is already here, and a caption typed here waits in the composer when the editor is closed.
  *
  * [notice] sits above the strip while the shown video has something to say about its size — that
- * it goes out as picked, or that it is too large to send (ADR 0043).
+ * it goes out as picked, or that it is too large to send (ADR 0044).
  */
 @Composable
 internal fun MediaEditorBottomBar(

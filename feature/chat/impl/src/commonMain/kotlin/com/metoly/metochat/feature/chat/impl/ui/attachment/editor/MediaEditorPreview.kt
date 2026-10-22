@@ -81,7 +81,7 @@ internal class MediaPreviewActions(
  * back, the counter, and the file's quality and tools (a photo's crop, drawing and text; a
  * video's sound and trim where videos can be edited, [canEditVideos]). The strip and the caption
  * sit at the bottom, with [noticeOf]'s line when the current video needs a word about its size
- * (ADR 0043). Pages keep clear of both, so a whole photo is always in view.
+ * (ADR 0044). Pages keep clear of both, so a whole photo is always in view.
  */
 @Composable
 internal fun MediaEditorPreview(

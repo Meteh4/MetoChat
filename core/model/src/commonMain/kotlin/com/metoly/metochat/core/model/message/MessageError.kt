@@ -26,17 +26,10 @@ public sealed interface MessageError {
 
     /**
      * A video is bigger than the upload limit and this device cannot reduce videos before sending
-     * them (ADR 0043): the sender picks a smaller video or sends it from a device that can.
+     * them (ADR 0044): the sender picks a smaller video or sends it from a device that can.
      */
     @Serializable
     public data class VideoTooLargeAsPicked(val maxBytes: Long) : MessageError
-
-    /**
-     * There is not enough room on this device to write the file that would be sent (a video being
-     * reduced, ADR 0043): the sender frees some space and tries again.
-     */
-    @Serializable
-    public data object StorageFull : MessageError
 
     /** A file has the wrong type for the message (e.g. a PDF picked as a photo). */
     @Serializable

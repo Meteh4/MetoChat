@@ -133,7 +133,7 @@ private fun AttachmentTile(
 /**
  * A video: the frame its sent part starts at under the play glyph and the length of that part,
  * or the video glyph, its name and how large it is until it has been read (or where videos are
- * not read at all — a device without a video toolkit, ADR 0043, where the size is the only thing
+ * not read at all — a device without a video toolkit, ADR 0044, where the size is the only thing
  * that can be said about what will be sent).
  */
 @Composable

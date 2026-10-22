@@ -994,7 +994,7 @@ class ChatViewModelTest {
         assertEquals(listOf(large.uri), viewModel.state.value.attachments.map { it.key })
         assertTrue(viewModel.state.value.canCompressVideos)
         // Nothing was read of it, so the picked size is all there is: the composer holds the send
-        // back with a reason instead of letting it fail after the tap (ADR 0043 §4).
+        // back with a reason instead of letting it fail after the tap (ADR 0044 §4).
         assertTrue(viewModel.state.value.hasUnsendableVideo)
         assertTrue(effects.isEmpty())
     }

@@ -1,7 +1,14 @@
 <!--suppress SpellCheckingInspection -->
-# ADR 0043: Desktop video — a local `ffmpeg` where there is one, and an honest "sent as picked" where there is not
 
-- **Status:** Accepted
+> **Superseded by [ADR 0044](0044-desktop-videos-as-picked.md).** The Desktop no longer uses a local
+> `ffmpeg`: a desktop video is sent exactly as it was picked, within the 50 MB limit, with the
+> editor, the composer and the refusal saying so before the tap. This document is kept as the record
+> of the decision, its alternatives and what it cost — the reason it was reverted is §1 and §5 of
+> the superseding ADR.
+
+# ADR 0043 (superseded): Desktop video — a local `ffmpeg` where there is one, and an honest "sent as picked" where there is not
+
+- **Status:** Superseded by [ADR 0044](0044-desktop-videos-as-picked.md)
 - **Date:** 2026-10-22
 - **Amends:** [ADR 0028](0028-video-tools.md) §3 (Desktop) and its "another desktop video stack" alternative
 

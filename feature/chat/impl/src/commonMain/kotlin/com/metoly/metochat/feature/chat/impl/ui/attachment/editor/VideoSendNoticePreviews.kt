@@ -13,7 +13,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.validation.MessageLimits
 
-/** The editor's line about a video's size over the black the player sits on (ADR 0043). */
+/** The editor's line about a video's size over the black the player sits on (ADR 0044). */
 @Composable
 private fun NoticePreview(notice: VideoSendNotice, darkTheme: Boolean) {
     MetoChatTheme(darkTheme = darkTheme) {

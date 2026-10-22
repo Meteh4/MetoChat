@@ -88,7 +88,7 @@ public val dataModule: Module = module {
     includes(networkModule, databaseModule, platformDataModule)
 
     // What this device can do to a video before it is sent — the platform transcoder is the one
-    // answer, so the editor's tools and the sender limits can never disagree (ADR 0028, ADR 0043).
+    // answer, so the editor's tools and the sender limits can never disagree (ADR 0028, ADR 0044).
     single<VideoCompressor> { get<VideoTranscoder>() }
 
     single<CoroutineScope>(named(APPLICATION_SCOPE)) { CoroutineScope(SupervisorJob() + Dispatchers.Default) }

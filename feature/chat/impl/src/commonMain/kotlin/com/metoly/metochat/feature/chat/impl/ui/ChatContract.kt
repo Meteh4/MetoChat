@@ -177,9 +177,9 @@ internal data class ChatSearchUi(
  * @property canEditVideos this device can trim, mute and compress videos before they are sent
  *   (the media editor shows its video tools, ADR 0028).
  * @property canCompressVideos this device can reduce a video at all; where it cannot, the editor
- *   says that the video goes out as picked and gives its size (ADR 0043).
+ *   says that the video goes out as picked and gives its size (ADR 0044).
  * @property hasUnsendableVideo a staged video is known to be too large to send: the composer says
- *   so and holds the send back, instead of failing after the tap (ADR 0043 §4).
+ *   so and holds the send back, instead of failing after the tap (ADR 0044 §4).
  * @property videoPreviews what was read of the staged videos: frames for the trim strip and the
  *   tiles, length and picture size; one entry per staged video, by its key.
  * @property openingDocumentKey message whose document is being downloaded to be opened.

@@ -14,9 +14,9 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 /**
- * What the media editor says about a video's size before it is sent (ADR 0043): the fact that a
- * video leaves the device exactly as it was picked, and the warning when what would be uploaded is
- * larger than a message may carry.
+ * What the media editor says about a video's size before it is sent (ADR 0044): on a device that
+ * cannot reduce videos — the Desktop — the fact that the video leaves exactly as it was picked, and
+ * the warning when that file is larger than a message may carry.
  */
 class VideoSendNoticeTest {
 
@@ -28,7 +28,7 @@ class VideoSendNoticeTest {
     }
 
     @Test
-    fun aVideoThatFitsOnADeviceWithoutAVideoEncoderIsSentAsPicked() {
+    fun aVideoThatFitsOnADeviceThatCannotReduceVideosIsSentAsPicked() {
         val video = staged(sizeBytes = 8L * MEBIBYTE)
 
         val notice = videoSendNotice(video, preview = null, canCompressVideos = false)
@@ -39,7 +39,7 @@ class VideoSendNoticeTest {
     }
 
     @Test
-    fun aVideoOverTheLimitOnADeviceWithoutAVideoEncoderIsAWarning() {
+    fun aVideoOverTheLimitOnADeviceThatCannotReduceVideosIsAWarning() {
         val video = staged(sizeBytes = 120L * MEBIBYTE)
 
         val notice = videoSendNotice(video, preview = null, canCompressVideos = false)
@@ -72,7 +72,7 @@ class VideoSendNoticeTest {
     }
 
     @Test
-    fun aDeviceThatCannotReduceVideosFallsBackToThePickedSize() {
+    fun aVideoThatWasNotReadYetIsJudgedByItsPickedSize() {
         val video = staged(sizeBytes = 60L * MEBIBYTE)
 
         val notice = videoSendNotice(video, preview = null, canCompressVideos = true)
@@ -91,18 +91,6 @@ class VideoSendNoticeTest {
         assertNull(videoSendNotice(video, preview = reading, canCompressVideos = true))
         // Where the device cannot reduce videos the picked size is the truth already.
         assertEquals(VideoSendState.AsPickedTooLarge, videoSendNotice(video, reading, canCompressVideos = false)?.state)
-    }
-
-    @Test
-    fun anHdrVideoIsNotPromisedAReductionItWillNotGet() {
-        // The tools copy an HDR picture as recorded, so the estimate stays at the source's rate.
-        val video = staged(sizeBytes = 400L * MEBIBYTE)
-        val hdr = previewOf(durationMillis = 10_000).copy(isHdr = true)
-
-        val notice = videoSendNotice(video, hdr, canCompressVideos = true)
-
-        assertEquals(VideoSendState.TooLarge, notice?.state)
-        assertTrue((notice?.sizeBytes ?: 0L) > MessageLimits.MAX_FILE_BYTES)
     }
 
     private fun staged(

@@ -38,8 +38,6 @@ public object VideoCompressionPolicy {
      * About how many bytes [durationMillis] of a video come to when sent in [quality]: at the
      * level's rate when it is re-encoded, at its own rate otherwise, less the sound when [muted].
      * [sourceBytes] and [sourceDurationMillis] are the picked file's; [shortSide] its picture's.
-     * With [allowsReencoding] `false` the video is not re-encoded whatever its size (a picture the
-     * tools must not flatten, ADR 0043 §3), and the estimate stays at the source's own rate.
      */
     public fun estimateSentBytes(
         sourceBytes: Long,
@@ -48,10 +46,9 @@ public object VideoCompressionPolicy {
         durationMillis: Long,
         quality: MediaQuality,
         muted: Boolean,
-        allowsReencoding: Boolean = true,
     ): Long {
         val sourceRate = bitsPerSecond(sourceBytes, sourceDurationMillis)
-        val reencoded = allowsReencoding && needsReencoding(shortSide, sourceRate, quality)
+        val reencoded = needsReencoding(shortSide, sourceRate, quality)
         val videoRate = if (reencoded) bitrate(quality).toLong() else sourceRate ?: 0L
         val audioRate = if (muted) 0L else AUDIO_BITRATE
         return (videoRate + audioRate) * durationMillis / MILLIS_PER_SECOND / BITS_PER_BYTE

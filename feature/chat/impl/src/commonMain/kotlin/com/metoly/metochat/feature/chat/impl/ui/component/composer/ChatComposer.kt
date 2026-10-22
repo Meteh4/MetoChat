@@ -569,7 +569,7 @@ internal fun canSendFromComposer(
 ): Boolean =
     (hasText || hasAttachments || editing?.isCaption == true) &&
         (editing == null || !isOffline) &&
-        // A video that is known to be too large is not sent into a failure (ADR 0043 §4).
+        // A video that is known to be too large is not sent into a failure (ADR 0044 §4).
         !hasUnsendableVideo
 
 internal fun composerEditTitleRes(isOffline: Boolean): StringResource =
