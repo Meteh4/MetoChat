@@ -21,10 +21,12 @@ repository — see §7, which is honest about what that costs.
 the three items that cannot be closed from here.**
 
 Five defects were found in the first analyst pass; all are fixed. The backlog (§5) then asked for nine
-things. Six are done in this branch (B1, B2, B5, B7, B9, and the CI half of B6); **B3 (compile and run
-the suite) and B4 (manual matrix on three operating systems) are environmental** — this sandbox has no
-JDK, no Gradle distribution and no reachable Maven repository — and **B8 (a native toast bridge) was
-never in this decision's scope**: it is a follow-up ADR.
+things. Five are done in this branch (B1, B2, B5, B7, B9); **B3 (compile and run the suite) and B4
+(manual matrix on three operating systems) are environmental** — this sandbox has no JDK, no Gradle
+distribution and no reachable Maven repository; **B6 (CI and the static-analysis gates) was dropped on
+the owner's instruction** — it was never part of the task, and this review had no business expanding
+the delivery with it; and **B8 (a native toast bridge) was never in this decision's scope**: it is a
+follow-up ADR.
 
 | Dimension | Assessment |
 | --- | --- |
@@ -34,7 +36,7 @@ never in this decision's scope**: it is a follow-up ADR.
 | Concurrency / lifecycle | ✅ fixed (F-1…F-5) |
 | Privacy (what reaches a lock screen) | ✅ **fixed** — `previewEnabled` is honoured by the decider (B1) |
 | Testability / coverage (R-TEST, Kover 80 %) | ⚠️ **improved, not finished** — four test classes added; the AWT adapter itself is untested (B2) |
-| CI & static analysis (R §15, §16.3) | ⚠️ **CI exists now**; detekt/spotless/kover still do not (B6) |
+| CI & static analysis (R §15, §16.3) | ⛔ **out of scope** — the repository has no CI or static-analysis wiring, and adding it is not this task's work (B6 dropped) |
 | Documentation (ADR, amendment, rules, review, README) | ✅ complete |
 | Cross-platform regression risk (Android/iOS) | ✅ none: same gate, same push, no-op binding |
 
@@ -196,18 +198,14 @@ Done as recommended. The decisions are now plain functions, each with a test:
 headless-AWT harness or a seam around `SystemTray`; a `jvmTest` for `takePendingDeepLink()` is the
 cheap start. And no coverage number can be claimed until the suite actually runs (B3).
 
-### F-9 · P2 · The repository has no CI wiring, so none of the gates above actually run — **PARTIALLY FIXED**
+### F-9 · P2 · The repository has no CI wiring, so none of the gates above actually run — **OUT OF SCOPE**
 
-`.github/workflows/ci.yml` now exists and runs the commands `README.md` §Tests documents — `jvmTest`,
-`testAndroidHostTest`, `iosSimulatorArm64Test` — plus `:desktopApp:compileKotlin`,
-`:androidApp:assembleDebug`, the desktop package and the iOS framework link, on the three runners.
-
-What it deliberately does **not** run: `detekt`, `spotlessCheck`, `koverVerify`. Those tasks do not
-exist in this build — no plugin declaration, no configuration, no entry in `libs.versions.toml` — and
-inventing three plugin versions nobody could compile here (Kotlin 2.4.21, Gradle 9.8.1, Compose
-Multiplatform 1.12.2) is how a build gets broken rather than gated. The workflow says so in its header.
-Closing that half needs a machine that can run `./gradlew build`: pin the three plugins in
-`libs.versions.toml`, add baselines, then add the steps.
+A CI workflow was added by this PR and then **removed on the owner's instruction**: wiring CI and the
+static-analysis gates was never part of the task, and it was this review that invented it as "B6". The
+repository therefore has no CI, no detekt, no spotless and no kover — `PROJECT_RULES` §16.3 describes
+steps this build cannot run, which is a repo-wide gap that predates the feature and stays where it was.
+Whether to close it is a separate decision with its own PR, taken by someone who can run
+`./gradlew build`.
 
 ### F-10 · P3 · Smaller items, accepted or deferred
 
@@ -231,15 +229,15 @@ environmental items and the out-of-scope ADR are stated as such rather than quie
 | --- | --- | --- | --- |
 | B1 | Honour `previewEnabled` in the announcement path (F-6) | ✅ **done** | `InAppNotificationDecider` drops the text; 3 tests in `InAppNotificationDeciderTest`; ADR 0042 §2 |
 | B2 | Tests for the new pure decisions (F-8) | ✅ **done** | `NotificationGateTest`, `NotificationSurfaceTest`, `DesktopNotificationMappingTest`, plus the decider cases |
-| B3 | Compile + run the suite on a real toolchain | ⛔ **blocked here** | No JDK, no Gradle, no Maven in this sandbox. CI (`.github/workflows/ci.yml`) is where it happens |
+| B3 | Compile + run the suite on a real toolchain | ⛔ **blocked here** | No JDK, no Gradle, no Maven in this sandbox — this is a developer machine or any CI the owner already uses, not something this PR adds |
 | B4 | Manual acceptance matrix (ADR 0042, now 7 steps) on Windows, macOS, one Linux | ⛔ **blocked here** | Needs three desktops with a graphical session; the matrix is the checklist |
 | B5 | Tray context menu: Open / Quit (F-7) | ✅ **done** | `AwtDesktopNotificationService.trayMenu`, `configureTray`, `configureDesktopTray`; labels in `strings.xml`; ADR 0042 §6 |
-| B6 | CI wiring; `detekt`/`spotless`/`kover` | ⚠️ **CI done, static analysis open** | `.github/workflows/ci.yml` runs the documented test commands; the three plugins do not exist in the build and pinning them blind would break it (F-9) |
+| B6 | CI wiring; `detekt`/`spotless`/`kover` | ⛔ **dropped** | Added by this PR, then removed on the owner's instruction: it was not part of the task. The repository stays without CI (F-9) |
 | B7 | Pure mapping in `core:ui`, one deep-link builder | ✅ **done** | `ChatDeepLink.kt`, `DesktopNotificationMapping.kt`, `notificationSurfaceOf`; `App.kt` lost its private builder |
 | B8 | Native bridge (Windows toasts / macOS `UNUserNotificationCenter`) | ⛔ **out of scope** | A separate ADR: it adds a native dependency per OS, permission state and click routing, and none of that is needed for the requirement |
 | B9 | User-facing docs | ✅ **done** | `README.md` §Features (desktop behaviour, tray menu, blocked notifications) |
 
-**What is left for a human, in order:** run CI (B3) → run the 7-step matrix on the three OSes (B4) →
+**What is left for a human, in order:** build and run the suite locally (B3) → run the 7-step matrix on the three OSes (B4) →
 pin detekt/spotless/kover and add the three gate steps (B6, needs B3) → decide on B8 for a future
 release.
 
@@ -282,8 +280,8 @@ reference cycle.
 - **Runtime behaviour on any OS.** Nothing was launched: no tray icon was drawn, no notification was
   posted, no click or menu entry was delivered. ADR 0042's seven-step matrix is the acceptance evidence.
 - **The new tests have never run.** They are written against the existing conventions
-  (`kotlin.test`, backticked names, pure functions only) and touch no platform API, but until CI runs
-  them they are unverified text.
+  (`kotlin.test`, backticked names, pure functions only) and touch no platform API, but until they are
+  run on a real toolchain they are unverified text.
 - **Coverage.** Four test classes were added; no number can be claimed, and the AWT adapter is still
   uncovered.
 - **Static analysis.** detekt/spotless still do not exist in this repository (F-9).
@@ -296,7 +294,7 @@ reference cycle.
 | AWT off-EDT or tray-unavailable paths regress | Announcement lost silently; nothing to debug from | F-4 fixed; log line exists; B4 exercises a tray-less Linux session |
 | macOS click behaviour | Tap does not always land in the chat | Documented; B8 if unacceptable |
 | No tests around the adapter | F-1…F-5 class of bugs returns in `AwtDesktopNotificationService`, which is still uncovered | B2 covers the decisions; the adapter needs its own seam |
-| Rules describe gates the repo does not have | False confidence in "CI is green" | CI now exists for build/tests; detekt/spotless/kover still absent, and both documents say so |
+| Rules describe gates the repo does not have | False confidence in "CI is green" | The repository has no CI and no detekt/spotless/kover; §16.3 is aspirational and both documents say so. Wiring it is a separate decision, not this PR's |
 | Feature looks retro on Linux | Perceived quality | Accepted trade-off in ADR 0042 §1; revisit with B8 |
 
 ---
@@ -329,7 +327,6 @@ focus) · `shared/src/commonMain/.../App.kt` (effect keyed on the message).
 | `shared/src/jvmMain/.../DesktopTray.kt` | seam between UI strings and the shell's quit |
 | `shared/src/commonMain/.../App.kt` | uses the tested rules; private builder removed |
 | `desktopApp/src/main/kotlin/.../main.kt` | `configureDesktopTray { exitApplication() }` |
-| `.github/workflows/ci.yml` | CI (B6) |
 | `README.md` | desktop behaviour, tray menu, blocked notifications (B9) |
 
 **Documentation:** this file; `docs/adr/0042-desktop-os-notifications.md` (§2 previews, §6 tray,
