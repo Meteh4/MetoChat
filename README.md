@@ -25,6 +25,10 @@ Navigation 3, Koin and Supabase.
     ([ADR 0033](./docs/adr/0033-conversation-archive.md))
 - **Messaging** ([ADR 0002](./docs/adr/0002-messaging-architecture.md), [ADR 0003](./docs/adr/0003-media-messages.md))
   - Text, photos and albums (up to 10), videos, voice messages (with waveform), documents, locations, polls and stickers
+  - Videos are trimmed, muted and reduced before they are sent on every platform; the Desktop uses the
+    machine's own `ffmpeg` for it, ships nothing, and — on a machine without one — says so before the
+    send and sends the video as picked, with a warning when it is over the upload limit
+    ([ADR 0043](./docs/adr/0043-desktop-video-transcoding.md))
   - Sticker packs made on the device — cut out of photos in a full-screen editor, or imported as PNG, WebP and GIF — privately backed up to the account ([ADR 0022](./docs/adr/0022-stickers.md))
   - Optimistic sending with upload progress, retry and discard; files in a private Supabase Storage bucket
   - Full-screen photo and video viewer with pinch zoom; documents open in the system's default app
@@ -75,6 +79,20 @@ Navigation 3, Koin and Supabase.
    - Android: `./gradlew :androidApp:assembleDebug` (or the run configuration in Android Studio)
    - Desktop: `./gradlew :desktopApp:run`
    - iOS: open [`iosApp`](./iosApp) in Xcode and run
+
+   **Desktop video tools** use the machine's own `ffmpeg` and `ffprobe` (nothing is bundled,
+   [ADR 0043](./docs/adr/0043-desktop-video-transcoding.md)): with them a video is trimmed, muted
+   and reduced before it is sent, without them it goes out as picked — which the editor says, with
+   the size and a warning over the 50 MB limit.
+
+   | | |
+   | --- | --- |
+   | Install | macOS `brew install ffmpeg` · Debian/Ubuntu `sudo apt install ffmpeg` · Fedora `sudo dnf install ffmpeg` (the `ffmpeg-free` package has **no** H.264 encoder — install `ffmpeg` from RPM Fusion) · Windows `winget install Gyan.FFmpeg` |
+   | Required | **4.0 or newer**, built with **`libx264`** (the H.264 encoder). A build without it can read a video but cannot reduce one, and the app says "this device cannot reduce videos" instead of failing a send |
+   | Point at a build | `METOCHAT_FFMPEG=/path/to/ffmpeg` and `METOCHAT_FFPROBE=/path/to/ffprobe`; set them to `off` to see the as-picked experience on a machine that has both |
+   | How long | a 3-minute 1080p clip takes tens of seconds; ten minutes of 4K takes minutes. Above 5 minutes or 500 MB the encoder switches to the fastest preset, because the bit rate is capped anyway |
+   | HDR | copied as recorded, never re-encoded: the tools have no tone map, and a washed-out picture is worse than a large one |
+   | Disk | the encode needs room for its output; a full disk is reported as such, not as a broken file |
 
 ## Module structure
 

@@ -16,10 +16,12 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_invalid_poll
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_message_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_storage_full
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_too_long
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_too_many_files
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unsupported_file
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_video_too_large_as_picked
 import org.jetbrains.compose.resources.getString
 
 /** User-facing text of a [MessageError]; shared by the chat screen and the location picker. */
@@ -28,6 +30,9 @@ internal suspend fun messageErrorText(error: MessageError): String = when (error
     is MessageError.TooLong -> getString(Res.string.chat_error_too_long, error.maxLength)
     is MessageError.TooManyFiles -> getString(Res.string.chat_error_too_many_files, error.maxCount)
     is MessageError.FileTooLarge -> getString(Res.string.chat_error_file_too_large, MediaFormatter.fileSize(error.maxBytes))
+    is MessageError.VideoTooLargeAsPicked ->
+        getString(Res.string.chat_error_video_too_large_as_picked, MediaFormatter.fileSize(error.maxBytes))
+    MessageError.StorageFull -> getString(Res.string.chat_error_storage_full)
     MessageError.UnsupportedFile -> getString(Res.string.chat_error_unsupported_file)
     MessageError.FileUnreadable -> getString(Res.string.chat_error_file_unreadable)
     MessageError.InvalidLocation -> getString(Res.string.chat_error_invalid_location)

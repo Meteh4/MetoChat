@@ -44,8 +44,9 @@ public object MessageLimits {
     public const val MAX_HD_IMAGE_DIMENSION: Int = 4096
 
     /**
-     * A picked video may be this large where videos are compressed before they are sent
-     * (ADR 0028): what is uploaded is the compressed copy, which must fit [MAX_FILE_BYTES].
+     * A picked video may be this large where videos are reduced before they are sent
+     * (ADR 0028): what is uploaded is the reduced copy, which must fit [MAX_FILE_BYTES]. A device
+     * that cannot reduce videos accepts [MAX_FILE_BYTES] only (ADR 0043).
      */
     public const val MAX_VIDEO_SOURCE_BYTES: Long = 2L * 1024 * 1024 * 1024
 

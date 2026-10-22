@@ -75,6 +75,7 @@ internal fun MediaEditorScreen(
     attachments: ImmutableList<StagedAttachmentUi>,
     videoPreviews: ImmutableList<VideoPreviewUi>,
     canEditVideos: Boolean,
+    canCompressVideos: Boolean,
     captionState: TextFieldState,
     toastState: MetoToastState,
     onAction: (ChatAction) -> Unit,
@@ -90,6 +91,9 @@ internal fun MediaEditorScreen(
     val title = stringResource(Res.string.chat_media_editor_title)
     val previewOf = remember(videoPreviews) {
         { attachment: StagedAttachmentUi -> videoPreviews.firstOrNull { it.key == attachment.key } }
+    }
+    val noticeOf = remember(videoPreviews, canCompressVideos) {
+        { attachment: StagedAttachmentUi -> videoSendNotice(attachment, previewOf(attachment), canCompressVideos) }
     }
     val actions = rememberPreviewActions(
         attachments = attachments,
@@ -123,6 +127,7 @@ internal fun MediaEditorScreen(
             target = target,
             items = items,
             previewOf = previewOf,
+            noticeOf = noticeOf,
             canEditVideos = canEditVideos,
             pagerState = pagerState,
             captionState = captionState,
@@ -144,6 +149,7 @@ private fun MediaEditorMode(
     target: EditTarget?,
     items: ImmutableList<StagedAttachmentUi>,
     previewOf: (StagedAttachmentUi) -> VideoPreviewUi?,
+    noticeOf: (StagedAttachmentUi) -> VideoSendNotice?,
     canEditVideos: Boolean,
     pagerState: PagerState,
     captionState: TextFieldState,
@@ -186,6 +192,7 @@ private fun MediaEditorMode(
         MediaEditorPreview(
             items = items,
             posterOf = { item -> previewOf(item)?.frameAt(item.videoEdits?.trimStartMillis ?: 0L) },
+            noticeOf = noticeOf,
             canEditVideos = canEditVideos,
             pagerState = pagerState,
             captionState = captionState,
@@ -271,7 +278,8 @@ private suspend fun withSize(text: String, attachment: StagedAttachmentUi, previ
 
 /**
  * About how many bytes the staged video comes to when sent as it is staged, from what was read
- * of it; `null` until its length is known.
+ * of it; `null` until its length is known. An HDR video is never re-encoded (ADR 0043 §3), so its
+ * estimate stays at the source's own rate.
  */
 internal fun StagedAttachmentUi.estimatedSentBytes(preview: VideoPreviewUi?): Long? {
     val sourceDuration = preview?.durationMillis?.takeIf { it > 0 } ?: return null
@@ -283,5 +291,7 @@ internal fun StagedAttachmentUi.estimatedSentBytes(preview: VideoPreviewUi?): Lo
         durationMillis = edits.keptDurationMillis(sourceDuration),
         quality = quality,
         muted = edits.muted,
+        // An HDR picture is copied as recorded, so the estimate cannot promise a reduction.
+        allowsReencoding = preview?.isHdr != true,
     )
 }

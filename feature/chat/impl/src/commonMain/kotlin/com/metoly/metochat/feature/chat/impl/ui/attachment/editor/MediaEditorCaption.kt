@@ -31,11 +31,15 @@ import org.jetbrains.compose.resources.stringResource
  * The bottom of the preview: the thumbnail strip, then the caption in the composer's own glass
  * field with the send button. The caption is the composer's text, so what was typed in the chat
  * is already here, and a caption typed here waits in the composer when the editor is closed.
+ *
+ * [notice] sits above the strip while the shown video has something to say about its size — that
+ * it goes out as picked, or that it is too large to send (ADR 0043).
  */
 @Composable
 internal fun MediaEditorBottomBar(
     items: ImmutableList<StagedAttachmentUi>,
     posterOf: (StagedAttachmentUi) -> VideoFrameUi?,
+    notice: VideoSendNotice?,
     currentIndex: Int,
     captionState: TextFieldState,
     onSelect: (index: Int) -> Unit,
@@ -46,6 +50,12 @@ internal fun MediaEditorBottomBar(
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
+        notice?.let {
+            VideoSendNoticeLine(
+                notice = it,
+                modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.xs),
+            )
+        }
         MediaEditorStrip(
             items = items,
             posterOf = posterOf,

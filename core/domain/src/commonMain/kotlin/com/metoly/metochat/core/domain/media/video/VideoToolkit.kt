@@ -4,8 +4,8 @@ package com.metoly.metochat.core.domain.media.video
 
 /**
  * The platform's reading of a picked video for the media editor's video tools (ADR 0028): its
- * facts and a row of frames for the trim strip. Platforms without a video toolkit (Desktop)
- * send videos as picked; the editor hides the tools there.
+ * facts and a row of frames for the trim strip. A device without a video toolkit sends videos as
+ * picked and the editor hides the tools there, saying so with the video's size (ADR 0043).
  */
 public interface VideoToolkit {
 
@@ -29,12 +29,15 @@ public interface VideoToolkit {
  * @property height the displayed height in pixels; `null` when unknown.
  * @property frames JPEGs from the start to the end of the video, oldest first; empty when none
  *   could be read.
+ * @property isHdr the picture is 10 bits or more, or has an HDR transfer: it is sent as recorded
+ *   rather than flattened by an 8-bit encode (ADR 0043 §3), and the estimate says so.
  */
 public class VideoPreview(
     public val durationMillis: Long?,
     public val width: Int?,
     public val height: Int?,
     public val frames: List<ByteArray>,
+    public val isHdr: Boolean = false,
 ) {
     /** The shorter side of the picture; `null` when the size is unknown. */
     public val shortSide: Int? get() = if (width != null && height != null) minOf(width, height) else null

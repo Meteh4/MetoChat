@@ -102,6 +102,27 @@ class OfflineMessageActionsUiStateTest {
             canSendFromComposer(hasText = false, hasAttachments = false, editing = captionEdit, isOffline = true),
         )
 
+        // A staged video that is known to be too large holds the send back, with a reason on
+        // screen (ADR 0043 §4).
+        assertFalse(
+            canSendFromComposer(
+                hasText = true,
+                hasAttachments = true,
+                editing = null,
+                isOffline = false,
+                hasUnsendableVideo = true,
+            ),
+        )
+        assertTrue(
+            canSendFromComposer(
+                hasText = true,
+                hasAttachments = true,
+                editing = null,
+                isOffline = false,
+                hasUnsendableVideo = false,
+            ),
+        )
+
         // Header title and Save button accessibility description switch to the offline reason.
         assertEquals(Res.string.chat_composer_editing, composerEditTitleRes(isOffline = false))
         assertEquals(Res.string.chat_composer_editing_offline, composerEditTitleRes(isOffline = true))

@@ -11,6 +11,7 @@ import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationU
 import com.metoly.metochat.core.domain.friend.usecase.BlockUserUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveUserRelationshipUseCase
 import com.metoly.metochat.core.domain.media.usecase.CancelVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.usecase.CompressVideoUseCase
 import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
@@ -19,7 +20,9 @@ import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.PreviewVideoUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
+import com.metoly.metochat.core.domain.media.video.NoVideoCompressor
 import com.metoly.metochat.core.domain.media.video.NoVideoToolkit
+import com.metoly.metochat.core.domain.media.video.VideoCompressor
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
@@ -245,7 +248,10 @@ class ChatViewModelTest {
         savedToDevice = false,
     )
 
-    private fun TestScope.createViewModel(collectState: Boolean = true): Pair<ChatViewModel, List<ChatEffect>> {
+    private fun TestScope.createViewModel(
+        collectState: Boolean = true,
+        compressor: VideoCompressor = NoVideoCompressor,
+    ): Pair<ChatViewModel, List<ChatEffect>> {
         val viewModel = ChatViewModel(
             conversationId = conversationId,
             useCases = ChatUseCases(
@@ -281,6 +287,7 @@ class ChatViewModelTest {
                     getPlayableUrl = GetPlayableUrlUseCase(media, mediaFiles),
                     getOpenableFile = GetOpenableFileUseCase(downloadMedia),
                     previewVideo = PreviewVideoUseCase(NoVideoToolkit),
+                    compressVideo = CompressVideoUseCase(compressor),
                 ),
                 stickers = ChatStickerUseCases(
                     observePacks = ObserveStickerPacksUseCase(stickers),
@@ -893,6 +900,11 @@ class ChatViewModelTest {
 
     private val video = LocalFile(uri = "/picked/clip.mp4", name = "clip.mp4", sizeBytes = 5_000, mimeType = "video/mp4")
 
+    /** A device that reduces every video before it is sent, as the phones do (ADR 0028). */
+    private object AlwaysCompressing : VideoCompressor {
+        override val isSupported: Boolean = true
+    }
+
     private val pdf = LocalFile(uri = "/picked/cv.pdf", name = "cv.pdf", sizeBytes = 2_000, mimeType = "application/pdf")
 
     @Test
@@ -946,13 +958,45 @@ class ChatViewModelTest {
     @Test
     fun tooLargeAndUnreadableFilesAreReported() = runTest(dispatcher) {
         val (viewModel, effects) = createViewModel()
-        val huge = video.copy(uri = "/picked/huge.mp4", sizeBytes = MessageLimits.MAX_FILE_BYTES + 1)
+        val huge = photo(9).copy(uri = "/picked/huge.jpg", sizeBytes = MessageLimits.MAX_FILE_BYTES + 1)
 
         viewModel.onAction(ChatAction.AttachFiles(listOf(huge, video), source = AttachSource.Media, unreadableCount = 1))
         runCurrent()
 
         assertEquals(listOf(video.uri), viewModel.state.value.attachments.map { it.key })
         assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))), effects)
+    }
+
+    @Test
+    fun aVideoTooLargeForADeviceThatCannotReduceItSaysSo() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val huge = video.copy(uri = "/picked/huge.mp4", sizeBytes = MessageLimits.MAX_FILE_BYTES + 1)
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(huge), source = AttachSource.Media))
+        runCurrent()
+
+        assertTrue(viewModel.state.value.attachments.isEmpty())
+        assertFalse(viewModel.state.value.hasUnsendableVideo)
+        assertEquals(
+            listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.VideoTooLargeAsPicked(MessageLimits.MAX_FILE_BYTES))),
+            effects,
+        )
+    }
+
+    @Test
+    fun aDeviceThatReducesVideosStagesAVideoOverTheFileLimit() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel(compressor = AlwaysCompressing)
+        val large = video.copy(uri = "/picked/large.mp4", sizeBytes = MessageLimits.MAX_FILE_BYTES + 1)
+
+        viewModel.onAction(ChatAction.AttachFiles(listOf(large), source = AttachSource.Media))
+        runCurrent()
+
+        assertEquals(listOf(large.uri), viewModel.state.value.attachments.map { it.key })
+        assertTrue(viewModel.state.value.canCompressVideos)
+        // Nothing was read of it, so the picked size is all there is: the composer holds the send
+        // back with a reason instead of letting it fail after the tap (ADR 0043 §4).
+        assertTrue(viewModel.state.value.hasUnsendableVideo)
+        assertTrue(effects.isEmpty())
     }
 
     @Test

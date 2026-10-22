@@ -64,7 +64,10 @@ which every player of the app reads:
   is the known follow-up if sizes matter more.
 - **Desktop** — the JDK has no video toolkit (as for thumbnails): `NoVideoTranscoder`, videos go
   out as picked within the file limit, and the editor shows no video tools there
-  (`ChatUiState.canEditVideos` from `PreviewVideoUseCase.isSupported`).
+  (`ChatUiState.canEditVideos` from `PreviewVideoUseCase.isSupported`). **Amended by
+  [ADR 0043](0043-desktop-video-transcoding.md):** the Desktop uses a *local* `ffmpeg` when the
+  machine has one — nothing is bundled — and where it has none it now says out loud that the video
+  goes out as picked, with its size, and refuses an over-limit video with its own words.
 
 A picked video may be as large as 2 GB (`MAX_VIDEO_SOURCE_BYTES`) where videos are compressed;
 what is uploaded must fit the file limit, checked on the output. A device whose encoder refuses a
@@ -126,7 +129,10 @@ tools — HD, sound, trim — and their toasts say about how large the video wil
 - **Compressing only when the file is over the limit** — rejected: the recipients' downloads and
   the storage are the cost on every send, and the messengers people compare with compress always.
 - **Another desktop video stack** (bundled ffmpeg, JavaFX media) — rejected for now: tens of
-  megabytes for a secondary platform; Desktop sends videos as picked, as before.
+  megabytes for a secondary platform; Desktop sends videos as picked, as before. [ADR 0043](0043-desktop-video-transcoding.md)
+  reopened this for a *system* `ffmpeg` (nothing bundled, nothing to keep up to date) and kept
+  JavaCV and JavaFX out: both are a download almost as large as the app, and neither is needed for
+  a tool that already exists on the machine.
 - **Burned-in drawing, text, stickers, crop and rotation on video** — deferred: a video
   composition on every platform; a later phase if wanted.
 - **Frames loaded by the UI with a platform loader** — rejected: the view model owns data, and the

@@ -48,6 +48,8 @@ internal data class VideoEditsUi(
  * @property isLoading the platform is still reading the video.
  * @property frames JPEG frames from the start to the end, oldest first; empty while loading, or
  *   when the video could not be read.
+ * @property isHdr the picture is 10 bits or more, or has an HDR transfer: it is sent as recorded
+ *   rather than flattened, so the estimate is the picked file's (ADR 0043 §3).
  */
 @Immutable
 @Serializable
@@ -58,6 +60,7 @@ internal data class VideoPreviewUi(
     val width: Int? = null,
     val height: Int? = null,
     @Transient val frames: ImmutableList<VideoFrameUi> = persistentListOf(),
+    val isHdr: Boolean = false,
 ) {
     /** The shorter side of the picture; `null` when unknown. */
     val shortSide: Int? get() = if (width != null && height != null) minOf(width, height) else null

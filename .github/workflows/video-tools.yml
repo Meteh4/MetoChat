@@ -1,0 +1,79 @@
+# The video tools of ADR 0043 are the one part of the app that shells out to a binary, and the one
+# part a plain JVM unit test can break by accident: an argument, a pipe, an exit code, a kill.
+#
+# This job is deliberately narrow. PROJECT_RULES §16.3 describes the full pipeline (spotlessCheck,
+# detekt, koverVerify, the app builds); those tasks are not applied by this build yet, so this file
+# only guarantees the thing this feature lives or dies on:
+#
+#   1. the command lines are what the review says they are (no ffmpeg needed),
+#   2. the process runner honours its contract (a shell stands in for ffmpeg),
+#   3. with a real ffmpeg installed, a clip is read, trimmed, muted and reduced for real
+#      (`FfmpegIntegrationTest`, which skips itself where the tools are missing).
+#
+# `:core:data:jvmTest` is the executor: `jvm()` is a target of the module, so `src/jvmTest` runs
+# with `./gradlew :core:data:jvmTest`.
+
+name: Video tools
+
+on:
+  pull_request:
+    paths:
+      - "core/data/src/jvmMain/**"
+      - "core/data/src/jvmTest/**"
+      - "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/media/**"
+      - "core/data/src/commonMain/kotlin/com/metoly/metochat/core/data/message/MessagePreparer.kt"
+      - "core/domain/src/commonMain/kotlin/com/metoly/metochat/core/domain/media/**"
+      - "feature/chat/impl/**/attachment/editor/**"
+      - ".github/workflows/video-tools.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: video-tools-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  video-tools:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - uses: gradle/actions/setup-gradle@v4
+
+      # The integration cases are gated on `Ffmpeg.isAvailable`: without the package they report
+      # as skipped, so a missing ffmpeg can never look like a passing suite.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      # Says out loud which build the run is testing against: `ffmpeg-free` has no libx264 and
+      # would turn every reduction case into a refusal.
+      - name: What the machine has
+        run: |
+          ffmpeg -hide_banner -version | head -1
+          ffmpeg -hide_banner -encoders | grep libx264
+
+      - name: Command lines and the process runner
+        run: ./gradlew :core:data:jvmTest --tests "com.metoly.metochat.core.data.media.*"
+
+      - name: The domain rules around them
+        run: ./gradlew :core:domain:jvmTest
+
+      - name: The editor's reading of a size
+        run: ./gradlew :feature:chat:impl:jvmTest
+
+      - name: Keep the reports
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-tools-reports
+          path: |
+            core/data/build/reports/tests/jvmTest/
+            core/domain/build/reports/tests/jvmTest/
+            feature/chat/impl/build/reports/tests/jvmTest/
+          if-no-files-found: ignore
+          retention-days: 7

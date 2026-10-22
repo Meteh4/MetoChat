@@ -38,6 +38,8 @@ public object VideoCompressionPolicy {
      * About how many bytes [durationMillis] of a video come to when sent in [quality]: at the
      * level's rate when it is re-encoded, at its own rate otherwise, less the sound when [muted].
      * [sourceBytes] and [sourceDurationMillis] are the picked file's; [shortSide] its picture's.
+     * With [allowsReencoding] `false` the video is not re-encoded whatever its size (a picture the
+     * tools must not flatten, ADR 0043 §3), and the estimate stays at the source's own rate.
      */
     public fun estimateSentBytes(
         sourceBytes: Long,
@@ -46,9 +48,10 @@ public object VideoCompressionPolicy {
         durationMillis: Long,
         quality: MediaQuality,
         muted: Boolean,
+        allowsReencoding: Boolean = true,
     ): Long {
         val sourceRate = bitsPerSecond(sourceBytes, sourceDurationMillis)
-        val reencoded = needsReencoding(shortSide, sourceRate, quality)
+        val reencoded = allowsReencoding && needsReencoding(shortSide, sourceRate, quality)
         val videoRate = if (reencoded) bitrate(quality).toLong() else sourceRate ?: 0L
         val audioRate = if (muted) 0L else AUDIO_BITRATE
         return (videoRate + audioRate) * durationMillis / MILLIS_PER_SECOND / BITS_PER_BYTE
@@ -61,8 +64,11 @@ public object VideoCompressionPolicy {
     /** A rate this far above the level's still passes as the level: re-encoding would gain little. */
     private const val BITRATE_HEADROOM = 1.25
 
-    /** AAC as the transcoders write it, in bits per second. */
-    private const val AUDIO_BITRATE = 128_000L
+    /**
+     * AAC as the transcoders write it, in bits per second: one constant, read by the estimate here
+     * and by the encoders' own argument lists, so the promise and the file cannot drift apart.
+     */
+    public const val AUDIO_BITRATE: Long = 128_000L
     private const val BITS_PER_BYTE = 8L
     private const val MILLIS_PER_SECOND = 1000L
 }
