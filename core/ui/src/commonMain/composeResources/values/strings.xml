@@ -32,4 +32,7 @@
     <!-- A message that calls the reader by name; the same promise as its push notification (ADR 0040). -->
     <string name="ui_notification_mention_group_body">%1$s mentioned you: %2$s</string>
     <string name="ui_notification_mention_body">Mentioned you: %1$s</string>
+    <!-- The system tray menu: the two things a user expects of an app that sits in that area (ADR 0042). -->
+    <string name="ui_tray_open">Open MetoChat</string>
+    <string name="ui_tray_quit">Quit MetoChat</string>
 </resources>

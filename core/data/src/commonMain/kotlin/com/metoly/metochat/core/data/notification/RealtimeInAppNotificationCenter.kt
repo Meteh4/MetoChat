@@ -11,7 +11,6 @@ import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
 import com.metoly.metochat.core.domain.notification.PushMessaging
-import com.metoly.metochat.core.domain.notification.PushPlatform
 import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -61,9 +60,6 @@ internal class RealtimeInAppNotificationCenter(
 
     private val log = Logger.withTag("InAppNotifications")
 
-    /** Desktop has no OS push channel, so announcements must fire even while the window is backgrounded. */
-    private val announceInBackground: Boolean get() = messaging.platform == PushPlatform.Desktop
-
     private val activeConversationId = MutableStateFlow<ConversationId?>(null)
     private val currentPreferences = MutableStateFlow(NotificationPreferences.Default)
     private val announcements = MutableSharedFlow<InAppNotification>(
@@ -92,8 +88,13 @@ internal class RealtimeInAppNotificationCenter(
                     decider.reset()
                     // Desktop has no OS push channel, so it keeps listening in the background and the
                     // shell shows a native notification instead of the in-app banner (ADR 0042).
-                    val canAnnounce = announceInBackground || isInForeground
-                    if (userId == null || !canAnnounce || !hasSubscribers) return@collectLatest
+                    val shouldListen = shouldListenForAnnouncements(
+                        platform = messaging.platform,
+                        userId = userId,
+                        isAppInForeground = isInForeground,
+                        hasSubscribers = hasSubscribers,
+                    )
+                    if (!shouldListen) return@collectLatest
                     listen(userId)
                 }
         }

@@ -51,6 +51,8 @@ import com.metoly.metochat.core.model.notification.InAppNotification
 import com.metoly.metochat.core.model.notification.PushPlatform
 import com.metoly.metochat.core.ui.notification.MetoNotificationBannerHost
 import com.metoly.metochat.core.ui.notification.rememberMetoNotificationBannerState
+import com.metoly.metochat.core.ui.notification.toChatDeepLink
+import com.metoly.metochat.core.ui.notification.toDesktopNotification
 import com.metoly.metochat.core.ui.notification.toNotificationCopy
 import com.metoly.metochat.image.createMetoImageLoader
 import com.metoly.metochat.navigation.RootNavigation
@@ -182,10 +184,9 @@ private fun AppNotificationLayer(appViewModel: AppViewModel, content: @Composabl
         // Announcements replace each other instead of queueing: the newest message is the
         // interesting one, and a stack of system notifications for one chat is noise.
         notifications.collect { notification ->
-            if (isWindowFocused.value) {
-                scope.launch { bannerState.show(notification) }
-            } else {
-                pendingDesktopNotification = notification
+            when (notificationSurfaceOf(isAppFocused = isWindowFocused.value)) {
+                NotificationSurface.Banner -> scope.launch { bannerState.show(notification) }
+                NotificationSurface.NativeNotification -> pendingDesktopNotification = notification
             }
         }
     }
@@ -194,7 +195,7 @@ private fun AppNotificationLayer(appViewModel: AppViewModel, content: @Composabl
     // read: the pending one is therefore worded here, not in the collector above.
     val pending = pendingDesktopNotification
     if (pending != null) {
-        val desktopNotification = pending.toDesktopNotification()
+        val desktopNotification = pending.toSystemNotification()
         // Keyed on the announced message, not on the notification: two messages with the same words
         // are equal field by field, and an announcement that arrives before this effect has run must
         // still be announced instead of being mistaken for the one already on screen.
@@ -219,7 +220,7 @@ private fun AppNotificationLayer(appViewModel: AppViewModel, content: @Composabl
             state = bannerState,
             onOpen = { notification: InAppNotification ->
                 bannerState.dismiss()
-                handleDeepLink(notification.conversationId.value.toChatDeepLink())
+                handleDeepLink(notification.conversationId.toChatDeepLink())
             },
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -230,18 +231,7 @@ private fun AppNotificationLayer(appViewModel: AppViewModel, content: @Composabl
     }
 }
 
-/** The link a push notification for one chat carries, so a tap behaves the same everywhere. */
-private fun String.toChatDeepLink(): String = "metochat://chat/$this"
-
 /** The same announcement, worded for the system's notification area and carrying the same link. */
 @Composable
-private fun InAppNotification.toDesktopNotification(): DesktopNotification {
-    val copy = toNotificationCopy()
-    return DesktopNotification(
-        id = id,
-        title = copy.title,
-        body = copy.body,
-        deepLink = conversationId.value.toChatDeepLink(),
-        conversationId = conversationId.value,
-    )
-}
+private fun InAppNotification.toSystemNotification(): DesktopNotification =
+    toDesktopNotification(copy = toNotificationCopy(), deepLink = conversationId.toChatDeepLink())

@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.domain.notification
 
 import com.metoly.metochat.core.model.notification.DesktopNotification
+import com.metoly.metochat.core.model.notification.DesktopTrayLabels
 import kotlinx.coroutines.flow.StateFlow
 
 /**
@@ -21,4 +22,13 @@ public interface DesktopNotificationService {
 
     /** Returns and clears the pending deep link, if any. */
     public fun takePendingDeepLink(): String?
+
+    /**
+     * Describes the tray menu: its words (resolved from the app's resources by the UI layer, because
+     * the operating system draws the menu) and the action behind **Quit**, which only the shell that
+     * owns the window can perform (ADR 0042 §6). Platforms without a tray ignore it.
+     */
+    public fun configureTray(labels: DesktopTrayLabels, onQuit: () -> Unit) {
+        // Nothing to do where there is no tray.
+    }
 }

@@ -5,11 +5,14 @@ package com.metoly.metochat.core.data.notification
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.domain.notification.DesktopNotification
 import com.metoly.metochat.core.domain.notification.DesktopNotificationService
+import com.metoly.metochat.core.model.notification.DesktopTrayLabels
 import java.awt.AWTException
 import java.awt.Color
 import java.awt.EventQueue
 import java.awt.Frame
 import java.awt.Image
+import java.awt.MenuItem
+import java.awt.PopupMenu
 import java.awt.SystemTray
 import java.awt.TrayIcon
 import java.awt.Window
@@ -54,6 +57,17 @@ internal class AwtDesktopNotificationService : DesktopNotificationService {
      */
     private var lastShown: DesktopNotification? = null
 
+    /** Handed in by the shell; read on the event dispatch thread when a menu entry is chosen. */
+    @Volatile
+    private var labels: DesktopTrayLabels = DesktopTrayLabels(open = "Open", quit = "Quit")
+
+    @Volatile
+    private var onQuit: () -> Unit = {}
+
+    /** `true` once the icon exists, so a late [configureTray] can still relabel its menu. */
+    @Volatile
+    private var isTrayIconCreated: Boolean = false
+
     private val trayIcon: TrayIcon by lazy {
         TrayIcon(trayIconImage(), APP_NAME).apply {
             isImageAutoSize = true
@@ -64,7 +78,28 @@ internal class AwtDesktopNotificationService : DesktopNotificationService {
                 clicked?.deepLink?.let { link -> pendingDeepLink.value = link }
                 raiseWindow()
             }
+            popupMenu = trayMenu()
+            isTrayIconCreated = true
         }
+    }
+
+    /**
+     * The words arrive from the shell (compose resources live in the UI layer) and the quit action
+     * from the window owner. If the icon already exists, its menu is rebuilt with the new words on
+     * the event dispatch thread.
+     */
+    override fun configureTray(labels: DesktopTrayLabels, onQuit: () -> Unit) {
+        this.labels = labels
+        this.onQuit = onQuit
+        if (!isTrayIconCreated) return
+        EventQueue.invokeLater { trayIcon.popupMenu = trayMenu() }
+    }
+
+    /** The right-click menu: the two entries a user expects of an application that sits in the tray. */
+    private fun trayMenu(): PopupMenu = PopupMenu().apply {
+        add(MenuItem(labels.open).apply { addActionListener { raiseWindow() } })
+        addSeparator()
+        add(MenuItem(labels.quit).apply { addActionListener { onQuit() } })
     }
 
     override suspend fun show(notification: DesktopNotification) {

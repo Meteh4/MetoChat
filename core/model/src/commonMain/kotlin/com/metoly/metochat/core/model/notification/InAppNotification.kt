@@ -21,7 +21,9 @@ import kotlinx.serialization.Serializable
  * @property sender who wrote it; `null` only when the profile could not be resolved.
  * @property groupTitle what the group is called, `null` for direct conversations (and for groups
  *   without a name yet, which the UI then describes itself).
- * @property text the message text (the server shortens long ones), empty for media without a caption.
+ * @property text the message text (the server shortens long ones), empty for media without a caption
+ *   and for every message while the user has message previews switched off — the UI then describes
+ *   the kind of message instead, which is what a push does too (ADR 0013 §6).
  * @property attachmentCount number of files (the photos of an album).
  * @property isMention whether that message calls the signed-in user by name, which is why it was
  *   announced even if the chat is muted or its notifications are off (ADR 0040).
