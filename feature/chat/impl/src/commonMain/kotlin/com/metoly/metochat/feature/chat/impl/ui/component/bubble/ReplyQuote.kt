@@ -88,7 +88,7 @@ internal fun ReplyQuote(
                 },
                 style = MaterialTheme.typography.labelLarge,
                 color = accent,
-                maxLines = 1,
+                maxLines = if (title != null) 2 else 1,
                 overflow = TextOverflow.Ellipsis,
             )
             ReplySummary(reply)

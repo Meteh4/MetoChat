@@ -192,6 +192,7 @@ internal fun MediaViewerScreen(
             deletion = MessageDeletionUi(messageId = deletion.messageId, canDeleteForEveryone = deletion.canDeleteForEveryone),
             onDelete = { forEveryone -> actions.onAction(MediaViewerAction.ConfirmDeletion(forEveryone)) },
             onDismiss = { actions.onAction(MediaViewerAction.DismissDeletion) },
+            isOffline = state.isOffline,
             note = if (deletion.albumSize > 1) stringResource(Res.string.media_viewer_delete_album, deletion.albumSize) else null,
         )
     }

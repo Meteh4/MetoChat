@@ -34,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -49,6 +50,7 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_copy
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_delete
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_edit
+import com.metoly.metochat.feature.chat.impl.resources.chat_actions_edit_offline_reason
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_forward
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_open_in_viewer
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_react
@@ -74,6 +76,7 @@ private const val EMOJI_STAGGER_MILLIS = 30L
 private const val EMOJI_ENTER_SCALE = 0.4f
 private const val EMOJI_SELECTED_SCALE = 1.12f
 private const val EMOJI_PRESSED_SCALE = 0.85f
+private const val DISABLED_ALPHA = 0.38f
 
 /**
  * What can be done with one selected message: one-tap reactions on top, then Reply, Forward, Copy,
@@ -90,6 +93,7 @@ internal fun MessageActionsSheet(
     onAction: (ChatAction) -> Unit,
     onCopied: () -> Unit,
     onOpenInViewer: (clientId: String) -> Unit,
+    isOffline: Boolean = false,
 ) {
     val sheetState = rememberMetoModalBottomSheetState(skipPartiallyExpanded = true)
     val scope = rememberCoroutineScope()
@@ -156,7 +160,15 @@ internal fun MessageActionsSheet(
                 ) { closeThen(ChatAction.ToggleStar(messageId, starred = !actions.isStarred)) }
             }
             if (actions.canEdit && messageId != null) {
-                ActionRow(MetoIcons.Edit, Res.string.chat_actions_edit) { closeThen(ChatAction.StartEdit(messageId)) }
+                val editState = resolveEditActionRowState(isOffline)
+                ActionRow(
+                    icon = MetoIcons.Edit,
+                    label = Res.string.chat_actions_edit,
+                    enabled = editState.enabled,
+                    supportingText = editState.supportingTextRes,
+                ) {
+                    closeThen(ChatAction.StartEdit(messageId))
+                }
             }
             if (actions.canOpenInViewer) {
                 ActionRow(MetoIcons.OpenInNew, Res.string.chat_actions_open_in_viewer) {
@@ -224,9 +236,27 @@ private fun EmojiButton(emoji: String, index: Int, isSelected: Boolean, onClick:
 }
 
 @Composable
-private fun ActionRow(icon: DrawableResource, label: StringResource, color: Color = Color.Unspecified, onClick: () -> Unit) {
+private fun ActionRow(
+    icon: DrawableResource,
+    label: StringResource,
+    color: Color = Color.Unspecified,
+    enabled: Boolean = true,
+    supportingText: StringResource? = null,
+    onClick: () -> Unit,
+) {
     ListItem(
         headlineContent = { Text(stringResource(label), color = color) },
+        supportingContent = if (supportingText != null) {
+            {
+                Text(
+                    text = stringResource(supportingText),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        } else {
+            null
+        },
         leadingContent = {
             Icon(
                 painter = painterResource(icon),
@@ -235,6 +265,19 @@ private fun ActionRow(icon: DrawableResource, label: StringResource, color: Colo
             )
         },
         colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable(onClick = onClick),
+        modifier = Modifier
+            .graphicsLayer { alpha = if (enabled) 1f else DISABLED_ALPHA }
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
     )
 }
+
+internal data class EditActionRowState(
+    val enabled: Boolean,
+    val supportingTextRes: StringResource?,
+)
+
+internal fun resolveEditActionRowState(isOffline: Boolean): EditActionRowState = EditActionRowState(
+    enabled = !isOffline,
+    supportingTextRes = if (isOffline) Res.string.chat_actions_edit_offline_reason else null,
+)
+

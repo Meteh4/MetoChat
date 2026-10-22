@@ -341,18 +341,20 @@ internal class ChatViewModel(
     /** Screen-local state with paging, connectivity, and the on-device sticker library. */
     /** Whether the signed-in user has blocked the peer of this direct chat (ADR 0029). */
     private val isPeerBlocked = MutableStateFlow(false)
+    private val isOnline: StateFlow<Boolean> = useCases.observeConnectivity()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), true)
 
     private val screen: Flow<ScreenState> = combine(
         localState,
         olderMessages.status,
-        useCases.observeConnectivity().onStart { emit(true) },
+        isOnline,
         stickerLibrary,
         combine(isVisible, isPeerBlocked) { visible, blocked -> visible to blocked },
-    ) { local, loadOlderStatus, isOnline, stickers, (isScreenVisible, isPeerBlocked) ->
+    ) { local, loadOlderStatus, online, stickers, (isScreenVisible, isPeerBlocked) ->
         ScreenState(
             local = local,
             loadOlderStatus = loadOlderStatus,
-            isOffline = !isOnline,
+            isOffline = !online,
             stickers = stickers,
             isScreenVisible = isScreenVisible,
             isPeerBlocked = isPeerBlocked,
@@ -486,8 +488,8 @@ internal class ChatViewModel(
             openingDocumentKey = local.openingDocumentKey,
             isOffline = screen.isOffline,
             composerMode = composerModeOf(local, viewerId = messages.viewerId?.let(::UserId), names = groupSenderNames.value),
-            messageActions = local.messageActions,
-            messageDeletion = local.messageDeletion,
+            messageActions = messageActionsOf(local.messageActions),
+            messageDeletion = messageDeletionOf(local.messageDeletion),
             isDeleteChatDialogVisible = local.isDeleteChatDialogVisible,
             isDeletingChat = local.isDeletingChat,
             isMuted = loaded?.preview?.mutedUntil?.let { mutedUntil -> mutedUntil > clock.now() } ?: false,
@@ -610,6 +612,48 @@ internal class ChatViewModel(
         val live = timeline.replayCache.lastOrNull()?.messages?.firstOrNull { it.id == reply.messageId }
         val preview = live?.toReplyPreview() ?: reply
         return ComposerModeUi.Replying(preview.toReplyUi(viewerId ?: preview.senderId, names))
+    }
+
+    /**
+     * Keeps an open actions sheet truthful if the message turns into a tombstone or its 15-minute
+     * edit window expires while the sheet is on screen (e.g. while waiting for a connection to
+     * return, ADR 0005).
+     */
+    private fun messageActionsOf(actions: MessageActionsUi?): MessageActionsUi? {
+        val current = actions ?: return null
+        val messageId = current.messageId ?: return current
+        val latest = timeline.replayCache.lastOrNull() ?: return current
+        val live = latest.messages.firstOrNull { it.id.value == messageId } ?: return current
+        if (live.isDeleted) {
+            return current.copy(
+                reactions = persistentListOf(),
+                selectedReaction = null,
+                canReply = MessageActionPolicy.canReply(live),
+                canForward = false,
+                canEdit = false,
+                copyText = null,
+                canOpenInViewer = false,
+            )
+        }
+        val canStillEdit = current.canEdit && MessageActionPolicy.canEdit(live, latest.viewerId, clock.now())
+        return if (canStillEdit == current.canEdit) current else current.copy(canEdit = canStillEdit)
+    }
+
+    /**
+     * Drops "Delete for everyone" from an open deletion dialog if the message was already deleted
+     * for everyone or its 48-hour window expired while the dialog was open, leaving "Delete for me".
+     */
+    private fun messageDeletionOf(deletion: MessageDeletionUi?): MessageDeletionUi? {
+        val current = deletion ?: return null
+        val latest = timeline.replayCache.lastOrNull() ?: return current
+        val live = latest.messages.firstOrNull { it.id.value == current.messageId } ?: return current
+        val canStillDeleteForEveryone = current.canDeleteForEveryone &&
+            MessageActionPolicy.canDeleteForEveryone(live, latest.viewerId, clock.now())
+        return if (canStillDeleteForEveryone == current.canDeleteForEveryone) {
+            current
+        } else {
+            current.copy(canDeleteForEveryone = canStillDeleteForEveryone)
+        }
     }
 
     /**
@@ -1111,6 +1155,11 @@ internal class ChatViewModel(
 
     /** Saves an edit; when it fails the edit (and its text) come back, so nothing typed is lost. */
     private fun saveEdit(editing: ComposerModeUi.Editing, text: String) {
+        if (!isOnline.value) {
+            emit(ChatEffect.FillComposer(text))
+            emit(ChatEffect.ShowMessageError(MessageError.Network))
+            return
+        }
         localState.update { it.copy(composerMode = ComposerModeUi.Compose) }
         composerEdits.tryEmit(false)
         val message = storedMessage(MessageId(editing.messageId))
@@ -1259,6 +1308,10 @@ internal class ChatViewModel(
             emit(ChatEffect.ShowMessageError(MessageError.ActionNotAllowed))
             return
         }
+        if (!isOnline.value) {
+            emit(ChatEffect.ShowMessageError(MessageError.Network))
+            return
+        }
         localState.update {
             it.copy(
                 composerMode = ComposerModeUi.Editing(
@@ -1290,7 +1343,11 @@ internal class ChatViewModel(
     }
 
     private fun deleteMessage(forEveryone: Boolean) {
-        val deletion = localState.value.messageDeletion ?: return
+        val deletion = messageDeletionOf(localState.value.messageDeletion) ?: return
+        if (forEveryone && deletion.canDeleteForEveryone && !isOnline.value) {
+            emit(ChatEffect.ShowMessageError(MessageError.Network))
+            return
+        }
         // A reply to (or an edit of) the deleted message makes no sense anymore.
         val mode = localState.value.composerMode
         val affected = when (mode) {

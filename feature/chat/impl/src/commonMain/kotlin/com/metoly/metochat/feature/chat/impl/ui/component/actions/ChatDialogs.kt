@@ -22,6 +22,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_body
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_body_mine
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_for_everyone
+import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_for_everyone_offline_reason
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_for_me
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_selected_body_many
@@ -41,21 +42,20 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * Confirms deleting a message. While the sender may still delete it for everyone, both choices
  * are offered (stacked, the one that reaches furthest first); otherwise only "Delete for me".
- * [note] adds a second paragraph (e.g. that a whole album goes).
+ * Offline, "Delete for everyone" stays in its slot disabled with the reason in the body (ADR 0005).
+ * [note] adds a further paragraph (e.g. that a whole album goes).
  */
 @Composable
 internal fun MessageDeletionDialog(
     deletion: MessageDeletionUi,
     onDelete: (forEveryone: Boolean) -> Unit,
     onDismiss: () -> Unit,
+    isOffline: Boolean = false,
     note: String? = null,
 ) {
-    val bodyRes = if (deletion.canDeleteForEveryone) {
-        Res.string.chat_delete_message_body_mine
-    } else {
-        Res.string.chat_delete_message_body
-    }
-    val body = listOfNotNull(stringResource(bodyRes), note).joinToString(separator = "\n\n")
+    val plan = resolveMessageDeletionDialogPlan(deletion = deletion, isOffline = isOffline)
+    val offlineReason = plan.offlineReasonRes?.let { stringResource(it) }
+    val body = listOfNotNull(stringResource(plan.bodyRes), offlineReason, note).joinToString(separator = "\n\n")
     val forMe = MetoDialogAction(
         text = stringResource(Res.string.chat_delete_message_for_me),
         onClick = { onDelete(false) },
@@ -64,6 +64,7 @@ internal fun MessageDeletionDialog(
     val forEveryone = MetoDialogAction(
         text = stringResource(Res.string.chat_delete_message_for_everyone),
         onClick = { onDelete(true) },
+        enabled = plan.confirmEnabled,
         isDestructive = true,
     )
     MetoAlertDialog(
@@ -72,11 +73,38 @@ internal fun MessageDeletionDialog(
         body = body,
         icon = MetoIcons.Delete,
         tint = MaterialTheme.colorScheme.error,
-        confirm = if (deletion.canDeleteForEveryone) forEveryone else forMe,
-        alternatives = if (deletion.canDeleteForEveryone) listOf(forMe) else emptyList(),
+        confirm = if (plan.confirmForEveryone) forEveryone else forMe,
+        alternatives = if (plan.hasForMeAlternative) listOf(forMe) else emptyList(),
         dismiss = MetoDialogAction(text = stringResource(Res.string.chat_dialog_cancel), onClick = onDismiss),
     )
 }
+
+internal data class MessageDeletionDialogPlan(
+    val bodyRes: StringResource,
+    val offlineReasonRes: StringResource?,
+    val confirmForEveryone: Boolean,
+    val confirmEnabled: Boolean,
+    val hasForMeAlternative: Boolean,
+)
+
+internal fun resolveMessageDeletionDialogPlan(
+    deletion: MessageDeletionUi,
+    isOffline: Boolean,
+): MessageDeletionDialogPlan = MessageDeletionDialogPlan(
+    bodyRes = if (deletion.canDeleteForEveryone) {
+        Res.string.chat_delete_message_body_mine
+    } else {
+        Res.string.chat_delete_message_body
+    },
+    offlineReasonRes = if (deletion.canDeleteForEveryone && isOffline) {
+        Res.string.chat_delete_message_for_everyone_offline_reason
+    } else {
+        null
+    },
+    confirmForEveryone = deletion.canDeleteForEveryone,
+    confirmEnabled = !deletion.canDeleteForEveryone || !isOffline,
+    hasForMeAlternative = deletion.canDeleteForEveryone,
+)
 
 /** Confirms removing selected messages from this device. */
 @Composable

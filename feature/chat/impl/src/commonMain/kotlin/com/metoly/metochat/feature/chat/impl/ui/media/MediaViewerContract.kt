@@ -36,6 +36,7 @@ internal data class MediaViewerUiState(
     val peerName: String = "",
     val deletion: MediaDeletionUi? = null,
     val busyKeys: ImmutableList<String> = persistentListOf(),
+    val isOffline: Boolean = false,
 )
 
 /**

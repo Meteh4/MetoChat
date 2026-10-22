@@ -108,12 +108,14 @@
     <string name="chat_reply_swipe_hint">Reply</string>
     <string name="chat_composer_replying_to">Replying to %1$s</string>
     <string name="chat_composer_editing">Edit message</string>
+    <string name="chat_composer_editing_offline">Edit message · Needs a connection</string>
     <string name="chat_composer_cancel">Cancel</string>
     <string name="chat_action_save_edit">Save</string>
     <string name="chat_actions_reply">Reply</string>
     <string name="chat_actions_copy">Copy</string>
     <string name="chat_actions_open_in_viewer">Open in full screen</string>
     <string name="chat_actions_edit">Edit</string>
+    <string name="chat_actions_edit_offline_reason">Editing needs a connection.</string>
     <string name="chat_actions_delete">Delete</string>
     <string name="chat_actions_react">React with %1$s</string>
     <string name="chat_actions_remove_reaction">Remove your %1$s reaction</string>
@@ -125,6 +127,7 @@
     <string name="chat_delete_message_for_me">Delete for me</string>
     <string name="chat_delete_message_for_everyone">Delete for everyone</string>
     <string name="chat_delete_message_body_mine">Delete for everyone removes it on both phones. Delete for me only removes it here.</string>
+    <string name="chat_delete_message_for_everyone_offline_reason">Deleting for everyone needs a connection.</string>
     <string name="chat_delete_message_body">The message is removed from this device only.</string>
     <string name="chat_dialog_cancel">Cancel</string>
     <string name="chat_more_options">More options</string>

@@ -101,6 +101,25 @@ private fun ChatReplyingPreview() {
 
 @Preview
 @Composable
+private fun ChatEditingOfflinePreview() {
+    ChatPreview(
+        ChatUiState(
+            peer = PreviewPeer,
+            isLoading = false,
+            items = PreviewItems,
+            isOffline = true,
+            composerMode = ComposerModeUi.Editing(
+                messageId = "id-8",
+                isCaption = false,
+                original = ReplyUi(messageId = "id-8", isFromMe = true, kind = MessageKind.Text, text = "Perfect, see you there!"),
+            ),
+        ),
+        darkTheme = true,
+    )
+}
+
+@Preview
+@Composable
 private fun ChatLoadingPreview() {
     ChatPreview(ChatUiState(), darkTheme = true)
 }

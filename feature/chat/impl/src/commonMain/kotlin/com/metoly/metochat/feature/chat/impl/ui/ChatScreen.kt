@@ -783,6 +783,7 @@ internal fun ChatScreen(
                                     pickers = pickers,
                                     focusRequester = composerFocus,
                                     actions = composerActions,
+                                    isOffline = state.isOffline,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .onSizeChanged { size -> composerHeight = size.height },
@@ -879,6 +880,7 @@ internal fun ChatScreen(
                 playback.pause()
                 navigation.onOpenMedia(clientId, 0)
             },
+            isOffline = state.isOffline,
         )
     }
     state.messageDeletion?.let { deletion ->
@@ -886,6 +888,7 @@ internal fun ChatScreen(
             deletion = deletion,
             onDelete = { forEveryone -> onAction(ChatAction.ConfirmMessageDeletion(forEveryone)) },
             onDismiss = { onAction(ChatAction.DismissMessageDeletion) },
+            isOffline = state.isOffline,
         )
     }
     if (state.isMuteDialogVisible) {
