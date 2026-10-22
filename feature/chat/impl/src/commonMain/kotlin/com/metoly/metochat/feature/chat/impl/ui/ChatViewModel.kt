@@ -476,7 +476,7 @@ internal class ChatViewModel(
             canLoadOlder = messages.canLoadOlder,
             loadOlderStatus = screen.loadOlderStatus,
             attachments = local.attachments,
-            mentionCandidates = loaded?.preview?.toMentionCandidates(viewerUserId).orEmpty(),
+            mentionCandidates = loaded?.preview?.toMentionCandidates(viewerUserId) ?: persistentListOf(),
             canRecordVoice = useCases.media.startVoiceRecording.isSupported,
             canEditVideos = useCases.media.previewVideo.isSupported,
             videoPreviews = local.videoPreviews,

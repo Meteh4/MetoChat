@@ -44,9 +44,7 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_action_leave
 import com.metoly.metochat.feature.groups.impl.resources.groups_group_untitled
 import com.metoly.metochat.feature.groups.impl.resources.groups_notifications_mentions_note
 import com.metoly.metochat.feature.groups.impl.resources.groups_notifications_muted
-import com.metoly.metochat.feature.groups.impl.resources.groups_notifications_mentions_note
 import com.metoly.metochat.feature.groups.impl.resources.groups_notifications_muted_until
-import com.metoly.metochat.feature.groups.impl.resources.groups_notifications_mentions_note
 import com.metoly.metochat.feature.groups.impl.resources.groups_notifications_muted_until_day
 import com.metoly.metochat.feature.groups.impl.resources.groups_notifications_on
 import com.metoly.metochat.feature.groups.impl.resources.groups_photo_change_description

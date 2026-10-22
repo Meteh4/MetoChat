@@ -39,7 +39,7 @@ internal fun MessageContent.toBodyUi(
 ): MessageBodyUi = when (this) {
     is MessageContent.Text -> MessageBodyUi.Text(
         text = body,
-        mentions = mentionSpans(body = body, mentions = mentions, names = mentionNames, viewerId = viewerId),
+        mentions = mentionSpans(text = body, mentions = mentions, names = mentionNames, viewerId = viewerId),
     )
     is MessageContent.Image -> MessageBodyUi.Images(persistentListOf(image.toImageUi(sentAt, timeZone)), caption)
     is MessageContent.MultiImage -> MessageBodyUi.Images(
