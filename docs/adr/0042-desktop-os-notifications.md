@@ -182,7 +182,8 @@ close-to-tray behaviour the shell does not have.
 
 ## Manual verification
 
-A JVM build cannot be exercised from the CI of this repository, so the feature is verified by hand:
+A desktop build cannot be exercised from this repository's tooling, so the feature is verified by hand
+on a machine that has a graphical session:
 
 1. Sign in on Desktop, put another window in front, send a message from another account to a chat
    that is not open → the OS shows a notification with the sender and the message.
