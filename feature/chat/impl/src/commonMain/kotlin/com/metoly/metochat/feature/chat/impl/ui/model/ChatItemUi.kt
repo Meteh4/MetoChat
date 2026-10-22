@@ -117,8 +117,15 @@ internal data class PollOptionUi(
 @Serializable
 internal sealed interface MessageBodyUi {
 
+    /**
+     * @property mentions where the `@Name` tokens of the text sit, and whether they call the
+     *   reader by name (ADR 0040); empty when the message mentions nobody.
+     */
     @Serializable
-    data class Text(val text: String) : MessageBodyUi
+    data class Text(
+        val text: String,
+        val mentions: ImmutableList<MentionUi> = persistentListOf(),
+    ) : MessageBodyUi
 
     /** One photo or an album. */
     @Serializable

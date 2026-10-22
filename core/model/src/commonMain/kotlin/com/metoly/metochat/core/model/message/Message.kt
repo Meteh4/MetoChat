@@ -16,6 +16,8 @@ import kotlinx.serialization.Serializable
  * @property editedAt when the sender last changed the text or caption, `null` if never.
  * @property reactions one per user, oldest first.
  * @property isStarred whether the signed-in user starred the message (personal, never sent to others).
+ * @property mentions the members of a group this message calls by name (ADR 0040), as a set: the
+ *   text holds the order they were written in; empty for every other message.
  */
 @Serializable
 public data class Message(
@@ -31,6 +33,7 @@ public data class Message(
     val editedAt: Instant? = null,
     val reactions: List<MessageReaction> = emptyList(),
     val isStarred: Boolean = false,
+    val mentions: List<UserId> = emptyList(),
 )
 
 /** `true` when the message was deleted for everyone and only a placeholder remains. */

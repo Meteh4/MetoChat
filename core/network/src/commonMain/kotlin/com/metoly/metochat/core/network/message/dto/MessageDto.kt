@@ -42,6 +42,8 @@ public data class MessageDto(
     @SerialName("starred") val starred: Boolean = false,
     /** The poll of a `poll` message (`message_details.poll`). */
     @SerialName("poll") val poll: PollDto? = null,
+    /** Members this message calls by name (`message_details.mentioned_user_ids`, ADR 0040). */
+    @SerialName("mentioned_user_ids") val mentionedUserIds: List<String> = emptyList(),
 )
 
 /** `message_details.reply_to`: what a reply shows of the message it quotes. */

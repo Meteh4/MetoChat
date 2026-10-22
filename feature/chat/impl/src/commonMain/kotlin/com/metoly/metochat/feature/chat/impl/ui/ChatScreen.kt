@@ -778,6 +778,7 @@ internal fun ChatScreen(
                                     recording = recording,
                                     mode = state.composerMode,
                                     peerName = peerName,
+                                    mentionCandidates = state.mentionCandidates,
                                     isAttachMenuOpen = isAttachMenuOpen,
                                     pickers = pickers,
                                     focusRequester = composerFocus,

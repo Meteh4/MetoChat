@@ -225,6 +225,75 @@ class ChatItemsMapperTest {
     }
 
     @Test
+    fun aMentionIsFoundWhereItsNameStandsInTheText() {
+        val text = "Morning @Ada Lovelace, and @Grace"
+
+        val spans = mentionSpans(
+            text = text,
+            mentions = listOf(UserId("ada"), UserId("grace")),
+            names = mapOf("ada" to "Ada Lovelace", "grace" to "Grace"),
+            viewerId = UserId("grace"),
+        )
+
+        assertEquals(
+            listOf(MentionUi(start = 8, end = 21, isViewer = false), MentionUi(start = 27, end = 33, isViewer = true)),
+            spans.toList(),
+        )
+    }
+
+    @Test
+    fun aMentionWhoseNameWasEditedAwayHasNoSpan() {
+        // The message says the same text but no longer carries the name the mention points at.
+        val spans = mentionSpans(
+            text = "Morning everyone",
+            mentions = listOf(UserId("ada")),
+            names = mapOf("ada" to "Ada Lovelace"),
+            viewerId = null,
+        )
+
+        assertTrue(spans.isEmpty())
+    }
+
+    @Test
+    fun aMentionOfAnUnknownMemberIsSkipped() {
+        val spans = mentionSpans(
+            text = "Morning @Ada Lovelace",
+            mentions = listOf(UserId("gone")),
+            names = mapOf("ada" to "Ada Lovelace"),
+            viewerId = null,
+        )
+
+        assertTrue(spans.isEmpty())
+    }
+
+    @Test
+    fun aMentionReachesTheBubbleThroughTheMapper() {
+        val mentioned = message(1, "peer", "2026-10-08T10:00:00Z").copy(
+            content = MessageContent.Text("Morning @Ada Lovelace"),
+            mentions = listOf(UserId("ada")),
+        )
+
+        val item = buildChatItems(
+            timeline = MessageTimeline(
+                viewerId = UserId("me"),
+                messages = listOf(mentioned),
+                outgoing = emptyList(),
+                hasOlderMessages = false,
+                isLoaded = true,
+            ),
+            peerLastReadAt = null,
+            timeZone = TimeZone.UTC,
+            today = today,
+            mentionNames = mapOf("ada" to "Ada Lovelace"),
+        ).filterIsInstance<MessageItemUi>().single()
+
+        assertEquals(
+            listOf(MentionUi(start = 8, end = 21, isViewer = false)),
+            (item.body as MessageBodyUi.Text).mentions.toList(),
+        )
+    }
+
+    @Test
     fun albumKeepsItsPhotosAndAspectRatios() {
         val content = MessageContent.MultiImage(
             images = listOf(

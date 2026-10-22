@@ -12,6 +12,7 @@ import kotlinx.serialization.Serializable
  * @property body text, or the caption of a media message.
  * @property attachments uploaded files in display order.
  * @property replyToId the message being quoted.
+ * @property mentions the members a group text message calls by name (ADR 0040).
  */
 @Serializable
 public data class SendMessageRequestDto(
@@ -20,6 +21,7 @@ public data class SendMessageRequestDto(
     val attachments: List<NewAttachmentDto> = emptyList(),
     val location: NewLocationDto? = null,
     val replyToId: String? = null,
+    val mentions: List<String> = emptyList(),
 )
 
 /** An uploaded file referenced by `send_message` (`p_attachments` element). */

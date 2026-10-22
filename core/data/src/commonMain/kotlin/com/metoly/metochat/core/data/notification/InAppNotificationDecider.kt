@@ -23,6 +23,11 @@ import kotlin.time.Instant
  * message of the user, a silenced conversation, a switch turned off, the conversation on screen — is
  * not an announcement.
  *
+ * One exception, and it is the same one the push makes (ADR 0040): a message that **calls the reader
+ * by name** overrides the conversation's mute and the group switch, because being called is not
+ * chatter. Only the reader's own *mentions* switch can stop it, so the two channels cannot disagree
+ * about who is reached while the app is in the background and while it is on screen.
+ *
  * Two rules keep the banner from becoming noise.
  *
  * * [reset] marks the next snapshot as a new baseline, so opening the app (or coming back to it)
@@ -84,11 +89,14 @@ internal class InAppNotificationDecider(
             if (now - message.sentAt > freshness) continue
             if (announcedMessageIds.getOrMiss(message.id.value) != null) continue
             if (conversation.id.value == activeConversationId) continue
-            if (isMuted(conversation.mutedUntil, now)) continue
-            if (!isEnabled(conversation, preferences)) continue
+            val isMention = message.mentionsMe && preferences.mentionsEnabled
+            if (!isMention) {
+                if (isMuted(conversation.mutedUntil, now)) continue
+                if (!isEnabled(conversation, preferences)) continue
+            }
 
             announcedMessageIds.put(message.id.value, conversation.id.value)
-            announcements += conversation.toAnnouncement(message, now)
+            announcements += conversation.toAnnouncement(message, now, isMention)
         }
 
         isSettling = false
@@ -100,7 +108,11 @@ internal class InAppNotificationDecider(
 
     private fun isMuted(mutedUntil: Instant?, now: Instant): Boolean = mutedUntil != null && mutedUntil > now
 
-    private fun ConversationPreview.toAnnouncement(message: LastMessagePreview, now: Instant): InAppNotification {
+    private fun ConversationPreview.toAnnouncement(
+        message: LastMessagePreview,
+        now: Instant,
+        isMention: Boolean,
+    ): InAppNotification {
         val isGroup = kind == ConversationKind.Group
         return InAppNotification(
             id = message.id.value,
@@ -112,6 +124,7 @@ internal class InAppNotificationDecider(
             text = message.text,
             attachmentCount = message.attachmentCount,
             receivedAt = now,
+            isMention = isMention,
         )
     }
 

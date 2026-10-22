@@ -36,6 +36,8 @@
     <string name="chat_error_too_long">A message can have at most %1$d characters.</string>
     <string name="chat_error_unknown">Something went wrong. Please try again.</string>
     <string name="chat_action_attach">Attach</string>
+    <string name="chat_action_mention">Mention someone</string>
+    <string name="chat_mention_close">Close mentions</string>
     <string name="chat_attach_media">Photos &amp; videos</string>
     <string name="chat_attach_camera">Camera</string>
     <string name="chat_attach_document">Document</string>
@@ -83,6 +85,8 @@
     <string name="chat_message_deleted_mine">You deleted this message</string>
     <string name="chat_message_deleted_peer">This message was deleted</string>
     <string name="chat_message_select_label">Select message</string>
+    <!-- Read by a screen reader on a bubble whose text calls the reader by name (ADR 0040). -->
+    <string name="chat_message_mentions_you">Mentions you</string>
     <string name="chat_message_deselect_label">Deselect message</string>
     <string name="chat_selection_count">%1$d selected</string>
     <string name="chat_selection_exit">Exit selection</string>
@@ -201,6 +205,8 @@
     <string name="chat_menu_unmute">Turn notifications back on</string>
     <string name="chat_muted">Notifications are muted</string>
     <string name="chat_mute_dialog_title">Mute notifications of this chat</string>
+    <!-- Under the title: a mute silences chatter, not a call by name (ADR 0040). -->
+    <string name="chat_mute_dialog_mentions_note">Mentions still reach you unless you turn them off in Settings.</string>
     <string name="chat_mute_one_hour">For 1 hour</string>
     <string name="chat_mute_eight_hours">For 8 hours</string>
     <string name="chat_mute_one_week">For 1 week</string>

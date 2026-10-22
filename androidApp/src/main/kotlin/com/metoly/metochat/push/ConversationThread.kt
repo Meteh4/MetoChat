@@ -18,9 +18,11 @@ internal class ConversationThread(
     val deepLink: String,
     /** The newest message the thread shows; what "Mark as read" reports as read. */
     val lastMessageId: String?,
+    val isMention: Boolean = false,
 ) {
 
-    val channelId: String get() = NotificationChannels.forConversation(isGroup)
+    /** A mention has its own channel; every other message follows the chat's kind. */
+    val channelId: String get() = if (isMention) NotificationChannels.MENTIONS else NotificationChannels.forConversation(isGroup)
 
     fun toBundle(): Bundle = Bundle().apply {
         putString(EXTRA_CONVERSATION_ID, conversationId)
@@ -28,6 +30,7 @@ internal class ConversationThread(
         putString(EXTRA_TITLE, title)
         putString(EXTRA_DEEP_LINK, deepLink)
         putString(EXTRA_LAST_MESSAGE_ID, lastMessageId)
+        putBoolean(EXTRA_IS_MENTION, isMention)
     }
 
     companion object {
@@ -36,6 +39,7 @@ internal class ConversationThread(
         private const val EXTRA_TITLE = "com.metoly.metochat.push.thread.title"
         private const val EXTRA_DEEP_LINK = "com.metoly.metochat.push.thread.deep_link"
         private const val EXTRA_LAST_MESSAGE_ID = "com.metoly.metochat.push.thread.last_message_id"
+        private const val EXTRA_IS_MENTION = "com.metoly.metochat.push.thread.is_mention"
 
         /** The thread of a pushed message; `null` when the push names no conversation. */
         fun of(payload: PushPayload): ConversationThread? {
@@ -48,6 +52,7 @@ internal class ConversationThread(
                 title = title,
                 deepLink = payload.deepLink ?: "metochat://chat/$conversationId",
                 lastMessageId = payload.messageId,
+                isMention = payload.isMention,
             )
         }
 
@@ -61,6 +66,7 @@ internal class ConversationThread(
                 title = extras.getString(EXTRA_TITLE),
                 deepLink = extras.getString(EXTRA_DEEP_LINK) ?: "metochat://chat/$conversationId",
                 lastMessageId = extras.getString(EXTRA_LAST_MESSAGE_ID),
+                isMention = extras.getBoolean(EXTRA_IS_MENTION),
             )
         }
     }

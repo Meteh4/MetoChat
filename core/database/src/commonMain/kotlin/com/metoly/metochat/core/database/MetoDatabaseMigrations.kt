@@ -243,6 +243,28 @@ internal object MetoDatabaseMigrations {
         )
     }
 
+    /**
+     * 14 → 15, group mentions: each stored message carries the members it calls by name (ADR 0040).
+     * The list lives beside the content instead of inside it, so a message written by this version
+     * still reads as ordinary text on an older one (its content JSON is unchanged). Nothing is
+     * dropped — the outbox must survive every schema change.
+     */
+    val MIGRATION_14_15: Migration = Migration(14, 15) { connection ->
+        connection.execSQL("ALTER TABLE `messages` ADD COLUMN `mentions_json` TEXT")
+    }
+
+    /**
+     * 15 → 16, the in-app half of a mention (ADR 0040): the chat-list row keeps whether its newest
+     * message calls the signed-in user by name, the one fact the in-app banner needs to apply the
+     * rule `send-push` already applies. Not drawn in the list; `0` for every stored row, which is
+     * what a conversation without a fetched mention means.
+     */
+    val MIGRATION_15_16: Migration = Migration(15, 16) { connection ->
+        connection.execSQL(
+            "ALTER TABLE `conversations` ADD COLUMN `last_message_mentions_me` INTEGER NOT NULL DEFAULT 0",
+        )
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -257,6 +279,8 @@ internal object MetoDatabaseMigrations {
         MIGRATION_11_12,
         MIGRATION_12_13,
         MIGRATION_13_14,
+        MIGRATION_14_15,
+        MIGRATION_15_16,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

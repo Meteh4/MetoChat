@@ -29,4 +29,7 @@
     <string name="ui_notification_poll">Poll</string>
     <string name="ui_notification_group_untitled">Group chat</string>
     <string name="ui_notification_group_body">%1$s: %2$s</string>
+    <!-- A message that calls the reader by name; the same promise as its push notification (ADR 0040). -->
+    <string name="ui_notification_mention_group_body">%1$s mentioned you: %2$s</string>
+    <string name="ui_notification_mention_body">Mentioned you: %1$s</string>
 </resources>

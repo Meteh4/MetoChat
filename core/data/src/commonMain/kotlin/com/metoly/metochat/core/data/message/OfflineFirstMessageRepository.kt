@@ -236,6 +236,7 @@ internal class OfflineFirstMessageRepository(
             createdAt = clock.now(),
             status = OutgoingMessageStatus.Sending,
             replyTo = replyTo,
+            mentions = (draft as? MessageDraft.Text)?.mentions.orEmpty(),
         )
         store.deliveries.update { it + (clientId to Delivery(draft = draft, plan = plan, replyTo = replyTo)) }
         store.outgoing.update { listOf(message) + it }
@@ -290,7 +291,13 @@ internal class OfflineFirstMessageRepository(
         runAction("Deleting a message for everyone") {
             val paths = remote.deleteMessageForEveryone(messageId.value)
             messages.get(messageId.value)?.let { row ->
-                val deleted = row.toDomain().copy(content = MessageContent.Deleted, replyTo = null, editedAt = null, reactions = emptyList())
+                val deleted = row.toDomain().copy(
+                    content = MessageContent.Deleted,
+                    replyTo = null,
+                    editedAt = null,
+                    reactions = emptyList(),
+                    mentions = emptyList(),
+                )
                 messages.upsert(listOf(deleted.toEntity()))
             }
             if (paths.isNotEmpty()) {

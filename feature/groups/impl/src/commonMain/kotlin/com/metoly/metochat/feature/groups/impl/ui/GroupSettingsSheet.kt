@@ -42,6 +42,7 @@ import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_action_leave
 import com.metoly.metochat.feature.groups.impl.resources.groups_group_untitled
+import com.metoly.metochat.feature.groups.impl.resources.groups_notifications_mentions_note
 import com.metoly.metochat.feature.groups.impl.resources.groups_notifications_muted
 import com.metoly.metochat.feature.groups.impl.resources.groups_notifications_muted_until
 import com.metoly.metochat.feature.groups.impl.resources.groups_notifications_muted_until_day
@@ -192,6 +193,13 @@ internal fun GroupSettingsOverview(
             notifications = dialog.notifications,
             enabled = !dialog.isBusy,
             onAction = onAction,
+        )
+        // What a mute leaves on: a message that calls this member by name (ADR 0040, F-04).
+        Text(
+            text = stringResource(Res.string.groups_notifications_mentions_note),
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = MetoSpacing.xs),
         )
         Spacer(Modifier.height(MetoSpacing.md))
         MetoSettingTile(

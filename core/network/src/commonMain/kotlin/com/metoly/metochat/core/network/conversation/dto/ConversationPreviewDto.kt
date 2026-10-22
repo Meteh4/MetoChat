@@ -52,4 +52,10 @@ public data class ConversationPreviewDto(
     /** When the signed-in user archived the chat; `null` when it is not archived (ADR 0033). */
     @Serializable(with = InstantIso8601Serializer::class)
     @SerialName("archived_at") val archivedAt: Instant? = null,
+    /**
+     * Whether the newest visible message calls the signed-in user by name (ADR 0040). The in-app
+     * banner needs it for the same override the push applies; an older server omits the key, which
+     * decodes to `false` like every other added column.
+     */
+    @SerialName("last_message_mentions_me") val lastMessageMentionsMe: Boolean = false,
 )

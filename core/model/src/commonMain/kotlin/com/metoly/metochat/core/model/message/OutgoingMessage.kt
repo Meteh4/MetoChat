@@ -4,6 +4,7 @@ package com.metoly.metochat.core.model.message
 
 import com.metoly.metochat.core.common.serialization.InstantIso8601Serializer
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.user.UserId
 import kotlin.time.Instant
 import kotlinx.serialization.Serializable
 
@@ -15,6 +16,7 @@ import kotlinx.serialization.Serializable
  *
  * @property createdAt device time when the user pressed send; only used for display.
  * @property replyTo the message this one quotes, `null` when it is not a reply.
+ * @property mentions the members of the group this message calls by name (ADR 0040).
  */
 @Serializable
 public data class OutgoingMessage(
@@ -25,6 +27,7 @@ public data class OutgoingMessage(
     val createdAt: Instant,
     val status: OutgoingMessageStatus,
     val replyTo: ReplyPreview? = null,
+    val mentions: List<UserId> = emptyList(),
 )
 
 @Serializable

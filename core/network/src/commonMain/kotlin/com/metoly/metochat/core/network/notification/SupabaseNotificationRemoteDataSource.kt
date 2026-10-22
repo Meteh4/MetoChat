@@ -25,6 +25,7 @@ internal class SupabaseNotificationRemoteDataSource(
                     put("p_groups_enabled", preferences.groupsEnabled)
                     put("p_friend_requests_enabled", preferences.friendRequestsEnabled)
                     put("p_preview_enabled", preferences.previewEnabled)
+                    put("p_mentions_enabled", preferences.mentionsEnabled)
                 },
             )
             .decodeAs<NotificationPreferencesDto>()

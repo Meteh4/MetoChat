@@ -26,6 +26,9 @@ internal class PushPayload(private val data: Map<String, String>) {
 
     val isGroup: Boolean get() = text("conversation_kind") == "group"
 
+    /** The message calls this account by name, so it gets its own channel and wording (ADR 0040). */
+    val isMention: Boolean get() = type == TYPE_MENTION
+
     /** The group's name; `null` for a direct chat (and for an older function). */
     val conversationTitle: String? get() = text("conversation_title")
 
@@ -63,6 +66,9 @@ internal class PushPayload(private val data: Map<String, String>) {
 
     companion object {
         const val TYPE_MESSAGE: String = "message"
+
+        /** A group message that mentions this account; `send-push` sends it instead of `message`. */
+        const val TYPE_MENTION: String = "mention"
         const val TYPE_FRIEND_REQUEST: String = "friend_request"
         const val TYPE_GROUP_MEMBER_ADDED: String = "group_member_added"
 

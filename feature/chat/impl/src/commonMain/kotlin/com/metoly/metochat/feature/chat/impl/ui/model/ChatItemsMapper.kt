@@ -43,6 +43,8 @@ private class Entry(
  *
  * @param peerLastReadAt the direct peer—or, in a group, every other member—has read messages sent
  *   at or before this instant.
+ * @param mentionNames how each member is written after `@` (ADR 0040), so a bubble can highlight
+ *   the names a message actually calls.
  */
 internal fun buildChatItems(
     timeline: MessageTimeline,
@@ -50,6 +52,7 @@ internal fun buildChatItems(
     timeZone: TimeZone,
     today: LocalDate,
     senderNames: Map<String, String> = emptyMap(),
+    mentionNames: Map<String, String> = emptyMap(),
 ): ImmutableList<ChatItemUi> {
     val viewer = timeline.viewerId.value
     val entries = ArrayList<Entry>(timeline.outgoing.size + timeline.messages.size)
@@ -60,7 +63,13 @@ internal fun buildChatItems(
             clientId = message.clientId.value,
             messageId = null,
             senderKey = viewer,
-            body = message.content.toBodyUi(message.createdAt, timeZone),
+            body = message.content.toBodyUi(
+                sentAt = message.createdAt,
+                timeZone = timeZone,
+                mentions = message.mentions,
+                mentionNames = mentionNames,
+                viewerId = timeline.viewerId,
+            ),
             sentAt = message.createdAt,
             isMine = true,
             status = when (message.status) {
@@ -87,7 +96,13 @@ internal fun buildChatItems(
             clientId = message.clientId.value,
             messageId = message.id.value,
             senderKey = message.senderId.value,
-            body = message.content.toBodyUi(message.sentAt, timeZone),
+            body = message.content.toBodyUi(
+                sentAt = message.sentAt,
+                timeZone = timeZone,
+                mentions = message.mentions,
+                mentionNames = mentionNames,
+                viewerId = timeline.viewerId,
+            ),
             sentAt = message.sentAt,
             isMine = isMine,
             status = when {

@@ -6,8 +6,11 @@
     <string name="notification_channel_messages_description">New messages in your chats.</string>
     <string name="notification_channel_groups">Groups</string>
     <string name="notification_channel_groups_description">New messages and invitations in group chats.</string>
+    <string name="notification_channel_mentions">Mentions</string>
+    <string name="notification_channel_mentions_description">Messages that call you by name.</string>
     <string name="notification_channel_friend_requests">Friend requests</string>
     <string name="notification_channel_friend_requests_description">People who want to add you.</string>
+    <string name="notification_mention_line">Mentioned you: %1$s</string>
 
     <!-- Conversation notifications. -->
     <string name="notification_you">You</string>

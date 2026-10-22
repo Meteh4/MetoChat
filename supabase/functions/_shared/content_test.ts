@@ -5,6 +5,7 @@ import { assertEquals, assertNull } from "jsr:@std/assert@1.0.6";
 import {
   friendRequestNotification,
   groupMemberAddedNotification,
+  mentionNotification,
   messageNotification,
   messagePreview,
   truncate,
@@ -191,6 +192,45 @@ Deno.test("previews off hide the picture and the sticker as well as the text", (
     previewEnabled: false,
   });
   assertEquals(bundled?.bundledStickerId, null);
+});
+
+Deno.test("a mention says who called and what they said", () => {
+  const content = mentionNotification({
+    message: message({ conversation_id: group.id, body: "@Ada can you review this?" }),
+    conversation: group,
+    sender: grace,
+    previewEnabled: true,
+  });
+  assertEquals(content?.title, "Trip");
+  // A profile without a display name is called by its handle, like every other notification.
+  assertEquals(content?.body, "grace mentioned you: @Ada can you review this?");
+  assertEquals(content?.senderName, "grace");
+  assertEquals(content?.conversationId, group.id);
+  assertEquals(content?.deepLink, "metochat://chat/conversation-2");
+  assertEquals(content?.isGroup, true);
+});
+
+Deno.test("previews off leave a mention its sender and nothing else", () => {
+  const content = mentionNotification({
+    message: message({ conversation_id: group.id, body: "the budget is 40k" }),
+    conversation: group,
+    sender: ada,
+    previewEnabled: false,
+  });
+  assertEquals(content?.body, "Ada Lovelace mentioned you");
+  assertEquals(content?.preview, "New message");
+  assertEquals(content?.attachment, null);
+});
+
+Deno.test("a deleted message is not a mention either", () => {
+  assertNull(
+    mentionNotification({
+      message: message({ conversation_id: group.id, deleted_at: new Date().toISOString() }),
+      conversation: group,
+      sender: ada,
+      previewEnabled: true,
+    }),
+  );
 });
 
 Deno.test("friend requests and group membership", () => {

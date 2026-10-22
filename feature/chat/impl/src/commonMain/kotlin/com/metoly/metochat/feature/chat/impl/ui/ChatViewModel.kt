@@ -10,6 +10,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.onFailure
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
+import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.domain.message.TypingTimings
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
 import com.metoly.metochat.core.domain.validation.MessageLimits
@@ -32,6 +33,7 @@ import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MentionMember
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
@@ -53,6 +55,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MentionCandidateUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
@@ -67,6 +70,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.buildChatItems
 import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
+import com.metoly.metochat.feature.chat.impl.ui.model.toMentionCandidates
+import com.metoly.metochat.feature.chat.impl.ui.model.toMentionNames
 import com.metoly.metochat.feature.chat.impl.ui.model.toReplyUi
 import com.metoly.metochat.feature.chat.impl.ui.sticker.BoundedLruCache
 import com.metoly.metochat.feature.chat.impl.ui.sticker.stickerMimeTypeOf
@@ -382,6 +387,15 @@ internal class ChatViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
     /**
+     * How each member is written after `@` (ADR 0040): the picker inserts exactly this, and the
+     * bubbles look for exactly this, so a highlight is never a guess.
+     */
+    private val groupMentionNames: StateFlow<Map<String, String>> = conversation
+        .map { state -> (state as? ConversationState.Loaded)?.preview?.toMentionNames().orEmpty() }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
+
+    /**
      * A state flow rather than `onStart { emit(MessagesState()) }`. When the streams restart after
      * the screen was away (media viewer, app in the background), the chat keeps showing its
      * messages instead of flashing the loading placeholder, which would also recreate the list
@@ -391,7 +405,8 @@ internal class ChatViewModel(
         timeline,
         peerLastReadAt,
         groupSenderNames,
-    ) { timeline, readAt, senderNames ->
+        groupMentionNames,
+    ) { timeline, readAt, senderNames, mentionNames ->
         val zone = timeZone()
         MessagesState(
             isLoaded = timeline.isLoaded,
@@ -401,6 +416,7 @@ internal class ChatViewModel(
                 timeZone = zone,
                 today = MetoDateTimeFormatter.localDate(clock.now(), zone),
                 senderNames = senderNames,
+                mentionNames = mentionNames,
             ),
             canLoadOlder = timeline.hasOlderMessages,
             viewerId = timeline.viewerId.value,
@@ -460,6 +476,7 @@ internal class ChatViewModel(
             canLoadOlder = messages.canLoadOlder,
             loadOlderStatus = screen.loadOlderStatus,
             attachments = local.attachments,
+            mentionCandidates = loaded?.preview?.toMentionCandidates(viewerUserId) ?: persistentListOf(),
             canRecordVoice = useCases.media.startVoiceRecording.isSupported,
             canEditVideos = useCases.media.previewVideo.isSupported,
             videoPreviews = local.videoPreviews,
@@ -1011,7 +1028,11 @@ internal class ChatViewModel(
             saveEdit(editing, text)
             return
         }
+        // The text is what mentions somebody (ADR 0040): a picked name is plain text once it is in
+        // the field, so a draft or a restored draft needs no hidden selection to mean the same.
+        val mentions = if (local.attachments.isEmpty()) mentionedUserIds(text) else emptyList()
         val drafts = buildDrafts(local.attachments, text)
+            .map { draft -> if (draft is MessageDraft.Text) draft.copy(mentions = mentions) else draft }
             .map(MessageDraftValidator::normalize)
         if (drafts.isEmpty()) {
             emit(ChatEffect.ShowMessageError(MessageError.Blank))
@@ -1038,6 +1059,24 @@ internal class ChatViewModel(
         composerEdits.tryEmit(false)
         // Sent: what the composer held is no longer a draft.
         publishDraft(draftOf(""))
+    }
+
+    /**
+     * The members [text] calls by name, read from the loaded conversation (ADR 0040): only a group
+     * has them, and an unloaded conversation mentions nobody — the server checks anyway.
+     */
+    private fun mentionedUserIds(text: String): List<UserId> {
+        val preview = (conversation.value as? ConversationState.Loaded)?.preview ?: return emptyList()
+        if (preview.kind != ConversationKind.Group) return emptyList()
+        val viewer = messages.value.viewerId?.let(::UserId)
+        val members = preview.participants.map { participant ->
+            MentionMember(
+                id = participant.profile.id,
+                displayName = participant.profile.displayName,
+                username = participant.profile.username,
+            )
+        }
+        return MessageMentions.mentionedUserIds(text = text, members = members, viewerId = viewer)
     }
 
     /** Saves an edit; when it fails the edit (and its text) come back, so nothing typed is lost. */

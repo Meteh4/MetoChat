@@ -29,4 +29,9 @@ public data class LastMessagePreview(
     val attachmentCount: Int = 0,
     val fileName: String? = null,
     val durationMillis: Long? = null,
+    /**
+     * `true` when this message calls the signed-in user by name (ADR 0040). The chat list does not
+     * draw it; the in-app banner uses it to honour a mention the way the push does.
+     */
+    val mentionsMe: Boolean = false,
 )

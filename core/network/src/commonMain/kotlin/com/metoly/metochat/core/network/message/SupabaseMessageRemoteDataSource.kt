@@ -81,6 +81,10 @@ internal class SupabaseMessageRemoteDataSource(
                         request.location?.let { json.encodeToJsonElement(NewLocationDto.serializer(), it) } ?: JsonNull,
                     )
                     put("p_reply_to_id", request.replyToId)
+                    put(
+                        "p_mentions",
+                        json.encodeToJsonElement(ListSerializer(String.serializer()), request.mentions),
+                    )
                 },
             )
             .decodeAs<JsonElement>()
