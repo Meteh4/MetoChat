@@ -115,23 +115,22 @@ internal class StickerLibraryBackupSynchronizer(
         }
         // A device left open catches up with changes made elsewhere without being touched. The
         // loop lives inside collectLatest, so leaving the foreground cancels the pending delay:
-        // a backgrounded app must not wake every interval to do nothing.
+        // a backgrounded app must not wake every interval to do nothing. `isAppInForeground` is a
+        // StateFlow, so it already drops equal values; `distinctUntilChanged` on it is deprecated
+        // (operator fusion) and would not compile.
         applicationScope.launch {
-            liveUpdates.isAppInForeground
-                .distinctUntilChanged()
-                .collectLatest { inForeground ->
-                    if (!inForeground) return@collectLatest
-                    while (true) {
-                        delay(pullInterval)
-                        if (!mutex.isLocked) requestBackup()
-                    }
+            liveUpdates.isAppInForeground.collectLatest { inForeground ->
+                if (!inForeground) return@collectLatest
+                while (true) {
+                    delay(pullInterval)
+                    if (!mutex.isLocked) requestBackup()
                 }
+            }
         }
-        // Picking the device up is the moment its library should show what the account has.
+        // Picking the device up is the moment its library should show what the account has. A
+        // StateFlow emits each value once, so no extra de-duplication is needed here either.
         applicationScope.launch {
-            liveUpdates.isAppInForeground
-                .distinctUntilChanged()
-                .collect { foreground -> if (foreground) requestBackup() }
+            liveUpdates.isAppInForeground.collect { foreground -> if (foreground) requestBackup() }
         }
         applicationScope.launch {
             for (userId in requests) {
