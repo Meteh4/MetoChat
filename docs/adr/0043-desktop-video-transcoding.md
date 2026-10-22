@@ -121,8 +121,9 @@ reduce videos" rather than a generic failure.
 Two fallbacks keep it from failing where it can succeed: a stream copy that MP4 cannot hold (VP9,
 Opus, an MPEG-TS container) is retried re-encoded **at the source's own size and quality**
 (`-crf 20`, even sides), not at the level's — a video that needed no reduction must not be forced
-into one; and a cancelled message destroys its process (`invokeOnCompletion`), so withdrawing a send
-does not leave a core busy.
+into one; and a cancelled message destroys its process — the pipes are read on threads of their
+own, the coroutine waits for them through a channel and a deferred, and `finally` kills the child —
+so withdrawing a send stops the encode instead of leaving a core busy.
 
 The estimate of ADR 0028 is now honest on the desktop too: the standard level is written at the
 standard rate, not at whatever the encoder felt like.

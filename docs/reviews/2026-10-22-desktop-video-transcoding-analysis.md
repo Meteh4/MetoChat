@@ -109,8 +109,9 @@ the reader's consumer disagreed. Now the tail is kept (`delete(0, length - MAX)`
 `runCatching`, which catches `CancellationException` and turns a withdrawn send into a logged
 failure — against `PROJECT_RULES` §13 ("`CancellationException` MUST never be swallowed; use
 `suspendRunCatching`"). All three call sites now use `core:common`'s `suspendRunCatching`. Verified: no
-`runCatching` remains in the JVM media package except the pure-JSON one in `parseProbe`
-(`FfmpegCommands.kt:231`), where there is nothing to cancel.
+`runCatching` remains in the JVM media package except the ones that cannot swallow a cancellation:
+the pure-JSON one in `parseProbe`, where there is nothing to cancel, and the two on the reader
+threads of `runFfmpegProcess`, which are plain threads with no coroutine context to cancel.
 
 ### ✅ C-03 · A video the policy declines to re-encode is never rescued *(P1, user-visible)*
 
@@ -396,8 +397,9 @@ Legend: **✅ done in this branch** · **◻ open** · severity if left undone.
 
 ### C. Concurrency, lifecycle and resources (I4)
 
-- ✅ **(P1)** Cancelling a send kills the child process, including while blocked on its pipes
-  (F-13), asserted by `FfmpegProcessTest.aCancelledSendTakesItsProcessWithIt`.
+- ✅ **(P1)** Cancelling a send kills the child process (F-13): the blocking reads moved off the
+  coroutine onto threads joined through a channel/deferred, so no internal `Job` opt-in is needed —
+  asserted by `FfmpegProcessTest.aCancelledSendTakesItsProcessWithIt`.
 - ✅ **(P1)** The error text crosses threads through an `AtomicReference` (F-14), asserted by
   `theEndOfALongComplaintSurvivesAndTheBeginningDoesNot`.
 - ✅ **(P1)** The child's stderr is drained on its own thread; a full pipe cannot deadlock it.

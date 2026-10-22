@@ -10,8 +10,8 @@ import java.io.InputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
 
 /**
  * The `ffmpeg` and `ffprobe` of this machine (ADR 0043). Nothing is bundled with the app: the
@@ -286,44 +286,86 @@ internal class FfmpegException(message: String, cause: Throwable? = null) : Exce
  * Runs [command] (executable first) and waits for it, **on the caller's dispatcher**. The coroutine
  * cancelling takes the process with it, so a message the user withdraws mid-encode does not keep a
  * core busy.
+ *
+ * The pipes are read on threads of their own — a `Process` hands out blocking streams, and a pipe
+ * left unread would block the tool — but this function never blocks the coroutine on them: stdout
+ * arrives through a channel and a deferred, so a cancellation is seen at the suspend point and the
+ * child is killed in `finally`. No internal coroutines API is needed for it.
  */
 internal suspend fun runFfmpegProcess(
     command: List<String>,
-    onStdoutLine: ((String) -> Unit)?,
+    onStdoutLine: ((String) -> Unit)? = null,
 ): FfmpegResult {
     val process = try {
         ProcessBuilder(command).start()
     } catch (error: IOException) {
         throw FfmpegException("${command.first()} could not be started", error)
     }
-    // `onCancelling = true` is what makes this work: the block is blocked on the pipes, so the job
-    // reaches "cancelling" long before it can complete, and killing the child is what lets the
-    // blocked read return. On completion the child is already gone.
-    val cancellation = currentCoroutineContext()[Job]?.invokeOnCompletion(onCancelling = true) {
-        process.destroyForcibly()
-    }
-    try {
+    return try {
         // The error text is handed over atomically: the reading thread and this one never share it.
         val errors = AtomicReference(NO_TEXT)
         val drain = thread(name = "ffmpeg-stderr", isDaemon = true) { errors.set(readTail(process.errorStream)) }
         val output = if (onStdoutLine != null) {
+            forwardStdout(process, onStdoutLine)
+            NO_BYTES
+        } else {
+            readStdout(process)
+        }
+        val exitCode = awaitExit(process)
+        // The process is gone, so the drain is at its end: wait for it, but never for long.
+        drain.join(DRAIN_TIMEOUT_MILLIS)
+        FfmpegResult(exitCode, output, errors.get())
+    } finally {
+        process.destroyForcibly()
+    }
+}
+
+/**
+ * Everything the tool writes on stdout, read on a thread and answered here; cancelling this
+ * coroutine abandons it at once (the caller's `finally` then kills the child).
+ */
+private suspend fun readStdout(process: Process): ByteArray {
+    val output = CompletableDeferred<ByteArray>()
+    thread(name = "ffmpeg-stdout", isDaemon = true) {
+        output.complete(
+            runCatching { process.inputStream.readBytes() }.getOrDefault(NO_BYTES),
+        )
+    }
+    return output.await()
+}
+
+/**
+ * The tool's stdout as it comes — its `-progress` reports — read on a thread and handed over one
+ * line at a time. Cancelling stops the forwarding immediately.
+ */
+private suspend fun forwardStdout(process: Process, onLine: (String) -> Unit) {
+    val lines = Channel<String>(Channel.UNLIMITED)
+    thread(name = "ffmpeg-progress", isDaemon = true) {
+        runCatching {
             process.inputStream.bufferedReader().use { reader ->
                 while (true) {
                     val line = reader.readLine() ?: break
-                    onStdoutLine(line)
+                    lines.trySend(line)
                 }
             }
-            NO_BYTES
-        } else {
-            process.inputStream.readBytes()
         }
-        val exitCode = process.waitFor()
-        drain.join(TimeUnit.SECONDS.toMillis(DRAIN_TIMEOUT_SECONDS))
-        FfmpegResult(exitCode, output, errors.get())
-    } finally {
-        cancellation?.dispose()
-        process.destroyForcibly()
+        lines.close()
     }
+    while (true) {
+        val line = lines.receiveCatching().getOrNull() ?: break
+        onLine(line)
+    }
+}
+
+/** The exit code of [process], waited for on a thread so this coroutine stays cancellable. */
+private suspend fun awaitExit(process: Process): Int {
+    val exit = CompletableDeferred<Int>()
+    thread(name = "ffmpeg-exit", isDaemon = true) {
+        exit.complete(
+            runCatching { process.waitFor() }.getOrDefault(EXIT_UNKNOWN),
+        )
+    }
+    return exit.await()
 }
 
 /**
@@ -348,4 +390,5 @@ private val NO_BYTES = ByteArray(0)
 private const val NO_TEXT = ""
 private const val BUFFER_CHARS = 1024
 private const val MAX_ERROR_CHARS = 8 * 1024
-private const val DRAIN_TIMEOUT_SECONDS = 2L
+private const val DRAIN_TIMEOUT_MILLIS = 2_000L
+private const val EXIT_UNKNOWN = -1
