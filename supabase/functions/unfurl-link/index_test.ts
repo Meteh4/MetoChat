@@ -131,6 +131,15 @@ Deno.test("URL syntax & host allowlist blocks dangerous schemes, ports, userinfo
   const valid = validateUrlSyntaxAndHost("https://docs.github.com:443/en/get-started#section", defaultOpts);
   equal(valid.toString(), "https://docs.github.com/en/get-started");
   equal(isHostInAllowlist("docs.github.com", parseAllowedHostPatterns("github.com, *.github.com")), true);
+
+  // Default policy (unset env var) is an explicit default-deny allowlist, never `*`:
+  const builtInDefaults = parseAllowedHostPatterns(undefined);
+  equal(builtInDefaults.includes("*"), false);
+  equal(isHostInAllowlist("kotlinlang.org", builtInDefaults), true);
+  equal(isHostInAllowlist("unlisted-attacker.evil", builtInDefaults), false);
+  const extended = parseAllowedHostPatterns("+metochat.app, *.metochat.app");
+  equal(isHostInAllowlist("docs.metochat.app", extended), true);
+  equal(isHostInAllowlist("kotlinlang.org", extended), true);
 });
 
 Deno.test("DNS verification rejects dual-homed records when ANY resolved IP is private and blocks 0-TTL DNS rebinding", async () => {

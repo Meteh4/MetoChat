@@ -38,12 +38,15 @@ every candidate `og:image` URL is checked against a five-layer positive allowlis
 2. **Port & authority allowlist:** only default ports (`443` for `https:`, `80` for `http:`), zero
    userinfo credentials (`user:pass@host` rejected), max length 2,048 characters, no control/bidi
    characters.
-3. **Hostname & domain allowlist:** raw IPv4/IPv6/hex/octal/integer literals, single-label names,
-   reserved internal suffixes (`.localhost`, `.local`, `.internal`, `.home.arpa`, `.lan`, `.corp`,
-   `.intranet`, `.onion`, `.invalid`), `metadata.google.internal`, and the project's own Supabase
-   hostname are rejected. `LINK_PREVIEW_ALLOWED_HOSTS` supports comma-separated domain allowlist
-   patterns (`github.com,*.github.com,...`; `*` by default for public web domains while preserving
-   all DNS/IP global-unicast checks).
+3. **Hostname & default-deny domain allowlist:** raw IPv4/IPv6/hex/octal/integer literals,
+   single-label names, reserved internal suffixes (`.localhost`, `.local`, `.internal`,
+   `.home.arpa`, `.lan`, `.corp`, `.intranet`, `.onion`, `.invalid`), `metadata.google.internal`,
+   and the project's own Supabase hostname are rejected. When `LINK_PREVIEW_ALLOWED_HOSTS` is unset,
+   `unfurl-link` enforces the built-in default-deny `DEFAULT_ALLOWED_HOST_PATTERNS` allowlist
+   (trusted developer, documentation, media, encyclopedic, and major international/Turkish news
+   domains plus their CDNs — blocking unlisted domains pre-DNS with `host_not_allowlisted`).
+   Operators can append extra domains via `LINK_PREVIEW_ALLOWED_HOSTS="+example.app"`, replace the
+   list with a custom comma-separated set, or explicitly opt into public-web mode with `"*"`.
 4. **Pre-hop & post-header DNS Global Unicast verification:** `A` and `AAAA` records are resolved
    before each hop and re-verified after receiving response headers (defeating 0-TTL DNS
    rebinding). At least one address must resolve, and **every** resolved IP must belong to public

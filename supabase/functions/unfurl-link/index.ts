@@ -56,6 +56,117 @@ const LINK_BOT_USER_AGENT = "MetoChatLinkPreview/1.0 (+https://metochat.app)";
 const UTF8_ENCODER = new TextEncoder();
 const inFlightUnfurls = new Map<string, Promise<LinkPreviewPayload | null>>();
 
+/**
+ * Default-deny SSRF host allowlist enforced out of the box when `LINK_PREVIEW_ALLOWED_HOSTS` is
+ * unset. Operators may:
+ *   - append extra domains with a leading `+` (`LINK_PREVIEW_ALLOWED_HOSTS="+metochat.app,*.metochat.app"`),
+ *   - replace the allowlist entirely (`LINK_PREVIEW_ALLOWED_HOSTS="github.com,*.github.com"`), or
+ *   - opt into unrestricted public Global-Unicast web mode (`LINK_PREVIEW_ALLOWED_HOSTS="*"`).
+ * Every hop STILL undergoes full DNS `A` + `AAAA` Global Unicast verification regardless of host pattern.
+ */
+export const DEFAULT_ALLOWED_HOST_PATTERNS: ReadonlyArray<string> = [
+  "github.com",
+  "*.github.com",
+  "githubusercontent.com",
+  "*.githubusercontent.com",
+  "githubassets.com",
+  "*.githubassets.com",
+  "ctfassets.net",
+  "*.ctfassets.net",
+  "gitlab.com",
+  "*.gitlab.com",
+  "bitbucket.org",
+  "*.bitbucket.org",
+  "kotlinlang.org",
+  "*.kotlinlang.org",
+  "jetbrains.com",
+  "*.jetbrains.com",
+  "android.com",
+  "*.android.com",
+  "apple.com",
+  "*.apple.com",
+  "google.com",
+  "*.google.com",
+  "youtube.com",
+  "*.youtube.com",
+  "youtu.be",
+  "ytimg.com",
+  "*.ytimg.com",
+  "wikipedia.org",
+  "*.wikipedia.org",
+  "wikimedia.org",
+  "*.wikimedia.org",
+  "stackoverflow.com",
+  "*.stackoverflow.com",
+  "stackexchange.com",
+  "*.stackexchange.com",
+  "npmjs.com",
+  "*.npmjs.com",
+  "pypi.org",
+  "*.pypi.org",
+  "crates.io",
+  "docs.rs",
+  "supabase.com",
+  "*.supabase.com",
+  "vercel.com",
+  "*.vercel.com",
+  "medium.com",
+  "*.medium.com",
+  "substack.com",
+  "*.substack.com",
+  "dev.to",
+  "news.ycombinator.com",
+  "reddit.com",
+  "*.reddit.com",
+  "redd.it",
+  "x.com",
+  "*.x.com",
+  "twitter.com",
+  "*.twitter.com",
+  "twimg.com",
+  "*.twimg.com",
+  "linkedin.com",
+  "*.linkedin.com",
+  "spotify.com",
+  "*.spotify.com",
+  "vimeo.com",
+  "*.vimeo.com",
+  "twitch.tv",
+  "*.twitch.tv",
+  "figma.com",
+  "*.figma.com",
+  "notion.so",
+  "*.notion.so",
+  "notion.site",
+  "*.notion.site",
+  "bbc.com",
+  "*.bbc.com",
+  "bbc.co.uk",
+  "*.bbc.co.uk",
+  "nytimes.com",
+  "*.nytimes.com",
+  "reuters.com",
+  "*.reuters.com",
+  "theguardian.com",
+  "*.theguardian.com",
+  "techcrunch.com",
+  "*.techcrunch.com",
+  "theverge.com",
+  "*.theverge.com",
+  "arstechnica.com",
+  "*.arstechnica.com",
+  "aa.com.tr",
+  "*.aa.com.tr",
+  "trthaber.com",
+  "*.trthaber.com",
+  "ntv.com.tr",
+  "*.ntv.com.tr",
+  "example.com",
+  "*.example.com",
+  "example.org",
+  "*.example.org",
+];
+
 export interface LinkPreviewPayload {
   url: string;
   domain: string;
@@ -150,12 +261,23 @@ export const defaultDnsResolver: DnsResolver = {
 };
 
 export function parseAllowedHostPatterns(raw: string | undefined | null): string[] {
-  if (!raw || raw.trim().length === 0 || raw.trim() === "*") return ["*"];
-  const parsed = raw
+  const trimmed = raw?.trim() ?? "";
+  if (trimmed.length === 0) {
+    return [...DEFAULT_ALLOWED_HOST_PATTERNS];
+  }
+  if (trimmed === "*") {
+    return ["*"];
+  }
+  const additive = trimmed.startsWith("+");
+  const source = additive ? trimmed.slice(1) : trimmed;
+  const parsed = source
     .split(",")
-    .map((entry) => entry.trim().toLowerCase().replace(/\.+$/, ""))
+    .map((entry) => entry.trim().toLowerCase().replace(/^\+/, "").replace(/\.+$/, ""))
     .filter((entry) => entry.length > 0);
-  return parsed.length > 0 ? parsed : ["*"];
+  if (parsed.length === 0) {
+    return [...DEFAULT_ALLOWED_HOST_PATTERNS];
+  }
+  return additive ? Array.from(new Set([...DEFAULT_ALLOWED_HOST_PATTERNS, ...parsed])) : parsed;
 }
 
 export function isHostInAllowlist(hostname: string, patterns: string[]): boolean {

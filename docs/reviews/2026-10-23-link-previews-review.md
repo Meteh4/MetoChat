@@ -57,6 +57,7 @@ PostgreSQL 17 / Supabase Edge Runtime (`wflcfgmqwymgqnuuxwqc`)**.
 | **F-06** | **P2** | `core:domain` | Phishing URLs with userinfo (`https://bank.example@evil.xyz`), RTLO overrides (`U+202E`), or spoofed `<meta property="og:url">` / long `og:site_name` could mislead readers. | **Fixed** (userinfo rejected across SQL/TS/Kotlin; RTLO stripped; `domain` recomputed from final host and laid out non-shrinking first) |
 | **F-07** | **P2** | `feature:chat:impl` | Missing interactive `@Preview` with `remember` state (`R-COMP-34`) and missing coexisting `@mention` + link span test. | **Fixed** (`LinkPreviewCardInteractivePreview` + `mentionsAndInlineLinksCoexistWithoutOverlappingSpans`) |
 | **F-08** | **P2** | SQL / TS / Kotlin | Three URL extractors (`extract_first_http_url`, `extractFirstHttpUrl`, `MessageLinks.firstPreviewableUrl`) risked subtle boundary drift. | **Verified & pinned** (8/8 identical outputs across live PostgreSQL 17, Deno 2.9, and Kotlin 2.4.21) |
+| **F-09** | **P1** | `unfurl-link` | Unset `LINK_PREVIEW_ALLOWED_HOSTS` defaulted to wildcard `["*"]` rather than a strict default-deny host allowlist out of the box. | **Fixed** (`DEFAULT_ALLOWED_HOST_PATTERNS` enforced by default; `+domain` extends, list replaces, `*` requires explicit opt-in; verified live `#190` `host_not_allowlisted`) |
 
 ---
 

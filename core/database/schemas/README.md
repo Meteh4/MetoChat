@@ -5,10 +5,11 @@ Room's processor writes one JSON file per schema version here, into
 `core/database/build.gradle.kts` (`room3 { schemaDirectory("$projectDir/schemas") }`) and
 `MetoDatabase` has `exportSchema = true`, so a build produces them.
 
-**They are not committed yet.** No build has run on a machine with a JDK since the database reached
-version 17, so `17.json` (and every earlier version) is missing. Review
-`docs/reviews/2026-10-22-sticker-backup-sync-analysis.md` (B-4) records this as the one open item
-of the sticker-backup work.
+**They are not committed yet.** No build has run on a machine with a Gradle + Maven repository cache
+since the database reached version 18 (`MIGRATION_17_18`, server-side link previews — ADR 0045), so
+`18.json` (and every earlier version) is missing. Reviews
+`docs/reviews/2026-10-22-sticker-backup-sync-analysis.md` (B-4) and
+`docs/reviews/2026-10-23-link-previews-analysis.md` (§5) record this one-command export step.
 
 ## What to do on the first machine with a JDK
 

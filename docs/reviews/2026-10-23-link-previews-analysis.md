@@ -20,14 +20,14 @@ fixed and verified in code and against live Supabase infrastructure (`wflcfgmqwy
 | :--- | :---: | :--- |
 | Server-only HTML unfurling (zero client HTML fetches) | ✅ | `unfurl-link/index.ts`, `UnfurlLinkUseCase.kt` |
 | Zero client third-party image IP leakage | ✅ (**fixed F-02**) | `fetchImageBytesSafely` + `sniffSafeRasterImage` → `link-previews` bucket |
-| Multi-layer SSRF allowlist + DNS rebinding defense | ✅ | `unfurl-link/index.ts:135-415`, 7/7 `deno test` + live `localtest.me` block |
+| Multi-layer default-deny SSRF host & IP allowlist + DNS rebinding defense | ✅ (**fixed F-09**) | `DEFAULT_ALLOWED_HOST_PATTERNS` + `unfurl-link/index.ts`, 7/7 `deno test` + live `#190` (`host_not_allowlisted`) & `#186` (`non_public_ip_blocked`) |
 | Anti-spoofing domain & text hygiene | ✅ (**fixed F-06**) | Verified-host `domain`, RTLO strip, userinfo ban, non-shrinking domain row |
 | Composer preview dismissal across URL redirects/slashes | ✅ (**fixed F-01**) | `ComposerLinkPreviewUi.Loaded(url = candidateUrl, preview = ...)` |
 | Single outbound fetch per uncached URL (no double-fire) | ✅ (**fixed F-03**) | `2 s` client grace check + `inFlightUnfurls` isolate coalescing |
 | Fail-closed rate limiting & self-cleaning cache | ✅ (**fixed F-04/F-05**) | `consumeUnfurlQuota` returns `false` on error; `purge_expired_link_previews` |
-| Offline-first Room v18 migration & full message lifecycle | ✅ | `MIGRATION_17_18`, `edit_message`, `delete_message_for_everyone`, `forward_message`, DSAR |
-| WCAG AA/AAA contrast, motion rules, selection-mode safety | ✅ | `MessageBubble.kt`, `LinkPreviewCard.kt`, `LinkPreviewCardPreviews.kt` |
-| Full Gradle Android/iOS/Desktop build & Room KSP `18.json` | ⚠️ owed on local machine | Maven Central unreachable from sandbox (`§5`) |
+| Offline-first Room v18 migration & full message lifecycle | ✅ | Real SQLite 3 execution of `MIGRATION_17_18`, `edit_message`, `delete_message_for_everyone`, `forward_message`, DSAR |
+| Multi-module Kotlin 2.4.21 `-Xexplicit-api=strict -Werror` compile + JVM 25 test execution | ✅ | `core:common` + `core:model` + `core:domain` + `core:network` DTOs + `core:data` mappers + `feature:chat` UI models/mappers & tests compiled & executed on OpenJDK 25 |
+| Android/iOS/Desktop packaging & Room KSP `18.json` export | ⚠️ workstation step | Requires Maven Central / Google Maven access (`core/database/schemas/README.md`) |
 
 ---
 
