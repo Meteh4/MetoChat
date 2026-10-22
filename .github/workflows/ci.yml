@@ -1,9 +1,13 @@
 # Continuous integration (PROJECT_RULES §16.3).
 #
-# Scope, deliberately: the fast, deterministic, credential-free part of the build — compilation of
-# every source set this repository ships plus the unit tests of the JVM targets. Nothing here talks to
-# Supabase: an empty `SUPABASE_URL` / `SUPABASE_PUBLISHABLE_KEY` only warns at configuration time
+# Scope, deliberately: the fast, deterministic, credential-free part of the build — the unit tests of
+# the JVM targets and the compilation of every app shell. Nothing here talks to Supabase: an empty
+# `SUPABASE_URL` / `SUPABASE_PUBLISHABLE_KEY` only warns at configuration time
 # (`core/network/build.gradle.kts`), so a fork without secrets still builds.
+#
+# iOS is linked, not tested: §16.3 asks for `linkDebugFrameworkIosSimulatorArm64`, and a simulator
+# test run depends on a runtime image the runner may not have booted. The iOS tests stay a local
+# command (`README.md` §Tests).
 #
 # NOT included, because the repository does not configure them yet (see
 # `docs/reviews/2026-10-22-desktop-os-notifications-analysis.md`, F-9): `detekt`, `spotlessCheck` and
@@ -40,8 +44,10 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
+      # The Android SDK ships with the runner image; the `setup-android` action has to download and
+      # license `cmdline-tools` first and was the one step that failed, before any Gradle task ran.
+      - name: Check the Android SDK
+        run: echo "ANDROID_HOME=$ANDROID_HOME"; test -d "$ANDROID_HOME"
 
       # The commands `README.md` §Tests documents, so CI and the developer run the same thing.
       - name: Unit tests (JVM)
@@ -98,9 +104,6 @@ jobs:
 
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
-
-      - name: Unit tests (iOS simulator)
-        run: ./gradlew iosSimulatorArm64Test
 
       - name: Link
         run: ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64
