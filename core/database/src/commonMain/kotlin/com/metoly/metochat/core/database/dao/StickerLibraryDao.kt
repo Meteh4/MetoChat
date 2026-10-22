@@ -36,6 +36,22 @@ public interface StickerLibraryDao {
     @Query("SELECT * FROM sticker_pack_items ORDER BY pack_id, position, id")
     public suspend fun getAllItemsForSync(): List<StickerPackItemEntity>
 
+    /** How many packs still wait for the account's private backup (ADR 0041). */
+    @Query("SELECT COUNT(*) FROM sticker_packs WHERE backup_pending = 1")
+    public fun observePendingPackCount(): Flow<Int>
+
+    /** How many stickers still wait for the account's private backup (ADR 0041). */
+    @Query("SELECT COUNT(*) FROM sticker_pack_items WHERE backup_pending = 1")
+    public fun observePendingItemCount(): Flow<Int>
+
+    /** The account's backup accepted this pack (or its tombstone). */
+    @Query("UPDATE sticker_packs SET backup_pending = 0 WHERE id = :packId")
+    public suspend fun markPackBackedUp(packId: String)
+
+    /** The account's backup accepted this sticker (or its tombstone). */
+    @Query("UPDATE sticker_pack_items SET backup_pending = 0 WHERE id = :stickerId")
+    public suspend fun markItemBackedUp(stickerId: String)
+
     @Upsert
     public suspend fun upsertPack(pack: StickerPackEntity)
 
@@ -45,16 +61,28 @@ public interface StickerLibraryDao {
     @Upsert
     public suspend fun upsertItem(item: StickerPackItemEntity)
 
-    @Query("UPDATE sticker_packs SET name = :name, updated_at_millis = :updatedAtMillis WHERE id = :packId")
+    @Query(
+        "UPDATE sticker_packs SET name = :name, updated_at_millis = :updatedAtMillis, backup_pending = 1 " +
+            "WHERE id = :packId",
+    )
     public suspend fun renamePack(packId: String, name: String, updatedAtMillis: Long)
 
-    @Query("UPDATE sticker_packs SET is_deleted = 1, updated_at_millis = :updatedAtMillis WHERE id = :packId")
+    @Query(
+        "UPDATE sticker_packs SET is_deleted = 1, updated_at_millis = :updatedAtMillis, backup_pending = 1 " +
+            "WHERE id = :packId",
+    )
     public suspend fun markPackDeleted(packId: String, updatedAtMillis: Long)
 
-    @Query("UPDATE sticker_pack_items SET is_deleted = 1, updated_at_millis = :updatedAtMillis WHERE pack_id = :packId AND is_deleted = 0")
+    @Query(
+        "UPDATE sticker_pack_items SET is_deleted = 1, updated_at_millis = :updatedAtMillis, backup_pending = 1 " +
+            "WHERE pack_id = :packId AND is_deleted = 0",
+    )
     public suspend fun markPackItemsDeleted(packId: String, updatedAtMillis: Long)
 
-    @Query("UPDATE sticker_pack_items SET is_deleted = 1, updated_at_millis = :updatedAtMillis WHERE id = :stickerId AND pack_id = :packId")
+    @Query(
+        "UPDATE sticker_pack_items SET is_deleted = 1, updated_at_millis = :updatedAtMillis, backup_pending = 1 " +
+            "WHERE id = :stickerId AND pack_id = :packId",
+    )
     public suspend fun markItemDeleted(packId: String, stickerId: String, updatedAtMillis: Long)
 
     @Query("SELECT * FROM sticker_recent_uses ORDER BY used_at_millis DESC, `key` LIMIT :limit")

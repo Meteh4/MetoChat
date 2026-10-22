@@ -20,13 +20,18 @@ internal expect fun metoDatabaseBuilder(path: String): RoomDatabase.Builder<Meto
  * version and features on every platform).
  *
  * The database is mostly a cache, but the outbox holds messages that exist nowhere else, so every
- * schema change comes with a migration in [MetoDatabaseMigrations] (PROJECT_RULES §8.8). Only a
- * version without a migration path (e.g. a downgrade) still recreates the database.
+ * schema change comes with a migration in [MetoDatabaseMigrations] (PROJECT_RULES §8.8).
+ *
+ * Only a downgrade may recreate the database. An upgrade never falls back to a destructive path:
+ * a missing or failing migration must fail loudly (in development, and in a migration test) instead
+ * of silently deleting the rows a user cannot get back — a queued message, or a sticker whose only
+ * copy is the local file (ADR 0012). Downgrades are the one case we cannot migrate honestly: a
+ * newer schema may hold data this build has no column for.
  */
 internal fun createMetoDatabase(): MetoDatabase =
     metoDatabaseBuilder((FileKit.databasesDir / MetoDatabase.FILE_NAME).path)
         .setDriver(BundledSQLiteDriver())
         .setQueryCoroutineContext(Dispatchers.IO)
         .addMigrations(*MetoDatabaseMigrations.ALL)
-        .fallbackToDestructiveMigration(dropAllTables = true)
+        .fallbackToDestructiveMigrationOnDowngrade(dropAllTables = true)
         .build()

@@ -27,6 +27,7 @@ import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.profile_action_cancel
 import com.metoly.metochat.feature.profile.impl.resources.profile_action_delete_account
 import com.metoly.metochat.feature.profile.impl.resources.profile_action_sign_out
+import com.metoly.metochat.feature.profile.impl.resources.profile_action_sign_out_anyway
 import com.metoly.metochat.feature.profile.impl.resources.profile_avatar_edit
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_confirm_body
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_confirm_send_code
@@ -52,6 +53,7 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_section_detail
 import com.metoly.metochat.feature.profile.impl.resources.profile_section_notifications_description
 import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_body
 import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_sticker_warning
 import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row
 import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row_description
 import com.metoly.metochat.feature.profile.impl.resources.profile_theme_title
@@ -234,15 +236,45 @@ internal fun ProfileSheetHeader(title: String, subtitle: String, modifier: Modif
     }
 }
 
+/**
+ * Logging out is confirmed (R-FB-7). Normally the dialog answers in the page's primary color; when
+ * [pendingStickerBackupChanges] is above zero, it becomes a destructive confirmation instead
+ * (ADR 0041): the copy says what will be lost and that it cannot be recovered, the disc and the
+ * confirm button wear the error color, and the confirm names the consequence ("Log out anyway")
+ * rather than repeating the safe label.
+ */
 @Composable
-internal fun SignOutConfirmationDialog(onConfirm: () -> Unit, onDismiss: () -> Unit) {
-    // Logging out is the page's primary-colored action; its confirmation answers in the same color.
+internal fun SignOutConfirmationDialog(
+    pendingStickerBackupChanges: Int,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val hasUnbackedStickers = pendingStickerBackupChanges > 0
     MetoAlertDialog(
         onDismissRequest = onDismiss,
         title = stringResource(Res.string.profile_sign_out_title),
-        body = stringResource(Res.string.profile_sign_out_body),
+        body = if (hasUnbackedStickers) {
+            pluralStringResource(
+                Res.plurals.profile_sign_out_sticker_warning,
+                pendingStickerBackupChanges,
+                pendingStickerBackupChanges,
+            )
+        } else {
+            stringResource(Res.string.profile_sign_out_body)
+        },
         icon = MetoIcons.Logout,
-        confirm = MetoDialogAction(text = stringResource(Res.string.profile_action_sign_out), onClick = onConfirm),
+        tint = if (hasUnbackedStickers) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        confirm = MetoDialogAction(
+            text = stringResource(
+                if (hasUnbackedStickers) {
+                    Res.string.profile_action_sign_out_anyway
+                } else {
+                    Res.string.profile_action_sign_out
+                },
+            ),
+            onClick = onConfirm,
+            isDestructive = hasUnbackedStickers,
+        ),
         dismiss = MetoDialogAction(text = stringResource(Res.string.profile_action_cancel), onClick = onDismiss),
     )
 }

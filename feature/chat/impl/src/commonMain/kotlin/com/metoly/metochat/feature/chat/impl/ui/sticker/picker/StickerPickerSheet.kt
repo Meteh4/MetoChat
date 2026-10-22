@@ -27,6 +27,7 @@ import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.model.sticker.StickerBackupStatus
 import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_picker_subtitle
@@ -56,8 +57,10 @@ private const val SHEET_HEIGHT_FRACTION = 0.88f
 internal fun StickerPickerSheet(
     packs: ImmutableList<StickerPackUi>,
     recents: ImmutableList<StickerRef>,
+    backupStatus: StickerBackupStatus,
     activePackId: String?,
     toastState: MetoToastState,
+    onRetryBackup: () -> Unit,
     onSelectPack: (packId: String) -> Unit,
     onCreatePack: (name: String) -> Unit,
     onRenamePack: (packId: String, name: String) -> Unit,
@@ -82,8 +85,10 @@ internal fun StickerPickerSheet(
         PickerBody(
             packs = packs,
             recents = recents,
+            backupStatus = backupStatus,
             section = open.section,
             toastState = toastState,
+            onRetryBackup = onRetryBackup,
             onSelectSection = open.show,
             onCreatePack = { dialogs.nameRequest = PackNameRequest.Create },
             onRenamePack = { pack -> dialogs.nameRequest = PackNameRequest.Rename(pack.id, pack.name) },
@@ -213,8 +218,10 @@ private fun PickerDialogHost(
 private fun PickerBody(
     packs: ImmutableList<StickerPackUi>,
     recents: ImmutableList<StickerRef>,
+    backupStatus: StickerBackupStatus,
     section: StickerSection,
     toastState: MetoToastState,
+    onRetryBackup: () -> Unit,
     onSelectSection: (StickerSection) -> Unit,
     onCreatePack: () -> Unit,
     onRenamePack: (StickerPackUi) -> Unit,
@@ -233,17 +240,26 @@ private fun PickerBody(
                 .fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
         ) {
-            ChatSheetHeader(
-                title = stringResource(Res.string.chat_sticker_picker_title),
-                subtitle = stringResource(
-                    if (packs.isEmpty()) {
-                        Res.string.chat_sticker_picker_subtitle_no_packs
-                    } else {
-                        Res.string.chat_sticker_picker_subtitle
-                    },
-                ),
-                modifier = Modifier.padding(horizontal = MetoSpacing.lg),
-            )
+            // The header and the backup notice share their spacing: the notice takes no room
+            // while the library is safe, so the shelf never sits lower than it has to.
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+            ) {
+                ChatSheetHeader(
+                    title = stringResource(Res.string.chat_sticker_picker_title),
+                    subtitle = stringResource(
+                        if (packs.isEmpty()) {
+                            Res.string.chat_sticker_picker_subtitle_no_packs
+                        } else {
+                            Res.string.chat_sticker_picker_subtitle
+                        },
+                    ),
+                )
+                if (backupStatus !is StickerBackupStatus.UpToDate) {
+                    StickerBackupStatusRow(status = backupStatus, onRetry = onRetryBackup)
+                }
+            }
             StickerShelf(packs = packs, selected = section, onSelect = onSelectSection, onCreatePack = onCreatePack)
             // Each section keeps its own scroll position and starts at the top when opened.
             key(section.key) {

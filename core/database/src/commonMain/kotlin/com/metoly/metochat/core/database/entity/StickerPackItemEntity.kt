@@ -43,4 +43,11 @@ public data class StickerPackItemEntity(
     val updatedAtMillis: Long = 0,
     @ColumnInfo(name = "is_deleted", defaultValue = "0")
     val isDeleted: Boolean = false,
+    /**
+     * The account's private backup has not accepted this row yet (ADR 0041). Set by every local
+     * change, cleared only after the cloud write succeeded, so it survives restarts and is
+     * independent of device clocks.
+     */
+    @ColumnInfo(name = "backup_pending", defaultValue = "1")
+    val backupPending: Boolean = true,
 )

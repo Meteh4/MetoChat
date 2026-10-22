@@ -9,6 +9,7 @@ import com.metoly.metochat.core.model.notification.PushPlatform
 import com.metoly.metochat.core.model.presence.PresenceError
 import com.metoly.metochat.core.model.presence.PresenceVisibility
 import com.metoly.metochat.core.model.settings.ThemePreference
+import com.metoly.metochat.core.model.sticker.StickerBackupStatus
 import com.metoly.metochat.core.model.user.AccountDeletionError
 import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
 import com.metoly.metochat.core.model.user.DataExportError
@@ -27,6 +28,11 @@ import kotlinx.serialization.Serializable
  * @property sheet the glass sheet open over the screen, `null` when none (ADR 0017).
  * @property isSignOutConfirmationVisible logging out is confirmed first: it is easy to hit and
  * costs a new sign-in (and the offline cache) to undo.
+ * @property pendingStickerBackupChanges sticker-library changes this device has not backed up yet
+ *   (ADR 0041), read from [stickerBackupStatus]. While it is above zero, logging out is confirmed
+ *   as a destructive action and the dialog says that those changes cannot be recovered.
+ * @property stickerBackupStatus the same fact with its reason, so the profile can tell "on its way"
+ *   from "waiting for a connection" and offer the retry only when a tap can help (ADR 0041).
  * @property notifications the notification settings of this account and this device (ADR 0013).
  * @property devices how many devices the account is signed in on; `null` until the server said.
  */
@@ -45,6 +51,8 @@ internal data class ProfileUiState(
     val sheet: ProfileSheet? = null,
     val isSigningOut: Boolean = false,
     val isSignOutConfirmationVisible: Boolean = false,
+    val pendingStickerBackupChanges: Int = 0,
+    val stickerBackupStatus: StickerBackupStatus = StickerBackupStatus.UpToDate,
     val isDeleteAccountConfirmationVisible: Boolean = false,
     val isSendingDeleteAccountCode: Boolean = false,
     val latestDataExportJob: DataExportJob? = null,
@@ -276,6 +284,13 @@ internal sealed interface ProfileAction {
 
     @Serializable
     data object SignOutDismissed : ProfileAction
+
+    /**
+     * "Sync now" on the sticker-backup notice: asks the synchronizer for an attempt rather than
+     * waiting for the next automatic trigger (ADR 0041).
+     */
+    @Serializable
+    data object SyncStickerBackupClicked : ProfileAction
 
     // Delete account (ADR 0036)
 

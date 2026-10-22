@@ -1,0 +1,129 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.database
+
+import androidx.sqlite.SQLiteConnection
+import androidx.sqlite.driver.bundled.BundledSQLiteDriver
+import androidx.sqlite.execSQL
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
+
+/**
+ * Guards the migration chain without Room's `MigrationTestHelper`.
+ *
+ * The helper compares a migrated database against the **exported schemas**, and this repository has
+ * not committed them yet (see `core/database/schemas/README.md`). Until the first build writes
+ * `17.json`, these tests cover the two failures that a missing schema cannot excuse: a version bump
+ * with no migration behind it, and a migration whose SQL does not do what its KDoc promises. They
+ * are the floor, not the ceiling — the helper-based test belongs on top once the JSON is committed.
+ */
+class MetoDatabaseMigrationTest {
+
+    @Test
+    fun aVersion16LibraryKeepsItsRowsAndStartsPendingAfterTheUpgrade() = runTest {
+        val driver = BundledSQLiteDriver()
+        val connection = driver.open(":memory:")
+        try {
+            // The two tables as version 16 knew them, with a pack and a sticker in each. Only the
+            // columns this migration touches are declared: the assertions are about what 16 → 17
+            // does, not about Room's full (uncommitted) schema.
+            connection.execSQL(
+                "CREATE TABLE `sticker_packs` (`id` TEXT NOT NULL PRIMARY KEY, `name` TEXT NOT NULL)",
+            )
+            connection.execSQL(
+                "CREATE TABLE `sticker_pack_items` (" +
+                    "`id` TEXT NOT NULL PRIMARY KEY, `pack_id` TEXT NOT NULL)",
+            )
+            connection.execSQL("INSERT INTO `sticker_packs` (`id`, `name`) VALUES ('pack-1', 'Faces')")
+            connection.execSQL(
+                "INSERT INTO `sticker_pack_items` (`id`, `pack_id`) VALUES ('sticker-1', 'pack-1')",
+            )
+
+            MetoDatabaseMigrations.MIGRATION_16_17.migrate(connection)
+
+            // Nothing is dropped, and the default is the honest one: the device cannot prove the
+            // account's copy matches until its first reconcile (ADR 0041), so an existing row is
+            // pending, never silently "backed up".
+            assertEquals(
+                expected = "Faces",
+                actual = connection.textValue("SELECT `name` FROM `sticker_packs` WHERE `id` = 'pack-1'"),
+            )
+            assertEquals(
+                expected = 1,
+                actual = connection.intValue(
+                    "SELECT `backup_pending` FROM `sticker_packs` WHERE `id` = 'pack-1'",
+                ),
+            )
+            assertEquals(
+                expected = "pack-1",
+                actual = connection.textValue(
+                    "SELECT `pack_id` FROM `sticker_pack_items` WHERE `id` = 'sticker-1'",
+                ),
+            )
+            assertEquals(
+                expected = 1,
+                actual = connection.intValue(
+                    "SELECT `backup_pending` FROM `sticker_pack_items` WHERE `id` = 'sticker-1'",
+                ),
+            )
+        } finally {
+            connection.close()
+        }
+    }
+
+    @Test
+    fun theMigrationChainReachesTheDatabaseVersionWithoutAGap() {
+        val migrations = MetoDatabaseMigrations.ALL
+
+        assertEquals(1, migrations.first().startVersion, "the chain must begin at the first version")
+        assertEquals(
+            expected = MetoDatabase.VERSION,
+            actual = migrations.last().endVersion,
+            "a bumped @Database version without a migration would make the app drop every table",
+        )
+        migrations.toList().zipWithNext().forEach { (older, newer) ->
+            assertEquals(
+                expected = older.endVersion,
+                actual = newer.startVersion,
+                "no gap is allowed between ${older.endVersion} and ${newer.startVersion}",
+            )
+        }
+        assertTrue(
+            migrations.all { it.endVersion > it.startVersion },
+            "every migration must move forward",
+        )
+    }
+
+    @Test
+    fun theLibraryMigrationIsTheOnlyStepThatAddsThePendingFlag() {
+        assertEquals(16, MetoDatabaseMigrations.MIGRATION_16_17.startVersion)
+        assertEquals(17, MetoDatabaseMigrations.MIGRATION_16_17.endVersion)
+        assertEquals(
+            expected = MetoDatabase.VERSION,
+            actual = MetoDatabaseMigrations.MIGRATION_16_17.endVersion,
+            "the pending flag arrives in the current version, not in a copy of it",
+        )
+    }
+
+    private fun SQLiteConnection.intValue(sql: String): Int {
+        val statement = prepare(sql)
+        try {
+            assertTrue(statement.step(), "the query returned no row: $sql")
+            return statement.getInt(0)
+        } finally {
+            statement.close()
+        }
+    }
+
+    private fun SQLiteConnection.textValue(sql: String): String {
+        val statement = prepare(sql)
+        try {
+            assertTrue(statement.step(), "the query returned no row: $sql")
+            return statement.getText(0)
+        } finally {
+            statement.close()
+        }
+    }
+}

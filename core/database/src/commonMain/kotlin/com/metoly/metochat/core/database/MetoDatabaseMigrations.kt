@@ -265,6 +265,19 @@ internal object MetoDatabaseMigrations {
         )
     }
 
+    /**
+     * 16 → 17, the visible backup (ADR 0041): every sticker-library row records whether the
+     * account's private backup has accepted it yet. Existing rows start as pending — this device
+     * cannot prove the cloud copy matches until it performs its first reconcile — and are cleared
+     * by that reconcile. Nothing is dropped: the library is user-authored data (R-OFF-7).
+     */
+    val MIGRATION_16_17: Migration = Migration(16, 17) { connection ->
+        connection.execAll(
+            "ALTER TABLE `sticker_packs` ADD COLUMN `backup_pending` INTEGER NOT NULL DEFAULT 1",
+            "ALTER TABLE `sticker_pack_items` ADD COLUMN `backup_pending` INTEGER NOT NULL DEFAULT 1",
+        )
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -281,6 +294,7 @@ internal object MetoDatabaseMigrations {
         MIGRATION_13_14,
         MIGRATION_14_15,
         MIGRATION_15_16,
+        MIGRATION_16_17,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

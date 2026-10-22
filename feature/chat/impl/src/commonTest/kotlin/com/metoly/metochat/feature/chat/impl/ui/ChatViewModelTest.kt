@@ -47,11 +47,13 @@ import com.metoly.metochat.core.domain.sticker.DeleteStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.ImportStickerFilesUseCase
 import com.metoly.metochat.core.domain.sticker.LoadStickerPhotoUseCase
 import com.metoly.metochat.core.domain.sticker.ObserveRecentStickersUseCase
+import com.metoly.metochat.core.domain.sticker.ObserveStickerBackupStatusUseCase
 import com.metoly.metochat.core.domain.sticker.ObserveStickerPacksUseCase
 import com.metoly.metochat.core.domain.sticker.RecordStickerUseUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerBackgroundUseCase
 import com.metoly.metochat.core.domain.sticker.RemoveStickerUseCase
 import com.metoly.metochat.core.domain.sticker.RenameStickerPackUseCase
+import com.metoly.metochat.core.domain.sticker.RequestStickerBackupUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationError
@@ -84,6 +86,8 @@ import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.paging.SearchPage
+import com.metoly.metochat.core.model.sticker.StickerBackupDelayReason
+import com.metoly.metochat.core.model.sticker.StickerBackupStatus
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.notification.MuteDuration
@@ -102,6 +106,7 @@ import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMessageRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeNotificationRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakePresenceRepository
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeStickerBackupRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeStickerLibraryRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeTypingRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeVoiceRecorder
@@ -169,6 +174,7 @@ class ChatViewModelTest {
     private val friends = FakeFriendRepository()
     private val connectivity = FakeConnectivityRepository()
     private val stickers = FakeStickerLibraryRepository()
+    private val backup = FakeStickerBackupRepository()
     private val notifications = FakeNotificationRepository()
     private val notificationCenter = FakeInAppNotificationCenter()
     private val composerDrafts = FakeComposerDraftRepository()
@@ -279,6 +285,8 @@ class ChatViewModelTest {
                 stickers = ChatStickerUseCases(
                     observePacks = ObserveStickerPacksUseCase(stickers),
                     observeRecent = ObserveRecentStickersUseCase(stickers),
+                    observeBackupStatus = ObserveStickerBackupStatusUseCase(backup),
+                    requestBackup = RequestStickerBackupUseCase(backup),
                     recordUse = RecordStickerUseUseCase(stickers),
                     createPack = CreateStickerPackUseCase(stickers),
                     renamePack = RenameStickerPackUseCase(stickers),
@@ -663,6 +671,22 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.RenameStickerPack(pack.id, "   "))
         advanceUntilIdle()
         assertEquals(ChatEffect.ShowStickerLibraryError(StickerLibraryError.InvalidPackName), effects.single())
+    }
+
+    @Test
+    fun aDelayedBackupIsShownAndItsRetryReachesTheSynchronizer() = runTest(dispatcher) {
+        val delayed = StickerBackupStatus.Delayed(
+            pendingChanges = 2,
+            reason = StickerBackupDelayReason.Offline,
+        )
+        backup.status.value = delayed
+        val (viewModel, _) = createViewModel()
+        advanceUntilIdle()
+
+        assertEquals(delayed, viewModel.state.value.stickerBackupStatus)
+
+        viewModel.onAction(ChatAction.RetryStickerBackup)
+        assertEquals(1, backup.requestCount)
     }
 
     @Test

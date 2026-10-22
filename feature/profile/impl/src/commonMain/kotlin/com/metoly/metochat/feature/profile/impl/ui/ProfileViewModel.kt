@@ -18,6 +18,8 @@ import com.metoly.metochat.core.domain.presence.usecase.RefreshPresenceVisibilit
 import com.metoly.metochat.core.domain.presence.usecase.SetPresenceVisibilityUseCase
 import com.metoly.metochat.core.domain.settings.usecase.ObserveThemePreferenceUseCase
 import com.metoly.metochat.core.domain.settings.usecase.SetThemePreferenceUseCase
+import com.metoly.metochat.core.domain.sticker.ObserveStickerBackupStatusUseCase
+import com.metoly.metochat.core.domain.sticker.RequestStickerBackupUseCase
 import com.metoly.metochat.core.domain.user.usecase.CheckUsernameAvailabilityUseCase
 import com.metoly.metochat.core.domain.user.usecase.DeleteAccountUseCase
 import com.metoly.metochat.core.domain.user.usecase.DownloadDataExportArchiveUseCase
@@ -41,6 +43,7 @@ import com.metoly.metochat.core.model.notification.NotificationError
 import com.metoly.metochat.core.model.notification.NotificationPreferences
 import com.metoly.metochat.core.model.presence.PresenceVisibility
 import com.metoly.metochat.core.model.settings.ThemePreference
+import com.metoly.metochat.core.model.sticker.StickerBackupStatus
 import com.metoly.metochat.core.model.user.AccountDeletionError
 import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
 import com.metoly.metochat.core.model.user.DataExportError
@@ -58,6 +61,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
@@ -83,12 +87,18 @@ import kotlin.time.Duration.Companion.milliseconds
  * The Devices row (ADR 0038) only counts the sessions the repository already follows: the list
  * itself lives on its own screen, which asks the server again when it opens.
  *
- * This class is large (23 use cases, ~800 lines) and the size is **accepted debt**, not an
+ * Logging out is confirmed (R-FB-7), and when the sticker library still has changes the private
+ * backup has not accepted, the confirmation says those changes cannot be recovered and asks the
+ * question as a destructive one (ADR 0041). The count comes from the same durable markers the
+ * sticker picker reports, so the guard survives a restart and a lost connection.
+ *
+ * This class is large (28 use cases, ~840 lines) and the size is **accepted debt**, not an
  * oversight: the review's register (R-13, `docs/reviews/2026-10-21-device-sessions-review.md`)
  * records the split that should happen next — data export and notification settings are the two
  * self-contained halves — and the reason it was not attempted blind. A parameter holder would hide
  * the same graph without shrinking the state machine. Do the split with a compiler in the loop,
- * the next time this file changes behaviour.
+ * the next time this file changes behaviour; the sign-out guard and the backup notice added here
+ * are two more symptoms (28 parameters), not a reason to postpone it again.
  *
  * One concrete cost is already paid: Koin's generated `viewModelOf(::ProfileViewModel)` stops at 22
  * constructor parameters, so the DI module spells this class's definition out by name.
@@ -109,6 +119,8 @@ internal class ProfileViewModel(
     private val removeAvatar: RemoveAvatarUseCase,
     private val checkUsernameAvailability: CheckUsernameAvailabilityUseCase,
     private val signOut: SignOutUseCase,
+    observeStickerBackupStatus: ObserveStickerBackupStatusUseCase,
+    private val requestStickerBackup: RequestStickerBackupUseCase,
     private val sendAccountDeletionCode: SendAccountDeletionCodeUseCase,
     private val deleteAccount: DeleteAccountUseCase,
     observeLatestDataExportJob: ObserveLatestDataExportJobUseCase,
@@ -159,17 +171,32 @@ internal class ProfileViewModel(
         )
     }
 
+    /**
+     * How far the private sticker backup is (ADR 0041). The sign-out dialog reads its count and the
+     * notice above the log-out button reads the whole status; both come from this one flow, so the
+     * two can never disagree. A failed read falls back to "up to date" too — the guard warns about
+     * a known backlog, it does not invent one (see the review's D1).
+     *
+     * A `StateFlow` with an initial value (PROJECT_RULES §13), so the first frame is not held back
+     * by the database read; Room's answer replaces the initial value as soon as it arrives.
+     */
+    private val stickerBackupStatus: StateFlow<StickerBackupStatus> = observeStickerBackupStatus()
+        .catch { emit(StickerBackupStatus.UpToDate) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, StickerBackupStatus.UpToDate)
+
     private val accountActions = combine(
         isSigningOut,
         isSignOutConfirmationVisible,
         isDeleteAccountConfirmationVisible,
         isSendingDeleteAccountCode,
-    ) { signOutBusy, signOutConfirming, deleteConfirming, sendingDeleteCode ->
+        stickerBackupStatus,
+    ) { signOutBusy, signOutConfirming, deleteConfirming, sendingDeleteCode, backupStatus ->
         AccountActionsState(
             isSigningOut = signOutBusy,
             isSignOutConfirmationVisible = signOutConfirming,
             isDeleteAccountConfirmationVisible = deleteConfirming,
             isSendingDeleteAccountCode = sendingDeleteCode,
+            stickerBackupStatus = backupStatus,
         )
     }
     private val editing = combine(sheet, isAvatarUpdating) { openSheet, avatarBusy -> openSheet to avatarBusy }
@@ -225,6 +252,8 @@ internal class ProfileViewModel(
                 sheet = openSheet,
                 isSigningOut = account.isSigningOut,
                 isSignOutConfirmationVisible = account.isSignOutConfirmationVisible,
+                pendingStickerBackupChanges = account.pendingStickerBackupChanges,
+                stickerBackupStatus = account.stickerBackupStatus,
                 isDeleteAccountConfirmationVisible = account.isDeleteAccountConfirmationVisible,
                 isSendingDeleteAccountCode = account.isSendingDeleteAccountCode,
                 latestDataExportJob = settings.latestDataExportJob,
@@ -284,6 +313,7 @@ internal class ProfileViewModel(
                 signOutUser()
             }
             ProfileAction.SignOutDismissed -> isSignOutConfirmationVisible.value = false
+            ProfileAction.SyncStickerBackupClicked -> requestStickerBackup()
             ProfileAction.DeleteAccountClicked ->
                 if (!isSigningOut.value && !isAccountDeletionBusy()) isDeleteAccountConfirmationVisible.value = true
             ProfileAction.DeleteAccountConfirmationDismissed ->
@@ -803,7 +833,12 @@ private data class AccountActionsState(
     val isSignOutConfirmationVisible: Boolean = false,
     val isDeleteAccountConfirmationVisible: Boolean = false,
     val isSendingDeleteAccountCode: Boolean = false,
-)
+    val stickerBackupStatus: StickerBackupStatus = StickerBackupStatus.UpToDate,
+) {
+    /** The dialog's count, read from the status so the two cannot drift apart. */
+    val pendingStickerBackupChanges: Int
+        get() = stickerBackupStatus.pendingChangeCount
+}
 
 private data class AppSettingsState(
     val notifications: NotificationSettingsUiState = NotificationSettingsUiState(),

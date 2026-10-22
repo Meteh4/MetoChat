@@ -3,9 +3,32 @@
 <resources>
     <string name="profile_title">Profile</string>
     <string name="profile_action_sign_out">Log out</string>
+    <string name="profile_action_sign_out_anyway">Log out anyway</string>
     <string name="profile_action_cancel">Cancel</string>
     <string name="profile_sign_out_title">Log out?</string>
     <string name="profile_sign_out_body">You will need to sign in again to see your chats on this device.</string>
+    <!-- Shown instead of profile_sign_out_body while the private sticker backup is behind (ADR 0041). -->
+    <plurals name="profile_sign_out_sticker_warning">
+        <item quantity="one">You will need to sign in again, and %1$d sticker change has not been backed up yet. It stays on this device only and is lost when you log out.</item>
+        <item quantity="other">You will need to sign in again, and %1$d sticker changes have not been backed up yet. They stay on this device only and are lost when you log out.</item>
+    </plurals>
+    <!-- The backup notice above the log-out button (ADR 0041, B-11): the same three states the
+         sticker picker's card shows, worded for the profile where the picker is not on screen. -->
+    <plurals name="profile_sticker_backup_backing_up">
+        <item quantity="one">%1$d sticker change is on its way to your backup.</item>
+        <item quantity="other">%1$d sticker changes are on their way to your backup.</item>
+    </plurals>
+    <string name="profile_sticker_backup_delayed_title">Sticker backup is waiting</string>
+    <plurals name="profile_sticker_backup_delayed_offline">
+        <item quantity="one">%1$d sticker change waits for a connection. It is still on this device.</item>
+        <item quantity="other">%1$d sticker changes wait for a connection. They are still on this device.</item>
+    </plurals>
+    <plurals name="profile_sticker_backup_delayed_retrying">
+        <item quantity="one">%1$d sticker change has not reached your backup yet.</item>
+        <item quantity="other">%1$d sticker changes have not reached your backup yet.</item>
+    </plurals>
+    <string name="profile_sticker_backup_sync_now">Sync now</string>
+    <string name="profile_sticker_backup_sync_now_description">Retry backing up the sticker library</string>
     <string name="profile_error_sign_out">Couldn't log out. Please try again.</string>
     <string name="profile_action_save">Save</string>
 

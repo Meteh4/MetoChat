@@ -9,6 +9,7 @@ import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaQuality
+import com.metoly.metochat.core.model.sticker.StickerBackupStatus
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.media.MediaSource
@@ -225,6 +226,11 @@ internal data class ChatUiState(
     val stickerPacks: ImmutableList<StickerPackUi> = persistentListOf(),
     /** Stickers sent lately, newest first; only ones that still exist in a pack or the app. */
     val recentStickers: ImmutableList<StickerRef> = persistentListOf(),
+    /**
+     * How far the private backup of the local packs is (ADR 0041). The picker speaks up only
+     * while it is behind; nothing here blocks browsing or sending.
+     */
+    val stickerBackupStatus: StickerBackupStatus = StickerBackupStatus.UpToDate,
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
     val isScreenVisible: Boolean = false,
     val activeStickerPackId: String? = null,
@@ -263,6 +269,10 @@ internal sealed interface ChatAction {
     /** Selects the active local pack in the sticker library. */
     @Serializable
     data class SelectStickerPack(val packId: String) : ChatAction
+
+    /** Starts a delayed sticker backup at once instead of waiting for its next retry. */
+    @Serializable
+    data object RetryStickerBackup : ChatAction
 
     @Serializable
     data class CreateStickerPack(val name: String) : ChatAction

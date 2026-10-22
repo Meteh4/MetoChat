@@ -22,6 +22,8 @@ import com.metoly.metochat.core.domain.presence.usecase.SetPresenceVisibilityUse
 import com.metoly.metochat.core.domain.settings.repository.ThemePreferencesRepository
 import com.metoly.metochat.core.domain.settings.usecase.ObserveThemePreferenceUseCase
 import com.metoly.metochat.core.domain.settings.usecase.SetThemePreferenceUseCase
+import com.metoly.metochat.core.domain.sticker.ObserveStickerBackupStatusUseCase
+import com.metoly.metochat.core.domain.sticker.RequestStickerBackupUseCase
 import com.metoly.metochat.core.domain.user.repository.DataExportRepository
 import com.metoly.metochat.core.domain.user.repository.DeviceSessionRepository
 import com.metoly.metochat.core.domain.user.repository.ProfileRepository
@@ -236,6 +238,7 @@ class ProfilePresencePrivacyViewModelTest {
                 AppResult.Success(Unit)
             override suspend fun revokeOthers(): AppResult<Int, DeviceSessionError> = AppResult.Success(0)
         }
+        val stickerBackup = FakeStickerBackupRepository()
         val viewModel = ProfileViewModel(
             observeAuthState = ObserveAuthStateUseCase(sessionRepository),
             observeCurrentUserProfile = ObserveCurrentUserProfileUseCase(userRepository),
@@ -252,6 +255,8 @@ class ProfilePresencePrivacyViewModelTest {
             removeAvatar = RemoveAvatarUseCase(profileRepository),
             checkUsernameAvailability = CheckUsernameAvailabilityUseCase(profileRepository),
             signOut = SignOutUseCase(sessionRepository, pushRegistration, store),
+            observeStickerBackupStatus = ObserveStickerBackupStatusUseCase(stickerBackup),
+            requestStickerBackup = RequestStickerBackupUseCase(stickerBackup),
             sendAccountDeletionCode = SendAccountDeletionCodeUseCase(sessionRepository),
             deleteAccount = DeleteAccountUseCase(profileRepository, sessionRepository),
             observeLatestDataExportJob = ObserveLatestDataExportJobUseCase(dataExportRepository),
