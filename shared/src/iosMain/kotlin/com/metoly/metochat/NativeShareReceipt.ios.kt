@@ -1,3 +1,5 @@
+@file:OptIn(kotlinx.cinterop.ExperimentalForeignApi::class)
+
 package com.metoly.metochat
 
 import platform.Foundation.NSFileManager
