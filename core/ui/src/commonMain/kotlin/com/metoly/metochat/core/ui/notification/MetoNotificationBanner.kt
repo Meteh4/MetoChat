@@ -34,30 +34,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.notification.InAppNotification
-import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
-import com.metoly.metochat.core.ui.resources.Res
-import com.metoly.metochat.core.ui.resources.ui_notification_audio
-import com.metoly.metochat.core.ui.resources.ui_notification_document
-import com.metoly.metochat.core.ui.resources.ui_notification_group_body
-import com.metoly.metochat.core.ui.resources.ui_notification_group_untitled
-import com.metoly.metochat.core.ui.resources.ui_notification_location
-import com.metoly.metochat.core.ui.resources.ui_notification_mention_body
-import com.metoly.metochat.core.ui.resources.ui_notification_mention_group_body
-import com.metoly.metochat.core.ui.resources.ui_notification_new_message
-import com.metoly.metochat.core.ui.resources.ui_notification_photo
-import com.metoly.metochat.core.ui.resources.ui_notification_photos
-import com.metoly.metochat.core.ui.resources.ui_notification_poll
-import com.metoly.metochat.core.ui.resources.ui_notification_sticker
-import com.metoly.metochat.core.ui.resources.ui_notification_video
-import com.metoly.metochat.core.ui.resources.ui_notification_voice
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 import kotlinx.coroutines.delay
-import org.jetbrains.compose.resources.pluralStringResource
-import org.jetbrains.compose.resources.stringResource
 
 /** How long a banner stays on screen when nothing replaces it. */
 private val BannerDuration: Duration = 5.seconds
@@ -139,27 +120,8 @@ private fun MetoNotificationBanner(
     onClick: () -> Unit,
 ) {
     val sender = notification.sender
-    val title = if (notification.isGroup) {
-        notification.groupTitle?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.ui_notification_group_untitled)
-    } else {
-        sender.displayNameOrNickname()
-    }
-    val description = notification.description()
-    val senderName = sender.displayNameOrNickname()
-    val body = when {
-        notification.isMention && notification.isGroup && sender != null -> stringResource(
-            Res.string.ui_notification_mention_group_body,
-            senderName,
-            description,
-        )
-        notification.isMention -> stringResource(Res.string.ui_notification_mention_body, description)
-        notification.isGroup && sender != null -> stringResource(
-            Res.string.ui_notification_group_body,
-            senderName,
-            description,
-        )
-        else -> description
-    }
+    // The same words the native notification uses while the window is in the background (ADR 0042).
+    val (title, body) = notification.toNotificationCopy()
 
     Surface(
         shape = MaterialTheme.shapes.large,
@@ -194,33 +156,4 @@ private fun MetoNotificationBanner(
             }
         }
     }
-}
-
-/** What the message says, or what it is when it has no text (a photo, a voice message…). */
-@Composable
-private fun InAppNotification.description(): String =
-    text.takeIf { it.isNotBlank() } ?: kindLabel(kind, attachmentCount)
-
-@Composable
-private fun kindLabel(kind: MessageKind, attachmentCount: Int): String = when (kind) {
-    MessageKind.Text, MessageKind.System, MessageKind.Deleted -> stringResource(Res.string.ui_notification_new_message)
-    MessageKind.Image -> stringResource(Res.string.ui_notification_photo)
-    MessageKind.MultiImage -> pluralStringResource(
-        Res.plurals.ui_notification_photos,
-        attachmentCount.coerceAtLeast(1),
-        attachmentCount.coerceAtLeast(1),
-    )
-    MessageKind.Video -> stringResource(Res.string.ui_notification_video)
-    MessageKind.Audio -> stringResource(Res.string.ui_notification_voice)
-    MessageKind.AudioFile -> stringResource(Res.string.ui_notification_audio)
-    MessageKind.Document -> stringResource(Res.string.ui_notification_document)
-    MessageKind.Location -> stringResource(Res.string.ui_notification_location)
-    MessageKind.Sticker -> stringResource(Res.string.ui_notification_sticker)
-    MessageKind.Poll -> stringResource(Res.string.ui_notification_poll)
-    MessageKind.Unsupported -> stringResource(Res.string.ui_notification_new_message)
-}
-
-private fun UserProfile?.displayNameOrNickname(): String {
-    val profile = this ?: return ""
-    return profile.displayName?.takeIf { it.isNotBlank() } ?: "@${profile.username}"
 }

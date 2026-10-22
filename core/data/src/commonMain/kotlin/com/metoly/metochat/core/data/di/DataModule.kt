@@ -317,6 +317,7 @@ public val dataModule: Module = module {
             preferences = get(),
             decider = get(),
             clock = get(),
+            messaging = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
     }

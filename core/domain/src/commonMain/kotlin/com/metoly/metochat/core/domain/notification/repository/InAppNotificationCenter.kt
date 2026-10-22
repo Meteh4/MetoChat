@@ -13,7 +13,9 @@ import kotlinx.coroutines.flow.StateFlow
  * and they follow the same rules the server applies to pushes: no message of the user, nothing
  * silenced, nothing switched off, nothing for the conversation being read.
  *
- * Desktop has no OS push channel: this is how a desktop user hears about a message.
+ * Desktop has no OS push channel, so this is how a desktop user hears about a message: as the
+ * in-app banner while the window is focused, as a native OS notification while it is not
+ * (ADR 0042). Both read the same announcement, so the two can never disagree.
  */
 public interface InAppNotificationCenter {
 

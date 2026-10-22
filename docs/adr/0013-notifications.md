@@ -169,6 +169,13 @@ If that silence turns out to be the wrong trade, the alternatives are to let the
 notifications (one condition in `MetoFirebaseMessagingService`, presentation options in
 `PushBridge.willPresent`) or to bring the banner back — not to add a third surface.
 
+**Amendment (2026-10-22): Desktop has an OS channel now.** "A desktop app is either on screen or not
+running" does not hold: it is frequently running and behind another window, and with no OS push the
+banner in an unfocused window is a message nobody sees. Desktop therefore gains a native notification
+through the system tray (`SystemTray`/`TrayIcon`), shown while the window is not focused and never at
+the same time as the banner. The banner, the decider, the wording and the deep link are unchanged —
+see **ADR 0042**.
+
 ### 6. Mute is an instant, preferences are rows, and both belong to the server
 
 `conversation_participants.muted_until` (NULL = not muted, a far-future value = "until I switch it

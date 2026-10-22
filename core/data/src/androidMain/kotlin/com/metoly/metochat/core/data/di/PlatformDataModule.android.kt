@@ -19,6 +19,7 @@ import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.media.recording.AndroidVoiceRecorder
 import com.metoly.metochat.core.data.notification.AndroidPushMessaging
+import com.metoly.metochat.core.data.notification.UnsupportedDesktopNotificationService
 import com.metoly.metochat.core.data.settings.AndroidDevicePreferencesDataSource
 import com.metoly.metochat.core.data.settings.DevicePreferencesDataSource
 import com.metoly.metochat.core.data.sticker.AndroidStickerBackgroundRemover
@@ -26,6 +27,7 @@ import com.metoly.metochat.core.data.user.AndroidDeviceIdentity
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.media.video.VideoToolkit
+import com.metoly.metochat.core.domain.notification.DesktopNotificationService
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import com.metoly.metochat.core.network.OAuthClientIds
@@ -64,5 +66,7 @@ internal actual val platformDataModule: Module = module {
     single<DeviceLocationProvider> { AndroidDeviceLocationProvider(androidContext()) }
     single<StickerBackgroundRemover> { AndroidStickerBackgroundRemover() }
     single<PushMessaging> { AndroidPushMessaging(context = androidContext(), firebase = get()) }
+    // Push is the OS channel here; the desktop notification area is never used (ADR 0042).
+    single<DesktopNotificationService> { UnsupportedDesktopNotificationService }
     single<DeviceIdentity> { AndroidDeviceIdentity(context = androidContext(), preferences = get()) }
 }

@@ -10,6 +10,8 @@ import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
+import com.metoly.metochat.core.domain.notification.PushMessaging
+import com.metoly.metochat.core.domain.notification.PushPlatform
 import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -38,8 +40,9 @@ import kotlinx.coroutines.launch
  * It follows the **same inbox signal** the chat list does — the database tells the client that a
  * conversation changed — and refetches the newest conversations whenever it rings. An announcement
  * therefore never needs a second realtime channel and can never disagree with the list the user
- * sees behind the banner. Nothing is fetched while the app is in the background (the OS push covers
- * that) or while the device is offline.
+ * sees behind the banner. On mobile nothing is fetched while the app is in the background (the OS
+ * push covers that); on desktop, which has no OS push channel, the center keeps listening so the
+ * shell can post a native notification.
  *
  * [InAppNotificationDecider] holds the decision of what is an announcement; this class only feeds it
  * with fresh data and the state of the app (foreground, active conversation, preferences).
@@ -52,10 +55,14 @@ internal class RealtimeInAppNotificationCenter(
     preferences: NotificationRepository,
     private val decider: InAppNotificationDecider,
     private val clock: Clock,
+    private val messaging: PushMessaging,
     applicationScope: CoroutineScope,
 ) : InAppNotificationCenter {
 
     private val log = Logger.withTag("InAppNotifications")
+
+    /** Desktop has no OS push channel, so announcements must fire even while the window is backgrounded. */
+    private val announceInBackground: Boolean get() = messaging.platform == PushPlatform.Desktop
 
     private val activeConversationId = MutableStateFlow<ConversationId?>(null)
     private val currentPreferences = MutableStateFlow(NotificationPreferences.Default)
@@ -83,7 +90,10 @@ internal class RealtimeInAppNotificationCenter(
                 .collectLatest { (userId, isInForeground, hasSubscribers) ->
                     // A new baseline: whatever happened while the app was away was pushed by the OS.
                     decider.reset()
-                    if (userId == null || !isInForeground || !hasSubscribers) return@collectLatest
+                    // Desktop has no OS push channel, so it keeps listening in the background and the
+                    // shell shows a native notification instead of the in-app banner (ADR 0042).
+                    val canAnnounce = announceInBackground || isInForeground
+                    if (userId == null || !canAnnounce || !hasSubscribers) return@collectLatest
                     listen(userId)
                 }
         }

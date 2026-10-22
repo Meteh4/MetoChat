@@ -17,7 +17,11 @@ import kotlinx.coroutines.flow.Flow
  */
 public interface PushMessaging {
 
-    /** `true` when this build has an OS push channel: notifications are not delivered on desktop. */
+    /**
+     * `true` when this build has an OS **push** channel. Desktop has none: it announces through its
+     * own surfaces instead — the in-app banner while its window is focused and a native notification
+     * while it is not (ADR 0042).
+     */
     public val isSupported: Boolean
 
     /** Where an installation of this platform receives its pushes. */
