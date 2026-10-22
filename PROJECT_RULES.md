@@ -865,6 +865,8 @@ section; where the two disagree, this document wins.
 | **R-NOTIF-2** | Which messages are announced stays in `InAppNotificationDecider` (own messages, silence, switches, the conversation on screen, freshness, mentions — ADR 0013/0040), and the wording stays in the UI: every surface reads it from `InAppNotification.toNotificationCopy()` (`core:ui`). A notification never carries a sentence built anywhere else. |
 | **R-NOTIF-3** | A notification tap opens the deep link a push would carry (`metochat://chat/<id>`, R-NAV-13) through `handleDeepLink`, so the back stack behind the chat is the app's own. The link is taken at the moment of the tap, never left pending for a notification the user ignored. |
 | **R-NOTIF-4** | The surface is chosen in `commonMain` UI from `observeDesktopWindowFocus()`; the platform work stays behind the `DesktopNotificationService` port (`core:data`, `expect`/`actual`). A platform that already has an OS channel binds the `Unsupported…` implementation, and `commonMain` never references AWT/Swing. |
+| **R-NOTIF-5** | The **message previews** switch is honoured by `InAppNotificationDecider`, so every surface — banner, native notification, any future one — shows the *kind* of message instead of its text when previews are off. A surface that renders text the user switched off makes the settings screen a lie. |
+| **R-NOTIF-6** | The desktop tray offers **Open** and **Quit**; its labels are UI strings from `composeResources` (resolved by the shell, because the menu is drawn outside a composition), and the quit action is handed in by `:desktopApp`, which owns the window and the process. |
 
 ---
 

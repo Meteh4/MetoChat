@@ -80,6 +80,12 @@ where it was: `InAppNotificationDecider` — so no message of the user's own, no
 minutes, nothing muted, nothing switched off, nothing for the conversation on screen, and a mention
 still overrides the mute it overrides for push.
 
+The **message previews** switch is honoured in the same place (ADR 0013 §6): with previews off the
+announcement carries no text, so the banner and the OS notification both describe the *kind* of
+message — which is what the server does for a push. Without it, moving the announcement onto the
+system's notification centre would have put text on a lock screen for a user who explicitly asked
+for none.
+
 ### 3. Desktop keeps listening in the background
 
 `RealtimeInAppNotificationCenter` gated its work on `isAppInForeground`, which was the mobile
@@ -133,6 +139,27 @@ its unread count, when the user comes back. A desktop without a notification are
 session, a bare window manager) throws when the tray icon is added; that is logged once and skipped,
 never surfaced as an error, because nothing the user did is wrong.
 
+### 6. The tray is a place in the system, not just a mouth
+
+An application that posts notifications needs a way back into itself, so the tray icon carries the two
+entries a user expects there: **Open** (raise the window) and **Quit**. AWT reports a click on the
+icon but not which notification it belonged to, so the icon's click still opens the newest
+announcement and spends it (see §4); the menu is the deliberate way to ask for something else.
+
+The words are UI strings and therefore live in `composeResources/values/strings.xml` (R-LANG-3). The
+menu is drawn by the operating system, outside any composition, so the shell resolves the labels once
+(`desktopTrayLabels()`, a suspending read of the resources) and hands them, together with the quit
+action that only the window owner can perform, to the platform adapter. `desktopApp` stays a thin
+shell: it calls `configureDesktopTray { exitApplication() }` and names no port of `core:domain`.
+
+On macOS a click on the icon opens that menu instead of reaching the click listener, so the menu is
+the path there — which is also that platform's convention for a tray icon. Elsewhere the click still
+opens the newest announcement.
+
+The icon still appears with the first notification rather than at launch (§5, P2-2): quitting is the
+window's close button, and an icon that exists before anything can reach it would promise a
+close-to-tray behaviour the shell does not have.
+
 ## Consequences
 
 - A message reaches a Desktop user whose window is behind another window. That is the point.
@@ -146,11 +173,12 @@ never surfaced as an error, because nothing the user did is wrong.
   blank (a notification with an empty body is legal but useless).
 - ADR 0013 §5 is superseded in its premise, not in its mechanism: the banner is still the focused
   surface, the decider still decides, the data model is unchanged.
-- **One gap this change makes visible, not creates:** `previewEnabled` is not consulted by
-  `InAppNotificationDecider`, so a user who switched message previews off still sees the text — now in
-  the OS notification centre and on the lock screen, which is the surface a bystander sees. The client
-  must honour the switch it offers (see `docs/reviews/2026-10-22-desktop-os-notifications-analysis.md`,
-  F-6/B1); until then this is the one behaviour of the feature that is not trustworthy.
+- **Message previews are honoured by the client now.** Moving the announcement onto the system's
+  notification centre made an old client-side gap visible — `previewEnabled` was never consulted by
+  `InAppNotificationDecider`, so text that used to stay in a window on screen would have reached the
+  notification centre and the lock screen. The decider now drops the text when the switch is off, on
+  every platform and for every surface: the banner and the OS notification describe the kind of
+  message instead.
 
 ## Manual verification
 
@@ -165,3 +193,8 @@ A JVM build cannot be exercised from the CI of this repository, so the feature i
    focused or not. A mention in a muted group still arrives (ADR 0040).
 5. Ignore a notification, then focus the window by clicking a chat yourself → no chat is opened for
    the ignored notification.
+6. Right-click the tray icon → **Open** raises the window, **Quit** ends the process; both are worded
+   by the app's resources, not by the platform.
+7. Switch message previews off in the settings, put a window in front, send a text message → the
+   notification has the sender and *the kind* of message, never the text; the banner behaves the same
+   way when the window is focused.

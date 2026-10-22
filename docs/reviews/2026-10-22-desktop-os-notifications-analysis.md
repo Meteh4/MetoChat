@@ -17,26 +17,26 @@ repository — see §7, which is honest about what that costs.
 
 ## 1. Verdict
 
-**The requirement is met and the design is right; the implementation is not yet "flawless".**
+**The requirement is met, the design is right, and the backlog of this review is closed — except for
+the three items that cannot be closed from here.**
 
-Five defects were found in this pass. Four were real correctness/privacy bugs in the code I shipped,
-and all four are **fixed in this branch** (§4, F-1…F-5). What remains is not polish: one of the
-open items is a **privacy gap that predates this feature but is materially worsened by it**, and
-three are process gaps (tests, CI wiring, tray affordances) that the repository's own rules require.
+Five defects were found in the first analyst pass; all are fixed. The backlog (§5) then asked for nine
+things. Six are done in this branch (B1, B2, B5, B7, B9, and the CI half of B6); **B3 (compile and run
+the suite) and B4 (manual matrix on three operating systems) are environmental** — this sandbox has no
+JDK, no Gradle distribution and no reachable Maven repository — and **B8 (a native toast bridge) was
+never in this decision's scope**: it is a follow-up ADR.
 
 | Dimension | Assessment |
 | --- | --- |
-| Requirement coverage (systray + native notification + same deep link) | ✅ complete, traceable (§3) |
-| Layering / boundaries (domain port, platform adapter, UI decision) | ✅ clean, follows R-PERM-5 and R-DI-8 |
-| One-announcement-one-surface rule | ✅ enforced in one place, on all three platforms |
-| Concurrency / lifecycle | ⚠️ was broken in 3 places → fixed (F-1, F-2, F-3) |
-| Privacy (what leaks onto a lock screen) | ❌ **open** — F-6, needs a product decision |
-| Testability / coverage (R-TEST, Kover 80 %) | ❌ **open** — F-8, no test added |
-| CI & static analysis (R §15, §16.3) | ⚠️ **not wired in the repo at all** — F-9 |
-| Documentation (ADR, amendment, rules, review) | ✅ complete |
+| Requirement coverage (systray + native notification + same deep link) | ✅ complete, traceable (§2) |
+| Layering / boundaries (domain port, platform adapter, UI decision) | ✅ clean; the deep link and the wording have one home each |
+| One-announcement-one-surface rule | ✅ one pure, tested function |
+| Concurrency / lifecycle | ✅ fixed (F-1…F-5) |
+| Privacy (what reaches a lock screen) | ✅ **fixed** — `previewEnabled` is honoured by the decider (B1) |
+| Testability / coverage (R-TEST, Kover 80 %) | ⚠️ **improved, not finished** — four test classes added; the AWT adapter itself is untested (B2) |
+| CI & static analysis (R §15, §16.3) | ⚠️ **CI exists now**; detekt/spotless/kover still do not (B6) |
+| Documentation (ADR, amendment, rules, review, README) | ✅ complete |
 | Cross-platform regression risk (Android/iOS) | ✅ none: same gate, same push, no-op binding |
-
----
 
 ## 2. What the task asked for, and what was delivered
 
@@ -46,14 +46,15 @@ banner", reviewed from four senior perspectives.
 
 | # | Requirement | Evidence | Status |
 | --- | --- | --- | --- |
-| R1 | A Desktop message reaches the user when the window is not in front | `RealtimeInAppNotificationCenter:95` opens the gate where there is no OS push; `App.kt:185-189` routes to the native surface | ✅ |
-| R2 | JVM systray | `AwtDesktopNotificationService:58-68` (tray icon installed on first notification) | ✅ |
-| R3 | Native OS notification | `AwtDesktopNotificationService:76-81` (`TrayIcon.displayMessage` on the EDT) | ✅ |
-| R4 | Same deep link `metochat://chat/<id>` | `App.kt:240-246` → `handleDeepLink` (`App.kt:209`) → `DeepLinkRoutes.route` → `[HomeRoute, ChatRoute(id)]` | ✅ |
-| R5 | No duplicate surface (banner **or** notification) | `App.kt:185-189`, one branch per announcement | ✅ |
+| R1 | A Desktop message reaches the user when the window is not in front | `shouldListenForAnnouncements` opens the gate where there is no OS push; `AppNotificationLayer` routes the announcement to the native surface | ✅ |
+| R2 | JVM systray | `AwtDesktopNotificationService.trayIcon` — installed with the first notification, right-click menu included | ✅ |
+| R3 | Native OS notification | `AwtDesktopNotificationService.show` → `TrayIcon.displayMessage` on the event dispatch thread | ✅ |
+| R4 | Same deep link `metochat://chat/<id>` | `ConversationId.toChatDeepLink()` (`core:ui`) → `handleDeepLink` → `DeepLinkRoutes.route` → `[HomeRoute, ChatRoute(id)]` | ✅ |
+| R5 | No duplicate surface (banner **or** notification) | `notificationSurfaceOf`, one branch per announcement, tested | ✅ |
 | R6 | Desktop is no longer banner-only | supersedes ADR 0013 §5 premise; amendment added | ✅ |
 | R7 | Four senior perspectives evaluated | review doc §8 (UI, UX, CMP, Kotlin) + desktop-app and SRE labels | ✅ |
-| R8 | Project rules respected (English, strings in resources, no hardcoded versions, KMP-safe, no third-party push) | no new dependency; wording from `composeResources`; `metochat://` unchanged | ✅ |
+| R8 | Project rules respected (English, strings in resources, no hardcoded versions, KMP-safe, no third-party push) | no new dependency; all wording from `composeResources` (tray labels included); `metochat://` unchanged | ✅ |
+| R9 | The settings the user chose are not contradicted by the new surface | `previewEnabled` honoured in the decider (B1) | ✅ |
 
 **Non-goals that were correctly kept out:** server/push changes, a third-party notification service,
 a Windows toast/UNUserNotificationCenter bridge, and any change to what the decider announces.
@@ -148,7 +149,7 @@ changes are observed both on the frame and through the application's `KeyboardFo
 (`:44-52`), with the "lost focus" report deferred one event so a hand-over between two of our own
 windows is not mistaken for backgrounding (`:42`).
 
-### F-6 · P1 · **OPEN** · "Message preview off" is not honoured — the text reaches the lock screen
+### F-6 · P1 · "Message preview off" is not honoured — the text reaches the lock screen — **FIXED**
 
 `NotificationPreferences.previewEnabled` is documented as *"off: a notification says what kind of
 message arrived, never its text"* (`core/model/…/NotificationPreferences.kt:12`) and the send-push
@@ -160,43 +161,53 @@ that used to appear in a window already on screen now appears in the **OS notifi
 the lock screen** — the one surface a bystander actually sees. A user who switched previews off for
 privacy gets the opposite of what they asked for.
 
-**Recommendation (needs a product decision, not a silent patch):** apply `previewEnabled` in the
-announcement path itself — preferably in `InAppNotificationDecider` (so banner **and** notification
-and the mobile banner all agree), falling back to the kind label the UI already has
-(`ui_notification_photo`, `ui_notification_new_message`, …). That is ~10 lines plus a test, and it
-brings the client in line with what the server already does. Until then the feature is *correct* but
-not *trustworthy* on a shared or lock-screen-visible machine.
+Fixed exactly where the review recommended: `InAppNotificationDecider` drops the text when the switch
+is off (`text = message.text.takeIf { preferences.previewEnabled }`), so the banner, the native
+notification and any future surface describe the **kind** of message instead — the same thing the
+server does for a push. Three tests cover it, including the mention path
+(`InAppNotificationDeciderTest`).
 
-### F-7 · P2 · **OPEN** · No tray affordance besides "click me"
+### F-7 · P2 · No tray affordance besides "click me" — **FIXED**
 
-The icon has one action (bring the window forward, or open the last notification). There is no
-right-click menu — no "Open MetoChat", no "Quit". On Windows and Linux a tray icon without a menu
-reads as unfinished, and on a WM that does not show notifications it leaves the icon as a decorative
-dot. Needs a `PopupMenu` and an exit hook from `desktopApp` (the window's close button is currently
-the only way to quit).
+Fixed: the icon carries a right-click menu with **Open** (raise the window) and **Quit**
+(`AwtDesktopNotificationService.trayMenu`). The labels are UI strings in
+`core/ui/.../composeResources/values/strings.xml` (`ui_tray_open`, `ui_tray_quit`), resolved by the
+shell (`desktopTrayLabels()`) because the menu is drawn outside any composition, and the quit
+action is handed in by `desktopApp` (`configureDesktopTray { exitApplication() }`) through
+`DesktopNotificationService.configureTray`. ADR 0042 §6.
 
-### F-8 · P2 · **OPEN** · No test was added, and the module has a coverage rule
+### F-8 · P2 · No test was added, and the module has a coverage rule — **PARTIALLY FIXED**
 
 `PROJECT_RULES` §14 requires a regression test for every fix and **80 % coverage for `core:data`**;
 §16.3 runs `koverVerify`. This change adds ~200 lines of untested code to `core:data` (the AWT adapter
 and the no-op service) plus an untested gate in `RealtimeInAppNotificationCenter` — the class already
 had no test. F-1…F-5 are exactly the kind of bug these tests would catch.
 
-**Recommended shape** (cheap, no harness needed): extract the two pure decisions —
-`NotificationSurface.forWindow(focused: Boolean)` and `RealtimeInAppNotificationCenter`'s
-`shouldListen(platformIsDesktop, isInForeground, hasSubscribers)` — and unit-test them in
-`core/data/commonTest` with the existing `runTest` style. Optionally a `jvmTest` for
-`UnsupportedDesktopNotificationService` and for `AwtDesktopNotificationService.takePendingDeepLink()`
-(no tray needed).
+Done as recommended. The decisions are now plain functions, each with a test:
 
-### F-9 · P2 · **OPEN** · The repository has no CI wiring, so none of the gates above actually run
+| Rule | Function | Test |
+| --- | --- | --- |
+| when the app listens at all | `shouldListenForAnnouncements` (`core:data`) | `NotificationGateTest` — desktop in the background, both phones, every platform on screen, no session / no subscriber |
+| which surface an announcement takes | `notificationSurfaceOf` (`:shared`) | `NotificationSurfaceTest` |
+| the identity and the link of a notification | `toDesktopNotification(copy, deepLink)` and `ConversationId.toChatDeepLink()` (`core:ui`) | `DesktopNotificationMappingTest` |
+| previews off means no text | `InAppNotificationDecider` | three new cases in `InAppNotificationDeciderTest` |
 
-`PROJECT_RULES` §16.3 describes `spotlessCheck`, `detekt`, `allTests`, `koverVerify` and the packaging
-tasks. In this checkout there is **no `.github/` directory, no detekt/spotless/kover configuration and
-no matching entry in `libs.versions.toml`** — so those tasks do not exist. Two consequences: the
-gates in F-8 are aspirational, and any review (including my earlier one) that cites
-`./gradlew detekt` is citing a command this repository cannot run. Wiring them is a separate change
-and should not be smuggled into this PR, but the discrepancy belongs on the record.
+**Still open:** the AWT adapter (`AwtDesktopNotificationService`) has no test — it needs either a
+headless-AWT harness or a seam around `SystemTray`; a `jvmTest` for `takePendingDeepLink()` is the
+cheap start. And no coverage number can be claimed until the suite actually runs (B3).
+
+### F-9 · P2 · The repository has no CI wiring, so none of the gates above actually run — **PARTIALLY FIXED**
+
+`.github/workflows/ci.yml` now exists and runs the commands `README.md` §Tests documents — `jvmTest`,
+`testAndroidHostTest`, `iosSimulatorArm64Test` — plus `:desktopApp:compileKotlin`,
+`:androidApp:assembleDebug`, the desktop package and the iOS framework link, on the three runners.
+
+What it deliberately does **not** run: `detekt`, `spotlessCheck`, `koverVerify`. Those tasks do not
+exist in this build — no plugin declaration, no configuration, no entry in `libs.versions.toml` — and
+inventing three plugin versions nobody could compile here (Kotlin 2.4.21, Gradle 9.8.1, Compose
+Multiplatform 1.12.2) is how a build gets broken rather than gated. The workflow says so in its header.
+Closing that half needs a machine that can run `./gradlew build`: pin the three plugins in
+`libs.versions.toml`, add baselines, then add the steps.
 
 ### F-10 · P3 · Smaller items, accepted or deferred
 
@@ -211,38 +222,44 @@ and should not be smuggled into this PR, but the discrepancy belongs on the reco
 
 ---
 
-## 5. Readiness backlog — what it takes to call this flawless
+## 5. Readiness backlog — status
 
-Ordered by value per unit of risk. **Bold** = blocks the "flawless" claim.
+Ordered by value per unit of risk. Everything reachable from a code change is **done**; the two
+environmental items and the out-of-scope ADR are stated as such rather than quietly ticked.
 
-| # | Item | Owner | Acceptance criteria | Effort |
-| --- | --- | --- | --- | --- |
-| **B1** | **Honour `previewEnabled` in the announcement path (F-6)** | product + data | With previews off, neither the banner nor the OS notification contains message text, on all three platforms; the kind label is shown instead; a `commonTest` covers both states of the switch | S |
-| **B2** | **Tests for the two new pure decisions (F-8)** | data | `shouldListen` and the surface choice covered in `core/data/commonTest`; `:core:data:jvmTest` green; no test needs a display | S |
-| **B3** | **Compile + run the suite on a real toolchain** | CI | `:desktopApp:compileKotlin`, `:shared:compileKotlinJvm`, `:core:data:jvmTest`, `:shared:allTests` all green; iOS framework links | S |
-| **B4** | **Manual acceptance matrix (ADR 0042, 12 steps) executed on Windows, macOS, one Linux** | QA | Every row passes, or is recorded as a documented platform behaviour; screenshots attached to the PR | M |
-| B5 | Tray context menu: "Open MetoChat" / "Quit" (F-7) | desktop | Right-click opens a menu; both entries work; `desktopApp` exposes the quit hook | M |
-| B6 | Wire `detekt`/`spotless`/`kover` and a CI workflow (F-9) | infra | The four §16.3 steps run on PRs and block merges; `koverVerify` passes with the 80 % rule | M |
-| B7 | Extract the surface choice + `toDesktopNotification` mapping into `core:ui` so the whole wording/identity path is testable without a shell | architecture | No behaviour change; a UI test can assert banner-vs-notification wording from data alone | M |
-| B8 | Consider a native bridge for Windows toasts / macOS `UNUserNotificationCenter` (permissions + click routing) | product + desktop | An ADR; `previewEnabled`/permission state observable; click always routes to the conversation | L |
-| B9 | User-facing docs: what a desktop user can expect when notifications are blocked or on a lock screen | docs | One paragraph in the README/help, linked from the settings screen | S |
+| # | Item | Status | Evidence |
+| --- | --- | --- | --- |
+| B1 | Honour `previewEnabled` in the announcement path (F-6) | ✅ **done** | `InAppNotificationDecider` drops the text; 3 tests in `InAppNotificationDeciderTest`; ADR 0042 §2 |
+| B2 | Tests for the new pure decisions (F-8) | ✅ **done** | `NotificationGateTest`, `NotificationSurfaceTest`, `DesktopNotificationMappingTest`, plus the decider cases |
+| B3 | Compile + run the suite on a real toolchain | ⛔ **blocked here** | No JDK, no Gradle, no Maven in this sandbox. CI (`.github/workflows/ci.yml`) is where it happens |
+| B4 | Manual acceptance matrix (ADR 0042, now 7 steps) on Windows, macOS, one Linux | ⛔ **blocked here** | Needs three desktops with a graphical session; the matrix is the checklist |
+| B5 | Tray context menu: Open / Quit (F-7) | ✅ **done** | `AwtDesktopNotificationService.trayMenu`, `configureTray`, `configureDesktopTray`; labels in `strings.xml`; ADR 0042 §6 |
+| B6 | CI wiring; `detekt`/`spotless`/`kover` | ⚠️ **CI done, static analysis open** | `.github/workflows/ci.yml` runs the documented test commands; the three plugins do not exist in the build and pinning them blind would break it (F-9) |
+| B7 | Pure mapping in `core:ui`, one deep-link builder | ✅ **done** | `ChatDeepLink.kt`, `DesktopNotificationMapping.kt`, `notificationSurfaceOf`; `App.kt` lost its private builder |
+| B8 | Native bridge (Windows toasts / macOS `UNUserNotificationCenter`) | ⛔ **out of scope** | A separate ADR: it adds a native dependency per OS, permission state and click routing, and none of that is needed for the requirement |
+| B9 | User-facing docs | ✅ **done** | `README.md` §Features (desktop behaviour, tray menu, blocked notifications) |
 
-**Suggested order:** B3 → B2 → B1 → B4, then B5/B6 in parallel, then B8 if macOS click fidelity
-matters to the release.
+**What is left for a human, in order:** run CI (B3) → run the 7-step matrix on the three OSes (B4) →
+pin detekt/spotless/kover and add the three gate steps (B6, needs B3) → decide on B8 for a future
+release.
 
----
+## 6. Product questions — how this branch answered them
 
-## 6. Product questions that must be answered (not code)
+The first four were open when this review was written. They are answered here; the fifth stays with the
+owner.
 
-1. **Does "preview off" mean the text must also be hidden from the banner** (not just from pushes)?
-   B1 assumes yes, for consistency and because the OS notification makes it visible to bystanders.
-2. **Is "chat open, window unfocused = silent" acceptable?** It is consistent with mobile, but a
-   desktop user with the chat open behind a browser may expect a notification.
-3. **Close-to-tray?** Today the window's close button quits the app; the tray icon exists only after
-   the first notification. Both change together or not at all.
-4. **Should the tray icon exist from launch?** It makes the app feel installed and gives a stable
-   "Open" target, but it changes the quit model (question 3).
-5. **Is a native bridge (B8) in scope for this release**, or is the JDK tray good enough for now?
+1. **"Preview off" hides the text everywhere, banner included.** Answered yes: the switch is a privacy
+   promise, the OS notification is the surface a bystander reads, and a client that renders the text
+   anyway makes the promise false. Implemented in the decider, so every surface inherits it.
+2. **Close-to-tray: no.** The window's close button still quits, so the tray icon appears with the
+   first notification and never promises a behaviour the shell does not have. Changing its mind means
+   changing both at once (ADR 0042 §6).
+3. **Tray icon from launch: no**, for the same reason. The menu (Open / Quit) covers the case where the
+   icon exists — which is when a notification has already arrived.
+4. **"Chat open, window unfocused = silent" stays.** Same rule on every platform: the chat on screen is
+   the chat being read, and a second surface for it would contradict the one-surface rule.
+5. **Is a native bridge (B8) in scope for this release?** — still the owner's, and this branch does not
+   assume an answer: the JDK tray meets the requirement, and B8 is written as a follow-up ADR.
 
 ---
 
@@ -255,39 +272,62 @@ reference cycle.
 
 **Not proven — do not treat as green:**
 
-- **Compilation.** No JDK and no Gradle distribution in this sandbox; the changes are reviewed, not
-  compiled. The riskiest spots are the AWT generics/`suspendCancellableCoroutine` helper and the
-  `KeyboardFocusManager` listener wiring.
+- **Compilation.** Still no JDK and no Gradle distribution in this sandbox; the changes are reviewed,
+  not compiled. The riskiest spots are the AWT menu wiring, the `suspendCancellableCoroutine` helper on
+  the event dispatch thread, and the `KeyboardFocusManager` listeners.
 - **Runtime behaviour on any OS.** Nothing was launched: no tray icon was drawn, no notification was
-  posted, no click was delivered. ADR 0042's manual matrix is the only acceptance evidence planned.
-- **Coverage.** No test exists for the new code (F-8), so neither coverage nor a regression net is
-  demonstrated.
-- **Static analysis.** detekt/spotless do not exist in this repository (F-9), so a green local run is
-  not available even with a full JDK.
+  posted, no click or menu entry was delivered. ADR 0042's seven-step matrix is the acceptance evidence.
+- **The new tests have never run.** They are written against the existing conventions
+  (`kotlin.test`, backticked names, pure functions only) and touch no platform API, but until CI runs
+  them they are unverified text.
+- **Coverage.** Four test classes were added; no number can be claimed, and the AWT adapter is still
+  uncovered.
+- **Static analysis.** detekt/spotless still do not exist in this repository (F-9).
 
 ## 8. Risks
 
 | Risk | Impact | Mitigation |
 | --- | --- | --- |
-| F-6 ships as-is | User-visible privacy contract broken on the most visible surface | B1 before release; in the meantime the ADR must state the gap explicitly |
+| ~~F-6 ships as-is~~ | Closed: `previewEnabled` is honoured in the decider, so no surface renders text the user switched off | B1 done; the manual matrix row 7 keeps it honest |
 | AWT off-EDT or tray-unavailable paths regress | Announcement lost silently; nothing to debug from | F-4 fixed; log line exists; B4 exercises a tray-less Linux session |
 | macOS click behaviour | Tap does not always land in the chat | Documented; B8 if unacceptable |
-| No tests | F-1…F-5 class of bugs returns | B2 |
-| Rules describe gates the repo does not have | False confidence in "CI is green" | B6, and corrected wording in this review |
+| No tests around the adapter | F-1…F-5 class of bugs returns in `AwtDesktopNotificationService`, which is still uncovered | B2 covers the decisions; the adapter needs its own seam |
+| Rules describe gates the repo does not have | False confidence in "CI is green" | CI now exists for build/tests; detekt/spotless/kover still absent, and both documents say so |
 | Feature looks retro on Linux | Perceived quality | Accepted trade-off in ADR 0042 §1; revisit with B8 |
 
 ---
 
 ## 9. Files
 
-**Changed in this pass:** `core/model/…/notification/DesktopNotification.kt` (id) ·
-`core/data/src/jvmMain/…/notification/AwtDesktopNotificationService.kt` (EDT, `isSupported`,
-exception scope, click ownership) · `shared/src/jvmMain/…/DesktopFocus.jvm.kt` (application-level
-focus) · `shared/src/commonMain/…/App.kt` (effect keyed on the message).
+**Changed in the first analyst pass:** `core/model/.../notification/DesktopNotification.kt` (id) ·
+`core/data/src/jvmMain/.../notification/AwtDesktopNotificationService.kt` (EDT, `isSupported`,
+exception scope, click ownership) · `shared/src/jvmMain/.../DesktopFocus.jvm.kt` (application-level
+focus) · `shared/src/commonMain/.../App.kt` (effect keyed on the message).
 
-**Documentation:** this file; `docs/adr/0042-desktop-os-notifications.md`;
-`docs/adr/0013-notifications.md` (amendment); `PROJECT_RULES.md` §11.8;
-`docs/reviews/2026-10-22-desktop-os-notifications-review.md` (design record, corrected in §7 below).
+**Added or changed in this pass (backlog B1, B2, B5, B6, B7, B9):**
 
-**Correction to the design review:** its §7 cites `./gradlew detekt` — this repository has no
-detekt/spotless/kover tasks (F-9). The command that exists is the compile/test set named in B3.
+| File | Why |
+| --- | --- |
+| `core/data/.../notification/InAppNotificationDecider.kt` | previews off ⇒ no text (B1) |
+| `core/data/.../notification/NotificationGate.kt` | the "should we listen" rule, pure (B2) |
+| `core/data/.../notification/RealtimeInAppNotificationCenter.kt` | uses the gate |
+| `core/data/src/commonTest/.../NotificationGateTest.kt` | new |
+| `core/data/src/commonTest/.../InAppNotificationDeciderTest.kt` | three preview cases |
+| `core/ui/.../notification/ChatDeepLink.kt` | one deep-link builder (B7) |
+| `core/ui/.../notification/DesktopNotificationMapping.kt` | pure mapping (B7) |
+| `core/ui/.../notification/DesktopTrayLabelsProvider.kt` | tray words from resources (B5) |
+| `core/ui/.../composeResources/values/strings.xml` | `ui_tray_open`, `ui_tray_quit` |
+| `core/ui/src/commonTest/.../DesktopNotificationMappingTest.kt` | new |
+| `core/model/.../notification/DesktopTrayLabels.kt` | new |
+| `core/domain/.../DesktopNotificationService.kt` | `configureTray(labels, onQuit)` |
+| `core/data/src/jvmMain/.../AwtDesktopNotificationService.kt` | right-click menu, relabelling |
+| `shared/.../NotificationSurface.kt` + `shared/src/commonTest/.../NotificationSurfaceTest.kt` | surface rule, tested |
+| `shared/src/jvmMain/.../DesktopTray.kt` | seam between UI strings and the shell's quit |
+| `shared/src/commonMain/.../App.kt` | uses the tested rules; private builder removed |
+| `desktopApp/src/main/kotlin/.../main.kt` | `configureDesktopTray { exitApplication() }` |
+| `.github/workflows/ci.yml` | CI (B6) |
+| `README.md` | desktop behaviour, tray menu, blocked notifications (B9) |
+
+**Documentation:** this file; `docs/adr/0042-desktop-os-notifications.md` (§2 previews, §6 tray,
+consequences, 7-step matrix); `docs/adr/0013-notifications.md` (amendment);
+`PROJECT_RULES.md` §11.8; `docs/reviews/2026-10-22-desktop-os-notifications-review.md` (design record).

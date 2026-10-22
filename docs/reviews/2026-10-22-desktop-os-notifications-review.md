@@ -15,7 +15,14 @@ is pending). **This sandbox has no JDK, no Gradle distribution and no reachable 
 nothing could be compiled or run.** Everything below is a static review; nothing here should be read
 as a green build or a green test run.
 
-> **Later pass.** A second, analyst-style review of the same branch
+> **Later pass (2026-10-22).** The findings below were revised and the backlog of
+> `2026-10-22-desktop-os-notifications-analysis.md` was worked off: `previewEnabled` is now honoured,
+> the tray has an Open/Quit menu, the wording and the deep-link builder live in `core:ui` (a single
+> `ConversationId.toChatDeepLink()` replaces the private one referenced below), and four test classes
+> cover the decisions. Line numbers in this document are from the first pass; the analysis document
+> names the symbols instead.
+>
+> **Second pass.** A second, analyst-style review of the same branch
 > (`2026-10-22-desktop-os-notifications-analysis.md`) revised five further findings — an announcement
 > that could be dropped, two races around the click that owns a notification, AWT calls off the event
 > dispatch thread, and focus tracked through a single frame. All five are fixed in the branch. That

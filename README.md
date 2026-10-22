@@ -39,8 +39,12 @@ Navigation 3, Koin and Supabase.
 - **Notifications** ([ADR 0013](./docs/adr/0013-notifications.md))
   - Push on Android (FCM) and iOS (APNs), sent by the `send-push` Edge Function that the database
     triggers feed — the client never sends anything and never sees a secret
-  - In-app banner for messages that arrive while the app is on screen; on Desktop it is the only kind
-    of notification there is
+  - In-app banner for messages that arrive while the app is on screen
+  - **Desktop** announces through the surface that can reach you: the banner while its window is in
+    front, a native notification from the system tray while it is not — one announcement, never both
+    ([ADR 0042](./docs/adr/0042-desktop-os-notifications.md)). Right-clicking the tray icon offers
+    **Open** and **Quit**. A desktop that blocks notifications shows nothing there; the unread count
+    in the chat list is still the record
   - Notification settings: direct messages, groups, friend requests, whether the text is shown, and
     a per-chat mute (1 hour, 8 hours, 1 week, or until switched back on)
   - A tap opens the conversation itself (`metochat://chat/<id>`), with the app's own back stack
