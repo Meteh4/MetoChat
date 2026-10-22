@@ -31,6 +31,7 @@ import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.domain.validation.MessageValidator
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MentionMember
@@ -298,6 +299,8 @@ internal class ChatViewModel(
 
     /** The text a restored draft put into the field, so that report is not taken for an edit. */
     private var restoredDraftText: String? = null
+    private val draftReady = kotlinx.coroutines.CompletableDeferred<Unit>()
+    private val incomingShareIds = mutableSetOf<String>()
 
     /** The debounced draft writes; [draftWriteLock] keeps them and the final flush in order. */
     private val draftUpdates = MutableSharedFlow<ComposerDraft>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -517,8 +520,8 @@ internal class ChatViewModel(
         trackActiveConversation()
         publishDownloadedFiles()
         followPeerRelationship()
-        answerOpenIntents()
         restoreComposerDraft()
+        answerOpenIntents()
         writeDraftWhileTyping()
     }
 
@@ -532,16 +535,20 @@ internal class ChatViewModel(
      */
     private fun restoreComposerDraft() {
         viewModelScope.launch {
-            val draft = useCases.composerDraft.read(conversationId) ?: return@launch
-            if (draft.isEmpty) return@launch
-            pendingDraft = draft
-            if (draft.text.isNotEmpty()) {
-                restoredDraftText = draft.text
-                emit(ChatEffect.RestoreComposerDraft(draft.text))
-            }
-            val reply = draft.replyTo ?: return@launch
-            localState.update { local ->
-                if (local.replyTo != null || local.composerMode is ComposerModeUi.Editing) local else local.copy(replyTo = reply)
+            try {
+                val draft = useCases.composerDraft.read(conversationId) ?: return@launch
+                if (draft.isEmpty) return@launch
+                pendingDraft = draft
+                if (draft.text.isNotEmpty()) {
+                    restoredDraftText = draft.text
+                    emit(ChatEffect.RestoreComposerDraft(draft.text))
+                }
+                val reply = draft.replyTo ?: return@launch
+                localState.update { local ->
+                    if (local.replyTo != null || local.composerMode is ComposerModeUi.Editing) local else local.copy(replyTo = reply)
+                }
+            } finally {
+                draftReady.complete(Unit)
             }
         }
     }
@@ -631,12 +638,27 @@ internal class ChatViewModel(
     /** What another screen asked of this chat, taken once and only while fresh. */
     private fun answerOpenIntents() {
         viewModelScope.launch {
+            draftReady.await()
             chatIntents.observe(conversationId).collect { intent ->
-                if (chatIntents.consume(intent, clock.now())) {
-                    when (intent) {
-                        is ChatOpenIntent.Search -> openSearch()
-                        is ChatOpenIntent.JumpToMessage -> openSearchResult(intent.messageId)
+                when (intent) {
+                    is ChatOpenIntent.Share -> {
+                        // Acknowledgement comes *after* staging. The shell then removes only this share.
+                        attach(intent.media, AttachSource.Media, unreadableCount = 0)
+                        attach(intent.audio, AttachSource.Audio, unreadableCount = 0)
+                        attach(intent.documents, AttachSource.Documents, unreadableCount = 0)
+                        if (intent.text.isNotBlank()) {
+                            val draft = pendingDraft?.text.orEmpty()
+                            val combined = listOf(draft, intent.text).filter { it.isNotBlank() }.joinToString("\n")
+                            emit(ChatEffect.FillComposer(combined))
+                            if (combined.length > MessageValidator.MAX_LENGTH) {
+                                emit(ChatEffect.ShowMessageError(MessageError.TooLong(MessageValidator.MAX_LENGTH)))
+                            }
+                        }
+                        incomingShareIds.add(intent.id)
+                        chatIntents.acknowledgeShare(intent)
                     }
+                    is ChatOpenIntent.Search -> if (chatIntents.consume(intent, clock.now())) openSearch()
+                    is ChatOpenIntent.JumpToMessage -> if (chatIntents.consume(intent, clock.now())) openSearchResult(intent.messageId)
                 }
             }
         }
@@ -1043,9 +1065,17 @@ internal class ChatViewModel(
             return
         }
         // Only the first message of a send quotes (an album and its caption are one message).
+        var allQueued = true
         drafts.forEachIndexed { index, draft ->
             useCases.sendMessage(conversationId, draft, replyTo = local.replyTo.takeIf { index == 0 })
-                .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+                .onFailure { error ->
+                    allQueued = false
+                    emit(ChatEffect.ShowMessageError(error))
+                }
+        }
+        if (allQueued) {
+            incomingShareIds.forEach(chatIntents::completeShare)
+            incomingShareIds.clear()
         }
         localState.update {
             it.copy(

@@ -11,6 +11,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
+import kotlinx.coroutines.delay
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -21,6 +22,11 @@ import androidx.navigation3.runtime.rememberNavBackStack
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import com.metoly.metochat.DeepLinkRoutes
+import com.metoly.metochat.IncomingShareInbox
+import com.metoly.metochat.feature.chat.api.ChatRoute
+import com.metoly.metochat.core.model.media.LocalFile
+import com.metoly.metochat.core.domain.validation.MessageLimits
+import com.metoly.metochat.feature.chat.impl.ui.ExternalChatShare
 import com.metoly.metochat.app.AppViewModel
 import com.metoly.metochat.app.RootState
 import com.metoly.metochat.core.designsystem.component.MetoGlassSheet
@@ -67,6 +73,30 @@ internal fun RootNavigation(root: RootState, appViewModel: AppViewModel) {
         deepLinkRoutes.consume()
     }
 
+    val inbox = remember(koin) { koin.get<IncomingShareInbox>() }
+    val shares by inbox.pending.collectAsStateWithLifecycle()
+    val inTransit by inbox.inTransit.collectAsStateWithLifecycle()
+    val chatShare = remember(koin) { koin.get<ExternalChatShare>() }
+    val delivered by chatShare.delivered.collectAsStateWithLifecycle()
+    val completed by chatShare.completed.collectAsStateWithLifecycle()
+    LaunchedEffect(delivered) { delivered?.let(inbox::finish) }
+    LaunchedEffect(completed) {
+        completed.forEach { id ->
+            inbox.completeReceipt(id)
+            chatShare.acknowledgeCompletion(id)
+        }
+    }
+    // A graph that never creates its chat must not strand the share behind an invisible modal.
+    LaunchedEffect(inTransit) {
+        inTransit.forEach { id ->
+            delay(30_000)
+            if (id in inbox.inTransit.value) {
+                chatShare.cancel(id)
+                inbox.cancelTransfer(id)
+            }
+        }
+    }
+
     val transitions = root.navTransitions()
     val sceneStrategies = remember { listOf(MetoBottomSheetSceneStrategy<NavKey>()) }
 
@@ -91,6 +121,20 @@ internal fun RootNavigation(root: RootState, appViewModel: AppViewModel) {
                 predictivePopTransitionSpec = { transitions.backward() },
                 entryProvider = entryProvider,
             )
+            if (root == RootState.Main) shares.firstOrNull()?.takeUnless { it.id in inTransit }?.let { incoming ->
+                ShareChooser(
+                    share = incoming,
+                    onDismiss = { inbox.dismiss(incoming.id) },
+                    onChoose = { conversationId, text, asDocument ->
+                        val documents = incoming.files.filter { asDocument || it.asDocument || it.file.isDocumentShare() }
+                        val audio = incoming.files.filter { !asDocument && !it.asDocument && it.file.isAudioShare() }
+                        val media = incoming.files.filterNot { it in documents || it in audio }
+                        chatShare.prepare(incoming.id, conversationId, text, media.map { it.file }, audio.map { it.file }, documents.map { it.file })
+                        inbox.start(incoming.id)
+                        navigator.navigate(ChatRoute(conversationId))
+                    },
+                )
+            }
         }
     }
 }
@@ -141,4 +185,21 @@ private fun GraphContainer(
 private fun RootState.navTransitions(): NavTransitions = when (this) {
     RootState.Auth -> NavTransitions.InSheet
     RootState.Loading, RootState.Main -> NavTransitions.SharedAxis
+}
+
+internal fun LocalFile.isAudioShare(): Boolean = when (mimeType?.substringBefore('/')) {
+    "audio" -> true
+    null -> name.substringAfterLast('.', "").lowercase() in MessageLimits.AUDIO_FILE_EXTENSIONS
+    else -> false
+}
+
+internal fun LocalFile.isDocumentShare(): Boolean {
+    if (isAudioShare()) return false
+    return when (mimeType?.substringBefore('/')) {
+        "image", "video" -> false
+        null -> name.substringAfterLast('.', "").lowercase() !in setOf(
+            "jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "mp4", "mov", "m4v", "webm", "mkv", "3gp",
+        )
+        else -> true
+    }
 }

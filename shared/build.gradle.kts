@@ -60,3 +60,9 @@ kotlin {
         }
     }
 }
+
+compose.resources {
+    publicResClass = false
+    packageOfResClass = "com.metoly.metochat.shared.generated.resources"
+    generateResClass = always
+}

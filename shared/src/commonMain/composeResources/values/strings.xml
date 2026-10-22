@@ -1,0 +1,17 @@
+<resources>
+    <string name="share_title">Send to MetoChat</string>
+    <string name="share_hint">Choose a conversation. Review your message before sending.</string>
+    <string name="share_search">Search conversations</string>
+    <string name="share_cancel">Cancel</string>
+    <string name="share_continue">Continue</string>
+    <string name="share_files">%1$d attachments</string>
+    <string name="share_chats">Chats</string>
+    <string name="share_archive">Archive</string>
+    <string name="share_more">Load more</string>
+    <string name="share_empty">No conversations yet</string>
+    <string name="share_retry">Could not load conversations. Retry</string>
+    <string name="share_rejected">%1$d item(s) could not be attached. Check size, count and file access.</string>
+    <string name="share_as_document">Send files as documents</string>
+    <string name="share_text">Shared text</string>
+    <string name="share_text_too_long">Text must be at most %1$d characters.</string>
+</resources>
