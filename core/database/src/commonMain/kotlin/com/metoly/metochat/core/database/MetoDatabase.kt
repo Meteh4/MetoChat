@@ -90,7 +90,7 @@ public abstract class MetoDatabase : RoomDatabase() {
     public abstract fun composerDraftDao(): ComposerDraftDao
 
     internal companion object {
-        const val VERSION: Int = 17
+        const val VERSION: Int = 18
         const val FILE_NAME: String = "metochat.db"
     }
 }

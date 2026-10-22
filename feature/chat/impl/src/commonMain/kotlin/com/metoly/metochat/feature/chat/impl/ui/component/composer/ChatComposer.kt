@@ -79,6 +79,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_recording_send
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_you
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ReplyQuote
+import com.metoly.metochat.feature.chat.impl.ui.model.ComposerLinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MentionCandidateUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
@@ -128,6 +129,7 @@ internal fun ChatComposer(
     focusRequester: FocusRequester,
     actions: ComposerActions,
     isOffline: Boolean = false,
+    composerLinkPreview: ComposerLinkPreviewUi? = null,
     modifier: Modifier = Modifier,
 ) {
     val hasText by remember(state) { derivedStateOf { state.text.isNotBlank() } }
@@ -256,6 +258,10 @@ internal fun ChatComposer(
                         peerName = peerName,
                         isOffline = isOffline,
                         onCancel = actions.onCancelMode,
+                    )
+                    ComposerLinkPreviewBar(
+                        preview = composerLinkPreview?.takeIf { !isRecording && editing == null && attachments.isEmpty() },
+                        onDismiss = actions.onDismissLinkPreview,
                     )
                     AnimatedVisibility(
                         visible = attachments.isNotEmpty() && !isRecording && editing == null,
@@ -455,6 +461,8 @@ internal class ComposerActions(
     val onFieldFocusChanged: (isFocused: Boolean) -> Unit,
     /** Stops replying or editing. */
     val onCancelMode: () -> Unit,
+    /** Dismisses the live link preview above the composer for the current URL. */
+    val onDismissLinkPreview: () -> Unit = {},
 )
 
 @Composable

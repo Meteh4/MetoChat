@@ -5,14 +5,17 @@ package com.metoly.metochat.core.data.message
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.GroupMembershipEvent
+import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
+import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.time.Instant
 
 class MessageMapperTest {
@@ -56,6 +59,38 @@ class MessageMapperTest {
     @Test
     fun aMessageWithoutMentionsCarriesNone() {
         assertEquals(emptyList(), dto(MessageKindDto.TEXT, body = "Hi").toDomain().mentions)
+    }
+
+    @Test
+    fun serverLinkPreviewIsSanitizedAndClearedWhenMessageIsDeleted() {
+        val rawPreview = LinkPreviewDto(
+            url = "https://www.kotlinlang.org/docs/multiplatform.html",
+            domain = "spoofed.example",
+            title = "Kotlin Multiplatform",
+            description = "Share code across platforms.",
+            siteName = "Kotlin",
+            imageUrl = "https://kotlinlang.org/assets/images/open-graph/general.png",
+        )
+        val mapped = dto(MessageKindDto.TEXT, body = "https://www.kotlinlang.org/docs/multiplatform.html")
+            .copy(linkPreview = rawPreview)
+            .toDomain()
+
+        assertEquals(
+            LinkPreview(
+                url = "https://www.kotlinlang.org/docs/multiplatform.html",
+                domain = "kotlinlang.org",
+                title = "Kotlin Multiplatform",
+                description = "Share code across platforms.",
+                siteName = "Kotlin",
+                imageUrl = "https://kotlinlang.org/assets/images/open-graph/general.png",
+            ),
+            mapped.linkPreview,
+        )
+
+        val tombstone = dto(MessageKindDto.TEXT, body = null)
+            .copy(deletedAt = Instant.fromEpochSeconds(5), linkPreview = rawPreview)
+            .toDomain()
+        assertNull(tombstone.linkPreview)
     }
 
     @Test

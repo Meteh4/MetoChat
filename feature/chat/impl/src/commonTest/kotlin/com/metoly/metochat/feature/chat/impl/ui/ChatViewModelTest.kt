@@ -40,6 +40,7 @@ import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
+import com.metoly.metochat.core.domain.message.usecase.UnfurlLinkUseCase
 import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
@@ -314,6 +315,7 @@ class ChatViewModelTest {
                     save = SaveComposerDraftUseCase(composerDrafts),
                     clear = ClearComposerDraftUseCase(composerDrafts),
                 ),
+                unfurlLink = UnfurlLinkUseCase(messages),
             ),
             clock = object : Clock {
                 override fun now(): Instant = now

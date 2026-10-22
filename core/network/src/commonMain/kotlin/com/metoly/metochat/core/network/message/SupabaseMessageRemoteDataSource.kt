@@ -2,18 +2,29 @@
 
 package com.metoly.metochat.core.network.message
 
+import com.metoly.metochat.core.network.SupabaseCredentials
 import com.metoly.metochat.core.network.SupabaseJson
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
+import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.NewAttachmentDto
 import com.metoly.metochat.core.network.message.dto.NewLocationDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
+import com.metoly.metochat.core.network.message.dto.UnfurlLinkResponseDto
 import com.metoly.metochat.core.network.realtime.RealtimeTopics
 import com.metoly.metochat.core.network.realtime.SharedRealtimeChannels
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.postgrest
+import io.ktor.client.request.header
+import io.ktor.client.request.setBody
+import io.ktor.client.statement.bodyAsText
+import io.ktor.http.ContentType
+import io.ktor.http.HttpHeaders
+import io.ktor.http.contentType
+import io.ktor.http.isSuccess
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.builtins.ListSerializer
@@ -85,6 +96,7 @@ internal class SupabaseMessageRemoteDataSource(
                         "p_mentions",
                         json.encodeToJsonElement(ListSerializer(String.serializer()), request.mentions),
                     )
+                    put("p_suppress_link_preview", request.suppressLinkPreview)
                 },
             )
             .decodeAs<JsonElement>()
@@ -207,6 +219,37 @@ internal class SupabaseMessageRemoteDataSource(
             )
             .decodeList<MessageDto>()
 
+    override suspend fun unfurlLink(url: String, conversationId: String?): LinkPreviewDto? =
+        invokeUnfurlFunction(
+            buildJsonObject {
+                put("url", url)
+                if (conversationId != null) put("conversation_id", conversationId)
+            }.toString(),
+        )
+
+    override suspend fun unfurlMessageLink(messageId: String): LinkPreviewDto? =
+        invokeUnfurlFunction(
+            buildJsonObject {
+                put("message_id", messageId)
+            }.toString(),
+        )
+
+    private suspend fun invokeUnfurlFunction(payloadJson: String): LinkPreviewDto? {
+        val token = supabase.auth.currentAccessTokenOrNull() ?: return null
+        val baseUrl = SupabaseCredentials.url.trimEnd('/')
+        if (baseUrl.isEmpty()) return null
+        val response = supabase.httpClient.post("$baseUrl/functions/v1/$UNFURL_LINK_FUNCTION") {
+            header(HttpHeaders.Authorization, "Bearer $token")
+            header(API_KEY_HEADER, SupabaseCredentials.publishableKey)
+            contentType(ContentType.Application.Json)
+            setBody(payloadJson)
+        }
+        if (!response.status.isSuccess()) return null
+        val body = response.bodyAsText().trim()
+        if (body.isEmpty()) return null
+        return json.decodeFromString(UnfurlLinkResponseDto.serializer(), body).linkPreview
+    }
+
     /** `setof` functions are answered with an array; tolerates a single object too. */
     private fun singleRow(response: JsonElement, function: String): MessageDto {
         val row = (response as? JsonArray)?.firstOrNull() ?: response
@@ -218,4 +261,9 @@ internal class SupabaseMessageRemoteDataSource(
         topic = RealtimeTopics.conversation(conversationId),
         event = RealtimeTopics.MESSAGES_CHANGED,
     )
+
+    private companion object {
+        const val UNFURL_LINK_FUNCTION = "unfurl-link"
+        const val API_KEY_HEADER = "apikey"
+    }
 }

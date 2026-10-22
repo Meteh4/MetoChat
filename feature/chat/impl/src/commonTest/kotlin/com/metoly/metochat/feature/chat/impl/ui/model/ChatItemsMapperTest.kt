@@ -8,6 +8,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.ImageAttachment
+import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
@@ -22,6 +23,7 @@ import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.time.DateLabel
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.formatLinkPreviewHeader
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -379,5 +381,38 @@ class ChatItemsMapperTest {
         assertNull(item.reply)
         assertFalse(item.isEdited)
         assertTrue(item.reactions.isEmpty())
+    }
+
+    @Test
+    fun textMessagesCarryInlineLinkSpansAndUnfurledPreviewCardsWhileAntiSpoofingHeaderKeepsDomainFirst() {
+        val preview = LinkPreview(
+            url = "https://kotlinlang.org/docs/multiplatform.html",
+            domain = "kotlinlang.org",
+            title = "Kotlin Multiplatform",
+            description = "Share code across platforms.",
+            siteName = "Kotlin Docs",
+        )
+        val stored = message(1, "peer", "2026-10-08T10:00:00Z").copy(
+            content = MessageContent.Text("Docs: https://kotlinlang.org/docs/multiplatform.html!"),
+            linkPreview = preview,
+        )
+
+        val item = build(listOf(stored)).first() as MessageItemUi
+        val body = item.body as MessageBodyUi.Text
+
+        assertEquals(
+            listOf(TextLinkUi(start = 6, end = 52, url = "https://kotlinlang.org/docs/multiplatform.html")),
+            body.links.toList(),
+        )
+        assertEquals("kotlinlang.org", body.linkPreview?.domain)
+        assertEquals("Kotlin Multiplatform", body.linkPreview?.title)
+        assertEquals(
+            "evil.example" to "PayPal Security Center — Verify Your Account Immediately",
+            formatLinkPreviewHeader("Evil.Example ", "PayPal Security Center — Verify Your Account Immediately"),
+        )
+        assertEquals(
+            "github.com" to null,
+            formatLinkPreviewHeader("github.com", "GitHub.com"),
+        )
     }
 }

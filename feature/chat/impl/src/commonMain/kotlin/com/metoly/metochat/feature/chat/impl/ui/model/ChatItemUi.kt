@@ -120,11 +120,16 @@ internal sealed interface MessageBodyUi {
     /**
      * @property mentions where the `@Name` tokens of the text sit, and whether they call the
      *   reader by name (ADR 0040); empty when the message mentions nobody.
+     * @property links character ranges of validated `http(s)` links in [text] (ADR 0045).
+     * @property linkPreview server-unfurled Open Graph card for the message's primary URL, or
+     *   `null` when the message carries none or the sender dismissed it.
      */
     @Serializable
     data class Text(
         val text: String,
         val mentions: ImmutableList<MentionUi> = persistentListOf(),
+        val links: ImmutableList<TextLinkUi> = persistentListOf(),
+        val linkPreview: LinkPreviewUi? = null,
     ) : MessageBodyUi
 
     /** One photo or an album. */

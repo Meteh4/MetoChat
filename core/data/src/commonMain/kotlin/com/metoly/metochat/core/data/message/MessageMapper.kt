@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.data.conversation.messageKindOf
 import com.metoly.metochat.core.data.local.LocalJson
+import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.MediaSource
@@ -13,6 +14,7 @@ import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.DocumentAttachment
 import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.ImageAttachment
+import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageId
@@ -26,6 +28,7 @@ import com.metoly.metochat.core.model.message.StickerIds
 import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
+import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import com.metoly.metochat.core.network.message.dto.ReplyPreviewDto
@@ -45,6 +48,18 @@ internal fun MessageDto.toDomain(): Message = Message(
     reactions = reactions.map { MessageReaction(userId = UserId(it.userId), emoji = it.emoji) },
     isStarred = starred,
     mentions = mentionedUserIds.map(::UserId).distinct(),
+    linkPreview = if (deletedAt != null) null else linkPreview?.toDomain(),
+)
+
+internal fun LinkPreviewDto.toDomain(): LinkPreview? = MessageLinks.sanitizePreview(
+    LinkPreview(
+        url = url,
+        domain = domain.orEmpty(),
+        title = title,
+        description = description,
+        siteName = siteName,
+        imageUrl = imageUrl,
+    ),
 )
 
 /** A quote; once the quoted message was deleted for everyone it shows nothing of it. */

@@ -47,4 +47,6 @@ internal class MessageCallbacks(
     val onUnloadStickerAsset: (messageKey: String) -> Unit,
     /** Tap on a sticker: shows it large, with the user's packs to keep it in. */
     val onOpenSticker: (messageKey: String, sticker: StickerUi) -> Unit,
+    /** Tap on an inline link or server-unfurled link preview card: opens the validated URL. */
+    val onOpenLink: (url: String) -> Unit = {},
 )

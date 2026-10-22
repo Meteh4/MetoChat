@@ -14,12 +14,14 @@ import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
 import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageUi
+import com.metoly.metochat.feature.chat.impl.ui.model.LinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ReactionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ReplyUi
+import com.metoly.metochat.feature.chat.impl.ui.model.TextLinkUi
 import kotlinx.collections.immutable.persistentListOf
 
 internal val PreviewPeer = ChatPeerUi(title = "Jane Doe", handle = "@jane", avatarUrl = null)
@@ -180,6 +182,33 @@ internal val PreviewItems = persistentListOf(
     previewMessage(4, "How about the café at 3?", isMine = false).copy(
         messageId = "id-4",
         reactions = persistentListOf(ReactionUi(emoji = "👍", count = 2, isMine = true)),
+    ),
+    MessageItemUi(
+        key = "preview:link",
+        clientId = "client-link",
+        messageId = "id-link",
+        body = MessageBodyUi.Text(
+            text = "Menu & directions: https://kotlinlang.org/docs/multiplatform.html",
+            links = persistentListOf(
+                TextLinkUi(
+                    start = 19,
+                    end = 65,
+                    url = "https://kotlinlang.org/docs/multiplatform.html",
+                ),
+            ),
+            linkPreview = LinkPreviewUi(
+                url = "https://kotlinlang.org/docs/multiplatform.html",
+                domain = "kotlinlang.org",
+                siteName = "Kotlin",
+                title = "Kotlin Multiplatform — Share logic and UI across mobile & desktop",
+                description = "Build native-quality Android, iOS, and Desktop applications from one codebase.",
+            ),
+        ),
+        time = "14:02",
+        isMine = false,
+        status = null,
+        isFirstInGroup = false,
+        isLastInGroup = false,
     ),
     previewMessage(3, "Sure, where?", isMine = false, isFirstInGroup = false, isLastInGroup = false),
     previewMessage(2, "Hey! Want to grab a coffee today?", isMine = true, status = MessageStatusUi.Seen),

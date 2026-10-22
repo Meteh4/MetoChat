@@ -89,6 +89,7 @@ internal class MessagePreparer(
                 kind = MessageKindDto.TEXT,
                 body = draft.text,
                 mentions = draft.mentions.map { it.value },
+                suppressLinkPreview = draft.suppressLinkPreview,
             ),
         )
         is MessageDraft.Location -> DeliveryPlan(

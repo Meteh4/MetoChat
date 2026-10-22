@@ -44,6 +44,26 @@ public data class MessageDto(
     @SerialName("poll") val poll: PollDto? = null,
     /** Members this message calls by name (`message_details.mentioned_user_ids`, ADR 0040). */
     @SerialName("mentioned_user_ids") val mentionedUserIds: List<String> = emptyList(),
+    /** Server-unfurled Open Graph card metadata (`message_details.link_preview`, ADR 0045). */
+    @SerialName("link_preview") val linkPreview: LinkPreviewDto? = null,
+)
+
+/** Server-unfurled Open Graph / HTML preview stored in `messages.link_preview` (ADR 0045). */
+@Serializable
+public data class LinkPreviewDto(
+    @SerialName("url") val url: String,
+    @SerialName("domain") val domain: String? = null,
+    @SerialName("title") val title: String? = null,
+    @SerialName("description") val description: String? = null,
+    @SerialName("site_name") val siteName: String? = null,
+    @SerialName("image_url") val imageUrl: String? = null,
+)
+
+/** Response envelope returned by the `unfurl-link` Edge Function. */
+@Serializable
+public data class UnfurlLinkResponseDto(
+    @SerialName("status") val status: String = "empty",
+    @SerialName("link_preview") val linkPreview: LinkPreviewDto? = null,
 )
 
 /** `message_details.reply_to`: what a reply shows of the message it quotes. */

@@ -7,6 +7,7 @@ import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.time.DateLabel
+import com.metoly.metochat.feature.chat.impl.ui.model.LinkPreviewUi
 import kotlin.time.Instant
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
@@ -60,6 +61,7 @@ internal data class StarredMessageUi(
     val isOwnMessage: Boolean = false,
     val day: DateLabel = DateLabel.Today,
     val time: String = "",
+    val linkPreview: LinkPreviewUi? = null,
 )
 
 @Immutable

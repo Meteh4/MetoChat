@@ -11,6 +11,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
@@ -81,6 +82,11 @@ class SendMessageUseCaseTest {
             after: MessageCursor?,
         ): AppResult<SearchPage<Message, MessageCursor>, MessageError> =
             AppResult.Success(SearchPage(items = emptyList()))
+
+        override suspend fun unfurlLink(
+            url: String,
+            conversationId: ConversationId?,
+        ): AppResult<LinkPreview?, MessageError> = AppResult.Success(null)
     }
 
     private val repository = RecordingMessageRepository()

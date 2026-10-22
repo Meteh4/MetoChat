@@ -22,6 +22,7 @@ import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatPeerUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ComposerLinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
@@ -222,6 +223,7 @@ internal data class ChatUiState(
     val openingDocumentKey: String? = null,
     val isOffline: Boolean = false,
     val composerMode: ComposerModeUi = ComposerModeUi.Compose,
+    val composerLinkPreview: ComposerLinkPreviewUi? = null,
     val messageActions: MessageActionsUi? = null,
     val messageDeletion: MessageDeletionUi? = null,
     val isDeleteChatDialogVisible: Boolean = false,
@@ -475,6 +477,10 @@ internal sealed interface ChatAction {
     /** Closes the reply / edit bar above the field. */
     @Serializable
     data object CancelComposerMode : ChatAction
+
+    /** Dismisses the unfurled link preview card above the composer for the URL currently typed. */
+    @Serializable
+    data object DismissComposerLinkPreview : ChatAction
 
     /** "Delete" in the actions sheet of message [key]. */
     @Serializable

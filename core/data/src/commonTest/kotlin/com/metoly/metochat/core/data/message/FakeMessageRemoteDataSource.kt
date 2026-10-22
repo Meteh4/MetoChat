@@ -11,6 +11,7 @@ import com.metoly.metochat.core.model.auth.AuthUser
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
+import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
@@ -147,7 +148,13 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         actionError?.let { throw it }
         val paths = stored.first { it.id == messageId }.attachments.flatMap { listOfNotNull(it.storagePath, it.thumbnailPath) }
         update(messageId) {
-            it.copy(body = null, attachments = emptyList(), reactions = emptyList(), deletedAt = Instant.fromEpochSeconds(clock++))
+            it.copy(
+                body = null,
+                attachments = emptyList(),
+                reactions = emptyList(),
+                linkPreview = null,
+                deletedAt = Instant.fromEpochSeconds(clock++),
+            )
         }
         return paths
     }
@@ -177,6 +184,30 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     }
 
     override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> = emptyList()
+
+    val unfurledUrls = mutableListOf<String>()
+    val unfurledMessageIds = mutableListOf<String>()
+    val unfurlResponses = mutableMapOf<String, LinkPreviewDto?>()
+    val messageUnfurlResponses = mutableMapOf<String, LinkPreviewDto?>()
+
+    override suspend fun unfurlLink(url: String, conversationId: String?): LinkPreviewDto? {
+        actionError?.let { throw it }
+        unfurlUrlsRecord(url)
+        return unfurlResponses[url]
+    }
+
+    override suspend fun unfurlMessageLink(messageId: String): LinkPreviewDto? {
+        unfurledMessageIds += messageId
+        val preview = messageUnfurlResponses[messageId]
+        if (preview != null && stored.any { it.id == messageId }) {
+            update(messageId) { it.copy(linkPreview = preview) }
+        }
+        return preview
+    }
+
+    private fun unfurlUrlsRecord(url: String) {
+        unfurledUrls += url
+    }
 
     /** Every forward the RPC was asked for, as (source, target, client id). */
     val forwarded = mutableListOf<Triple<String, String, String>>()

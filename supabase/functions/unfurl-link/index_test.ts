@@ -1,0 +1,275 @@
+// Copyright MetoChat contributors.
+// Unit and security tests for `unfurl-link`: SSRF allowlist policy, IPv4/IPv6 global-unicast math,
+// DNS rebinding defense, redirect validation, byte-bounded HTML `<head>` streaming, Open Graph
+// extraction, entity decoding, and anti-spoofing invariants.
+
+import { deepEqual, equal, ok } from "node:assert/strict";
+import {
+  extractDisplayDomain,
+  extractFirstHttpUrl,
+  isGlobalUnicastIpv4,
+  isGlobalUnicastIpv6,
+  isHostInAllowlist,
+  parseAllowedHostPatterns,
+  parseIpv4,
+  parseIpv6,
+  parseLinkPreviewHtml,
+  sanitizePlainMetadata,
+  SsrfBlockedError,
+  unfurlUrlSafely,
+  validateUrlSyntaxAndHost,
+  verifyHostnameResolvesStrictlyPublic,
+} from "./index.ts";
+
+async function expectSsrfBlocked(
+  run: () => Promise<unknown> | unknown,
+  expectedReason: string,
+): Promise<void> {
+  let caught: unknown = null;
+  try {
+    await run();
+  } catch (error) {
+    caught = error;
+  }
+  ok(caught instanceof SsrfBlockedError, `Expected SsrfBlockedError(${expectedReason}), got ${caught}`);
+  equal(caught.reason, expectedReason);
+}
+
+Deno.test("IPv4 global unicast allowlist blocks every private, loopback, CGNAT, IMDS, and reserved CIDR", () => {
+  const blocked = [
+    "0.0.0.0",
+    "10.0.0.1",
+    "10.255.255.254",
+    "100.64.0.1",
+    "100.100.100.200", // Cloud metadata CGNAT
+    "127.0.0.1",
+    "127.255.255.255",
+    "169.254.169.254", // AWS / GCP / Azure IMDS
+    "172.16.0.1",
+    "172.31.255.254",
+    "192.0.2.1",
+    "192.168.1.1",
+    "198.18.0.1",
+    "198.51.100.1",
+    "203.0.113.1",
+    "224.0.0.1",
+    "240.0.0.1",
+    "255.255.255.255",
+  ];
+  for (const addr of blocked) {
+    const parsed = parseIpv4(addr);
+    ok(parsed !== null, `Expected valid IPv4 parse for ${addr}`);
+    equal(isGlobalUnicastIpv4(parsed), false, `Expected ${addr} to be blocked`);
+  }
+
+  const allowed = ["1.1.1.1", "8.8.8.8", "93.184.216.34", "140.82.121.4"];
+  for (const addr of allowed) {
+    const parsed = parseIpv4(addr);
+    ok(parsed !== null);
+    equal(isGlobalUnicastIpv4(parsed), true, `Expected ${addr} to be permitted`);
+  }
+});
+
+Deno.test("IPv6 global unicast allowlist permits 2000::/3 public hosts and blocks loopback, ULA, link-local, mapped v4, and 6to4 private embeds", () => {
+  const blockedV6 = [
+    "::",
+    "::1",
+    "::ffff:127.0.0.1",
+    "::ffff:169.254.169.254",
+    "::ffff:93.184.216.34", // Mapped v4 excluded outside 2000::/3
+    "fc00::1",
+    "fd12:3456:789a::1",
+    "fe80::1",
+    "ff02::1",
+    "2001:db8::1",
+    "2001::1", // Teredo
+    "2002:7f00:0001::1", // 6to4 embedding 127.0.0.1
+    "2002:a9fe:a9fe::1", // 6to4 embedding 169.254.169.254
+    "64:ff9b::10.0.0.1", // NAT64 embedding 10.0.0.1
+  ];
+  for (const addr of blockedV6) {
+    const parsed = parseIpv6(addr);
+    ok(parsed !== null, `Expected valid IPv6 parse for ${addr}`);
+    equal(isGlobalUnicastIpv6(parsed), false, `Expected ${addr} to be blocked`);
+  }
+
+  const allowedV6 = [
+    "2606:4700:4700::1111",
+    "2001:4860:4860::8888",
+    "2002:5db8:d822::1", // 6to4 embedding public 93.184.216.34
+  ];
+  for (const addr of allowedV6) {
+    const parsed = parseIpv6(addr);
+    ok(parsed !== null);
+    equal(isGlobalUnicastIpv6(parsed), true, `Expected ${addr} to be permitted`);
+  }
+});
+
+Deno.test("URL syntax & host allowlist blocks dangerous schemes, ports, userinfo spoofing, IP literals, internal suffixes, self-host, and non-allowlisted domains", async () => {
+  const defaultOpts = {
+    requireHttps: false,
+    allowedHostPatterns: ["github.com", "*.github.com", "kotlinlang.org"],
+    selfHostname: "wflcfgmqwymgqnuuxwqc.supabase.co",
+  };
+
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("javascript:alert(1)", defaultOpts), "scheme_not_allowlisted");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("file:///etc/passwd", defaultOpts), "scheme_not_allowlisted");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://github.com:8443/repo", defaultOpts), "port_not_allowlisted");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://github.com@evil.example/phish", defaultOpts), "userinfo_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("http://127.0.0.1/admin", defaultOpts), "ip_literal_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("http://[::1]/admin", defaultOpts), "ip_literal_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("http://2130706433/", defaultOpts), "ip_literal_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("http://0x7f000001/", defaultOpts), "ip_literal_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://localhost/test", defaultOpts), "internal_host_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://api.internal/v1", defaultOpts), "internal_host_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://wflcfgmqwymgqnuuxwqc.supabase.co/rest/v1", defaultOpts), "internal_host_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://unlisted.example.org/post", defaultOpts), "host_not_allowlisted");
+
+  const valid = validateUrlSyntaxAndHost("https://docs.github.com:443/en/get-started#section", defaultOpts);
+  equal(valid.toString(), "https://docs.github.com/en/get-started");
+  equal(isHostInAllowlist("docs.github.com", parseAllowedHostPatterns("github.com, *.github.com")), true);
+});
+
+Deno.test("DNS verification rejects dual-homed records when ANY resolved IP is private and blocks 0-TTL DNS rebinding", async () => {
+  await expectSsrfBlocked(
+    () =>
+      verifyHostnameResolvesStrictlyPublic("dual.example.com", {
+        resolveA: async () => ["93.184.216.34", "10.0.0.5"],
+        resolveAaaa: async () => [],
+      }),
+    "non_public_ip_blocked",
+  );
+
+  let aCalls = 0;
+  await expectSsrfBlocked(
+    () =>
+      unfurlUrlSafely(
+        "https://rebind.example.com/article",
+        { allowedHostPatterns: ["*"], selfHostname: "project.supabase.co" },
+        {
+          dns: {
+            resolveA: async () => (++aCalls === 1 ? ["93.184.216.34"] : ["169.254.169.254"]),
+            resolveAaaa: async () => [],
+          },
+          fetchFn: async () =>
+            new Response("<html><head><title>Secret</title></head></html>", {
+              status: 200,
+              headers: { "content-type": "text/html; charset=utf-8" },
+            }),
+        },
+      ),
+    "non_public_ip_blocked",
+  );
+});
+
+Deno.test("unfurlUrlSafely blocks redirects to private targets, protocol downgrades, and non-HTML responses while extracting clean Open Graph metadata", async () => {
+  const publicDns = {
+    resolveA: async () => ["93.184.216.34"],
+    resolveAaaa: async () => [],
+  };
+
+  // Redirect to internal metadata endpoint must fail BEFORE following redirect:
+  await expectSsrfBlocked(
+    () =>
+      unfurlUrlSafely(
+        "https://short.example.com/go",
+        { allowedHostPatterns: ["*"], selfHostname: "" },
+        {
+          dns: publicDns,
+          fetchFn: async () =>
+            new Response(null, {
+              status: 302,
+              headers: { location: "https://169.254.169.254/latest/meta-data/" },
+            }),
+        },
+      ),
+    "ip_literal_not_allowed",
+  );
+
+  // HTTPS -> HTTP downgrade redirect must fail:
+  await expectSsrfBlocked(
+    () =>
+      unfurlUrlSafely(
+        "https://short.example.com/downgrade",
+        { allowedHostPatterns: ["*"], selfHostname: "" },
+        {
+          dns: publicDns,
+          fetchFn: async () =>
+            new Response(null, {
+              status: 301,
+              headers: { location: "http://short.example.com/plain" },
+            }),
+        },
+      ),
+    "protocol_downgrade_blocked",
+  );
+
+  // Valid redirect + Open Graph extraction + anti-spoofing canonical host + relative image resolution + bidi stripping:
+  let hopCount = 0;
+  const preview = await unfurlUrlSafely(
+    "https://www.github.com/Meteh4/MetoChat",
+    { allowedHostPatterns: ["*"], selfHostname: "wflcfgmqwymgqnuuxwqc.supabase.co" },
+    {
+      dns: publicDns,
+      fetchFn: async () => {
+        hopCount++;
+        if (hopCount === 1) {
+          return new Response(null, {
+            status: 301,
+            headers: { location: "https://github.com/Meteh4/MetoChat" },
+          });
+        }
+        const html = `
+          <!doctype html>
+          <html>
+            <head>
+              <meta property="og:url" content="https://spoofed-bank.example/login" />
+              <meta property="og:site_name" content="GitHub" />
+              <meta property="og:title" content="Meteh4/MetoChat \u202E&mdash; Real-time KMP &amp; Supabase chat" />
+              <meta name="description" content="Built with Compose Multiplatform &#x1F680;" />
+              <meta property="og:image" content="/Meteh4/MetoChat/opengraph.png" />
+            </head>
+            <body>Huge body ignored after head tag</body>
+          </html>
+        `;
+        return new Response(html, {
+          status: 200,
+          headers: { "content-type": "text/html; charset=utf-8" },
+        });
+      },
+    },
+  );
+
+  deepEqual(preview, {
+    url: "https://github.com/Meteh4/MetoChat",
+    domain: "github.com",
+    site_name: "GitHub",
+    title: "Meteh4/MetoChat — Real-time KMP & Supabase chat",
+    description: "Built with Compose Multiplatform 🚀",
+    image_url: "https://github.com/Meteh4/MetoChat/opengraph.png",
+  });
+});
+
+Deno.test("parseLinkPreviewHtml drops insecure HTTP og:image while keeping verified card text, and extractFirstHttpUrl handles punctuation & balanced parens", () => {
+  const finalUrl = new URL("https://en.wikipedia.org/wiki/Kotlin_(programming_language)");
+  const preview = parseLinkPreviewHtml(
+    `<html><head>
+      <title>Kotlin (programming language) - Wikipedia</title>
+      <meta property="og:image" content="http://insecure.example.com/banner.jpg" />
+    </head></html>`,
+    finalUrl,
+    { allowedHostPatterns: ["*"], selfHostname: "" },
+  );
+  deepEqual(preview, {
+    url: "https://en.wikipedia.org/wiki/Kotlin_(programming_language)",
+    domain: "en.wikipedia.org",
+    title: "Kotlin (programming language) - Wikipedia",
+  });
+
+  equal(
+    extractFirstHttpUrl("Check this (https://en.wikipedia.org/wiki/Kotlin_(programming_language)), awesome!"),
+    "https://en.wikipedia.org/wiki/Kotlin_(programming_language)",
+  );
+  equal(extractDisplayDomain(new URL("https://www.kotlinlang.org/docs")), "kotlinlang.org");
+  equal(sanitizePlainMetadata("Hello\u202EWorld\n\tTest", 50), "HelloWorld Test");
+});

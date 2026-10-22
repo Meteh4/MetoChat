@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageId
@@ -38,5 +39,23 @@ class MessageEntityMapperTest {
 
         assertNull(entity.mentionsJson)
         assertEquals(emptyList<UserId>(), entity.toDomain().mentions)
+    }
+
+    @Test
+    fun linkPreviewSurvivesLocalEntityRoundTrip() {
+        val preview = LinkPreview(
+            url = "https://github.com/",
+            domain = "github.com",
+            title = "GitHub",
+            description = "Build software together.",
+            siteName = "GitHub",
+            imageUrl = "https://github.githubassets.com/assets/campaign-social.png",
+        )
+        val roundTripped = message(emptyList()).copy(linkPreview = preview).toEntity().toDomain()
+
+        assertEquals(
+            preview.copy(siteName = null), // duplicate siteName matching domain is normalized away
+            roundTripped.linkPreview,
+        )
     }
 }

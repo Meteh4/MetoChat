@@ -51,7 +51,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -63,6 +65,7 @@ import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_link_open_domain
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_delete
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_deleted_mine
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_deleted_peer
@@ -77,6 +80,7 @@ import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.AudioFileMessage
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.DocumentRow
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ImageAlbum
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LinkPreviewCard
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LocationPreview
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.MediaBubbleWidth
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.mediaContentOutline
@@ -90,6 +94,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.bubble.UploadOverlay
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.VideoPreview
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.VoiceMessage
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
+import com.metoly.metochat.feature.chat.impl.ui.model.LinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
@@ -190,9 +195,14 @@ internal fun MessageBubble(
         if (isSelected) Res.string.chat_message_deselect_label else Res.string.chat_message_select_label,
     )
     val replyActionLabel = stringResource(Res.string.chat_reply_swipe_hint)
+    val textBody = message.body as? MessageBodyUi.Text
+    val primaryLinkUrl = textBody?.linkPreview?.url ?: textBody?.links?.firstOrNull()?.url
+    val primaryLinkLabel = textBody?.linkPreview?.domain?.let { domain ->
+        stringResource(Res.string.chat_link_open_domain, domain)
+    } ?: stringResource(Res.string.chat_link_open_domain, primaryLinkUrl.orEmpty())
     // The highlight is colour and weight, which a screen reader cannot see; when the message calls
     // the reader by name, say so once, as a state of the bubble (F-19).
-    val mentionsViewer = (message.body as? MessageBodyUi.Text)?.mentions?.any { it.isViewer } == true
+    val mentionsViewer = textBody?.mentions?.any { it.isViewer } == true
     val mentionDescription = stringResource(Res.string.chat_message_mentions_you)
     val highlight by animateColorAsState(
         targetValue = if (isHighlighted) colors.primary.copy(alpha = HIGHLIGHT_ALPHA) else Color.Transparent,
@@ -260,15 +270,23 @@ internal fun MessageBubble(
                                 }
                             }
                             if (mentionsViewer) stateDescription = mentionDescription
-                            customActions = if (message.messageId != null && isActive && !isSelectionMode) {
-                                listOf(
-                                    CustomAccessibilityAction(replyActionLabel) {
-                                        onReply()
-                                        true
-                                    },
-                                )
-                            } else {
-                                emptyList()
+                            customActions = buildList {
+                                if (message.messageId != null && isActive && !isSelectionMode) {
+                                    add(
+                                        CustomAccessibilityAction(replyActionLabel) {
+                                            onReply()
+                                            true
+                                        },
+                                    )
+                                }
+                                if (primaryLinkUrl != null && isActive && !isFailed && !isSelectionMode) {
+                                    add(
+                                        CustomAccessibilityAction(primaryLinkLabel) {
+                                            callbacks.onOpenLink(primaryLinkUrl)
+                                            true
+                                        },
+                                    )
+                                }
                             }
                         },
                 ) {
@@ -410,14 +428,21 @@ private fun QuotedBubbleLayout(
  * plus underline is a second signal that survives colour blindness.
  */
 @Composable
-private fun MessageBodyUi.Text.highlightedText(isMine: Boolean, contentColor: Color): AnnotatedString {
-    if (mentions.isEmpty()) return AnnotatedString(text)
-    // The bubble's own text colour is the accent on a received bubble and onPrimaryContainer on the
-    // user's own one; the reader's mention is its stronger tint, not a different colour.
-    val tint = if (isMine) contentColor else MaterialTheme.colorScheme.primary
-    val background = tint.copy(alpha = MENTION_ALPHA)
-    val viewerBackground = tint.copy(alpha = MENTION_VIEWER_ALPHA)
-    return remember(this, background, viewerBackground) {
+private fun MessageBodyUi.Text.highlightedText(
+    isMine: Boolean,
+    contentColor: Color,
+    interactive: Boolean,
+    onOpenLink: (String) -> Unit,
+): AnnotatedString {
+    if (mentions.isEmpty() && links.isEmpty()) return AnnotatedString(text)
+    // Contrast-verified across all four theme × side combinations (ADR 0040 & ADR 0045):
+    // own bubbles use `onPrimaryContainer` (7.21:1 on `primaryContainer`), peer bubbles use
+    // `primary` (5.27:1 Light / 8.46:1 Dark on `surfaceContainerHigh`), plus underline (R-COMP-29).
+    val accent = if (isMine) contentColor else MaterialTheme.colorScheme.primary
+    val background = accent.copy(alpha = MENTION_ALPHA)
+    val viewerBackground = accent.copy(alpha = MENTION_VIEWER_ALPHA)
+    val currentOnOpenLink by rememberUpdatedState(onOpenLink)
+    return remember(this, accent, background, viewerBackground, interactive) {
         buildAnnotatedString {
             append(text)
             mentions.forEach { mention ->
@@ -427,9 +452,32 @@ private fun MessageBodyUi.Text.highlightedText(isMine: Boolean, contentColor: Co
                         fontWeight = FontWeight.SemiBold,
                         textDecoration = if (mention.isViewer) TextDecoration.Underline else null,
                     ),
-                    start = mention.start,
-                    end = mention.end,
+                    start = mention.start.coerceIn(0, text.length),
+                    end = mention.end.coerceIn(0, text.length),
                 )
+            }
+            val linkStyle = SpanStyle(
+                color = accent,
+                textDecoration = TextDecoration.Underline,
+            )
+            links.forEach { span ->
+                val start = span.start.coerceIn(0, text.length)
+                val end = span.end.coerceIn(0, text.length)
+                if (start < end) {
+                    if (interactive) {
+                        addLink(
+                            url = LinkAnnotation.Url(
+                                url = span.url,
+                                styles = TextLinkStyles(style = linkStyle),
+                                linkInteractionListener = { currentOnOpenLink(span.url) },
+                            ),
+                            start = start,
+                            end = end,
+                        )
+                    } else {
+                        addStyle(linkStyle, start = start, end = end)
+                    }
+                }
             }
         }
     }
@@ -472,19 +520,47 @@ private fun BubbleBody(
         label = "MessageBody",
     ) { body ->
         when (body) {
-            is MessageBodyUi.Text -> Column(modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)) {
-                Text(
-                    text = body.highlightedText(isMine = message.isMine, contentColor = contentColor),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                MessageMeta(
-                    message.time,
-                    message.status,
-                    message.isEdited,
-                    contentColor,
-                    Modifier.align(Alignment.End),
-                    isStarred = message.isStarred,
-                )
+            is MessageBodyUi.Text -> {
+                val lastLinkPreview = remember { arrayOfNulls<LinkPreviewUi>(1) }
+                if (body.linkPreview != null) lastLinkPreview[0] = body.linkPreview
+                Column(
+                    modifier = Modifier.padding(
+                        horizontal = MetoSpacing.md,
+                        vertical = MetoSpacing.sm,
+                    ),
+                ) {
+                    Text(
+                        text = body.highlightedText(
+                            isMine = message.isMine,
+                            contentColor = contentColor,
+                            interactive = interactive,
+                            onOpenLink = callbacks::onOpenLink,
+                        ),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    AnimatedVisibility(
+                        visible = body.linkPreview != null,
+                        enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                        exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
+                    ) {
+                        lastLinkPreview[0]?.let { preview ->
+                            LinkPreviewCard(
+                                preview = preview,
+                                enabled = interactive,
+                                onOpen = callbacks::onOpenLink,
+                                modifier = Modifier.padding(top = MetoSpacing.sm, bottom = MetoSpacing.xxs),
+                            )
+                        }
+                    }
+                    MessageMeta(
+                        message.time,
+                        message.status,
+                        message.isEdited,
+                        contentColor,
+                        Modifier.align(Alignment.End),
+                        isStarred = message.isStarred,
+                    )
+                }
             }
 
             is MessageBodyUi.Images -> MediaColumn(message, body.caption, contentColor) {

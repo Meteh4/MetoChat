@@ -27,6 +27,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -35,6 +36,7 @@ import com.metoly.metochat.core.designsystem.component.MetoFilterChip
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.core.ui.time.asString
@@ -58,6 +60,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_starred_kind_video
 import com.metoly.metochat.feature.chat.impl.resources.chat_starred_kind_voice
 import com.metoly.metochat.feature.chat.impl.resources.chat_starred_unstar
 import com.metoly.metochat.feature.chat.impl.resources.chat_starred_you
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LinkPreviewCard
 import com.metoly.metochat.feature.chat.impl.ui.component.highlightedSearchSnippet
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
@@ -164,6 +167,19 @@ internal fun StarredMessageCard(
                         maxLines = 3,
                         overflow = TextOverflow.Ellipsis,
                     )
+                    item.linkPreview?.let { preview ->
+                        val uriHandler = LocalUriHandler.current
+                        LinkPreviewCard(
+                            preview = preview,
+                            enabled = true,
+                            onOpen = { rawUrl ->
+                                MessageLinks.sanitizeOpenableUrl(rawUrl)?.let { safeUrl ->
+                                    runCatching { uriHandler.openUri(safeUrl) }
+                                }
+                            },
+                            modifier = Modifier.padding(top = MetoSpacing.xxs),
+                        )
+                    }
                 }
             }
         }

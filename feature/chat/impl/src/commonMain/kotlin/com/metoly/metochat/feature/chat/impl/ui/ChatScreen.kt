@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -67,6 +68,7 @@ import com.metoly.metochat.core.designsystem.haptics.HapticOnNewValue
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.RecordingError
@@ -434,11 +436,12 @@ internal fun ChatScreen(
         }
     }
     val clipboard = LocalClipboard.current
+    val uriHandler = LocalUriHandler.current
 
     // Stable callbacks: created once per onAction (R-PERF-9), so list rows can skip.
     val onLoadOlder = remember(onAction) { { onAction(ChatAction.LoadOlderMessages) } }
     val onRetryLoadOlder = remember(onAction) { { onAction(ChatAction.RetryLoadOlderMessages) } }
-    val callbacks = remember(onAction, navigation, scope, listState, toastState, composerFocus, onToggleMessageSelection) {
+    val callbacks = remember(onAction, navigation, scope, listState, toastState, composerFocus, onToggleMessageSelection, uriHandler) {
         MessageCallbacks(
             onRetry = { clientId -> onAction(ChatAction.RetryMessage(clientId)) },
             onDelete = { clientId -> onAction(ChatAction.DeleteMessage(clientId)) },
@@ -477,6 +480,12 @@ internal fun ChatScreen(
             onLoadStickerAsset = { key, source -> onAction(ChatAction.LoadStickerAsset(key, source)) },
             onUnloadStickerAsset = { key -> onAction(ChatAction.UnloadStickerAsset(key)) },
             onOpenSticker = { key, sticker -> openedSticker = OpenedSticker(key, sticker) },
+            onOpenLink = { rawUrl ->
+                MessageLinks.sanitizeOpenableUrl(rawUrl)?.let { safeUrl ->
+                    runCatching { uriHandler.openUri(safeUrl) }
+                        .onFailure { error -> Logger.withTag("ChatScreen").w(error) { "Opening an external link failed" } }
+                }
+            },
         )
     }
     val selectedDeletableKeys = remember(selectedMessages) {
@@ -578,6 +587,7 @@ internal fun ChatScreen(
                 if (focused) isAttachMenuOpen = false
             },
             onCancelMode = { onAction(ChatAction.CancelComposerMode) },
+            onDismissLinkPreview = { onAction(ChatAction.DismissComposerLinkPreview) },
         )
     }
     val onDeleteChat = remember(onAction) { { onAction(ChatAction.RequestChatDeletion) } }
@@ -785,6 +795,7 @@ internal fun ChatScreen(
                                     focusRequester = composerFocus,
                                     actions = composerActions,
                                     isOffline = state.isOffline,
+                                    composerLinkPreview = state.composerLinkPreview,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .onSizeChanged { size -> composerHeight = size.height },
