@@ -5,6 +5,7 @@ package com.metoly.metochat
 import android.app.Application
 import com.metoly.metochat.core.data.notification.AndroidFirebaseApp
 import com.metoly.metochat.di.initKoin
+import com.metoly.metochat.restorePersistedIncomingShares
 import com.metoly.metochat.push.AppNotifications
 import org.koin.android.ext.koin.androidContext
 
@@ -17,6 +18,7 @@ class MetoChatApplication : Application() {
         initKoin {
             androidContext(this@MetoChatApplication)
         }
+        restorePersistedIncomingShares()
         // Before any other component of this process: a push starts a process that has no screen and
         // hands the message straight to the messaging service, and every Firebase component resolves
         // the default app on its own. Initializing it when the app first registers was too late there

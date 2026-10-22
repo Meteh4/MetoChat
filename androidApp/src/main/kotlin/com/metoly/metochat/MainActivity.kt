@@ -3,9 +3,15 @@
 package com.metoly.metochat
 
 import android.content.Intent
+import androidx.lifecycle.lifecycleScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.util.UUID
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -17,6 +23,7 @@ import org.koin.android.ext.android.inject
 
 private const val LIGHT_WINDOW_BACKGROUND = 0xFFFBF8FF.toInt()
 private const val DARK_WINDOW_BACKGROUND = 0xFF131318.toInt()
+private const val SHARE_ID_EXTRA = "com.metoly.metochat.SHARE_ID"
 
 class MainActivity : ComponentActivity() {
 
@@ -28,8 +35,9 @@ class MainActivity : ComponentActivity() {
         // The panel follows the app from here on: an opened chat drops its notification (ADR 0023).
         PushHousekeeping.start(this)
         // Only on a fresh launch: after recreation the same intent was already handled.
-        if (savedInstanceState == null) {
-            intent?.dataString?.let(::handleDeepLink)
+        // Re-read a share after process death; the inbox deduplicates activity recreations.
+        if (savedInstanceState == null || intent?.action == Intent.ACTION_SEND || intent?.action == Intent.ACTION_SEND_MULTIPLE) {
+            handleLaunchIntent(intent)
         }
         setContent {
             App()
@@ -39,7 +47,25 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.dataString?.let(::handleDeepLink)
+        handleLaunchIntent(intent)
+    }
+
+    private fun handleLaunchIntent(incoming: Intent?) {
+        incoming ?: return
+        if (incoming.action == Intent.ACTION_SEND || incoming.action == Intent.ACTION_SEND_MULTIPLE) {
+            val id = incoming.getStringExtra(SHARE_ID_EXTRA) ?: UUID.randomUUID().toString().also {
+                incoming.putExtra(SHARE_ID_EXTRA, it)
+            }
+            if (hasSeenIncomingShare(id)) return
+            lifecycleScope.launch {
+                val share = readAndroidShare(incoming)
+                if (share.text.isBlank() && share.files.isEmpty()) {
+                    Toast.makeText(this@MainActivity, getString(R.string.share_unreadable), Toast.LENGTH_SHORT).show()
+                } else withContext(Dispatchers.IO) {
+                    submitIncomingShare(share.text, share.files, share.rejectedCount, id)
+                }
+            }
+        } else incoming.dataString?.let(::handleDeepLink)
     }
 
     /**

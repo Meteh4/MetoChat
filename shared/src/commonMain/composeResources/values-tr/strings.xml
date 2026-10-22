@@ -1,0 +1,17 @@
+<resources>
+    <string name="share_title">MetoChat’e gönder</string>
+    <string name="share_hint">Bir sohbet seçin. Göndermeden önce içeriği gözden geçirin.</string>
+    <string name="share_search">Sohbet ara</string>
+    <string name="share_cancel">Vazgeç</string>
+    <string name="share_continue">Devam et</string>
+    <string name="share_files">%1$d ek</string>
+    <string name="share_chats">Sohbetler</string>
+    <string name="share_archive">Arşiv</string>
+    <string name="share_more">Daha fazla yükle</string>
+    <string name="share_empty">Henüz sohbet yok</string>
+    <string name="share_retry">Sohbetler yüklenemedi. Tekrar dene</string>
+    <string name="share_rejected">%1$d öğe eklenemedi. Boyut, adet ve dosya erişimini kontrol edin.</string>
+    <string name="share_as_document">Dosya olarak gönder</string>
+    <string name="share_text">Paylaşılan metin</string>
+    <string name="share_text_too_long">Metin en fazla %1$d karakter olabilir.</string>
+</resources>

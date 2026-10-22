@@ -112,6 +112,7 @@ val chatFeatureModule: Module = module {
     }
     // What another screen asks of a chat (the contact info's "search in chat"): one for the app.
     single { ChatOpenIntents() }
+    single { com.metoly.metochat.feature.chat.impl.ui.ExternalChatShare(get()) }
     factory {
         ContactInfoUseCases(
             getUserProfile = get(),

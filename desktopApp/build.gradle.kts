@@ -11,9 +11,13 @@ plugins {
 
 dependencies {
     implementation(project(":shared"))
+    implementation(project(":core:model"))
 
     implementation(compose.desktop.currentOs)
+    implementation(libs.compose.foundation)
+    implementation(libs.compose.material3)
     implementation(libs.kotlinx.coroutinesSwing)
+    implementation(libs.kotlinx.serialization.json)
 
 }
 

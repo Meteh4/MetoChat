@@ -9,10 +9,12 @@
 
 /* Begin PBXBuildFile section */
 		5E1A2B3C4D5E6F7081920A1B /* GoogleSignIn in Frameworks */ = {isa = PBXBuildFile; productRef = 6F2B3C4D5E6F708192A31B2C /* GoogleSignIn */; };
+		A11111111111111111111111 /* ShareExtension.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = A22222222222222222222222 /* ShareExtension.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		9A6EE93A4D3BFDC5FD534871 /* MetoChat.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = MetoChat.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		A22222222222222222222222 /* ShareExtension.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = ShareExtension.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
@@ -23,7 +25,20 @@
 			);
 			target = E0C057958CCE04AF95F3D679 /* iosApp */;
 		};
+		A77777777777777777777777 /* Exceptions for ShareExtension */ = {isa = PBXFileSystemSynchronizedBuildFileExceptionSet; membershipExceptions = (Info.plist, ShareExtension.entitlements, ); target = A88888888888888888888888 /* ShareExtension */; };
 /* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXCopyFilesBuildPhase section */
+		A33333333333333333333333 /* Embed App Extensions */ = {isa = PBXCopyFilesBuildPhase; buildActionMask = 2147483647; dstPath = ""; dstSubfolderSpec = 13; files = (A11111111111111111111111 /* ShareExtension.appex in Embed App Extensions */, ); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXCopyFilesBuildPhase section */
+
+/* Begin PBXContainerItemProxy section */
+		A44444444444444444444444 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = 7F206130E0A2C53E97109C9A; proxyType = 1; remoteGlobalIDString = A88888888888888888888888; remoteInfo = ShareExtension; };
+/* End PBXContainerItemProxy section */
+
+/* Begin PBXTargetDependency section */
+		A55555555555555555555555 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = A88888888888888888888888 /* ShareExtension */; targetProxy = A44444444444444444444444 /* PBXContainerItemProxy */; };
+/* End PBXTargetDependency section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
 		086C44FD435EC95B001B83B8 /* iosApp */ = {
@@ -39,6 +54,7 @@
 			path = Configuration;
 			sourceTree = "<group>";
 		};
+		A66666666666666666666666 /* ShareExtension */ = {isa = PBXFileSystemSynchronizedRootGroup; exceptions = (A77777777777777777777777 /* Exceptions for ShareExtension */, ); path = ShareExtension; sourceTree = "<group>"; };
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -50,6 +66,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		ACCCCCCCCCCCCCCCCCCCCCCC /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = ( ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -57,6 +74,7 @@
 			isa = PBXGroup;
 			children = (
 				9A6EE93A4D3BFDC5FD534871 /* MetoChat.app */,
+				A22222222222222222222222 /* ShareExtension.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -65,6 +83,7 @@
 			isa = PBXGroup;
 			children = (
 				C6B8C5CFF3E79A4368270F6D /* Configuration */,
+				A66666666666666666666666 /* ShareExtension */,
 				086C44FD435EC95B001B83B8 /* iosApp */,
 				83CE17B1A343A2EB1F60D138 /* Products */,
 			);
@@ -81,10 +100,12 @@
 				AD648C3A4694B8B7D557AC25 /* Sources */,
 				ADEFDD2A43A68FE758B88149 /* Frameworks */,
 				10AE05463056638F83D8E8CB /* Resources */,
+				A33333333333333333333333 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				A55555555555555555555555 /* ShareExtension */,
 			);
 			fileSystemSynchronizedGroups = (
 				086C44FD435EC95B001B83B8 /* iosApp */,
@@ -96,6 +117,18 @@
 			productName = iosApp;
 			productReference = 9A6EE93A4D3BFDC5FD534871 /* MetoChat.app */;
 			productType = "com.apple.product-type.application";
+		};
+		A88888888888888888888888 /* ShareExtension */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = A99999999999999999999999 /* Build configuration list for ShareExtension */;
+			buildPhases = (ABBBBBBBBBBBBBBBBBBBBBBB /* Sources */, ACCCCCCCCCCCCCCCCCCCCCCC /* Frameworks */, ADDDDDDDDDDDDDDDDDDDDDD /* Resources */, );
+			buildRules = ( );
+			dependencies = ( );
+			fileSystemSynchronizedGroups = (A66666666666666666666666 /* ShareExtension */, );
+			name = ShareExtension;
+			productName = ShareExtension;
+			productReference = A22222222222222222222222 /* ShareExtension.appex */;
+			productType = "com.apple.product-type.app-extension";
 		};
 /* End PBXNativeTarget section */
 
@@ -130,6 +163,7 @@
 			projectRoot = "";
 			targets = (
 				E0C057958CCE04AF95F3D679 /* iosApp */,
+				A88888888888888888888888 /* ShareExtension */,
 			);
 		};
 /* End PBXProject section */
@@ -142,6 +176,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		ADDDDDDDDDDDDDDDDDDDDDD /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = ( ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXShellScriptBuildPhase section */
@@ -174,6 +209,7 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		ABBBBBBBBBBBBBBBBBBBBBBB /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = ( ); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXSourcesBuildPhase section */
 
 /* Begin XCBuildConfiguration section */
@@ -356,6 +392,8 @@
 			};
 			name = Debug;
 		};
+		AEEEEEEEEEEEEEEEEEEEEEEE /* Debug */ = {isa = XCBuildConfiguration; baseConfigurationReferenceAnchor = C6B8C5CFF3E79A4368270F6D; baseConfigurationReferenceRelativePath = Config.xcconfig; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_STYLE = Automatic; CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements; DEVELOPMENT_TEAM = 4M3T92BTRJ; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = ShareExtension/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 18.2; PRODUCT_BUNDLE_IDENTIFIER = "com.metoly.metochat.MetoChat$(TEAM_ID).ShareExtension"; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Debug; };
+		AFFFFFFFFFFFFFFFFFFFFFFF /* Release */ = {isa = XCBuildConfiguration; baseConfigurationReferenceAnchor = C6B8C5CFF3E79A4368270F6D; baseConfigurationReferenceRelativePath = Config.xcconfig; buildSettings = { APPLICATION_EXTENSION_API_ONLY = YES; CODE_SIGN_STYLE = Automatic; CODE_SIGN_ENTITLEMENTS = ShareExtension/ShareExtension.entitlements; DEVELOPMENT_TEAM = 4M3T92BTRJ; GENERATE_INFOPLIST_FILE = YES; INFOPLIST_FILE = ShareExtension/Info.plist; IPHONEOS_DEPLOYMENT_TARGET = 18.2; PRODUCT_BUNDLE_IDENTIFIER = "com.metoly.metochat.MetoChat$(TEAM_ID).ShareExtension"; PRODUCT_NAME = "$(TARGET_NAME)"; SDKROOT = iphoneos; SKIP_INSTALL = YES; SWIFT_VERSION = 5.0; TARGETED_DEVICE_FAMILY = "1,2"; }; name = Release; };
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -377,6 +415,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		A99999999999999999999999 /* Build configuration list for ShareExtension */ = {isa = XCConfigurationList; buildConfigurations = (AEEEEEEEEEEEEEEEEEEEEEEE /* Debug */, AFFFFFFFFFFFFFFFFFFFFFFF /* Release */, ); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
 /* End XCConfigurationList section */
 
 /* Begin XCRemoteSwiftPackageReference section */

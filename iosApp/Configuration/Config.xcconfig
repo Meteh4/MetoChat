@@ -19,15 +19,16 @@ GOOGLE_IOS_URL_SCHEME=com.googleusercontent.apps.$(GOOGLE_IOS_CLIENT_ID_PREFIX)
 METO_NATIVE_APPLE_SIGN_IN=NO
 
 // Apple capabilities this build is signed with: "Sign in with Apple" and "Push Notifications"
-// (aps-environment, see docs/adr/0013-notifications.md). One entitlements file is signed in, and
+// (aps-environment, see docs/adr/0013-notifications.md). The share-only entitlements are signed
+// when those optional capabilities are off. Both require the paid App Group entitlement.
 // Xcode adds the matching capabilities to the App ID while signing. Both need a paid Apple
-// Developer Program team, so a personal/free team must leave this NO: the app then has no native
-// Apple sign-in and registers no device for push (everything else keeps working).
+// Developer Program team. NO omits Apple Sign-In/APNs but still signs the App Group for the
+// share extension. A personal/free team cannot provision the App Group for this build.
 // By default the capabilities follow the sign-in flag above; set NO / YES to decide on their own —
 // YES is what enables iOS push notifications.
 METO_APPLE_CAPABILITIES=$(METO_NATIVE_APPLE_SIGN_IN)
 METO_ENTITLEMENTS_YES=Configuration/MetoChat.entitlements
-METO_ENTITLEMENTS_NO=
+METO_ENTITLEMENTS_NO=Configuration/MetoChatShare.entitlements
 CODE_SIGN_ENTITLEMENTS=$(METO_ENTITLEMENTS_$(METO_APPLE_CAPABILITIES))
 
 // The entitlements file signs `aps-environment = development` (the APNs sandbox gateway), which an
