@@ -58,8 +58,10 @@ never with "a file couldn't be read". While nothing is found the locator looks a
 installing `ffmpeg` while the app is running is enough; a later find also drops the cached encoder
 answer.
 
-Otherwise the app behaves exactly as before (videos as picked) and says so in the log once, naming
-the binary, its version and whether it can encode. Nothing is downloaded, bundled, patched or kept
+Otherwise the app behaves exactly as before (videos as picked) and says so in the log once — naming
+**which** of the two is missing, which one was found, the directories that were searched and the two
+variables that point at a build, so the line is enough to fix the machine from. When the tools are
+there, the log names the binary, its version and whether it can encode. Nothing is downloaded, bundled, patched or kept
 up to date, so the installer and the app's own CDN keep their size — the reason ADR 0028 said no. The same locator is the hook a
 future *bundled* binary would plug into (drop it next to the app and point the variable at it); that
 stays a separate decision with its own size and licensing costs.

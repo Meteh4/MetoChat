@@ -140,10 +140,7 @@ internal object Ffmpeg {
         val ffmpeg = locate(ENV_FFMPEG, FFMPEG)
         val ffprobe = locate(ENV_FFPROBE, FFPROBE)
         if (ffmpeg == null || ffprobe == null) {
-            log.i {
-                "No ffmpeg and ffprobe here: videos are sent as picked " +
-                    "(set $ENV_FFMPEG and $ENV_FFPROBE to the executables to enable the video tools)"
-            }
+            log.i { missingToolsMessage(ffmpeg, ffprobe, SYSTEM_DIRECTORIES) }
             return Tools(ffmpeg = null, ffprobe = null, version = null)
         }
         val version = probeText(listOf(ffmpeg, "-hide_banner", "-version"))
@@ -159,6 +156,24 @@ internal object Ffmpeg {
         }
         log.i { "Video tools: ${version ?: "version unknown"} at $ffmpeg" }
         return Tools(ffmpeg = ffmpeg, ffprobe = ffprobe, version = version)
+    }
+
+    /**
+     * Why the video tools are off, in one line: which of the two was not found, which one was, and
+     * where the look happened. The log is the only place a sender can learn this, and saying that
+     * "both are missing" when one of them is found sends them looking in the wrong place
+     * (ADR 0043 §1).
+     */
+    fun missingToolsMessage(ffmpeg: String?, ffprobe: String?, directories: List<String>): String {
+        val missing = listOf(FFMPEG to ffmpeg, FFPROBE to ffprobe).filter { it.second == null }.map { it.first }
+        val found = listOf(FFMPEG to ffmpeg, FFPROBE to ffprobe)
+            .filter { it.second != null }
+            .joinToString(", ") { "${it.first} at ${it.second}" }
+        return "Video tools off: ${missing.joinToString(" and ")} not found" +
+            (if (found.isEmpty()) "" else " ($found)") +
+            ". Searched PATH and ${directories.joinToString(", ")}; " +
+            "set $ENV_FFMPEG and $ENV_FFPROBE to point at a build, or install one. " +
+            "Until then videos are sent as picked."
     }
 
     private fun locate(environmentVariable: String, executable: String): String? {

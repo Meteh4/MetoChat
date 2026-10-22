@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.media
 
 import java.io.File
 import kotlin.test.Test
+import kotlin.test.assertContains
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -101,11 +102,35 @@ class FfmpegProcessTest {
     @Test
     fun aMissingExecutableIsAnErrorNotACrash() = runBlocking {
         val error = runCatching {
-            withContext(Dispatchers.IO) { runFfmpegProcess(listOf("/nonexistent/ffmpeg", "-version"), onStdoutLine = null) }
+            withContext(Dispatchers.IO) {
+                runFfmpegProcess(listOf("/nonexistent/ffmpeg", "-version"), onStdoutLine = null)
+            }
         }.exceptionOrNull()
 
         assertNotNull(error)
         assertTrue(error is FfmpegException)
+    }
+
+    @Test
+    fun theMissingToolsLineNamesWhichOneIsMissingAndWhereItLooked() {
+        // Half a pair is the confusing case: ffprobe there, ffmpeg not, and a log line that says
+        // "both are missing" sends the user to reinstall what they already have.
+        val message = Ffmpeg.missingToolsMessage(
+            ffmpeg = null,
+            ffprobe = "/usr/bin/ffprobe",
+            directories = listOf("/opt/homebrew/bin", "/usr/bin"),
+        )
+
+        assertContains(message, "ffmpeg not found")
+        assertFalse("ffmpeg and ffprobe not found" in message)
+        assertContains(message, "ffprobe at /usr/bin/ffprobe")
+        assertContains(message, "/opt/homebrew/bin")
+        assertContains(message, "METOCHAT_FFMPEG")
+        assertContains(message, "videos are sent as picked")
+
+        val both = Ffmpeg.missingToolsMessage(null, null, listOf("/usr/bin"))
+        assertContains(both, "ffmpeg and ffprobe not found")
+        assertFalse("(" in both)
     }
 
     @Test
