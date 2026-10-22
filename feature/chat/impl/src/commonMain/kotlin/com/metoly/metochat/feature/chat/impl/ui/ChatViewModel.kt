@@ -38,6 +38,7 @@ import com.metoly.metochat.core.model.message.MentionMember
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.isDeleted
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.paging.LoadMoreController

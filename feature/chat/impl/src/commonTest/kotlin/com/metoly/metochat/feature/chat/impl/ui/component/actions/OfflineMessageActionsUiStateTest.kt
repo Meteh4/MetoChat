@@ -75,9 +75,8 @@ class OfflineMessageActionsUiStateTest {
     fun `composer allows queuing new messages offline but disables saving an edit offline with clear labels`() {
         val textEdit = ComposerModeUi.Editing(
             messageId = "msg-1",
-            original = sampleQuote,
-            initialText = "Original text",
             isCaption = false,
+            original = sampleQuote,
         )
         val captionEdit = textEdit.copy(isCaption = true)
 
