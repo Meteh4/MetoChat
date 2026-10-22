@@ -37,8 +37,10 @@ internal fun ChatStickerSheets(
         StickerPickerSheet(
             packs = state.stickerPacks,
             recents = state.recentStickers,
+            backupStatus = state.stickerBackupStatus,
             activePackId = state.activeStickerPackId,
             toastState = pickerToastState,
+            onRetryBackup = { onAction(ChatAction.RetryStickerBackup) },
             onSelectPack = { packId -> onAction(ChatAction.SelectStickerPack(packId)) },
             onCreatePack = { name -> onAction(ChatAction.CreateStickerPack(name)) },
             onRenamePack = { packId, name -> onAction(ChatAction.RenameStickerPack(packId, name)) },

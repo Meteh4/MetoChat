@@ -22,11 +22,17 @@ kotlin {
             // Platform directory for the database file (Android, iOS and Desktop).
             implementation(libs.filekit.core)
         }
+        commonTest.dependencies {
+            // Room's `Migration.migrate` is suspend; the migration tests drive it directly.
+            implementation(libs.kotlinx.coroutines.test)
+        }
     }
 }
 
 room3 {
-    // Exported schemas are committed: they document every version and back migration tests.
+    // Exported schemas are committed: they document every version and back migration tests. The
+    // directory is populated by the first build that runs Room's processor (see schemas/README.md);
+    // `MetoDatabaseMigrationTest` guards the chain until those files are in place.
     schemaDirectory("$projectDir/schemas")
 }
 

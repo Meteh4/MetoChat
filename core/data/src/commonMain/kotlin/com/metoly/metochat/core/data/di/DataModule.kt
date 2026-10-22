@@ -65,6 +65,7 @@ import com.metoly.metochat.core.domain.notification.repository.NotificationRepos
 import com.metoly.metochat.core.domain.notification.repository.PushRegistrationRepository
 import com.metoly.metochat.core.domain.presence.repository.PresenceRepository
 import com.metoly.metochat.core.domain.settings.repository.ThemePreferencesRepository
+import com.metoly.metochat.core.domain.sticker.StickerBackupRepository
 import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository
 import com.metoly.metochat.core.domain.user.repository.DataExportRepository
 import com.metoly.metochat.core.domain.user.repository.DeviceSessionRepository
@@ -220,16 +221,19 @@ public val dataModule: Module = module {
     single<LocalFileStore> { FileKitLocalFileStore() }
     single<ImageCompressor> { FileKitImageCompressor() }
     single<DeviceMediaSaver> { FileKitDeviceMediaSaver() }
-    single {
+    // Eager (ADR 0041): the backup reconciles at startup and reports its status to the sign-out
+    // guard before any chat has been opened.
+    single(createdAtStart = true) {
         StickerLibraryBackupSynchronizer(
             dao = get(),
             files = get(),
             remote = get<StickerLibraryBackupRemoteDataSource>(),
             owner = get(),
             network = get<NetworkMonitor>(),
+            liveUpdates = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
-    }
+    } binds arrayOf(StickerBackupRepository::class)
     single { StickerAnimationNormalizer() }
     single { StickerFileImporter(dao = get(), files = get(), clock = get(), normalizer = get()) }
     single<StickerLibraryRepository> {

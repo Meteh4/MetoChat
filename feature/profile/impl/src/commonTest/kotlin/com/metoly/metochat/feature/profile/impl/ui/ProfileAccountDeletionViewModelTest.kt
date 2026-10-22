@@ -22,6 +22,8 @@ import com.metoly.metochat.core.domain.presence.usecase.SetPresenceVisibilityUse
 import com.metoly.metochat.core.domain.settings.repository.ThemePreferencesRepository
 import com.metoly.metochat.core.domain.settings.usecase.ObserveThemePreferenceUseCase
 import com.metoly.metochat.core.domain.settings.usecase.SetThemePreferenceUseCase
+import com.metoly.metochat.core.domain.sticker.ObserveStickerBackupStatusUseCase
+import com.metoly.metochat.core.domain.sticker.RequestStickerBackupUseCase
 import com.metoly.metochat.core.domain.user.repository.DataExportRepository
 import com.metoly.metochat.core.domain.user.repository.DeviceSessionRepository
 import com.metoly.metochat.core.domain.user.repository.ProfileRepository
@@ -52,6 +54,8 @@ import com.metoly.metochat.core.model.notification.NotificationPreferences
 import com.metoly.metochat.core.model.notification.PushPermission
 import com.metoly.metochat.core.model.notification.PushPlatform
 import com.metoly.metochat.core.model.settings.ThemePreference
+import com.metoly.metochat.core.model.sticker.StickerBackupDelayReason
+import com.metoly.metochat.core.model.sticker.StickerBackupStatus
 import com.metoly.metochat.core.model.user.AccountDeletionError
 import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
 import com.metoly.metochat.core.model.user.DataExportError
@@ -183,6 +187,79 @@ class ProfileAccountDeletionViewModelTest {
         }
 
     @Test
+    fun `the sign-out confirmation carries the number of sticker changes the backup has not seen`() =
+        runTest(dispatcher) {
+            val harness = createHarness()
+            harness.stickerBackup.emit(
+                StickerBackupStatus.Delayed(
+                    pendingChanges = 3,
+                    reason = StickerBackupDelayReason.Retrying,
+                ),
+            )
+            advanceUntilIdle()
+
+            harness.viewModel.onAction(ProfileAction.SignOutClicked)
+            advanceUntilIdle()
+
+            // The dialog is the normal one, but the copy it shows is the warning: three changes are
+            // only on this device, and signing out clears it (ADR 0012, ADR 0041).
+            assertTrue(harness.viewModel.state.value.isSignOutConfirmationVisible)
+            assertEquals(3, harness.viewModel.state.value.pendingStickerBackupChanges)
+
+            harness.viewModel.onAction(ProfileAction.SignOutConfirmed)
+            advanceUntilIdle()
+            assertEquals(1, harness.signOutCount)
+        }
+
+    @Test
+    fun `the profile notice shows the sticker backlog with the reason it is waiting`() = runTest(dispatcher) {
+        val harness = createHarness()
+        val waiting = StickerBackupStatus.Delayed(
+            pendingChanges = 2,
+            reason = StickerBackupDelayReason.Offline,
+        )
+        harness.stickerBackup.emit(waiting)
+        advanceUntilIdle()
+
+        // The notice above the log-out button reads the whole status, so it can say why the backup
+        // is waiting and offer the action only when a tap can help (ADR 0041, B-11).
+        assertEquals(waiting, harness.viewModel.state.value.stickerBackupStatus)
+        assertEquals(2, harness.viewModel.state.value.pendingStickerBackupChanges)
+    }
+
+    @Test
+    fun `sync now on the profile reaches the sticker backup synchronizer`() = runTest(dispatcher) {
+        val harness = createHarness()
+        harness.stickerBackup.emit(
+            StickerBackupStatus.Delayed(
+                pendingChanges = 1,
+                reason = StickerBackupDelayReason.Retrying,
+            ),
+        )
+        advanceUntilIdle()
+
+        harness.viewModel.onAction(ProfileAction.SyncStickerBackupClicked)
+        advanceUntilIdle()
+
+        assertEquals(1, harness.stickerBackup.requestCount, "the tap asks for an attempt now")
+        // Nothing else about the account changes: the notice is not a second sign-out path.
+        assertEquals(false, harness.viewModel.state.value.isSignOutConfirmationVisible)
+        assertEquals(0, harness.signOutCount)
+    }
+
+    @Test
+    fun `an up-to-date sticker library leaves the sign-out confirmation unchanged`() = runTest(dispatcher) {
+        val harness = createHarness()
+        advanceUntilIdle()
+
+        harness.viewModel.onAction(ProfileAction.SignOutClicked)
+        advanceUntilIdle()
+
+        assertTrue(harness.viewModel.state.value.isSignOutConfirmationVisible)
+        assertEquals(0, harness.viewModel.state.value.pendingStickerBackupChanges)
+    }
+
+    @Test
     fun `restoring DeleteAccount sheet after process death clears transient in-flight flags`() =
         runTest(dispatcher) {
             val harness = createHarness()
@@ -311,6 +388,8 @@ class ProfileAccountDeletionViewModelTest {
             removeAvatar = RemoveAvatarUseCase(profileRepository),
             checkUsernameAvailability = CheckUsernameAvailabilityUseCase(profileRepository),
             signOut = SignOutUseCase(sessionRepository, pushRegistration, presenceRepository),
+            observeStickerBackupStatus = ObserveStickerBackupStatusUseCase(harness.stickerBackup),
+            requestStickerBackup = RequestStickerBackupUseCase(harness.stickerBackup),
             sendAccountDeletionCode = SendAccountDeletionCodeUseCase(sessionRepository),
             deleteAccount = DeleteAccountUseCase(profileRepository, sessionRepository),
             observeLatestDataExportJob = ObserveLatestDataExportJobUseCase(dataExportRepository),
@@ -330,6 +409,7 @@ class ProfileAccountDeletionViewModelTest {
 
     private class Harness {
         lateinit var viewModel: ProfileViewModel
+        val stickerBackup = FakeStickerBackupRepository()
         var sendCodeResult: EmptyResult<AuthError> = AppResult.Success(Unit)
         var deleteResult: EmptyResult<AccountDeletionError> = AppResult.Success(Unit)
         val deleteCalls = mutableListOf<Pair<String, String>>()

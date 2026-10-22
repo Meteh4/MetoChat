@@ -14,7 +14,7 @@ import org.koin.dsl.module
 
 val profileFeatureModule: Module = module {
     // Spelled out rather than `viewModelOf(::ProfileViewModel)`: Koin generates that overload only
-    // up to 22 constructor parameters, and this view model takes 23 (see review R-13). An explicit
+    // up to 22 constructor parameters, and this view model takes 28 (see review R-13). An explicit
     // definition is the honest form of the same thing and says which collaborator is which.
     viewModel {
         ProfileViewModel(
@@ -33,6 +33,8 @@ val profileFeatureModule: Module = module {
             removeAvatar = get(),
             checkUsernameAvailability = get(),
             signOut = get(),
+            observeStickerBackupStatus = get(),
+            requestStickerBackup = get(),
             sendAccountDeletionCode = get(),
             deleteAccount = get(),
             observeLatestDataExportJob = get(),

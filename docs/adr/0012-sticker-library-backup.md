@@ -68,3 +68,17 @@ read another account's metadata or files.
   Room 11). The recent list is not backed up and is cleared with the rest of the device copy.
 - Room schema version is 11; `MIGRATION_10_11` adds the recent-uses table only.
 
+## Addendum (2026-10-22, [ADR 0041](0041-sticker-backup-sync-visibility.md))
+
+- **Decision 5 is clarified, not reversed.** Signing out still erases the device copy, and changes
+  that never reached Supabase are still unrecoverable. What changes is that the app no longer has
+  to guess: every local row carries a durable `backup_pending` flag, and the sign-out confirmation
+  says how many changes would be lost (ADR 0041 §2 and §4).
+- **The "not realtime" consequence is narrowed to bounded staleness.** The library still has no
+  Realtime subscription, and §3 stands. A reconcile is now also requested when the app returns to
+  the foreground and by a five-minute pull while it is open, in addition to the original triggers
+  (startup, reconnection, local mutation). A second device therefore lags by at most the pull
+  interval, not by "until its next local change".
+- Room schema version is 17; `MIGRATION_16_17` adds `backup_pending` to `sticker_packs` and
+  `sticker_pack_items` with `DEFAULT 1` (assume nothing is backed up), which the first successful
+  reconcile clears without re-uploading unchanged content.

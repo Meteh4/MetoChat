@@ -244,6 +244,7 @@ internal fun ProfileScreen(
     )
     if (state.isSignOutConfirmationVisible) {
         SignOutConfirmationDialog(
+            pendingStickerBackupChanges = state.pendingStickerBackupChanges,
             onConfirm = { onAction(ProfileAction.SignOutConfirmed) },
             onDismiss = { onAction(ProfileAction.SignOutDismissed) },
         )
@@ -288,6 +289,12 @@ private fun ProfilePage(
                 onOpenDevices = onOpenDevices,
             )
             Spacer(Modifier.height(MetoSpacing.xl))
+            // A backlog used to be visible only inside a chat (ADR 0041, B-11): here it is one tap
+            // away from the action, and it draws nothing while the library is safe.
+            StickerBackupNotice(
+                status = state.stickerBackupStatus,
+                onSyncNow = { onAction(ProfileAction.SyncStickerBackupClicked) },
+            )
             MetoPrimaryButton(
                 text = stringResource(Res.string.profile_action_sign_out),
                 onClick = { onAction(ProfileAction.SignOutClicked) },

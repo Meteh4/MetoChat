@@ -264,6 +264,22 @@
     <string name="chat_sticker_pack_delete">Delete pack</string>
     <string name="chat_sticker_pack_delete_confirm">Delete “%1$s” and all stickers in it from this device and its cloud backup?</string>
     <string name="chat_sticker_picker_subtitle_no_packs">Create a pack, then cut stickers out of photos or import PNG, WebP and GIF files. Packs stay on this device and are backed up privately.</string>
+    <!-- The private backup of the library (ADR 0012, ADR 0041): shown only while it is behind. -->
+    <plurals name="chat_sticker_backup_backing_up">
+        <item quantity="one">Backing up %1$d change…</item>
+        <item quantity="other">Backing up %1$d changes…</item>
+    </plurals>
+    <string name="chat_sticker_backup_delayed_title">Backup delayed</string>
+    <plurals name="chat_sticker_backup_delayed_offline">
+        <item quantity="one">%1$d change is only on this device until you are online.</item>
+        <item quantity="other">%1$d changes are only on this device until you are online.</item>
+    </plurals>
+    <plurals name="chat_sticker_backup_delayed_retrying">
+        <item quantity="one">%1$d change is only on this device. Retrying automatically.</item>
+        <item quantity="other">%1$d changes are only on this device. Retrying automatically.</item>
+    </plurals>
+    <string name="chat_sticker_backup_retry">Retry</string>
+    <string name="chat_sticker_backup_retry_description">Retry backing up the sticker library</string>
     <string name="chat_sticker_recent_empty_title">Nothing sent yet</string>
     <string name="chat_sticker_recent_empty_body">Stickers you send gather here, newest first.</string>
     <string name="chat_sticker_pack_empty_title">Nothing here yet</string>

@@ -22,6 +22,7 @@ import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
+import com.metoly.metochat.core.model.sticker.StickerBackupStatus
 import com.metoly.metochat.core.model.sticker.StickerLibraryError
 import com.metoly.metochat.core.model.sticker.StickerPack
 import com.metoly.metochat.core.model.sticker.StickerRef
@@ -210,11 +211,12 @@ private data class ScreenState(
     val isPeerBlocked: Boolean,
 )
 
-/** The on-device sticker library as the picker shows it: the packs and what was sent lately. */
+/** The on-device sticker library as the picker shows it: packs, recents and the backup status. */
 @Serializable
 private data class StickerLibraryState(
     val packs: ImmutableList<StickerPackUi> = persistentListOf(),
     val recents: ImmutableList<StickerRef> = persistentListOf(),
+    val backupStatus: StickerBackupStatus = StickerBackupStatus.UpToDate,
 )
 
 /**
@@ -316,6 +318,7 @@ internal class ChatViewModel(
         onFailure = { error -> _effects.send(ChatEffect.ShowMessageError(error)) },
     )
 
+    /** The packs this device holds; the picker's sections, newest last. */
     private val stickerPacks: Flow<ImmutableList<StickerPackUi>> = useCases.stickers.observePacks()
         .map { packs -> packs.map(StickerPack::toUi).toImmutableList() }
         .catch { error ->
@@ -323,11 +326,22 @@ internal class ChatViewModel(
             emit(persistentListOf())
         }
 
+    /**
+     * How far the private backup of the library is (ADR 0041). A failed read is reported as
+     * up-to-date: the picker must not invent a warning, the sign-out guard reads the same value.
+     */
+    private val stickerBackupStatus: Flow<StickerBackupStatus> = useCases.stickers.observeBackupStatus()
+        .catch { error ->
+            log.w(error) { "Observing the sticker backup status failed" }
+            emit(StickerBackupStatus.UpToDate)
+        }
+
     /** Recent uses that still point at a sticker; one whose pack or sticker is gone is dropped. */
     private val stickerLibrary: Flow<StickerLibraryState> = combine(
         stickerPacks,
         useCases.stickers.observeRecent().catch { emit(emptyList()) },
-    ) { packs, recents ->
+        stickerBackupStatus,
+    ) { packs, recents, backupStatus ->
         val kept = recents.map { it.ref }.filter { ref ->
             when (ref) {
                 is StickerRef.Bundled -> true
@@ -336,10 +350,9 @@ internal class ChatViewModel(
                 }
             }
         }
-        StickerLibraryState(packs = packs, recents = kept.toImmutableList())
+        StickerLibraryState(packs = packs, recents = kept.toImmutableList(), backupStatus = backupStatus)
     }
 
-    /** Screen-local state with paging, connectivity, and the on-device sticker library. */
     /** Whether the signed-in user has blocked the peer of this direct chat (ADR 0029). */
     private val isPeerBlocked = MutableStateFlow(false)
     private val isOnline: StateFlow<Boolean> = useCases.observeConnectivity()
@@ -498,6 +511,7 @@ internal class ChatViewModel(
             isMuteDialogVisible = local.isMuteDialogVisible,
             stickerPacks = screen.stickers.packs,
             recentStickers = screen.stickers.recents,
+            stickerBackupStatus = screen.stickers.backupStatus,
             stickerAssets = local.stickerAssets,
             isScreenVisible = screen.isScreenVisible,
             isPeerBlocked = screen.isPeerBlocked,
@@ -744,6 +758,7 @@ internal class ChatViewModel(
             is ChatAction.SaveStickerToPack -> saveStickerToPack(action)
             is ChatAction.ImportStickerFiles -> importStickerFiles(action)
             is ChatAction.RemoveSticker -> removeSticker(action.packId, action.stickerId)
+            ChatAction.RetryStickerBackup -> useCases.stickers.requestBackup()
             is ChatAction.CreateStickerFromPhoto -> createStickerFromPhoto(action.packId, action.file)
             ChatAction.RemoveStickerBackground -> removeStickerBackground()
             is ChatAction.SaveStickerEdits -> saveStickerEdits(action)

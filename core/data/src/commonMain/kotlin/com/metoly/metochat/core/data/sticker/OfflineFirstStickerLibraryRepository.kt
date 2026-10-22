@@ -12,6 +12,7 @@ import com.metoly.metochat.core.database.entity.StickerPackEntity
 import com.metoly.metochat.core.database.entity.StickerPackItemEntity
 import com.metoly.metochat.core.database.entity.StickerRecentUseEntity
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
+import com.metoly.metochat.core.domain.sticker.StickerBackupRepository
 import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository
 import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository.Companion.RECENT_STICKER_LIMIT
 import com.metoly.metochat.core.model.media.LocalFile
@@ -31,7 +32,9 @@ internal class OfflineFirstStickerLibraryRepository(
     private val files: LocalFileStore,
     private val clock: Clock,
     private val backgroundRemover: StickerBackgroundRemover,
-    private val backup: StickerLibraryBackupSynchronizer,
+    // The port, not the synchronizer: this repository only ever asks for a backup, and depending
+    // on the narrow interface keeps the two substitutable in tests (PROJECT_RULES §6).
+    private val backup: StickerBackupRepository,
     private val importer: StickerFileImporter,
 ) : StickerLibraryRepository {
 
@@ -62,7 +65,7 @@ internal class OfflineFirstStickerLibraryRepository(
         return suspendRunCatching { dao.upsertPack(entity) }
             .fold(
                 onSuccess = {
-                    backup.requestSync()
+                    backup.requestBackup()
                     AppResult.Success(entity.toDomain(emptyList()))
                 },
                 onFailure = { error ->
@@ -82,7 +85,7 @@ internal class OfflineFirstStickerLibraryRepository(
         return suspendRunCatching { dao.renamePack(pack.id, cleanedName, clock.now().toEpochMilliseconds()) }
             .fold(
                 onSuccess = {
-                    backup.requestSync()
+                    backup.requestBackup()
                     AppResult.Success(Unit)
                 },
                 onFailure = { error ->
@@ -100,7 +103,7 @@ internal class OfflineFirstStickerLibraryRepository(
             dao.markPackDeleted(pack.id, deletedAtMillis)
             dao.markPackItemsDeleted(pack.id, deletedAtMillis)
             dao.deleteRecentUsesOfPack(pack.id)
-            backup.requestSync()
+            backup.requestBackup()
             items.forEach { files.delete(it.uri) }
         }.fold(
             onSuccess = { AppResult.Success(Unit) },
@@ -112,7 +115,7 @@ internal class OfflineFirstStickerLibraryRepository(
     }
 
     override suspend fun importStickers(packId: String, files: List<LocalFile>): EmptyResult<StickerLibraryError> =
-        importer.import(packId, files).also { result -> if (result is AppResult.Success) backup.requestSync() }
+        importer.import(packId, files).also { result -> if (result is AppResult.Success) backup.requestBackup() }
 
     override suspend fun saveSticker(
         packId: String,
@@ -121,7 +124,7 @@ internal class OfflineFirstStickerLibraryRepository(
         bytes: ByteArray,
     ): AppResult<Unit, StickerLibraryError> =
         importer.save(packId, name, mimeType, bytes).also { result ->
-            if (result is AppResult.Success) backup.requestSync()
+            if (result is AppResult.Success) backup.requestBackup()
         }
 
     override suspend fun removeSticker(packId: String, stickerId: String): EmptyResult<StickerLibraryError> {
@@ -130,7 +133,7 @@ internal class OfflineFirstStickerLibraryRepository(
             val deletedAtMillis = clock.now().toEpochMilliseconds()
             dao.markItemDeleted(packId, stickerId, deletedAtMillis)
             dao.deleteRecentUseOfSticker(stickerId)
-            backup.requestSync()
+            backup.requestBackup()
             files.delete(item.uri)
         }.fold(
             onSuccess = { AppResult.Success(Unit) },
