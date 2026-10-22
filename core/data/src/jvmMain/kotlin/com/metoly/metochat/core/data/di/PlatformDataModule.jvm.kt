@@ -16,6 +16,7 @@ import com.metoly.metochat.core.data.media.NoVideoTranscoder
 import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.media.recording.JvmVoiceRecorder
+import com.metoly.metochat.core.data.notification.AwtDesktopNotificationService
 import com.metoly.metochat.core.data.notification.UnsupportedPushMessaging
 import com.metoly.metochat.core.data.settings.DevicePreferencesDataSource
 import com.metoly.metochat.core.data.settings.JvmDevicePreferencesDataSource
@@ -25,6 +26,7 @@ import com.metoly.metochat.core.data.user.JvmDeviceIdentity
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.media.video.NoVideoToolkit
 import com.metoly.metochat.core.domain.media.video.VideoToolkit
+import com.metoly.metochat.core.domain.notification.DesktopNotificationService
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import kotlinx.coroutines.CoroutineDispatcher
@@ -52,5 +54,7 @@ internal actual val platformDataModule: Module = module {
     single<StickerBackgroundRemover> { JvmStickerBackgroundRemover }
     // Desktop has no OS push channel: messages are announced inside the window (ADR 0013).
     single<PushMessaging> { UnsupportedPushMessaging }
+    // Native desktop notifications + system tray presence (JDK SystemTray/TrayIcon, no extra dep).
+    single<DesktopNotificationService> { AwtDesktopNotificationService() }
     single<DeviceIdentity> { JvmDeviceIdentity(preferences = get()) }
 }

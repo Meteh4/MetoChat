@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Text
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -34,6 +35,8 @@ fun main() {
         .listFiles { file -> file.name.startsWith("pending-") && file.extension == "json" }
         ?.sortedBy { it.name }?.forEach { receipt -> runCatching { receiveIncomingShare(receipt.readText()) } }
     application {
+        // The tray's Quit entry ends the process, and this scope is the only thing that can (ADR 0042).
+        LaunchedEffect(Unit) { configureDesktopTray(onQuit = { exitApplication() }) }
         Window(
             onCloseRequest = ::exitApplication,
             title = "MetoChat",

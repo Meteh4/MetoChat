@@ -1,0 +1,109 @@
+# Continuous integration (PROJECT_RULES §16.3).
+#
+# Scope, deliberately: the fast, deterministic, credential-free part of the build — the unit tests of
+# the JVM targets and the compilation of every app shell. Nothing here talks to Supabase: an empty
+# `SUPABASE_URL` / `SUPABASE_PUBLISHABLE_KEY` only warns at configuration time
+# (`core/network/build.gradle.kts`), so a fork without secrets still builds.
+#
+# iOS is linked, not tested: §16.3 asks for `linkDebugFrameworkIosSimulatorArm64`, and a simulator
+# test run depends on a runtime image the runner may not have booted. The iOS tests stay a local
+# command (`README.md` §Tests).
+#
+# NOT included, because the repository does not configure them yet (see
+# `docs/reviews/2026-10-22-desktop-os-notifications-analysis.md`, F-9): `detekt`, `spotlessCheck` and
+# `koverVerify`. Adding them means pinning three Gradle plugin versions in `gradle/libs.versions.toml`
+# and creating baselines — a change of its own, not a smuggled one. Until then §16.3 is aspirational.
+
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Tests and compilation (JVM/Android)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      # The Android SDK ships with the runner image; the `setup-android` action has to download and
+      # license `cmdline-tools` first and was the one step that failed, before any Gradle task ran.
+      - name: Check the Android SDK
+        run: echo "ANDROID_HOME=$ANDROID_HOME"; test -d "$ANDROID_HOME"
+
+      # The commands `README.md` §Tests documents, so CI and the developer run the same thing.
+      - name: Unit tests (JVM)
+        run: ./gradlew jvmTest
+
+      - name: Unit tests (Android host)
+        run: ./gradlew testAndroidHostTest
+
+      # The desktop shell is a separate module that only the desktop build compiles.
+      - name: Compile the desktop application
+        run: ./gradlew :desktopApp:compileKotlin
+
+      - name: Assemble the Android application
+        run: ./gradlew :androidApp:assembleDebug
+
+      - name: Upload test reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-reports
+          path: '**/build/reports/tests/'
+          if-no-files-found: ignore
+          retention-days: 7
+
+  desktop-package:
+    name: Package the desktop distribution
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Package (.deb on Linux)
+        run: ./gradlew :desktopApp:packageDistributionForCurrentOS
+
+  ios-framework:
+    name: Link the iOS framework
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Link
+        run: ./gradlew :shared:linkDebugFrameworkIosSimulatorArm64

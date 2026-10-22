@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.di
 
 import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
 import com.metoly.metochat.core.data.connectivity.IosNetworkMonitor
+import com.metoly.metochat.core.data.notification.UnsupportedDesktopNotificationService
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.media.AudioInspector
 import com.metoly.metochat.core.data.media.IosAudioInspector
@@ -18,6 +19,7 @@ import com.metoly.metochat.core.data.settings.IosDevicePreferencesDataSource
 import com.metoly.metochat.core.data.sticker.IosStickerBackgroundRemover
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.data.user.IosDeviceIdentity
+import com.metoly.metochat.core.domain.notification.DesktopNotificationService
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.media.video.VideoToolkit
@@ -42,4 +44,6 @@ internal actual val platformDataModule: Module = module {
     single<VoiceRecorder> { IosVoiceRecorder(files = get(), scope = get(named(APPLICATION_SCOPE))) }
     single<StickerBackgroundRemover> { IosStickerBackgroundRemover() }
     single<DeviceIdentity> { IosDeviceIdentity(preferences = get()) }
+    // Push is the OS channel here; the desktop notification area is never used (ADR 0042).
+    single<DesktopNotificationService> { UnsupportedDesktopNotificationService }
 }

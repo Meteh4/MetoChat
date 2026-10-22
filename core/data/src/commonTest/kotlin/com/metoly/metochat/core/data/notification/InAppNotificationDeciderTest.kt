@@ -170,6 +170,45 @@ class InAppNotificationDeciderTest {
         assertTrue(second.isEmpty())
     }
 
+    @Test
+    fun withPreviewsOnTheAnnouncementCarriesTheText() {
+        val decider = settledDecider()
+
+        val announcements = decider.decide(group(message("m2")), at = now + 1.minutes)
+
+        assertEquals("Hello", announcements.single().text)
+    }
+
+    @Test
+    fun withPreviewsOffTheMessageIsStillAnnouncedButCarriesNoText() {
+        // The same switch the server honours for a push (ADR 0013 §6): the kind of message is all
+        // anybody sees, in the banner and in the OS notification alike.
+        val decider = settledDecider()
+
+        val announcements = decider.decide(
+            group(message("m2")),
+            at = now + 1.minutes,
+            preferences = prefs(previewEnabled = false),
+        )
+
+        assertEquals("", announcements.single().text)
+        assertEquals(MessageKind.Text, announcements.single().kind)
+    }
+
+    @Test
+    fun aMentionWithPreviewsOffAlsoCarriesNoText() {
+        val decider = settledDecider()
+
+        val announcements = decider.decide(
+            group(message("m2", mentionsMe = true)),
+            at = now + 1.minutes,
+            preferences = prefs(previewEnabled = false),
+        )
+
+        assertEquals("", announcements.single().text)
+        assertTrue(announcements.single().isMention)
+    }
+
     /** A decider whose next snapshot is an ordinary change, not the first look at the chat list. */
     private fun settledDecider(): InAppNotificationDecider {
         val decider = InAppNotificationDecider()
@@ -189,9 +228,11 @@ class InAppNotificationDeciderTest {
     private fun prefs(
         groupsEnabled: Boolean = true,
         mentionsEnabled: Boolean = true,
+        previewEnabled: Boolean = true,
     ): NotificationPreferences = NotificationPreferences(
         groupsEnabled = groupsEnabled,
         mentionsEnabled = mentionsEnabled,
+        previewEnabled = previewEnabled,
     )
 
     private fun message(

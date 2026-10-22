@@ -14,9 +14,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.LifecycleStartEffect
@@ -41,13 +44,19 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.MetoThemeTransitionHost
 import com.metoly.metochat.core.designsystem.theme.rememberDeviceSystemDarkTheme
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
+import com.metoly.metochat.core.domain.notification.DesktopNotificationService
 import com.metoly.metochat.core.domain.notification.PushMessaging
+import com.metoly.metochat.core.model.notification.DesktopNotification
 import com.metoly.metochat.core.model.notification.InAppNotification
 import com.metoly.metochat.core.model.notification.PushPlatform
 import com.metoly.metochat.core.ui.notification.MetoNotificationBannerHost
 import com.metoly.metochat.core.ui.notification.rememberMetoNotificationBannerState
+import com.metoly.metochat.core.ui.notification.toChatDeepLink
+import com.metoly.metochat.core.ui.notification.toDesktopNotification
+import com.metoly.metochat.core.ui.notification.toNotificationCopy
 import com.metoly.metochat.image.createMetoImageLoader
 import com.metoly.metochat.navigation.RootNavigation
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.launch
 import org.koin.compose.koinInject
 import org.koin.compose.viewmodel.koinViewModel
@@ -139,16 +148,19 @@ private fun AppToastLayer(content: @Composable () -> Unit) {
 }
 
 /**
- * Shows the announcements of new messages above every screen (ADR 0013). The app is on screen, so no
- * OS notification is shown for them: this banner is the foreground counterpart of a push.
+ * Announces new messages on Desktop, which is the one platform with no OS push channel (ADR 0013,
+ * ADR 0042). One announcement, two surfaces, never both at once:
  *
- * Tapping it opens the conversation through the very deep link a push carries (R-NAV-13), so the
- * back stack behind the chat is the app's own.
+ * * while the window is **on screen**, the in-app banner above every screen, because the user is
+ *   already looking at the app and a system banner would cover it;
+ * * while the window is **in the background**, a native desktop notification through the system's
+ *   notification area, because a banner in an unfocused window is a message the user never sees.
  *
- * For now, it is drawn on Desktop only, which is the one platform with no OS push channel: on
- * Android and iOS a message already announces itself through the system, and two surfaces answering
- * one message is worse than either alone. Suspension, not removal — the state and the deep link stay
- * as they are, so switching the banner back on is this one condition.
+ * Either way a tap opens the conversation through the very deep link a push carries (R-NAV-13), so
+ * the back stack behind the chat is the app's own.
+ *
+ * Android and iOS keep to their own OS push channels: two surfaces answering one message is worse
+ * than either alone.
  */
 @Composable
 private fun AppNotificationLayer(appViewModel: AppViewModel, content: @Composable () -> Unit) {
@@ -160,9 +172,46 @@ private fun AppNotificationLayer(appViewModel: AppViewModel, content: @Composabl
     val bannerState = rememberMetoNotificationBannerState()
     val scope = rememberCoroutineScope()
     val notifications = remember(appViewModel) { appViewModel.inAppNotifications }
+    val desktopNotifications = koinInject<DesktopNotificationService>()
+    // Whether the window is focused decides which surface the announcement takes; it starts
+    // focused, because the window that just opened is the one the user is looking at.
+    val isWindowFocused = remember { observeDesktopWindowFocus() }.collectAsState(initial = true)
+    // The announcement waiting for the notification area. Only one waits at a time: a newer
+    // announcement replaces an older one, the way banners replace each other.
+    var pendingDesktopNotification by remember { mutableStateOf<InAppNotification?>(null) }
+
     LaunchedEffect(notifications) {
-        // Banners replace each other instead of queueing: the newest message is the interesting one.
-        notifications.collect { notification -> scope.launch { bannerState.show(notification) } }
+        // Announcements replace each other instead of queueing: the newest message is the
+        // interesting one, and a stack of system notifications for one chat is noise.
+        notifications.collect { notification ->
+            when (notificationSurfaceOf(isAppFocused = isWindowFocused.value)) {
+                NotificationSurface.Banner -> scope.launch { bannerState.show(notification) }
+                NotificationSurface.NativeNotification -> pendingDesktopNotification = notification
+            }
+        }
+    }
+
+    // The wording of an announcement comes from compose resources, which only a composable can
+    // read: the pending one is therefore worded here, not in the collector above.
+    val pending = pendingDesktopNotification
+    if (pending != null) {
+        val desktopNotification = pending.toSystemNotification()
+        // Keyed on the announced message, not on the notification: two messages with the same words
+        // are equal field by field, and an announcement that arrives before this effect has run must
+        // still be announced instead of being mistaken for the one already on screen.
+        LaunchedEffect(desktopNotification.id) {
+            desktopNotifications.show(desktopNotification)
+            pendingDesktopNotification = null
+        }
+    }
+
+    // A tap on a desktop notification raised the window and left its deep link: open it, exactly as
+    // the banner's tap does.
+    LaunchedEffect(desktopNotifications) {
+        desktopNotifications.pendingDeepLink.filterNotNull().collect { link ->
+            desktopNotifications.takePendingDeepLink()
+            handleDeepLink(link)
+        }
     }
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -171,7 +220,7 @@ private fun AppNotificationLayer(appViewModel: AppViewModel, content: @Composabl
             state = bannerState,
             onOpen = { notification: InAppNotification ->
                 bannerState.dismiss()
-                handleDeepLink(notification.conversationId.value.toChatDeepLink())
+                handleDeepLink(notification.conversationId.toChatDeepLink())
             },
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -182,5 +231,7 @@ private fun AppNotificationLayer(appViewModel: AppViewModel, content: @Composabl
     }
 }
 
-/** The link a push notification for one chat carries, so a tap behaves the same everywhere. */
-private fun String.toChatDeepLink(): String = "metochat://chat/$this"
+/** The same announcement, worded for the system's notification area and carrying the same link. */
+@Composable
+private fun InAppNotification.toSystemNotification(): DesktopNotification =
+    toDesktopNotification(copy = toNotificationCopy(), deepLink = conversationId.toChatDeepLink())

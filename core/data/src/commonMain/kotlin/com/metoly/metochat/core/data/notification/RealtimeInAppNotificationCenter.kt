@@ -10,6 +10,7 @@ import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
+import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
 import com.metoly.metochat.core.model.conversation.ConversationId
@@ -38,8 +39,9 @@ import kotlinx.coroutines.launch
  * It follows the **same inbox signal** the chat list does — the database tells the client that a
  * conversation changed — and refetches the newest conversations whenever it rings. An announcement
  * therefore never needs a second realtime channel and can never disagree with the list the user
- * sees behind the banner. Nothing is fetched while the app is in the background (the OS push covers
- * that) or while the device is offline.
+ * sees behind the banner. On mobile nothing is fetched while the app is in the background (the OS
+ * push covers that); on desktop, which has no OS push channel, the center keeps listening so the
+ * shell can post a native notification.
  *
  * [InAppNotificationDecider] holds the decision of what is an announcement; this class only feeds it
  * with fresh data and the state of the app (foreground, active conversation, preferences).
@@ -52,6 +54,7 @@ internal class RealtimeInAppNotificationCenter(
     preferences: NotificationRepository,
     private val decider: InAppNotificationDecider,
     private val clock: Clock,
+    private val messaging: PushMessaging,
     applicationScope: CoroutineScope,
 ) : InAppNotificationCenter {
 
@@ -83,8 +86,19 @@ internal class RealtimeInAppNotificationCenter(
                 .collectLatest { (userId, isInForeground, hasSubscribers) ->
                     // A new baseline: whatever happened while the app was away was pushed by the OS.
                     decider.reset()
-                    if (userId == null || !isInForeground || !hasSubscribers) return@collectLatest
-                    listen(userId)
+                    // Desktop has no OS push channel, so it keeps listening in the background and the
+                    // shell shows a native notification instead of the in-app banner (ADR 0042).
+                    val shouldListen = shouldListenForAnnouncements(
+                        platform = messaging.platform,
+                        userId = userId,
+                        isAppInForeground = isInForeground,
+                        hasSubscribers = hasSubscribers,
+                    )
+                    if (!shouldListen) return@collectLatest
+                    // The gate above already rejected a session-less call; this narrows the type the
+                    // compiler sees before the user id is handed to `listen`.
+                    val signedInUserId = userId ?: return@collectLatest
+                    listen(signedInUserId)
                 }
         }
     }

@@ -23,6 +23,11 @@ import kotlin.time.Instant
  * message of the user, a silenced conversation, a switch turned off, the conversation on screen — is
  * not an announcement.
  *
+ * The same switch the server honours for a push is honoured here (ADR 0013 §6): with message
+ * previews off, the announcement carries **no text**, only the kind of message, so the wording of the
+ * in-app banner and of the native desktop notification can never reveal what the user asked to keep
+ * off a screen somebody else may be looking at.
+ *
  * One exception, and it is the same one the push makes (ADR 0040): a message that **calls the reader
  * by name** overrides the conversation's mute and the group switch, because being called is not
  * chatter. Only the reader's own *mentions* switch can stop it, so the two channels cannot disagree
@@ -96,7 +101,7 @@ internal class InAppNotificationDecider(
             }
 
             announcedMessageIds.put(message.id.value, conversation.id.value)
-            announcements += conversation.toAnnouncement(message, now, isMention)
+            announcements += conversation.toAnnouncement(message, now, isMention, preferences)
         }
 
         isSettling = false
@@ -112,6 +117,7 @@ internal class InAppNotificationDecider(
         message: LastMessagePreview,
         now: Instant,
         isMention: Boolean,
+        preferences: NotificationPreferences,
     ): InAppNotification {
         val isGroup = kind == ConversationKind.Group
         return InAppNotification(
@@ -121,7 +127,8 @@ internal class InAppNotificationDecider(
             isGroup = isGroup,
             groupTitle = title.takeIf { isGroup },
             kind = message.kind,
-            text = message.text,
+            // Previews off: the kind of message is all anybody sees, here and in the OS notification.
+            text = message.text.takeIf { preferences.previewEnabled }.orEmpty(),
             attachmentCount = message.attachmentCount,
             receivedAt = now,
             isMention = isMention,
