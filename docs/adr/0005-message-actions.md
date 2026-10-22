@@ -55,12 +55,62 @@ alone (they arrive whole with their page, so the stored timeline never gets gaps
 kept in the `metadata` table (`message_changes:<conversation>`) and every sync steps back 10 s, since
 a slower transaction can commit an earlier `updated_at`. Applying a change twice is harmless.
 
-### 6. Actions are online-only
-Unlike sending (R-OFF-5), these actions are not queued: they depend on time windows and on the
-current state of the message on the server, and a queued "delete for everyone" that fails hours
-later would surprise the user. Offline, the action fails at once with `MessageError.Network`. On
-success the repository writes the server's answer to the stored copy, so the UI updates without
-waiting for the next sync.
+### 6. Actions are online-only, with honest offline UI for time-windowed actions
+
+Unlike sending (R-OFF-5), actions on stored messages are not queued in the outbox (R-OFF-10): they
+depend on time windows (`15 minutes` for `edit_message`, `48 hours` for
+`delete_message_for_everyone`) and on the current state of the shared row on the server. Offline,
+the repository refuses the action at once with `MessageError.Network`; on success it writes the
+server's answer to the stored copy, so the UI updates without waiting for the next sync.
+
+Two ways of handling **Edit** and **Delete for everyone** while offline were weighed
+(`engineering-realtime-collaboration-engineer`, `product-dx-engineer`, Senior UI/UX Designer,
+Senior Compose Multiplatform Developer & Senior Kotlin Developer perspectives):
+
+1. *Time-windowed outbox queue* — record pending `edit_message` and `delete_message_for_everyone`
+   mutations in the local outbox (or a companion queue) and replay them when connectivity returns,
+   letting the server reject them with `MC010` if the window has expired by then. **Rejected:**
+   - **False revocation & privacy hazard:** "Delete for everyone" is a revocation promise. Queuing it
+     offline (or hiding the bubble optimistically) misleads the sender into believing a sensitive
+     message has been retracted while every online participant continues to read, copy, quote and
+     forward the live row on the server.
+   - **Late window-expiry surprises:** the server checks `now() - m.created_at` when the RPC runs,
+     not when the user tapped. An edit queued at minute 14 on a subway or a deletion queued near hour
+     48 on a flight fails after the user has moved on, forcing a silent rollback or an out-of-context
+     error.
+   - **Outbox single responsibility:** `outbox` (`OutboxEntity`, [ADR 0004](0004-offline-first-pagination.md),
+     [ADR 0034](0034-composer-drafts.md)) is a FIFO delivery queue of unconfirmed outgoing messages
+     keyed by `client_id`, with media upload plans and retry state. Mixing `message_id`-keyed
+     mutations of already-stored rows into it couples unrelated lifecycles and violates R-OFF-10.
+2. *Honest offline UI (disable when offline + reason text)* — **chosen.** Keep the actions
+   online-only in `OfflineFirstMessageRepository` (R-OFF-10), and make the UI tell the truth before
+   the user acts so they are never lured into an edit or revocation that is certain to fail with
+   `MessageError.Network`:
+   - **`MessageActionsSheet` ("Edit"):** while `MessageActionPolicy.canEdit` is `true` (the sender's
+     own editable message within 15 minutes), the "Edit" row stays in its place rather than
+     disappearing (R-COMP-20 — hiding it would read as "the 15-minute window passed"). When
+     `isOffline` is `true`, the row is disabled (`enabled = false`, `0.38f` alpha in the layer phase
+     per R-MOT-4, `Role.Button` with disabled semantics per R-COMP-28) and shows the second-line
+     reason *"Editing needs a connection."* (`chat_actions_edit_offline_reason`, R-COMP-29).
+   - **`ChatComposer` (connection lost mid-edit):** if the user started editing while online and the
+     connection drops before they save (`ComposerModeUi.Editing` while `isOffline` is `true`), the
+     typed text stays untouched in the `TextFieldState`, the header updates to *"Edit message ·
+     Needs a connection"* (`chat_composer_editing_offline`), and both the Save button
+     (`ComposerIcon.Save`) and hardware `Enter` submission are disabled until connectivity returns
+     (or the user cancels the edit).
+   - **`MessageDeletionDialog` ("Delete for everyone" in Chat and Media Viewer):** while
+     `canDeleteForEveryone` is `true` (the sender's own active message within 48 hours), the
+     primary destructive button *"Delete for everyone"* stays in the top slot so button positions
+     never shift under muscle memory (hiding it would promote *"Delete for me"* into the top red
+     button). When `isOffline` is `true`, *"Delete for everyone"* is disabled
+     (`MetoDialogAction(enabled = !isOffline)`) and the dialog body includes the reason paragraph
+     *"Deleting for everyone needs a connection."* (`chat_delete_message_for_everyone_offline_reason`).
+   - **Reactive connectivity & defensive ViewModel guards:** `isOffline` flows reactively from
+     `ObserveConnectivityUseCase` into `ChatUiState` and `MediaViewerUiState`, so an open sheet,
+     composer bar or deletion dialog enables and disables in real time as connectivity changes.
+     `ChatViewModel` (`startEdit`, `saveEdit`, `deleteMessage`) and `MediaViewerViewModel` (`delete`)
+     also guard against offline execution directly, keeping the edit or dialog intact and reporting
+     `MessageError.Network` if an action arrives in a race with a lost connection.
 
 ### 7. UI
 - Long press opens `MessageActionsSheet`: quick reactions, reply,

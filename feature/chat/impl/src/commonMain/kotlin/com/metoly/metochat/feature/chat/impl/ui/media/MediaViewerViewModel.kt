@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
@@ -24,6 +25,7 @@ import com.metoly.metochat.core.model.media.MediaSaveError
 import com.metoly.metochat.core.model.message.ConversationMedia
 import com.metoly.metochat.core.model.message.ConversationMediaItem
 import com.metoly.metochat.core.model.message.MediaFile
+import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.isVisual
 import com.metoly.metochat.core.model.message.toReplyPreview
@@ -64,6 +66,7 @@ internal class MediaViewerUseCases(
     val sendMessage: SendMessageUseCase,
     val deleteMessageForEveryone: DeleteMessageForEveryoneUseCase,
     val deleteMessagesForMe: DeleteMessagesForMeUseCase,
+    val observeConnectivity: ObserveConnectivityUseCase,
 )
 
 /**
@@ -120,20 +123,26 @@ internal class MediaViewerViewModel(
     ) { bundle, names, resolved, screen, start ->
         val current = bundle.media
         if (current == null || start == null) {
-            MediaViewerUiState(peerName = names.conversationName)
+            MediaViewerUiState(peerName = names.conversationName, isOffline = screen.isOffline)
         } else {
             MediaViewerUiState(
                 isLoading = false,
                 pages = current.toPages(resolved, names.senderNames, bundle.savedPaths),
                 startPage = start,
                 peerName = names.conversationName,
-                deletion = screen.deletion,
+                deletion = deletionOf(screen.deletion, current),
                 busyKeys = screen.busyKeys.toImmutableList(),
+                isOffline = screen.isOffline,
             )
         }
     }.stateIn(viewModelScope, SharingStarted.Eagerly, MediaViewerUiState())
 
     init {
+        viewModelScope.launch {
+            useCases.observeConnectivity().collect { isOnline ->
+                local.update { it.copy(isOffline = !isOnline) }
+            }
+        }
         viewModelScope.launch {
             useCases.observeConversationMedia(conversationId).collect { result ->
                 when (result) {
@@ -362,8 +371,25 @@ internal class MediaViewerViewModel(
         }
     }
 
+    private fun deletionOf(deletion: MediaDeletionUi?, current: ConversationMedia?): MediaDeletionUi? {
+        val active = deletion ?: return null
+        val latest = current ?: media.value ?: return active
+        val message = latest.items.firstOrNull { it.key == active.key }?.message ?: return active
+        val canStillDeleteForEveryone = active.canDeleteForEveryone &&
+            MessageActionPolicy.canDeleteForEveryone(message, latest.viewerId, clock.now())
+        return if (canStillDeleteForEveryone == active.canDeleteForEveryone) {
+            active
+        } else {
+            active.copy(canDeleteForEveryone = canStillDeleteForEveryone)
+        }
+    }
+
     private fun delete(forEveryone: Boolean) {
-        val deletion = local.value.deletion ?: return
+        val deletion = deletionOf(local.value.deletion, media.value) ?: return
+        if (forEveryone && deletion.canDeleteForEveryone && local.value.isOffline) {
+            emit(MediaViewerEffect.ShowMessageError(MessageError.Network))
+            return
+        }
         local.update { it.copy(deletion = null) }
         viewModelScope.launch {
             val messageId = MessageId(deletion.messageId)
@@ -472,6 +498,7 @@ internal class MediaViewerViewModel(
     private data class LocalState(
         val deletion: MediaDeletionUi? = null,
         val busyKeys: Set<String> = emptySet(),
+        val isOffline: Boolean = false,
     )
 
     private companion object {

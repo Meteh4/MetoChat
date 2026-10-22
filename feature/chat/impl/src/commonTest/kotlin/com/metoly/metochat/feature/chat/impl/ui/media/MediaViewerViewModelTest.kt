@@ -3,12 +3,14 @@
 package com.metoly.metochat.feature.chat.impl.ui.media
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationUseCase
 import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetOpenableFileUseCase
 import com.metoly.metochat.core.domain.media.usecase.GetPlayableUrlUseCase
 import com.metoly.metochat.core.domain.media.usecase.ObserveStoredMediaUseCase
 import com.metoly.metochat.core.domain.media.usecase.SaveMediaToDeviceUseCase
+import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
@@ -38,6 +40,7 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
+import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConnectivityRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeDeviceMediaSaver
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMediaFileRepository
@@ -52,6 +55,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.hours
+import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.coroutines.Dispatchers
@@ -72,7 +76,7 @@ class MediaViewerViewModelTest {
     private val conversationId = ConversationId("conversation")
     private val me = UserId("me")
     private val jane = UserProfile(id = UserId("jane"), username = "jane", displayName = "Jane Doe")
-    private val now = Instant.parse("2026-10-09T12:00:00Z")
+    private var now = Instant.parse("2026-10-09T12:00:00Z")
 
     private val conversations = FakeConversationRepository()
     private val messages = FakeMessageRepository()
@@ -80,6 +84,7 @@ class MediaViewerViewModelTest {
     private val mediaFiles = FakeMediaFileRepository()
     private val downloadMedia = DownloadMediaUseCase(mediaFiles)
     private val saver = FakeDeviceMediaSaver()
+    private val connectivity = FakeConnectivityRepository()
 
     private val photo = ImageAttachment(MediaSource.Remote("c/jane/single.jpg"), width = 1200, height = 800)
     private val albumPhotos = listOf(
@@ -158,6 +163,7 @@ class MediaViewerViewModelTest {
                 sendMessage = SendMessageUseCase(messages),
                 deleteMessageForEveryone = DeleteMessageForEveryoneUseCase(messages),
                 deleteMessagesForMe = DeleteMessagesForMeUseCase(messages),
+                observeConnectivity = ObserveConnectivityUseCase(connectivity),
             ),
             clock = object : Clock {
                 override fun now(): Instant = now
@@ -485,6 +491,65 @@ class MediaViewerViewModelTest {
         assertTrue(page.isMine)
         assertFalse(page.canReply)
         assertFalse(page.canDelete)
+    }
+
+    @Test
+    fun deletingForEveryoneWhileOfflineIsRefusedAndKeepsTheDialogOpen() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel(clientId = "album")
+        messages.timeline.emit(timeline(albumMessage))
+        connectivity.isOnline.value = false
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.isOffline)
+        viewModel.onAction(MediaViewerAction.Delete("album:0"))
+        advanceUntilIdle()
+        assertEquals(
+            MediaDeletionUi(key = "album:0", messageId = "id-album", canDeleteForEveryone = true, albumSize = 2),
+            viewModel.state.value.deletion,
+        )
+
+        viewModel.onAction(MediaViewerAction.ConfirmDeletion(forEveryone = true))
+        advanceUntilIdle()
+        assertTrue(messages.deletedForEveryone.isEmpty())
+        assertTrue(messages.deletedForMe.isEmpty())
+        assertEquals(
+            MediaDeletionUi(key = "album:0", messageId = "id-album", canDeleteForEveryone = true, albumSize = 2),
+            viewModel.state.value.deletion,
+        )
+        assertEquals(listOf<MediaViewerEffect>(MediaViewerEffect.ShowMessageError(MessageError.Network)), effects)
+
+        connectivity.isOnline.value = true
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isOffline)
+
+        viewModel.onAction(MediaViewerAction.ConfirmDeletion(forEveryone = true))
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.deletion)
+        assertEquals(listOf(MessageId("id-album")), messages.deletedForEveryone)
+    }
+
+    @Test
+    fun reconnectingAfterDeleteWindowExpiresDropsDeleteForEveryoneFromOpenDialog() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(clientId = "album")
+        messages.timeline.emit(timeline(albumMessage))
+        connectivity.isOnline.value = false
+        advanceUntilIdle()
+
+        viewModel.onAction(MediaViewerAction.Delete("album:0"))
+        advanceUntilIdle()
+        assertEquals(
+            MediaDeletionUi(key = "album:0", messageId = "id-album", canDeleteForEveryone = true, albumSize = 2),
+            viewModel.state.value.deletion,
+        )
+
+        // The 48-hour delete-for-everyone window expires while offline.
+        now = albumMessage.sentAt + MessageActionPolicy.DELETE_FOR_EVERYONE_WINDOW + 1.seconds
+        connectivity.isOnline.value = true
+        advanceUntilIdle()
+        assertEquals(
+            MediaDeletionUi(key = "album:0", messageId = "id-album", canDeleteForEveryone = false, albumSize = 2),
+            viewModel.state.value.deletion,
+        )
     }
 
     @Test

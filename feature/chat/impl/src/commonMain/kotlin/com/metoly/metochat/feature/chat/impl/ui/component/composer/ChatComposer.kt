@@ -65,6 +65,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_action_send
 import com.metoly.metochat.feature.chat.impl.resources.chat_attach_close
 import com.metoly.metochat.feature.chat.impl.resources.chat_composer_cancel
 import com.metoly.metochat.feature.chat.impl.resources.chat_composer_editing
+import com.metoly.metochat.feature.chat.impl.resources.chat_composer_editing_offline
 import com.metoly.metochat.feature.chat.impl.resources.chat_composer_replying_to
 import com.metoly.metochat.feature.chat.impl.resources.chat_input_caption_placeholder
 import com.metoly.metochat.feature.chat.impl.resources.chat_input_placeholder
@@ -81,6 +82,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.VideoPreviewUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -119,6 +121,7 @@ internal fun ChatComposer(
     pickers: AttachmentPickers,
     focusRequester: FocusRequester,
     actions: ComposerActions,
+    isOffline: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val hasText by remember(state) { derivedStateOf { state.text.isNotBlank() } }
@@ -181,8 +184,13 @@ internal fun ChatComposer(
             .collect { text -> currentOnTextChanged(text) }
     }
 
-    // An emptied caption is a valid edit (it removes the caption).
-    val canSend = hasText || attachments.isNotEmpty() || editing?.isCaption == true
+    // An emptied caption is a valid edit (it removes the caption); saving an edit is online-only (ADR 0005).
+    val canSend = canSendFromComposer(
+        hasText = hasText,
+        hasAttachments = attachments.isNotEmpty(),
+        editing = editing,
+        isOffline = isOffline,
+    )
     val send = {
         actions.onSend(state.text.toString())
         state.clearText()
@@ -239,6 +247,7 @@ internal fun ChatComposer(
                     ComposerModeBar(
                         mode = if (isRecording) ComposerModeUi.Compose else mode,
                         peerName = peerName,
+                        isOffline = isOffline,
                         onCancel = actions.onCancelMode,
                     )
                     AnimatedVisibility(
@@ -295,6 +304,7 @@ internal fun ChatComposer(
                         else -> ComposerIcon.Send
                     },
                     isRecording = isRecording,
+                    isOfflineEdit = editing != null && isOffline,
                     enabled = isRecording || showMic || canSend,
                     onClick = {
                         when {
@@ -348,7 +358,13 @@ internal fun ChatComposer(
 
 /** Send, record or save, inside the field's end cap; the new icon pops in as the old one shrinks away. */
 @Composable
-private fun ComposerButton(icon: ComposerIcon, isRecording: Boolean, enabled: Boolean, onClick: () -> Unit) {
+private fun ComposerButton(
+    icon: ComposerIcon,
+    isRecording: Boolean,
+    isOfflineEdit: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
     val motion = MaterialTheme.motionScheme
     FilledIconButton(onClick = onClick, enabled = enabled) {
         AnimatedContent(
@@ -369,7 +385,7 @@ private fun ComposerButton(icon: ComposerIcon, isRecording: Boolean, enabled: Bo
                     when {
                         current == ComposerIcon.Mic -> Res.string.chat_action_record
                         isRecording -> Res.string.chat_recording_send
-                        current == ComposerIcon.Save -> Res.string.chat_action_save_edit
+                        current == ComposerIcon.Save -> composerSaveDescriptionRes(isOfflineEdit)
                         else -> Res.string.chat_action_send
                     },
                 ),
@@ -455,7 +471,7 @@ private fun MentionButton(isListOpen: Boolean, onClick: () -> Unit) {
 
 /** The message being replied to or edited, above the field, with a button that cancels it. */
 @Composable
-private fun ComposerModeBar(mode: ComposerModeUi, peerName: String, onCancel: () -> Unit) {
+private fun ComposerModeBar(mode: ComposerModeUi, peerName: String, isOffline: Boolean, onCancel: () -> Unit) {
     // Keeps showing the last quote while the bar collapses (plain holder: not state, no recomposition).
     val lastMode = remember { arrayOfNulls<ComposerModeUi>(1) }
     if (mode != ComposerModeUi.Compose) lastMode[0] = mode
@@ -477,7 +493,7 @@ private fun ComposerModeBar(mode: ComposerModeUi, peerName: String, onCancel: ()
             },
             label = "composerMode",
         ) { current ->
-            ComposerModeRow(mode = current, peerName = peerName, onCancel = onCancel)
+            ComposerModeRow(mode = current, peerName = peerName, isOffline = isOffline, onCancel = onCancel)
         }
     }
 }
@@ -489,13 +505,13 @@ private fun ComposerModeUi.quoteKey(): String = when (this) {
 }
 
 @Composable
-private fun ComposerModeRow(mode: ComposerModeUi, peerName: String, onCancel: () -> Unit) {
+private fun ComposerModeRow(mode: ComposerModeUi, peerName: String, isOffline: Boolean, onCancel: () -> Unit) {
     val (quote, title) = when (mode) {
         is ComposerModeUi.Replying -> mode.reply to stringResource(
             Res.string.chat_composer_replying_to,
             if (mode.reply.isFromMe) stringResource(Res.string.chat_reply_you) else peerName,
         )
-        is ComposerModeUi.Editing -> mode.original to stringResource(Res.string.chat_composer_editing)
+        is ComposerModeUi.Editing -> mode.original to stringResource(composerEditTitleRes(isOffline))
         ComposerModeUi.Compose -> return
     }
     Row(
@@ -515,3 +531,22 @@ private fun ComposerModeRow(mode: ComposerModeUi, peerName: String, onCancel: ()
         }
     }
 }
+
+/**
+ * Whether the composer's primary action (Send / Save) and Desktop `Enter` key may submit.
+ *
+ * New messages and replies are queued in the outbox while offline (`R-OFF-5`), whereas saving an
+ * edit to an existing message is online-only (`R-OFF-10`, ADR 0005 §6).
+ */
+internal fun canSendFromComposer(
+    hasText: Boolean,
+    hasAttachments: Boolean,
+    editing: ComposerModeUi.Editing?,
+    isOffline: Boolean,
+): Boolean = (hasText || hasAttachments || editing?.isCaption == true) && (editing == null || !isOffline)
+
+internal fun composerEditTitleRes(isOffline: Boolean): StringResource =
+    if (isOffline) Res.string.chat_composer_editing_offline else Res.string.chat_composer_editing
+
+internal fun composerSaveDescriptionRes(isOfflineEdit: Boolean): StringResource =
+    if (isOfflineEdit) Res.string.chat_composer_editing_offline else Res.string.chat_action_save_edit

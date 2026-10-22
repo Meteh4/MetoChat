@@ -156,7 +156,7 @@ class ChatViewModelTest {
     private val dispatcher = StandardTestDispatcher()
     private val conversationId = ConversationId("conversation")
     private val jane = UserProfile(id = UserId("jane"), username = "jane", displayName = "Jane Doe")
-    private val now = Instant.parse("2026-10-08T12:00:00Z")
+    private var now = Instant.parse("2026-10-08T12:00:00Z")
 
     private val conversations = FakeConversationRepository()
     private val messages = FakeMessageRepository()
@@ -1333,6 +1333,164 @@ class ChatViewModelTest {
             ),
             effects,
         )
+    }
+
+    @Test
+    fun startingAnEditWhileOfflineIsRefusedAndDoesNotEnterEditMode() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val mine = message(1, sender = "me")
+        messages.timeline.emit(timeline(mine))
+        connectivity.isOnline.value = false
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.isOffline)
+        viewModel.onAction(ChatAction.OpenMessageActions(key(mine)))
+        runCurrent()
+        // The policy still marks the message as editable so the sheet keeps the row (disabled with reason).
+        assertTrue(assertNotNull(viewModel.state.value.messageActions).canEdit)
+
+        viewModel.onAction(ChatAction.StartEdit(mine.id.value))
+        runCurrent()
+
+        assertEquals(ComposerModeUi.Compose, viewModel.state.value.composerMode)
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.Network)), effects)
+        assertTrue(messages.edits.isEmpty())
+    }
+
+    @Test
+    fun losingConnectivityWhileEditingKeepsTheEditUntilBackOnline() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val mine = message(1, sender = "me")
+        messages.timeline.emit(timeline(mine))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.StartEdit(mine.id.value))
+        runCurrent()
+        assertTrue(viewModel.state.value.composerMode is ComposerModeUi.Editing)
+
+        connectivity.isOnline.value = false
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isOffline)
+
+        // Even if a save is attempted while offline, the edit and its text stay in place.
+        viewModel.onAction(ChatAction.SendMessage("Message 1, offline edit"))
+        runCurrent()
+        assertTrue(viewModel.state.value.composerMode is ComposerModeUi.Editing)
+        assertTrue(messages.edits.isEmpty())
+        assertEquals(
+            listOf(
+                ChatEffect.FillComposer("Message 1"),
+                ChatEffect.FillComposer("Message 1, offline edit"),
+                ChatEffect.ShowMessageError(MessageError.Network),
+            ),
+            effects,
+        )
+
+        connectivity.isOnline.value = true
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isOffline)
+
+        viewModel.onAction(ChatAction.SendMessage("Message 1, offline edit"))
+        runCurrent()
+        assertEquals(listOf(mine.id to "Message 1, offline edit"), messages.edits)
+        assertEquals(ComposerModeUi.Compose, viewModel.state.value.composerMode)
+    }
+
+    @Test
+    fun deletingForEveryoneWhileOfflineIsRefusedAndKeepsTheDialogOpen() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+        val mine = message(2, sender = "me")
+        messages.timeline.emit(timeline(mine))
+        connectivity.isOnline.value = false
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.RequestMessageDeletion(key(mine)))
+        runCurrent()
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.state.value.messageDeletion)
+        assertTrue(viewModel.state.value.isOffline)
+
+        viewModel.onAction(ChatAction.ConfirmMessageDeletion(forEveryone = true))
+        runCurrent()
+        assertTrue(messages.deletedForEveryone.isEmpty())
+        assertTrue(messages.deletedForMe.isEmpty())
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.state.value.messageDeletion)
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowMessageError(MessageError.Network)), effects)
+
+        connectivity.isOnline.value = true
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isOffline)
+
+        viewModel.onAction(ChatAction.ConfirmMessageDeletion(forEveryone = true))
+        runCurrent()
+        assertEquals(listOf(mine.id), messages.deletedForEveryone)
+        assertNull(viewModel.state.value.messageDeletion)
+    }
+
+    @Test
+    fun whenAMessageTurnsIntoATombstoneItsOpenSheetAndDeletionDialogDropEditAndDeleteForEveryone() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val mine = message(2, sender = "me")
+        messages.timeline.emit(timeline(mine))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenMessageActions(key(mine)))
+        runCurrent()
+        assertTrue(assertNotNull(viewModel.state.value.messageActions).canEdit)
+
+        // Synced from another device as deleted while the sheet is open.
+        val deleted = mine.copy(content = MessageContent.Deleted)
+        messages.timeline.emit(timeline(deleted))
+        advanceUntilIdle()
+        val updatedActions = assertNotNull(viewModel.state.value.messageActions)
+        assertFalse(updatedActions.canEdit)
+        assertFalse(updatedActions.canForward)
+        assertNull(updatedActions.copyText)
+        assertTrue(updatedActions.reactions.isEmpty())
+
+        // Reopen with active, open deletion dialog, then sync tombstone while dialog is open.
+        viewModel.onAction(ChatAction.DismissMessageActions)
+        messages.timeline.emit(timeline(mine))
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.RequestMessageDeletion(key(mine)))
+        runCurrent()
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.state.value.messageDeletion)
+
+        messages.timeline.emit(timeline(deleted))
+        advanceUntilIdle()
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = false), viewModel.state.value.messageDeletion)
+    }
+
+    @Test
+    fun reconnectingAfterTimeWindowExpiresDropsEditAndDeleteForEveryoneFromOpenOverlays() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val mine = message(2, sender = "me")
+        connectivity.isOnline.value = false
+        messages.timeline.emit(timeline(mine))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenMessageActions(key(mine)))
+        runCurrent()
+        assertTrue(assertNotNull(viewModel.state.value.messageActions).canEdit)
+
+        // The 15-minute edit window expires before the connection returns.
+        now = mine.sentAt + MessageActionPolicy.EDIT_WINDOW + 1.seconds
+        connectivity.isOnline.value = true
+        advanceUntilIdle()
+        assertFalse(assertNotNull(viewModel.state.value.messageActions).canEdit)
+
+        // Still within the 48-hour delete-for-everyone window when opened offline.
+        viewModel.onAction(ChatAction.DismissMessageActions)
+        connectivity.isOnline.value = false
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.RequestMessageDeletion(key(mine)))
+        runCurrent()
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = true), viewModel.state.value.messageDeletion)
+
+        // The 48-hour delete-for-everyone window expires before the connection returns.
+        now = mine.sentAt + MessageActionPolicy.DELETE_FOR_EVERYONE_WINDOW + 1.seconds
+        connectivity.isOnline.value = true
+        advanceUntilIdle()
+        assertEquals(MessageDeletionUi(mine.id.value, canDeleteForEveryone = false), viewModel.state.value.messageDeletion)
     }
 
     @Test
