@@ -7,7 +7,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
@@ -96,6 +101,31 @@ private fun LinkPreviewCardDarkPreview() {
                         modifier = Modifier.padding(MetoSpacing.sm),
                     )
                 }
+            }
+        }
+    }
+}
+
+@Preview(name = "Link Preview Card — Interactive Press")
+@Composable
+private fun LinkPreviewCardInteractivePreview() {
+    var openCount by remember { mutableIntStateOf(0) }
+    MetoChatTheme(darkTheme = true) {
+        Surface(color = MaterialTheme.colorScheme.background) {
+            Column(
+                modifier = Modifier.padding(MetoSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+            ) {
+                Text(
+                    text = "Opened $openCount time(s)",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onBackground,
+                )
+                LinkPreviewCard(
+                    preview = SampleArticlePreview,
+                    enabled = true,
+                    onOpen = { openCount++ },
+                )
             }
         }
     }

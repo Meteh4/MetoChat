@@ -58,10 +58,9 @@ internal sealed interface ComposerLinkPreviewUi {
     @Immutable
     @Serializable
     data class Loaded(
+        override val url: String,
         val preview: LinkPreviewUi,
-    ) : ComposerLinkPreviewUi {
-        override val url: String get() = preview.url
-    }
+    ) : ComposerLinkPreviewUi
 }
 
 internal fun LinkPreview.toLinkPreviewUi(): LinkPreviewUi = LinkPreviewUi(

@@ -1,31 +1,33 @@
 // Copyright MetoChat contributors.
-// unfurl-link: Server-side Open Graph / HTML metadata unfurl worker with strict SSRF allowlist
-// enforcement (ADR 0045).
+// unfurl-link: Server-side Open Graph / HTML metadata & thumbnail unfurl worker with strict
+// multi-layer SSRF allowlist enforcement (ADR 0045).
 //
-// Security model:
-//   - Clients NEVER fetch HTML directly (preventing client IP disclosure, tracking pixels, and
-//     inconsistent parser surface across Android/iOS/Desktop).
-//   - Clients NEVER write `public.messages.link_preview` directly (preventing forged phishing
-//     cards whose title/domain claims another brand).
-//   - Every target URL, redirect hop, and candidate `og:image` URL is checked against a positive
-//     SSRF policy before any socket reads response bytes:
-//       1. Protocol allowlist (`https:` and `http:` for pages; `https:` ONLY for `image_url`,
-//          with `https:` -> `http:` redirect downgrade blocked).
-//       2. Port allowlist (standard default port only: 443 for `https:`, 80 for `http:`).
-//       3. Hostname validation (no userinfo credentials, no IPv4/IPv6/hex/octal/integer literals,
-//          no single-label names, no internal/special-use TLDs, never this Supabase project host)
-//          plus host allowlist matching (`LINK_PREVIEW_ALLOWED_HOSTS`, wildcard `*` by default).
-//       4. DNS resolution (`A` + `AAAA`) before EVERY hop and re-verified after response headers,
-//          requiring at least one address and requiring EVERY resolved address to belong to IANA
-//          Global Unicast public address space (blocking RFC1918, loopback, link-local/IMDS
-//          169.254.0.0/16, CGNAT 100.64.0.0/10, multicast, ULA, IPv4-mapped IPv6, Teredo, 6to4
-//          private embeds, NAT64 private embeds, documentation/benchmark ranges).
-//       5. Content-Type allowlist (`text/html`, `application/xhtml+xml`), 4 s timeout, max 3
-//          manual redirects, streaming read capped at 256 KiB with early stop at `</head>`.
+// Security invariants (`security-appsec-engineer`):
+//   1. Zero client third-party connections (HTML AND images):
+//      - Clients NEVER fetch third-party HTML directly.
+//      - `unfurl-link` also fetches, magic-byte-verifies (`JPEG`, `PNG`, `WebP`, `GIF` — never
+//        scriptable `image/svg+xml`), and rehosts `og:image` thumbnails inside the project's own
+//        `link-previews` Supabase Storage bucket (capped at 2 MiB), so recipient devices NEVER
+//        connect to attacker-controlled origin servers when rendering preview cards.
+//   2. Zero client spoofing:
+//      - Clients NEVER write `public.messages.link_preview`; `url` and `domain` are derived strictly
+//        from the verified final HTTP destination URL (ignoring `<meta property="og:url">`).
+//   3. Positive multi-layer SSRF allowlist on EVERY HTML & image hop:
+//      - Protocol allowlist (`https:` / `http:` for pages; `https:` ONLY for subresource images;
+//        `https:` -> `http:` redirect downgrades blocked).
+//      - Port & authority allowlist (default port 443/80 only; userinfo credentials blocked).
+//      - Hostname syntax & domain allowlist (`LINK_PREVIEW_ALLOWED_HOSTS`, no IP literals, no
+//        single-label hosts, no internal/reserved suffixes, never this Supabase host).
+//      - Pre-hop & post-header DNS `A` + `AAAA` Global Unicast verification (defeating 0-TTL DNS
+//        rebinding and blocking RFC 1918, loopback, link-local / IMDS 169.254.0.0/16, CGNAT
+//        100.64.0.0/10, non-`2000::/3` IPv6, IPv4-mapped IPv6, Teredo, 6to4/NAT64 private embeds).
+//      - Fail-closed per-user quota (`consume_link_unfurl_quota`) + in-isolate flight coalescing.
 
 export const FETCH_TIMEOUT_MS = 4_000;
+export const IMAGE_FETCH_TIMEOUT_MS = 3_000;
 export const MAX_REDIRECTS = 3;
 export const MAX_HTML_BYTES = 256 * 1024;
+export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 export const MAX_URL_LENGTH = 2_048;
 export const MAX_TITLE_LENGTH = 200;
 export const MAX_DESCRIPTION_LENGTH = 400;
@@ -34,6 +36,7 @@ export const MAX_DOMAIN_LENGTH = 253;
 export const READY_CACHE_TTL_SECONDS = 24 * 60 * 60;
 export const EMPTY_CACHE_TTL_SECONDS = 60 * 60;
 export const RATE_LIMIT_PER_MINUTE = 20;
+const LINK_PREVIEWS_BUCKET = "link-previews";
 
 const ALLOWED_PAGE_PROTOCOLS = new Set(["https:", "http:"]);
 const ALLOWED_HTML_MIME_TYPES = new Set(["text/html", "application/xhtml+xml"]);
@@ -51,6 +54,7 @@ const BLOCKED_HOST_SUFFIXES = [
 ];
 const LINK_BOT_USER_AGENT = "MetoChatLinkPreview/1.0 (+https://metochat.app)";
 const UTF8_ENCODER = new TextEncoder();
+const inFlightUnfurls = new Map<string, Promise<LinkPreviewPayload | null>>();
 
 export interface LinkPreviewPayload {
   url: string;
@@ -59,6 +63,11 @@ export interface LinkPreviewPayload {
   description?: string;
   site_name?: string;
   image_url?: string;
+}
+
+export interface SniffedImageFormat {
+  mimeType: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
+  extension: "jpg" | "png" | "webp" | "gif";
 }
 
 export interface UnfurlConfig {
@@ -155,7 +164,7 @@ export function isHostInAllowlist(hostname: string, patterns: string[]): boolean
   for (const pattern of patterns) {
     if (pattern === host) return true;
     if (pattern.startsWith("*.") && pattern.length > 2) {
-      const suffix = pattern.slice(1); // e.g. ".github.com"
+      const suffix = pattern.slice(1);
       if (host.endsWith(suffix) && host.length > suffix.length) {
         return true;
       }
@@ -164,10 +173,6 @@ export function isHostInAllowlist(hostname: string, patterns: string[]): boolean
   return false;
 }
 
-/**
- * Strictly parses a dotted-quad IPv4 address into an unsigned 32-bit integer, or returns `null` if
- * not a canonical 4-octet decimal IPv4 literal.
- */
 export function parseIpv4(raw: string): number | null {
   const parts = raw.trim().split(".");
   if (parts.length !== 4) return null;
@@ -187,21 +192,21 @@ function inCidr4(ip: number, base: number, prefixBits: number): boolean {
 }
 
 const RESERVED_IPV4_CIDRS: ReadonlyArray<readonly [number, number]> = [
-  [0x00000000, 8], // 0.0.0.0/8 "This network"
-  [0x0a000000, 8], // 10.0.0.0/8 Private-Use (RFC 1918)
-  [0x64400000, 10], // 100.64.0.0/10 Shared CGNAT / Tailscale / cloud metadata (RFC 6598)
-  [0x7f000000, 8], // 127.0.0.0/8 Loopback
-  [0xa9fe0000, 16], // 169.254.0.0/16 Link-local / Cloud IMDS (AWS/GCP/Azure)
-  [0xac100000, 12], // 172.16.0.0/12 Private-Use (RFC 1918)
-  [0xc0000000, 24], // 192.0.0.0/24 IETF Protocol Assignments
-  [0xc0000200, 24], // 192.0.2.0/24 TEST-NET-1
-  [0xc0586300, 24], // 192.88.99.0/24 6to4 Relay Anycast
-  [0xc0a80000, 16], // 192.168.0.0/16 Private-Use (RFC 1918)
-  [0xc6120000, 15], // 198.18.0.0/15 Benchmarking
-  [0xc6336400, 24], // 198.51.100.0/24 TEST-NET-2
-  [0xcb007100, 24], // 203.0.113.0/24 TEST-NET-3
-  [0xe0000000, 4], // 224.0.0.0/4 Multicast
-  [0xf0000000, 4], // 240.0.0.0/4 Reserved for Future Use + Broadcast 255.255.255.255
+  [0x00000000, 8],
+  [0x0a000000, 8],
+  [0x64400000, 10],
+  [0x7f000000, 8],
+  [0xa9fe0000, 16],
+  [0xac100000, 12],
+  [0xc0000000, 24],
+  [0xc0000200, 24],
+  [0xc0586300, 24],
+  [0xc0a80000, 16],
+  [0xc6120000, 15],
+  [0xc6336400, 24],
+  [0xcb007100, 24],
+  [0xe0000000, 4],
+  [0xf0000000, 4],
 ];
 
 export function isGlobalUnicastIpv4(ip: number): boolean {
@@ -211,10 +216,6 @@ export function isGlobalUnicastIpv4(ip: number): boolean {
   return true;
 }
 
-/**
- * Parses an IPv6 address string (without surrounding `[` `]`) into an unsigned 128-bit `bigint`,
- * including compressed `::` notation and trailing dotted-quad IPv4 forms.
- */
 export function parseIpv6(raw: string): bigint | null {
   const input = raw.trim().toLowerCase();
   if (input.length === 0 || input.includes("%")) return null;
@@ -267,42 +268,23 @@ function inCidr6(ip: bigint, base: bigint, prefixBits: number): boolean {
   return (ip >> shift) === (base >> shift);
 }
 
-/**
- * Positive Global Unicast IPv6 allowlist:
- *   1. MUST lie inside IANA Global Unicast `2000::/3` (automatically excluding `::/128`, `::1`,
- *      `::ffff:0:0/96` IPv4-mapped IPv6, `100::/64` discard, `fc00::/7` ULA, `fe80::/10`
- *      link-local, and `ff00::/8` multicast).
- *   2. Rejects non-routable / special IANA allocations inside `2000::/3` (`2001::/32` Teredo,
- *      `2001:2::/48` benchmarking, `2001:10::/28` ORCHID, `2001:20::/28` ORCHIDv2,
- *      `2001:db8::/32` documentation, `2620:4f:8000::/48` Direct Delegation AS112).
- *   3. Validates embedded IPv4 addresses inside `2002::/16` (6to4) and `64:ff9b::/96` /
- *      `64:ff9b:1::/48` (NAT64) so `2002:7f00:0001::1` (`127.0.0.1`) cannot bypass IPv4 checks.
- */
 export function isGlobalUnicastIpv6(ip: bigint): boolean {
-  // Check NAT64 prefixes explicitly (outside 2000::/3 so blocked anyway, kept explicit for defense).
   if (inCidr6(ip, 0x0064ff9bn << 96n, 96) || inCidr6(ip, 0x0064ff9b0001n << 80n, 48)) {
     const embeddedV4 = Number(ip & 0xffffffffn) >>> 0;
     return isGlobalUnicastIpv4(embeddedV4);
   }
-
-  // Positive Global Unicast gate: top 3 bits MUST be 001 (`2000::/3`).
   if ((ip >> 125n) !== 0b001n) {
     return false;
   }
-
-  // Special-purpose allocations within 2000::/3 (RFC 6890):
-  if (inCidr6(ip, 0x20010000n << 96n, 32)) return false; // Teredo
-  if (inCidr6(ip, 0x200100020000n << 80n, 48)) return false; // Benchmarking
-  if (inCidr6(ip, 0x20010010n << 96n, 28)) return false; // ORCHID
-  if (inCidr6(ip, 0x20010020n << 96n, 28)) return false; // ORCHIDv2
-  if (inCidr6(ip, 0x20010db8n << 96n, 32)) return false; // Documentation
-
-  // 6to4 (`2002::/16`) embeds a 32-bit IPv4 address in bits 16..47: require that IPv4 to be public!
+  if (inCidr6(ip, 0x20010000n << 96n, 32)) return false;
+  if (inCidr6(ip, 0x200100020000n << 80n, 48)) return false;
+  if (inCidr6(ip, 0x20010010n << 96n, 28)) return false;
+  if (inCidr6(ip, 0x20010020n << 96n, 28)) return false;
+  if (inCidr6(ip, 0x20010db8n << 96n, 32)) return false;
   if ((ip >> 112n) === 0x2002n) {
     const embeddedV4 = Number((ip >> 80n) & 0xffffffffn) >>> 0;
     return isGlobalUnicastIpv4(embeddedV4);
   }
-
   return true;
 }
 
@@ -311,10 +293,59 @@ export function isIpLiteralOrNumericHost(hostname: string): boolean {
   if (trimmed.startsWith("[") || trimmed.endsWith("]")) return true;
   if (parseIpv4(trimmed) !== null) return true;
   if (parseIpv6(trimmed) !== null) return true;
-  // Block single-number / hex / octal IPv4 forms such as `2130706433`, `0x7f000001`, `0177.0.0.1`.
   if (/^(?:0x[0-9a-f]+|[0-9]+)$/i.test(trimmed)) return true;
   if (/^[0-9x.]+$/i.test(trimmed)) return true;
   return false;
+}
+
+/**
+ * Verifies raster image magic bytes (`JPEG`, `PNG`, `WebP`, `GIF`), rejecting scriptable SVGs, HTML
+ * polyglots, or mislabelled binary payloads even when the origin header claims `image/*`.
+ */
+export function sniffSafeRasterImage(bytes: Uint8Array): SniffedImageFormat | null {
+  if (bytes.byteLength < 12) return null;
+  // JPEG: FF D8 FF
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { mimeType: "image/jpeg", extension: "jpg" };
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return { mimeType: "image/png", extension: "png" };
+  }
+  // GIF87a / GIF89a: 47 49 46 38 (37|39) 61
+  if (
+    bytes[0] === 0x47 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x38 &&
+    (bytes[4] === 0x37 || bytes[4] === 0x39) &&
+    bytes[5] === 0x61
+  ) {
+    return { mimeType: "image/gif", extension: "gif" };
+  }
+  // WebP: RIFF....WEBP
+  if (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  ) {
+    return { mimeType: "image/webp", extension: "webp" };
+  }
+  return null;
 }
 
 export function validateUrlSyntaxAndHost(
@@ -447,7 +478,14 @@ export function extractFirstHttpUrl(text: string | null | undefined): string | n
     candidate = stripped;
     break;
   }
-  return candidate.length >= 8 && candidate.length <= MAX_URL_LENGTH ? candidate : null;
+  if (
+    candidate.length < 8 ||
+    candidate.length > MAX_URL_LENGTH ||
+    !/^https?:\/\/[^/?#\s@]+(?:\/.*|\?.*|#.*)?$/i.test(candidate)
+  ) {
+    return null;
+  }
+  return candidate;
 }
 
 export function extractDisplayDomain(url: URL): string {
@@ -494,10 +532,6 @@ function isSafeCodePoint(code: number): boolean {
   return Number.isInteger(code) && code >= 0x20 && code <= 0x10ffff && !(code >= 0xd800 && code <= 0xdfff);
 }
 
-/**
- * Removes control characters, zero-width spoofing marks, and Unicode directional overrides
- * (RTLO/LRO/RLI/FSI/PDI) so untrusted page titles/descriptions cannot visually spoof domains or text.
- */
 export function sanitizePlainMetadata(raw: string | undefined | null, maxLength: number): string | undefined {
   if (!raw) return undefined;
   const decoded = decodeHtmlEntities(raw.replace(/<[^>]*>/g, " "))
@@ -532,7 +566,6 @@ export function parseLinkPreviewHtml(
     selfHostname: string;
   },
 ): LinkPreviewPayload | null {
-  // Strip script, style, noscript, svg, template blocks before scanning tags.
   const cleanedHtml = html.replace(/<(script|style|noscript|svg|template)\b[^>]*>[\s\S]*?<\/\1>/gi, " ");
   const metaMap = new Map<string, string>();
   const metaTagRegex = /<meta\b[^>]*>/gi;
@@ -575,7 +608,6 @@ export function parseLinkPreviewHtml(
       });
       imageUrl = validatedImage.toString();
     } catch {
-      // Drop cleartext HTTP, non-allowlisted, private-host, or malformed subresource URLs safely.
       imageUrl = undefined;
     }
   }
@@ -584,8 +616,6 @@ export function parseLinkPreviewHtml(
     return null;
   }
 
-  // Anti-spoofing invariant: `url` and `domain` ALWAYS come from `finalUrl` (the verified HTTP
-  // destination), NEVER from untrusted `<meta property="og:url">` markup on the page.
   const canonicalUrl = finalUrl.toString();
   const domain = extractDisplayDomain(finalUrl);
   const payload: LinkPreviewPayload = {
@@ -599,11 +629,108 @@ export function parseLinkPreviewHtml(
   return payload;
 }
 
+export async function fetchImageBytesSafely(
+  rawImageUrl: string,
+  options: {
+    allowedHostPatterns: string[];
+    selfHostname: string;
+  },
+  deps: UnfurlDependencies = { fetchFn: fetch, dns: defaultDnsResolver },
+): Promise<{ bytes: Uint8Array; format: SniffedImageFormat } | null> {
+  let currentUrl = validateUrlSyntaxAndHost(rawImageUrl, {
+    requireHttps: true,
+    allowedHostPatterns: options.allowedHostPatterns,
+    selfHostname: options.selfHostname,
+  });
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), IMAGE_FETCH_TIMEOUT_MS);
+
+  try {
+    let response: Response | null = null;
+    for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+      await verifyHostnameResolvesStrictlyPublic(currentUrl.hostname, deps.dns);
+      response = await deps.fetchFn(currentUrl.toString(), {
+        method: "GET",
+        redirect: "manual",
+        signal: controller.signal,
+        headers: {
+          "Accept": "image/webp,image/png,image/jpeg,image/gif;q=0.9",
+          "User-Agent": LINK_BOT_USER_AGENT,
+        },
+      });
+      if (REDIRECT_STATUSES.has(response.status)) {
+        await response.body?.cancel().catch(() => undefined);
+        if (hop === MAX_REDIRECTS) return null;
+        const location = response.headers.get("location")?.trim();
+        if (!location) return null;
+        const nextUrl = new URL(location, currentUrl);
+        currentUrl = validateUrlSyntaxAndHost(nextUrl.toString(), {
+          requireHttps: true,
+          allowedHostPatterns: options.allowedHostPatterns,
+          selfHostname: options.selfHostname,
+        });
+        continue;
+      }
+      break;
+    }
+
+    if (!response || response.status < 200 || response.status >= 300 || !response.body) {
+      await response?.body?.cancel().catch(() => undefined);
+      return null;
+    }
+
+    const declaredLength = Number(response.headers.get("content-length") ?? "0");
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_IMAGE_BYTES) {
+      await response.body.cancel().catch(() => undefined);
+      return null;
+    }
+
+    await verifyHostnameResolvesStrictlyPublic(currentUrl.hostname, deps.dns);
+
+    const reader = response.body.getReader();
+    const parts: Uint8Array[] = [];
+    let total = 0;
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done || !value) break;
+        total += value.byteLength;
+        if (total > MAX_IMAGE_BYTES) {
+          return null;
+        }
+        parts.push(value);
+      }
+    } finally {
+      await reader.cancel().catch(() => undefined);
+    }
+
+    const combined = new Uint8Array(total);
+    let offset = 0;
+    for (const part of parts) {
+      combined.set(part, offset);
+      offset += part.byteLength;
+    }
+    const format = sniffSafeRasterImage(combined);
+    if (!format) return null;
+    return { bytes: combined, format };
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function unfurlUrlSafely(
   rawUrl: string,
   options: {
     allowedHostPatterns: string[];
     selfHostname: string;
+    rehostImage?: (
+      bytes: Uint8Array,
+      format: SniffedImageFormat,
+      imageHash: string,
+    ) => Promise<string | null>;
   },
   deps: UnfurlDependencies = { fetchFn: fetch, dns: defaultDnsResolver },
 ): Promise<LinkPreviewPayload | null> {
@@ -672,20 +799,40 @@ export async function unfurlUrlSafely(
       throw new SsrfBlockedError("content_type_not_allowlisted", rawContentType || "empty");
     }
 
-    // Re-verify DNS after response headers arrive to defeat 0-TTL DNS rebinding to internal IPs.
     await verifyHostnameResolvesStrictlyPublic(currentUrl.hostname, deps.dns);
 
     const html = await readHtmlHeadBounded(response, MAX_HTML_BYTES);
     const preview = parseLinkPreviewHtml(html, currentUrl, options);
     if (preview?.image_url) {
-      try {
-        const imageHost = new URL(preview.image_url).hostname;
-        await verifyHostnameResolvesStrictlyPublic(imageHost, deps.dns);
-      } catch {
-        delete preview.image_url;
-        if (!preview.title && !preview.description) {
-          return null;
+      const originImageUrl = preview.image_url;
+      if (options.rehostImage) {
+        const fetchedImage = await fetchImageBytesSafely(originImageUrl, options, deps);
+        if (fetchedImage) {
+          const imageHash = await sha256Hex(originImageUrl);
+          const hostedUrl = await options.rehostImage(
+            fetchedImage.bytes,
+            fetchedImage.format,
+            imageHash,
+          );
+          if (hostedUrl) {
+            preview.image_url = hostedUrl;
+          } else {
+            delete preview.image_url;
+          }
+        } else {
+          // Never expose raw third-party tracking URLs when server rehosting is configured.
+          delete preview.image_url;
         }
+      } else {
+        try {
+          const imageHost = new URL(originImageUrl).hostname;
+          await verifyHostnameResolvesStrictlyPublic(imageHost, deps.dns);
+        } catch {
+          delete preview.image_url;
+        }
+      }
+      if (!preview.title && !preview.description && !preview.image_url) {
+        return null;
       }
     }
     return preview;
@@ -697,7 +844,6 @@ export async function unfurlUrlSafely(
 async function readHtmlHeadBounded(response: Response, maxBytes: number): Promise<string> {
   if (!response.body) return "";
   const reader = response.body.getReader();
-  const chunks: Uint8Array[] = [];
   let totalBytes = 0;
   const decoder = new TextDecoder("utf-8", { fatal: false });
   let decodedSoFar = "";
@@ -708,7 +854,6 @@ async function readHtmlHeadBounded(response: Response, maxBytes: number): Promis
       if (done || !value) break;
       const remaining = maxBytes - totalBytes;
       const slice = value.byteLength > remaining ? value.subarray(0, remaining) : value;
-      chunks.push(slice);
       totalBytes += slice.byteLength;
       decodedSoFar += decoder.decode(slice, { stream: true });
       if (/<\/head\s*>/i.test(decodedSoFar)) {
@@ -905,35 +1050,76 @@ async function resolveOrFetchPreview(
     return cached.status === "ready" ? cached.preview : null;
   }
 
+  // Coalesce concurrent requests within this isolate (e.g. `pg_net` + client fallback).
+  const active = inFlightUnfurls.get(normalizedHash);
+  if (active) {
+    return await active;
+  }
+
   if (quotaUserId) {
-    const allowed = await consumeUnfurlQuota(config, quotaUserId);
+    const allowed = await consumeUnfurlQuota(config, quotaUserId, deps.fetchFn);
     if (!allowed) {
       return null;
     }
   }
 
-  let preview: LinkPreviewPayload | null = null;
-  try {
-    preview = await unfurlUrlSafely(
-      normalizedUrl,
-      {
-        allowedHostPatterns: config.allowedHostPatterns,
-        selfHostname: config.selfHostname,
-      },
-      deps,
-    );
-  } catch (error) {
-    if (error instanceof SsrfBlockedError) {
-      throw error;
+  const work = (async (): Promise<LinkPreviewPayload | null> => {
+    let preview: LinkPreviewPayload | null = null;
+    try {
+      preview = await unfurlUrlSafely(
+        normalizedUrl,
+        {
+          allowedHostPatterns: config.allowedHostPatterns,
+          selfHostname: config.selfHostname,
+          rehostImage: (bytes, format, imageHash) =>
+            uploadCachedThumbnail(config, bytes, format, imageHash, deps.fetchFn),
+        },
+        deps,
+      );
+    } catch (error) {
+      if (error instanceof SsrfBlockedError) {
+        throw error;
+      }
+      preview = null;
     }
-    preview = null;
-  }
 
-  await writeCacheEntry(config, exactHash, rawUrl.trim(), preview);
-  if (normalizedHash !== exactHash) {
-    await writeCacheEntry(config, normalizedHash, normalizedUrl, preview);
+    await writeCacheEntry(config, exactHash, rawUrl.trim(), preview, deps.fetchFn);
+    if (normalizedHash !== exactHash) {
+      await writeCacheEntry(config, normalizedHash, normalizedUrl, preview, deps.fetchFn);
+    }
+    return preview;
+  })();
+
+  inFlightUnfurls.set(normalizedHash, work);
+  try {
+    return await work;
+  } finally {
+    inFlightUnfurls.delete(normalizedHash);
   }
-  return preview;
+}
+
+async function uploadCachedThumbnail(
+  config: UnfurlConfig,
+  bytes: Uint8Array,
+  format: SniffedImageFormat,
+  imageHash: string,
+  fetchFn: typeof fetch,
+): Promise<string | null> {
+  const objectName = `${imageHash}.${format.extension}`;
+  const uploadUrl = `${config.supabaseUrl}/storage/v1/object/${LINK_PREVIEWS_BUCKET}/${objectName}`;
+  const response = await fetchFn(uploadUrl, {
+    method: "POST",
+    headers: {
+      apikey: config.serviceRoleKey,
+      Authorization: `Bearer ${config.serviceRoleKey}`,
+      "Content-Type": format.mimeType,
+      "Cache-Control": "public, max-age=86400, immutable",
+      "x-upsert": "true",
+    },
+    body: bytes as unknown as BodyInit,
+  });
+  if (!response.ok) return null;
+  return `${config.supabaseUrl}/storage/v1/object/public/${LINK_PREVIEWS_BUCKET}/${objectName}`;
 }
 
 async function verifyUserBearerToken(config: UnfurlConfig, token: string): Promise<string | null> {
@@ -1050,12 +1236,13 @@ async function writeCacheEntry(
   urlHash: string,
   normalizedUrl: string,
   preview: LinkPreviewPayload | null,
+  fetchFn: typeof fetch = fetch,
 ): Promise<void> {
   if (normalizedUrl.length < 8 || normalizedUrl.length > MAX_URL_LENGTH) return;
   const ttlSeconds = preview ? READY_CACHE_TTL_SECONDS : EMPTY_CACHE_TTL_SECONDS;
   const now = new Date();
   const expiresAt = new Date(now.getTime() + ttlSeconds * 1_000).toISOString();
-  await fetch(`${config.supabaseUrl}/rest/v1/link_preview_cache?on_conflict=url_hash`, {
+  await fetchFn(`${config.supabaseUrl}/rest/v1/link_preview_cache?on_conflict=url_hash`, {
     method: "POST",
     headers: {
       apikey: config.serviceRoleKey,
@@ -1074,8 +1261,12 @@ async function writeCacheEntry(
   }).catch(() => undefined);
 }
 
-async function consumeUnfurlQuota(config: UnfurlConfig, userId: string): Promise<boolean> {
-  const response = await fetch(`${config.supabaseUrl}/rest/v1/rpc/consume_link_unfurl_quota`, {
+export async function consumeUnfurlQuota(
+  config: UnfurlConfig,
+  userId: string,
+  fetchFn: typeof fetch = fetch,
+): Promise<boolean> {
+  const response = await fetchFn(`${config.supabaseUrl}/rest/v1/rpc/consume_link_unfurl_quota`, {
     method: "POST",
     headers: {
       apikey: config.serviceRoleKey,
@@ -1087,7 +1278,8 @@ async function consumeUnfurlQuota(config: UnfurlConfig, userId: string): Promise
       p_limit: RATE_LIMIT_PER_MINUTE,
     }),
   });
-  if (!response.ok) return true;
+  // Fail closed (`false`) if quota check cannot be verified (review F-04).
+  if (!response.ok) return false;
   const allowed = await response.json();
   return allowed === true;
 }

@@ -51,9 +51,14 @@ every candidate `og:image` URL is checked against a five-layer positive allowlis
    IMDS `169.254.0.0/16`, CGNAT `100.64.0.0/10`, multicast, broadcast, non-`2000::/3` IPv6 (`::1`,
    `::ffff:0:0/96`, `fc00::/7`, `fe80::/10`), Teredo, documentation/benchmark prefixes, and
    private IPv4 embeds inside `2002::/16` (6to4) and `64:ff9b::/96` (NAT64).
-5. **Content-Type allowlist & bounded streaming:** only `text/html` and `application/xhtml+xml`
-   responses are read; all other content types cancel the body stream immediately. Streaming stops
-   at `</head>` or `256 KiB` (`MAX_HTML_BYTES`) under a `4,000 ms` `AbortController` deadline.
+5. **Content-Type allowlist, bounded streaming & first-party thumbnail rehosting:** only
+   `text/html` and `application/xhtml+xml` responses are read; all other content types cancel the
+   body stream immediately. Streaming stops at `</head>` or `256 KiB` (`MAX_HTML_BYTES`) under a
+   `4,000 ms` `AbortController` deadline. Candidate `og:image` URLs are fetched by `unfurl-link`
+   under the exact same SSRF policy (`2 MiB` max, `3,000 ms` timeout), magic-byte-verified as
+   `JPEG`, `PNG`, `WebP`, or `GIF` (`sniffSafeRasterImage` — rejecting SVG/HTML polyglots), and
+   rehosted into the public `link-previews` Supabase Storage bucket so client devices make **zero**
+   requests to third-party servers even when rendering preview thumbnails.
 
 ### 2. Schema, caching, rate limiting, and full message lifecycle (`20261106120000_link_previews.sql`)
 

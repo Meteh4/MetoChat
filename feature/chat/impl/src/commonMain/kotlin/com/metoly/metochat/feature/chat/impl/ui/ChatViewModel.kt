@@ -664,7 +664,11 @@ internal class ChatViewModel(
                             if (latest.dismissedLinkPreviewUrl == candidateUrl) {
                                 latest.copy(composerLinkPreview = null)
                             } else {
-                                latest.copy(composerLinkPreview = resolved?.let(ComposerLinkPreviewUi::Loaded))
+                                latest.copy(
+                                    composerLinkPreview = resolved?.let { previewUi ->
+                                        ComposerLinkPreviewUi.Loaded(url = candidateUrl, preview = previewUi)
+                                    },
+                                )
                             }
                         }
                     }
@@ -1224,8 +1228,8 @@ internal class ChatViewModel(
         val firstUrl = if (local.attachments.isEmpty()) MessageLinks.firstPreviewableUrl(text) else null
         val isPreviewSuppressed = firstUrl != null && local.dismissedLinkPreviewUrl == firstUrl
         val optimisticPreview = (local.composerLinkPreview as? ComposerLinkPreviewUi.Loaded)
+            ?.takeIf { firstUrl != null && !isPreviewSuppressed && it.url == firstUrl }
             ?.preview
-            ?.takeIf { firstUrl != null && !isPreviewSuppressed }
             ?.toDomain()
         val drafts = buildDrafts(local.attachments, text)
             .map { draft ->

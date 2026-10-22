@@ -5,8 +5,10 @@
 
 import { deepEqual, equal, ok } from "node:assert/strict";
 import {
+  consumeUnfurlQuota,
   extractDisplayDomain,
   extractFirstHttpUrl,
+  fetchImageBytesSafely,
   isGlobalUnicastIpv4,
   isGlobalUnicastIpv6,
   isHostInAllowlist,
@@ -15,6 +17,7 @@ import {
   parseIpv6,
   parseLinkPreviewHtml,
   sanitizePlainMetadata,
+  sniffSafeRasterImage,
   SsrfBlockedError,
   unfurlUrlSafely,
   validateUrlSyntaxAndHost,
@@ -270,6 +273,68 @@ Deno.test("parseLinkPreviewHtml drops insecure HTTP og:image while keeping verif
     extractFirstHttpUrl("Check this (https://en.wikipedia.org/wiki/Kotlin_(programming_language)), awesome!"),
     "https://en.wikipedia.org/wiki/Kotlin_(programming_language)",
   );
+  equal(extractFirstHttpUrl("Phish: https://bank.example@evil.xyz/login"), null);
   equal(extractDisplayDomain(new URL("https://www.kotlinlang.org/docs")), "kotlinlang.org");
   equal(sanitizePlainMetadata("Hello\u202EWorld\n\tTest", 50), "HelloWorld Test");
+});
+
+Deno.test("sniffSafeRasterImage accepts JPEG/PNG/WebP/GIF magic headers, rejects SVG/HTML polyglots, rehosts thumbnails, and quota fails closed", async () => {
+  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+  deepEqual(sniffSafeRasterImage(pngBytes), { mimeType: "image/png", extension: "png" });
+
+  const svgPolyglot = new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>");
+  equal(sniffSafeRasterImage(svgPolyglot), null);
+
+  const fetched = await fetchImageBytesSafely(
+    "https://cdn.example.com/card.svg",
+    { allowedHostPatterns: ["*"], selfHostname: "project.supabase.co" },
+    {
+      dns: { resolveA: async () => ["93.184.216.34"], resolveAaaa: async () => [] },
+      fetchFn: async () =>
+        new Response(svgPolyglot, {
+          status: 200,
+          headers: { "content-type": "image/png" },
+        }),
+    },
+  );
+  equal(fetched, null);
+
+  const rehosted = await unfurlUrlSafely(
+    "https://blog.example.com/post",
+    {
+      allowedHostPatterns: ["*"],
+      selfHostname: "project.supabase.co",
+      rehostImage: async (_bytes, format, hash) =>
+        `https://project.supabase.co/storage/v1/object/public/link-previews/${hash}.${format.extension}`,
+    },
+    {
+      dns: { resolveA: async () => ["93.184.216.34"], resolveAaaa: async () => [] },
+      fetchFn: async (input) => {
+        if (String(input).endsWith("/hero.png")) {
+          return new Response(pngBytes, { status: 200, headers: { "content-type": "image/png" } });
+        }
+        return new Response(
+          `<html><head><title>Post</title><meta property="og:image" content="https://blog.example.com/hero.png" /></head></html>`,
+          { status: 200, headers: { "content-type": "text/html" } },
+        );
+      },
+    },
+  );
+  ok(rehosted?.image_url?.startsWith("https://project.supabase.co/storage/v1/object/public/link-previews/"));
+  ok(rehosted?.image_url?.endsWith(".png"));
+
+  // Fail closed when quota RPC fails with HTTP 500:
+  const quotaAllowed = await consumeUnfurlQuota(
+    {
+      supabaseUrl: "https://project.supabase.co",
+      serviceRoleKey: "key",
+      anonKey: "anon",
+      webhookSecret: null,
+      allowedHostPatterns: ["*"],
+      selfHostname: "project.supabase.co",
+    },
+    "00000000-0000-0000-0000-000000000001",
+    async () => new Response("Internal error", { status: 500 }),
+  );
+  equal(quotaAllowed, false);
 });

@@ -734,8 +734,11 @@ internal class OfflineFirstMessageRepository(
         if (!claimed) return
 
         applicationScope.launch {
+            delay(CLIENT_UNFURL_FALLBACK_DELAY)
             if (!network.isOnline.value) return@launch
+            if (messages.get(message.id.value)?.toDomain()?.linkPreview != null) return@launch
             backgroundUnfurlPermits.withPermit {
+                if (messages.get(message.id.value)?.toDomain()?.linkPreview != null) return@withPermit
                 suspendRunCatching {
                     remote.unfurlMessageLink(message.id.value)?.toDomain()
                 }.onSuccess { resolved ->
@@ -881,6 +884,7 @@ internal class OfflineFirstMessageRepository(
         /** Concurrent client-side `unfurl-link` message nudges. */
         private const val MAX_BACKGROUND_UNFURLS = 2
         private const val RECENT_UNFURL_HEAL_WINDOW = 5
+        private val CLIENT_UNFURL_FALLBACK_DELAY: Duration = 2.seconds
 
         /** One normal attempt plus one after re-uploading files the server reported missing. */
         private const val MAX_COMMIT_ATTEMPTS = 2

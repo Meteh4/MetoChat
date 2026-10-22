@@ -415,4 +415,40 @@ class ChatItemsMapperTest {
             formatLinkPreviewHeader("github.com", "GitHub.com"),
         )
     }
+
+    @Test
+    fun mentionsAndInlineLinksCoexistWithoutOverlappingSpans() {
+        val preview = LinkPreview(
+            url = "https://kotlinlang.org/",
+            domain = "kotlinlang.org",
+            title = "Kotlin",
+        )
+        val message = message(1, "peer", "2026-10-08T10:00:00Z").copy(
+            content = MessageContent.Text("Hey @Ada Lovelace, check https://kotlinlang.org!"),
+            mentions = listOf(UserId("ada")),
+            linkPreview = preview,
+        )
+
+        val item = buildChatItems(
+            timeline = MessageTimeline(
+                viewerId = UserId("ada"),
+                messages = listOf(message),
+                outgoing = emptyList(),
+                hasOlderMessages = false,
+                isLoaded = true,
+            ),
+            peerLastReadAt = null,
+            timeZone = TimeZone.UTC,
+            today = today,
+            mentionNames = mapOf("ada" to "Ada Lovelace"),
+        ).filterIsInstance<MessageItemUi>().single()
+
+        val body = item.body as MessageBodyUi.Text
+        assertEquals(listOf(MentionUi(start = 4, end = 17, isViewer = true)), body.mentions.toList())
+        assertEquals(
+            listOf(TextLinkUi(start = 25, end = 47, url = "https://kotlinlang.org")),
+            body.links.toList(),
+        )
+        assertEquals("Kotlin", body.linkPreview?.title)
+    }
 }
