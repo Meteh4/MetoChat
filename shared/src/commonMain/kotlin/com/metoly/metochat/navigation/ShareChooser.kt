@@ -101,12 +101,13 @@ internal fun ShareChooser(
     }
     val result = if (archive) archived else chats
     val page = (result as? AppResult.Success<PagedList<ConversationPreview>>)?.data
-    val rows = if (query.isNotBlank() && matches != null) matches!!.items else page?.items.orEmpty().filter { chat ->
+    val currentMatches = matches
+    val rows = if (query.isNotBlank() && currentMatches != null) currentMatches.items else page?.items.orEmpty().filter { chat ->
         val name = chat.title ?: chat.peer?.displayName ?: chat.peer?.username.orEmpty()
         name.contains(query.trim(), ignoreCase = true)
     }
-    val hasMore = if (query.isNotBlank() && matches != null) matches?.hasMore == true else page?.hasMore == true
-    val isSearching = query.isNotBlank() && matches == null && !searchFailed
+    val hasMore = if (query.isNotBlank() && currentMatches != null) currentMatches.hasMore else page?.hasMore == true
+    val isSearching = query.isNotBlank() && currentMatches == null && !searchFailed
     val canContinue = selected != null && rows.any { it.id.value == selected } &&
         (text.isNotBlank() || share.files.isNotEmpty()) && text.length <= MessageValidator.MAX_LENGTH
 
@@ -211,8 +212,8 @@ internal fun ShareChooser(
                         val list = if (archive) ConversationList.Archive else ConversationList.Chats
                         scope.launch {
                             try {
-                                if (term.isNotEmpty() && matches != null) {
-                                    val prior = matches!!
+                                val prior = matches
+                                if (term.isNotEmpty() && prior != null) {
                                     when (val next = search(term, prior.nextCursor, list)) {
                                         is AppResult.Success -> if (term == query.trim() && matches === prior) {
                                             matches = next.data.copy(items = prior.items + next.data.items)

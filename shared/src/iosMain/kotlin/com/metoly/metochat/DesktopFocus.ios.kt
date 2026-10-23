@@ -2,6 +2,7 @@
 
 package com.metoly.metochat
 
-import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.flowOf
 
-actual fun observeDesktopWindowFocus(): Flow<Boolean> = flow(true)
+actual fun observeDesktopWindowFocus(): Flow<Boolean> = flowOf(true)
