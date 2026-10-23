@@ -135,4 +135,21 @@ class MessageLinksTest {
         assertEquals(listOf("https://kotlinlang.org"), requestedUrls)
         assertEquals("Kotlin", (valid as AppResult.Success).data?.title)
     }
+
+    @Test
+    fun `internationalized Unicode and Punycode domains are accepted while fullwidth delimiter spoofing is blocked`() {
+        assertEquals(
+            "https://münchen.de/rathaus",
+            MessageLinks.firstPreviewableUrl("Visit https://münchen.de/rathaus!"),
+        )
+        assertEquals(
+            "https://örnek.com.tr/haber",
+            MessageLinks.firstPreviewableUrl("Haber: https://örnek.com.tr/haber."),
+        )
+        assertTrue(MessageLinks.isPreviewablePublicWebUrl("https://xn--mnchen-3ya.de/rathaus"))
+
+        // Fullwidth dot / fullwidth `@` homograph authority attacks must be rejected:
+        assertNull(MessageLinks.sanitizeOpenableUrl("https://127\u30020\u30020\u30021/admin"))
+        assertNull(MessageLinks.sanitizeOpenableUrl("https://bank.example\uFF20evil.example/login"))
+    }
 }

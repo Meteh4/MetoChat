@@ -23,7 +23,11 @@ import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.time.DateLabel
+import com.metoly.metochat.feature.chat.impl.ui.component.AccessibleLinkTarget
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LinkPreviewImageLayout
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.formatLinkPreviewHeader
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.resolveLinkPreviewImageLayout
+import com.metoly.metochat.feature.chat.impl.ui.component.resolveAccessibleLinkTargets
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -450,5 +454,62 @@ class ChatItemsMapperTest {
             body.links.toList(),
         )
         assertEquals("Kotlin", body.linkPreview?.title)
+    }
+
+    @Test
+    fun adaptiveImageLayoutBareLinkReplyQuotesAndMultiLinkAccessibilityTargetsResolveCleanly() {
+        assertEquals(LinkPreviewImageLayout.HeroBanner, resolveLinkPreviewImageLayout(1280f, 720f))
+        assertEquals(LinkPreviewImageLayout.HeroBanner, resolveLinkPreviewImageLayout(1200f, 630f))
+        assertEquals(LinkPreviewImageLayout.CompactThumbnail, resolveLinkPreviewImageLayout(640f, 640f))
+        assertEquals(LinkPreviewImageLayout.CompactThumbnail, resolveLinkPreviewImageLayout(720f, 1280f))
+        assertEquals(LinkPreviewImageLayout.Hidden, resolveLinkPreviewImageLayout(1f, 1f))
+
+        val bareYoutube = message(10, "peer", "2026-10-08T10:00:00Z").copy(
+            content = MessageContent.Text("https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M"),
+            linkPreview = LinkPreview(
+                url = "https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M",
+                domain = "youtu.be",
+                title = "Tame Impala - Loser (Official Video)",
+            ),
+        )
+        assertEquals("Tame Impala - Loser (Official Video)", bareYoutube.toReplyPreview().text)
+
+        val commentedYoutube = bareYoutube.copy(
+            content = MessageContent.Text("Listen to this track https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M"),
+        )
+        assertEquals(
+            "Listen to this track https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M",
+            commentedYoutube.toReplyPreview().text,
+        )
+
+        val multiLinkBody = MessageContent.Text(
+            "Compare https://github.com/JetBrains/kotlin with https://github.com/Meteh4/MetoChat and https://kotlinlang.org",
+        ).toBodyUi(
+            sentAt = sentAt,
+            timeZone = TimeZone.UTC,
+            linkPreview = LinkPreview(
+                url = "https://github.com/JetBrains/kotlin",
+                domain = "github.com",
+                title = "JetBrains/kotlin",
+            ),
+        ) as MessageBodyUi.Text
+
+        assertEquals(
+            listOf(
+                AccessibleLinkTarget(
+                    url = "https://github.com/JetBrains/kotlin",
+                    labelTarget = "github.com/JetBrains/kotlin",
+                ),
+                AccessibleLinkTarget(
+                    url = "https://github.com/Meteh4/MetoChat",
+                    labelTarget = "github.com/Meteh4/MetoChat",
+                ),
+                AccessibleLinkTarget(
+                    url = "https://kotlinlang.org",
+                    labelTarget = "kotlinlang.org",
+                ),
+            ),
+            resolveAccessibleLinkTargets(multiLinkBody),
+        )
     }
 }

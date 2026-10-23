@@ -136,6 +136,11 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
             title = "Kotlin Programming Language",
         )
         gate.complete(Unit)
+        runCurrent()
+
+        // Zero-flicker commit invariant (G-03): optimistic card stays visible at t=0ms before server unfurl lands.
+        assertEquals("Kotlin", timelines.last().messages.single().linkPreview?.title)
+
         advanceTimeBy(3_000)
         runCurrent()
 

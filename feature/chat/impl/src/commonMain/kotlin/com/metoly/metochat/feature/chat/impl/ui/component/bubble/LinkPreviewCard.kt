@@ -9,6 +9,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -37,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
@@ -58,31 +60,42 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private const val PRESSED_CARD_SCALE = 0.985f
-private const val DESCRIPTION_MAX_LINES_WITH_IMAGE = 2
-private const val DESCRIPTION_MAX_LINES_TEXT_ONLY = 3
+private const val DESCRIPTION_MAX_LINES_WITH_HERO = 2
+private const val DESCRIPTION_MAX_LINES_COMPACT = 3
+private const val LANDSCAPE_HERO_ASPECT_THRESHOLD = 1.25f
+private const val MIN_INTRINSIC_IMAGE_PX = 48f
 private val AccentStripeWidth = MetoSpacing.xxs
 private val HeaderGlyphSize = MetoSpacing.md
 
 /**
- * Rich bubble card for a server-unfurled Open Graph / HTML preview (ADR 0045).
+ * Adaptive image slot layout selected from the decoded raster image's intrinsic aspect ratio:
+ * - [HeroBanner]: full-width `140.dp` banner for landscape media (`aspectRatio >= 1.25f`, e.g.
+ *   16:9 YouTube HD, 1.91:1 Open Graph social cards, 2:1 article banners).
+ * - [CompactThumbnail]: crisp side-by-side `60.dp` rounded square thumbnail for `1:1` or portrait
+ *   art (`aspectRatio < 1.25f`, e.g. Spotify album art, GitHub avatars, portrait clips).
+ * - [Hidden]: collapsed cleanly when loading fails or when a legacy tiny tracking pixel slips in.
+ */
+internal enum class LinkPreviewImageLayout {
+    Hidden,
+    HeroBanner,
+    CompactThumbnail,
+}
+
+/**
+ * Rich adaptive bubble card for a server-unfurled Open Graph / oEmbed preview (ADR 0045).
  *
  * Visual & security properties:
- * - **Zero client HTML fetching:** renders strictly pre-validated `link_preview` JSON fields
- *   stored by the `unfurl-link` Edge Function.
+ * - **Zero client HTML or third-party fetches:** renders strictly pre-validated `link_preview` JSON
+ *   fields and first-party `link-previews` Storage thumbnails stored by `unfurl-link`.
  * - **Anti-spoofing domain eyebrow:** [LinkPreviewUi.domain] (derived from the actual verified URL
  *   host) is always drawn first without yielding space to [LinkPreviewUi.siteName], so an attacker
  *   cannot hide a phishing domain behind a long `og:site_name`.
- * - **Resilient hero image:** loads `https://` preview images at fixed height
- *   [MetoSpacing.messageLinkPreviewImageHeight] with [MetoShimmer] and collapses cleanly via
- *   [AnimatedVisibility] if the remote image fails to load.
- * - **Expressive tactile feedback:** shares one [MutableInteractionSource] whose press scale is
- *   applied strictly in `graphicsLayer` (R-COMP-17, R-COMP-24, R-MOT-4).
- *
- * @param preview immutable server-unfurled metadata to display.
- * @param enabled whether tapping the card opens the link in the browser (disabled while selecting
- *   messages or when an outgoing message failed).
- * @param onOpen invoked with the validated URL when the user taps the card.
- * @param modifier optional outer layout modifier applied once to the root container (R-COMP-9).
+ * - **Adaptive landscape / square presentation:** landscape images (`>= 1.25:1`) render as a
+ *   full-bleed top hero banner, whereas `1:1` / portrait images (Spotify, GitHub, SoundCloud)
+ *   render uncropped in a compact side-by-side `60.dp` thumbnail without cropping faces or art.
+ * - **Expressive tactile feedback:** shares one [MutableInteractionSource] driving both Material 3
+ *   bounded ripple ([LocalIndication]) and spring press scale in `graphicsLayer` (R-COMP-17,
+ *   R-COMP-24, R-MOT-3, R-MOT-4).
  */
 @Composable
 internal fun LinkPreviewCard(
@@ -105,7 +118,23 @@ internal fun LinkPreviewCard(
     val (verifiedDomain, secondarySiteName) = remember(preview.domain, preview.siteName) {
         formatLinkPreviewHeader(preview.domain, preview.siteName)
     }
-    val hasImage = !preview.imageUrl.isNullOrBlank()
+
+    val cleanImageUrl = preview.imageUrl?.takeIf { it.isNotBlank() }
+    val imageState = cleanImageUrl?.let { rememberPreviewImageState(it) }
+    val resolvedLayout = when (val current = imageState) {
+        null, is AsyncImagePainter.State.Error -> LinkPreviewImageLayout.Hidden
+        is AsyncImagePainter.State.Success -> {
+            val intrinsic = current.painter.intrinsicSize
+            if (intrinsic.isSpecified) {
+                resolveLinkPreviewImageLayout(intrinsic.width, intrinsic.height)
+            } else {
+                LinkPreviewImageLayout.HeroBanner
+            }
+        }
+        is AsyncImagePainter.State.Loading, AsyncImagePainter.State.Empty -> LinkPreviewImageLayout.CompactThumbnail
+    }
+    val showHeroBanner = resolvedLayout == LinkPreviewImageLayout.HeroBanner
+    val showCompactThumbnail = resolvedLayout == LinkPreviewImageLayout.CompactThumbnail
 
     Column(
         modifier = modifier
@@ -121,15 +150,36 @@ internal fun LinkPreviewCard(
             .defaultMinSize(minHeight = MetoSpacing.touchTarget)
             .clickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = LocalIndication.current,
                 enabled = enabled,
                 onClickLabel = openLabel,
                 role = Role.Button,
                 onClick = { onOpen(preview.url) },
             ),
     ) {
-        preview.imageUrl?.takeIf { it.isNotBlank() }?.let { imageUrl ->
-            LinkPreviewHeroImage(imageUrl = imageUrl)
+        AnimatedVisibility(
+            visible = showHeroBanner,
+            enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+            exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(MetoSpacing.messageLinkPreviewImageHeight)
+                    .background(colors.surfaceContainerHighest),
+            ) {
+                val success = imageState as? AsyncImagePainter.State.Success
+                if (success != null) {
+                    Image(
+                        painter = success.painter,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                } else {
+                    MetoShimmer(modifier = Modifier.fillMaxSize())
+                }
+            }
         }
         Row(
             modifier = Modifier
@@ -165,9 +215,34 @@ internal fun LinkPreviewCard(
                         text = description,
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
-                        maxLines = if (hasImage) DESCRIPTION_MAX_LINES_WITH_IMAGE else DESCRIPTION_MAX_LINES_TEXT_ONLY,
+                        maxLines = if (showHeroBanner) {
+                            DESCRIPTION_MAX_LINES_WITH_HERO
+                        } else {
+                            DESCRIPTION_MAX_LINES_COMPACT
+                        },
                         overflow = TextOverflow.Ellipsis,
                     )
+                }
+            }
+            if (showCompactThumbnail) {
+                Box(
+                    modifier = Modifier
+                        .padding(end = MetoSpacing.sm, top = MetoSpacing.sm, bottom = MetoSpacing.sm)
+                        .size(MetoSpacing.messageLinkPreviewThumbnailSize)
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(colors.surfaceContainerHighest),
+                ) {
+                    val success = imageState as? AsyncImagePainter.State.Success
+                    if (success != null) {
+                        Image(
+                            painter = success.painter,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    } else {
+                        MetoShimmer(modifier = Modifier.fillMaxSize())
+                    }
                 }
             }
         }
@@ -175,9 +250,8 @@ internal fun LinkPreviewCard(
 }
 
 @Composable
-private fun LinkPreviewHeroImage(imageUrl: String) {
+private fun rememberPreviewImageState(imageUrl: String): AsyncImagePainter.State {
     val context = LocalPlatformContext.current
-    val motion = MaterialTheme.motionScheme
     val request = remember(context, imageUrl) {
         ImageRequest.Builder(context)
             .data(imageUrl)
@@ -186,32 +260,7 @@ private fun LinkPreviewHeroImage(imageUrl: String) {
     }
     val painter = rememberAsyncImagePainter(request)
     val state by painter.state.collectAsStateWithLifecycle()
-
-    AnimatedVisibility(
-        visible = state !is AsyncImagePainter.State.Error,
-        enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
-        exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(MetoSpacing.messageLinkPreviewImageHeight)
-                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
-        ) {
-            when (val current = state) {
-                is AsyncImagePainter.State.Success -> Image(
-                    painter = current.painter,
-                    contentDescription = null,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                is AsyncImagePainter.State.Loading,
-                AsyncImagePainter.State.Empty,
-                is AsyncImagePainter.State.Error,
-                -> MetoShimmer(modifier = Modifier.fillMaxSize())
-            }
-        }
-    }
+    return state
 }
 
 @Composable
@@ -257,6 +306,26 @@ private fun LinkDomainRow(
             tint = colors.primary,
             modifier = Modifier.size(HeaderGlyphSize),
         )
+    }
+}
+
+/**
+ * Pure aspect-ratio classifier for adaptive link preview thumbnails (R-COMP-39):
+ * drops sub-48px tracking pixels, keeps `1:1` / portrait art in a crisp `60.dp` thumbnail, and
+ * promotes landscape banners (`>= 1.25:1`) to full-bleed hero banners.
+ */
+internal fun resolveLinkPreviewImageLayout(
+    widthPx: Float,
+    heightPx: Float,
+): LinkPreviewImageLayout {
+    if (widthPx <= 0f || heightPx <= 0f) return LinkPreviewImageLayout.Hidden
+    if (widthPx < MIN_INTRINSIC_IMAGE_PX && heightPx < MIN_INTRINSIC_IMAGE_PX) {
+        return LinkPreviewImageLayout.Hidden
+    }
+    return if (widthPx / heightPx >= LANDSCAPE_HERO_ASPECT_THRESHOLD) {
+        LinkPreviewImageLayout.HeroBanner
+    } else {
+        LinkPreviewImageLayout.CompactThumbnail
     }
 }
 

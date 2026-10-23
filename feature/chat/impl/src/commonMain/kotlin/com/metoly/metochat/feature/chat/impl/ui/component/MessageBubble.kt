@@ -30,6 +30,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +65,7 @@ import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_link_open_domain
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_delete
@@ -99,6 +101,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -196,10 +199,10 @@ internal fun MessageBubble(
     )
     val replyActionLabel = stringResource(Res.string.chat_reply_swipe_hint)
     val textBody = message.body as? MessageBodyUi.Text
-    val primaryLinkUrl = textBody?.linkPreview?.url ?: textBody?.links?.firstOrNull()?.url
-    val primaryLinkLabel = primaryLinkUrl?.let { url ->
-        stringResource(Res.string.chat_link_open_domain, textBody?.linkPreview?.domain ?: url)
-    }
+    val linkAccessibilityActions = rememberLinkAccessibilityActions(
+        textBody = textBody,
+        onOpenLink = callbacks.onOpenLink,
+    )
     // The highlight is colour and weight, which a screen reader cannot see; when the message calls
     // the reader by name, say so once, as a state of the bubble (F-19).
     val mentionsViewer = textBody?.mentions?.any { it.isViewer } == true
@@ -279,13 +282,8 @@ internal fun MessageBubble(
                                         },
                                     )
                                 }
-                                if (primaryLinkUrl != null && primaryLinkLabel != null && isActive && !isFailed && !isSelectionMode) {
-                                    add(
-                                        CustomAccessibilityAction(primaryLinkLabel) {
-                                            callbacks.onOpenLink(primaryLinkUrl)
-                                            true
-                                        },
-                                    )
+                                if (isActive && !isFailed && !isSelectionMode) {
+                                    addAll(linkAccessibilityActions)
                                 }
                             }
                         },
@@ -768,4 +766,85 @@ private fun DeletedBody(isMine: Boolean, time: String, contentColor: Color) {
         }
         MessageMeta(time, null, false, contentColor, Modifier.align(Alignment.End))
     }
+}
+
+@Immutable
+@Serializable
+internal data class AccessibleLinkTarget(
+    val url: String,
+    val labelTarget: String,
+)
+
+@Composable
+private fun rememberLinkAccessibilityActions(
+    textBody: MessageBodyUi.Text?,
+    onOpenLink: (String) -> Unit,
+): List<CustomAccessibilityAction> {
+    if (textBody == null) return emptyList()
+    val currentOnOpenLink by rememberUpdatedState(onOpenLink)
+    val targets = remember(textBody) { resolveAccessibleLinkTargets(textBody) }
+    if (targets.isEmpty()) return emptyList()
+    return targets.map { target ->
+        val label = stringResource(Res.string.chat_link_open_domain, target.labelTarget)
+        CustomAccessibilityAction(label) {
+            currentOnOpenLink(target.url)
+            true
+        }
+    }
+}
+
+private const val MAX_ACCESSIBLE_PATH_HINT_LENGTH = 28
+
+/**
+ * Resolves all distinct openable URLs in [textBody] in reading order so TalkBack / VoiceOver users
+ * can open every link in a multi-link message, disambiguating labels when multiple links share the
+ * same host.
+ */
+internal fun resolveAccessibleLinkTargets(textBody: MessageBodyUi.Text): List<AccessibleLinkTarget> {
+    if (textBody.linkPreview == null && textBody.links.isEmpty()) return emptyList()
+
+    val rawEntries = ArrayList<Pair<String, String>>(textBody.links.size + 1)
+    val seenNormalized = HashSet<String>(textBody.links.size + 1)
+
+    textBody.linkPreview?.let { preview ->
+        seenNormalized += normalizeUrlForDedup(preview.url)
+        textBody.links.firstOrNull()?.let { firstSpan -> seenNormalized += normalizeUrlForDedup(firstSpan.url) }
+        rawEntries += preview.url to preview.domain
+    }
+
+    textBody.links.forEach { span ->
+        if (seenNormalized.add(normalizeUrlForDedup(span.url))) {
+            rawEntries += span.url to (MessageLinks.extractDisplayDomain(span.url) ?: span.url)
+        }
+    }
+
+    val domainCounts = rawEntries.groupingBy { (_, domain) -> domain }.eachCount()
+    return rawEntries.map { (url, domain) ->
+        val label = if ((domainCounts[domain] ?: 0) > 1) {
+            compactUrlLabel(url, domain)
+        } else {
+            domain
+        }
+        AccessibleLinkTarget(url = url, labelTarget = label)
+    }
+}
+
+private fun normalizeUrlForDedup(url: String): String = url.trim().trimEnd('/')
+
+private fun compactUrlLabel(url: String, domain: String): String {
+    val schemeSep = url.indexOf("://")
+    val afterHost = if (schemeSep >= 0) {
+        val rest = url.substring(schemeSep + 3)
+        val slash = rest.indexOf('/')
+        if (slash >= 0) rest.substring(slash).trimEnd('/') else ""
+    } else {
+        ""
+    }
+    if (afterHost.isEmpty()) return domain
+    val clipped = if (afterHost.length <= MAX_ACCESSIBLE_PATH_HINT_LENGTH) {
+        afterHost
+    } else {
+        afterHost.substring(0, MAX_ACCESSIBLE_PATH_HINT_LENGTH - 1) + "…"
+    }
+    return "$domain$clipped"
 }

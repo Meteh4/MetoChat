@@ -315,8 +315,9 @@ internal class SupabasePresenceRepository(
             } else {
                 cache.values
                     .asSequence()
-                    .filter { it.presence.isOnline && it.leaseExpiresAt != null }
-                    .minOfOrNull { it.leaseExpiresAt!! }
+                    .filter { it.presence.isOnline }
+                    .mapNotNull { it.leaseExpiresAt }
+                    .minOrNull()
             }
         }
             .distinctUntilChanged()

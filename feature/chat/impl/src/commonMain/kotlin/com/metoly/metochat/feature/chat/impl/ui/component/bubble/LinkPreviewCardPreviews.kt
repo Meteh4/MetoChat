@@ -34,6 +34,14 @@ private val SampleMinimalPreview = LinkPreviewUi(
     description = null,
 )
 
+private val SampleSpotifyTrackPreview = LinkPreviewUi(
+    url = "https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC",
+    domain = "open.spotify.com",
+    siteName = "Spotify",
+    title = "Tame Impala — Loser",
+    description = "Song · Tame Impala · 2025",
+)
+
 @Preview(name = "Link Preview Cards — Light")
 @Composable
 private fun LinkPreviewCardLightPreview() {
@@ -60,6 +68,17 @@ private fun LinkPreviewCardLightPreview() {
                 ) {
                     LinkPreviewCard(
                         preview = SampleMinimalPreview,
+                        enabled = true,
+                        onOpen = {},
+                        modifier = Modifier.padding(MetoSpacing.sm),
+                    )
+                }
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = MaterialTheme.shapes.extraLarge,
+                ) {
+                    LinkPreviewCard(
+                        preview = SampleSpotifyTrackPreview,
                         enabled = true,
                         onOpen = {},
                         modifier = Modifier.padding(MetoSpacing.sm),

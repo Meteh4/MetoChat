@@ -704,14 +704,28 @@ internal class OfflineFirstMessageRepository(
             }
             // Stored first: the timeline never shows the message twice or not at all.
             val storedDomain = stored.toDomain()
+            val outgoingPreview = store.outgoing.value.firstOrNull { it.clientId == clientId }?.linkPreview
             if (plan.request.suppressLinkPreview) {
                 attemptedUnfurlMessageIds.update { it + storedDomain.id.value }
             }
-            store.pager.insert(listOf(storedDomain.toEntity()))
+            val mergedLocal = if (
+                storedDomain.linkPreview == null &&
+                !plan.request.suppressLinkPreview &&
+                outgoingPreview != null
+            ) {
+                storedDomain.copy(linkPreview = outgoingPreview)
+            } else {
+                storedDomain
+            }
+            store.pager.insert(listOf(mergedLocal.toEntity()))
             store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
             store.deliveries.update { it - clientId }
             outbox.remove(store.userId, clientId)
-            scheduleMessageUnfurlIfNeeded(storedDomain, suppressLinkPreview = plan.request.suppressLinkPreview)
+            scheduleMessageUnfurlIfNeeded(
+                message = storedDomain,
+                suppressLinkPreview = plan.request.suppressLinkPreview,
+                optimisticFallback = outgoingPreview,
+            )
         }
         withContext(NonCancellable) { deleteScratchFiles(clientId, plan) }
     }
@@ -721,7 +735,11 @@ internal class OfflineFirstMessageRepository(
      * has not yet populated `link_preview` (for example before `pg_net` finishes or in environments
      * without Vault webhook secrets), nudges `unfurl-link` in the background and stores the result.
      */
-    private fun scheduleMessageUnfurlIfNeeded(message: Message, suppressLinkPreview: Boolean) {
+    private fun scheduleMessageUnfurlIfNeeded(
+        message: Message,
+        suppressLinkPreview: Boolean,
+        optimisticFallback: LinkPreview? = null,
+    ) {
         if (suppressLinkPreview || message.linkPreview != null) return
         val textContent = message.content as? MessageContent.Text ?: return
         if (MessageLinks.firstPreviewableUrl(textContent.body) == null) return
@@ -739,16 +757,19 @@ internal class OfflineFirstMessageRepository(
         applicationScope.launch {
             delay(CLIENT_UNFURL_FALLBACK_DELAY)
             if (!network.isOnline.value) return@launch
-            if (messages.get(message.id.value)?.toDomain()?.linkPreview != null) return@launch
+            val preCheck = messages.get(message.id.value)?.toDomain()?.linkPreview
+            if (preCheck != null && preCheck != optimisticFallback) return@launch
             backgroundUnfurlPermits.withPermit {
-                if (messages.get(message.id.value)?.toDomain()?.linkPreview != null) return@withPermit
+                val underPermit = messages.get(message.id.value)?.toDomain()?.linkPreview
+                if (underPermit != null && underPermit != optimisticFallback) return@withPermit
                 suspendRunCatching {
                     remote.unfurlMessageLink(message.id.value)?.toDomain()
                 }.onSuccess { resolved ->
                     if (resolved != null) {
                         transactions.write {
                             val fresh = messages.get(message.id.value)?.toDomain() ?: return@write
-                            if (fresh.content == message.content && fresh.linkPreview == null) {
+                            val canReplace = fresh.linkPreview == null || fresh.linkPreview == optimisticFallback
+                            if (fresh.content == message.content && canReplace) {
                                 messages.upsert(listOf(fresh.copy(linkPreview = resolved).toEntity()))
                             }
                         }

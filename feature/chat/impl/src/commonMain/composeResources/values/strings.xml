@@ -119,6 +119,7 @@
     <string name="chat_action_save_edit">Save</string>
     <string name="chat_actions_reply">Reply</string>
     <string name="chat_actions_copy">Copy</string>
+    <string name="chat_actions_copy_link">Copy link</string>
     <string name="chat_actions_open_in_viewer">Open in full screen</string>
     <string name="chat_actions_edit">Edit</string>
     <string name="chat_actions_edit_offline_reason">Editing needs a connection.</string>

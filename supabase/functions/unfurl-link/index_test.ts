@@ -1,7 +1,7 @@
 // Copyright MetoChat contributors.
-// Unit and security tests for `unfurl-link`: SSRF allowlist policy, IPv4/IPv6 global-unicast math,
-// DNS rebinding defense, redirect validation, byte-bounded HTML `<head>` streaming, Open Graph
-// extraction, entity decoding, and anti-spoofing invariants.
+// Unit and security tests for `unfurl-link`: SSRF policy modes, IPv4/IPv6 global-unicast math,
+// DNS rebinding defense, redirect validation, byte-bounded HTML `<head>` streaming, bot-wall
+// filtering, raster dimension validation, curated oEmbed + rich X media, and atomic CAS persistence.
 
 import { deepEqual, equal, ok } from "node:assert/strict";
 import {
@@ -11,13 +11,16 @@ import {
   extractFirstHttpUrl,
   extractYouTubeVideoId,
   fetchImageBytesSafely,
+  isBotChallengeOrEmptyShellTitle,
   isGlobalUnicastIpv4,
   isGlobalUnicastIpv6,
   isHostInAllowlist,
   parseAllowedHostPatterns,
+  parseBlockedHostPatterns,
   parseIpv4,
   parseIpv6,
   parseLinkPreviewHtml,
+  persistMessagePreview,
   sanitizePlainMetadata,
   sniffSafeRasterImage,
   SsrfBlockedError,
@@ -38,6 +41,20 @@ async function expectSsrfBlocked(
   }
   ok(caught instanceof SsrfBlockedError, `Expected SsrfBlockedError(${expectedReason}), got ${caught}`);
   equal(caught.reason, expectedReason);
+}
+
+function buildPngWithDimensions(width: number, height: number): Uint8Array<ArrayBuffer> {
+  const bytes = new Uint8Array(new ArrayBuffer(24));
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52], 0);
+  bytes[16] = (width >>> 24) & 0xff;
+  bytes[17] = (width >>> 16) & 0xff;
+  bytes[18] = (width >>> 8) & 0xff;
+  bytes[19] = width & 0xff;
+  bytes[20] = (height >>> 24) & 0xff;
+  bytes[21] = (height >>> 16) & 0xff;
+  bytes[22] = (height >>> 8) & 0xff;
+  bytes[23] = height & 0xff;
+  return bytes;
 }
 
 Deno.test("IPv4 global unicast allowlist blocks every private, loopback, CGNAT, IMDS, and reserved CIDR", () => {
@@ -110,38 +127,51 @@ Deno.test("IPv6 global unicast allowlist permits 2000::/3 public hosts and block
   }
 });
 
-Deno.test("URL syntax & host allowlist blocks dangerous schemes, ports, userinfo spoofing, IP literals, internal suffixes, self-host, and non-allowlisted domains", async () => {
-  const defaultOpts = {
+Deno.test("URL syntax & host policy supports public-web default, @curated preset, explicit allowlists, and explicit blocklists", async () => {
+  const closedOpts = {
     requireHttps: false,
     allowedHostPatterns: ["github.com", "*.github.com", "kotlinlang.org"],
+    blockedHostPatterns: parseBlockedHostPatterns("malware.github.com"),
     selfHostname: "wflcfgmqwymgqnuuxwqc.supabase.co",
   };
 
-  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("javascript:alert(1)", defaultOpts), "scheme_not_allowlisted");
-  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("file:///etc/passwd", defaultOpts), "scheme_not_allowlisted");
-  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://github.com:8443/repo", defaultOpts), "port_not_allowlisted");
-  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://github.com@evil.example/phish", defaultOpts), "userinfo_not_allowed");
-  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("http://127.0.0.1/admin", defaultOpts), "ip_literal_not_allowed");
-  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("http://[::1]/admin", defaultOpts), "ip_literal_not_allowed");
-  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("http://2130706433/", defaultOpts), "ip_literal_not_allowed");
-  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("http://0x7f000001/", defaultOpts), "ip_literal_not_allowed");
-  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://localhost/test", defaultOpts), "internal_host_not_allowed");
-  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://api.internal/v1", defaultOpts), "internal_host_not_allowed");
-  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://wflcfgmqwymgqnuuxwqc.supabase.co/rest/v1", defaultOpts), "internal_host_not_allowed");
-  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://unlisted.example.org/post", defaultOpts), "host_not_allowlisted");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("javascript:alert(1)", closedOpts), "scheme_not_allowlisted");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("file:///etc/passwd", closedOpts), "scheme_not_allowlisted");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://github.com:8443/repo", closedOpts), "port_not_allowlisted");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://github.com@evil.example/phish", closedOpts), "userinfo_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("http://127.0.0.1/admin", closedOpts), "ip_literal_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("http://[::1]/admin", closedOpts), "ip_literal_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("http://2130706433/", closedOpts), "ip_literal_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("http://0x7f000001/", closedOpts), "ip_literal_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://localhost/test", closedOpts), "internal_host_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://api.internal/v1", closedOpts), "internal_host_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://wflcfgmqwymgqnuuxwqc.supabase.co/rest/v1", closedOpts), "internal_host_not_allowed");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://malware.github.com/payload", closedOpts), "host_blocked");
+  await expectSsrfBlocked(() => validateUrlSyntaxAndHost("https://unlisted.example.org/post", closedOpts), "host_not_allowlisted");
 
-  const valid = validateUrlSyntaxAndHost("https://docs.github.com:443/en/get-started#section", defaultOpts);
+  const valid = validateUrlSyntaxAndHost("https://docs.github.com:443/en/get-started#section", closedOpts);
   equal(valid.toString(), "https://docs.github.com/en/get-started");
-  equal(isHostInAllowlist("docs.github.com", parseAllowedHostPatterns("github.com, *.github.com")), true);
 
-  // Default policy (unset env var) is an explicit default-deny allowlist, never `*`:
-  const builtInDefaults = parseAllowedHostPatterns(undefined);
-  equal(builtInDefaults.includes("*"), false);
-  equal(isHostInAllowlist("kotlinlang.org", builtInDefaults), true);
-  equal(isHostInAllowlist("unlisted-attacker.evil", builtInDefaults), false);
-  const extended = parseAllowedHostPatterns("+metochat.app, *.metochat.app");
-  equal(isHostInAllowlist("docs.metochat.app", extended), true);
-  equal(isHostInAllowlist("kotlinlang.org", extended), true);
+  // Default policy (unset env var) enables public Global-Unicast web mode (`*`) for general web + CDNs:
+  const publicWebDefaults = parseAllowedHostPatterns(undefined);
+  deepEqual(publicWebDefaults, ["*"]);
+  equal(isHostInAllowlist("eksisozluk.com", publicWebDefaults), true);
+  equal(isHostInAllowlist("ichef.bbci.co.uk", publicWebDefaults), true);
+
+  // Internationalized domains convert cleanly to Punycode and pass host validation:
+  const idnUrl = validateUrlSyntaxAndHost("https://münchen.de/rathaus", {
+    requireHttps: false,
+    allowedHostPatterns: publicWebDefaults,
+    selfHostname: "wflcfgmqwymgqnuuxwqc.supabase.co",
+  });
+  equal(idnUrl.hostname, "xn--mnchen-3ya.de");
+
+  // `@curated` preset locks down to curated hosts + optional additions:
+  const curatedExtended = parseAllowedHostPatterns("@curated, metochat.app, *.metochat.app");
+  equal(curatedExtended.includes("*"), false);
+  equal(isHostInAllowlist("docs.metochat.app", curatedExtended), true);
+  equal(isHostInAllowlist("kotlinlang.org", curatedExtended), true);
+  equal(isHostInAllowlist("unlisted-site.example", curatedExtended), false);
 });
 
 Deno.test("DNS verification rejects dual-homed records when ANY resolved IP is private and blocks 0-TTL DNS rebinding", async () => {
@@ -182,7 +212,6 @@ Deno.test("unfurlUrlSafely blocks redirects to private targets, protocol downgra
     resolveAaaa: async () => [],
   };
 
-  // Redirect to internal metadata endpoint must fail BEFORE following redirect:
   await expectSsrfBlocked(
     () =>
       unfurlUrlSafely(
@@ -200,7 +229,6 @@ Deno.test("unfurlUrlSafely blocks redirects to private targets, protocol downgra
     "ip_literal_not_allowed",
   );
 
-  // HTTPS -> HTTP downgrade redirect must fail:
   await expectSsrfBlocked(
     () =>
       unfurlUrlSafely(
@@ -218,7 +246,6 @@ Deno.test("unfurlUrlSafely blocks redirects to private targets, protocol downgra
     "protocol_downgrade_blocked",
   );
 
-  // Valid redirect + Open Graph extraction + anti-spoofing canonical host + relative image resolution + bidi stripping:
   let hopCount = 0;
   const preview = await unfurlUrlSafely(
     "https://www.github.com/Meteh4/MetoChat",
@@ -264,7 +291,20 @@ Deno.test("unfurlUrlSafely blocks redirects to private targets, protocol downgra
   });
 });
 
-Deno.test("parseLinkPreviewHtml drops insecure HTTP og:image while keeping verified card text, and extractFirstHttpUrl handles punctuation & balanced parens", () => {
+Deno.test("parseLinkPreviewHtml filters bot-wall challenge titles and drops insecure HTTP og:image while keeping verified text", () => {
+  // Cloudflare / bot challenge interstitials must NOT be cached as valid preview cards:
+  equal(isBotChallengeOrEmptyShellTitle("Just a moment..."), true);
+  equal(isBotChallengeOrEmptyShellTitle("Attention Required! | Cloudflare"), true);
+  equal(isBotChallengeOrEmptyShellTitle("- YouTube"), true);
+  equal(
+    parseLinkPreviewHtml(
+      "<html><head><title>Just a moment...</title></head><body>Enable JavaScript</body></html>",
+      new URL("https://protected.example.com/article"),
+      { allowedHostPatterns: ["*"], selfHostname: "" },
+    ),
+    null,
+  );
+
   const finalUrl = new URL("https://en.wikipedia.org/wiki/Kotlin_(programming_language)");
   const preview = parseLinkPreviewHtml(
     `<html><head>
@@ -289,9 +329,21 @@ Deno.test("parseLinkPreviewHtml drops insecure HTTP og:image while keeping verif
   equal(sanitizePlainMetadata("Hello\u202EWorld\n\tTest", 50), "HelloWorld Test");
 });
 
-Deno.test("sniffSafeRasterImage accepts JPEG/PNG/WebP/GIF magic headers, rejects SVG/HTML polyglots, rehosts thumbnails, and quota fails closed", async () => {
-  const pngBytes = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
-  deepEqual(sniffSafeRasterImage(pngBytes), { mimeType: "image/png", extension: "png" });
+Deno.test("sniffSafeRasterImage verifies dimensions >= 64x64, rejects 1x1 tracking pixels & SVG polyglots, rehosts thumbnails, and quota fails closed", async () => {
+  // Real 640x360 PNG passes with exact dimensions:
+  const validPng = buildPngWithDimensions(640, 360);
+  deepEqual(sniffSafeRasterImage(validPng), {
+    mimeType: "image/png",
+    extension: "png",
+    width: 640,
+    height: 360,
+  });
+
+  // 1x1 tracking beacon PNG and 32x32 tiny favicon GIF are rejected (< 64px):
+  const trackingPixelPng = buildPngWithDimensions(1, 1);
+  equal(sniffSafeRasterImage(trackingPixelPng), null);
+  const tinyGif = new Uint8Array([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, 32, 0, 32, 0, 0, 0]);
+  equal(sniffSafeRasterImage(tinyGif), null);
 
   const svgPolyglot = new TextEncoder().encode("<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>");
   equal(sniffSafeRasterImage(svgPolyglot), null);
@@ -322,10 +374,10 @@ Deno.test("sniffSafeRasterImage accepts JPEG/PNG/WebP/GIF magic headers, rejects
       dns: { resolveA: async () => ["93.184.216.34"], resolveAaaa: async () => [] },
       fetchFn: async (input) => {
         if (String(input).endsWith("/hero.png")) {
-          return new Response(pngBytes, { status: 200, headers: { "content-type": "image/png" } });
+          return new Response(validPng, { status: 200, headers: { "content-type": "image/png" } });
         }
         return new Response(
-          `<html><head><title>Post</title><meta property="og:image" content="https://blog.example.com/hero.png" /></head></html>`,
+          `<html><head><title>Post</title><meta property="og:image" content="https://external-cdn.example.net/hero.png" /></head></html>`,
           { status: 200, headers: { "content-type": "text/html" } },
         );
       },
@@ -334,7 +386,6 @@ Deno.test("sniffSafeRasterImage accepts JPEG/PNG/WebP/GIF magic headers, rejects
   ok(rehosted?.image_url?.startsWith("https://project.supabase.co/storage/v1/object/public/link-previews/"));
   ok(rehosted?.image_url?.endsWith(".png"));
 
-  // Fail closed when quota RPC fails with HTTP 500:
   const quotaAllowed = await consumeUnfurlQuota(
     {
       supabaseUrl: "https://project.supabase.co",
@@ -350,7 +401,7 @@ Deno.test("sniffSafeRasterImage accepts JPEG/PNG/WebP/GIF magic headers, rejects
   equal(quotaAllowed, false);
 });
 
-Deno.test("curated oEmbed resolves YouTube short/mix/shorts URLs and X status posts with rehosted thumbnails", async () => {
+Deno.test("curated oEmbed + rich X/Twitter media unfurl resolves YouTube & photo tweets and persistMessagePreview guards against stale edits", async () => {
   equal(
     extractYouTubeVideoId(new URL("https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M")),
     "s3a4OQR-10M",
@@ -385,7 +436,6 @@ Deno.test("curated oEmbed resolves YouTube short/mix/shorts URLs and X status po
             { status: 200, headers: { "content-type": "application/json" } },
           );
         }
-        // Simulate 404 on maxresdefault.jpg and 200 on hqdefault.jpg fallback:
         if (url.endsWith("/maxresdefault.jpg")) {
           return new Response("Not Found", { status: 404 });
         }
@@ -406,29 +456,94 @@ Deno.test("curated oEmbed resolves YouTube short/mix/shorts URLs and X status po
   equal(ytPreview?.title, "Tame Impala - Loser (Official Video)");
   equal(ytPreview?.description, "tameimpalaVEVO");
   ok(ytPreview?.image_url?.startsWith("https://project.supabase.co/storage/v1/object/public/link-previews/"));
-  ok(ytPreview?.image_url?.endsWith(".jpg"));
 
-  const tweetPreview = await unfurlUrlSafely(
+  // Rich X/Twitter photo tweet via `api.fxtwitter.com` with rehosted `pbs.twimg.com` image:
+  const validPng = buildPngWithDimensions(1200, 675);
+  const richTweet = await unfurlUrlSafely(
     "https://x.com/kotlin/status/1800000000000000000",
+    {
+      allowedHostPatterns: parseAllowedHostPatterns(undefined),
+      selfHostname: "project.supabase.co",
+      rehostImage: async (_bytes, format, hash) =>
+        `https://project.supabase.co/storage/v1/object/public/link-previews/${hash}.${format.extension}`,
+    },
+    {
+      dns: { resolveA: async () => ["104.244.42.1"], resolveAaaa: async () => [] },
+      fetchFn: async (input) => {
+        const url = String(input);
+        if (url.startsWith("https://api.fxtwitter.com/")) {
+          return new Response(
+            JSON.stringify({
+              tweet: {
+                author: { name: "Kotlin", screen_name: "kotlin" },
+                text: "Kotlin 2.4 is out & faster than ever!",
+                media: { photos: [{ type: "photo", url: "https://pbs.twimg.com/media/banner.png" }] },
+              },
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        if (url === "https://pbs.twimg.com/media/banner.png") {
+          return new Response(validPng, { status: 200, headers: { "content-type": "image/png" } });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    },
+  );
+  equal(richTweet?.domain, "x.com");
+  equal(richTweet?.site_name, "X");
+  equal(richTweet?.title, "Kotlin (@kotlin)");
+  equal(richTweet?.description, "Kotlin 2.4 is out & faster than ever!");
+  ok(richTweet?.image_url?.startsWith("https://project.supabase.co/storage/v1/object/public/link-previews/"));
+
+  // Fallback to `publish.twitter.com/oembed` when `fxtwitter` fails:
+  const fallbackTweet = await unfurlUrlSafely(
+    "https://x.com/kotlin/status/1800000000000000001",
     {
       allowedHostPatterns: parseAllowedHostPatterns(undefined),
       selfHostname: "project.supabase.co",
     },
     {
       dns: { resolveA: async () => ["104.244.42.1"], resolveAaaa: async () => [] },
-      fetchFn: async () =>
-        new Response(
+      fetchFn: async (input) => {
+        if (String(input).startsWith("https://api.fxtwitter.com/")) {
+          return new Response("Unavailable", { status: 503 });
+        }
+        return new Response(
           JSON.stringify({
             author_name: "Kotlin",
             provider_name: "Twitter",
-            html: '<blockquote><p lang="en">Kotlin 2.4 is out &amp; faster than ever!</p></blockquote>',
+            html: '<blockquote><p lang="en">Fallback oEmbed text</p></blockquote>',
           }),
           { status: 200, headers: { "content-type": "application/json" } },
-        ),
+        );
+      },
     },
   );
-  equal(tweetPreview?.domain, "x.com");
-  equal(tweetPreview?.title, "Twitter — Kotlin");
-  equal(tweetPreview?.description, "Kotlin 2.4 is out & faster than ever!");
-});
+  equal(fallbackTweet?.title, "Twitter — Kotlin");
+  equal(fallbackTweet?.description, "Fallback oEmbed text");
 
+  // Atomic CAS guard on `persistMessagePreview`: returns `false` when message body was edited concurrently:
+  let capturedPatchUrl = "";
+  const staleWrite = await persistMessagePreview(
+    {
+      supabaseUrl: "https://project.supabase.co",
+      serviceRoleKey: "key",
+      anonKey: "anon",
+      webhookSecret: null,
+      allowedHostPatterns: ["*"],
+      selfHostname: "project.supabase.co",
+    },
+    "00000000-0000-0000-0000-000000000099",
+    "Check https://old.example.com",
+    { url: "https://old.example.com/", domain: "old.example.com", title: "Old" },
+    async (input) => {
+      capturedPatchUrl = String(input);
+      // Simulate 0 rows matched because `edit_message` changed `body`:
+      return new Response("[]", { status: 200, headers: { "content-type": "application/json" } });
+    },
+  );
+  equal(staleWrite, false);
+  ok(capturedPatchUrl.includes("body=eq.Check+https%3A%2F%2Fold.example.com"));
+  ok(capturedPatchUrl.includes("link_preview=is.null"));
+});

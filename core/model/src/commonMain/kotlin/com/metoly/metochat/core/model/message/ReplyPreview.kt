@@ -30,7 +30,10 @@ public data class ReplyPreview(
 public fun Message.toReplyPreview(maxTextLength: Int = ReplyPreviewDefaults.MAX_TEXT_LENGTH): ReplyPreview {
     val content = this.content
     val text = when (content) {
-        is MessageContent.Text -> content.body
+        is MessageContent.Text -> {
+            val previewTitle = linkPreview?.title?.trim()?.takeIf { it.isNotEmpty() }
+            if (previewTitle != null && isSingleHttpToken(content.body)) previewTitle else content.body
+        }
         is MessageContent.Image -> content.caption
         is MessageContent.MultiImage -> content.caption
         is MessageContent.Video -> content.caption
@@ -70,4 +73,10 @@ public fun Message.toReplyPreview(maxTextLength: Int = ReplyPreviewDefaults.MAX_
 public object ReplyPreviewDefaults {
     /** The server shortens quoted texts to the same length. */
     public const val MAX_TEXT_LENGTH: Int = 200
+}
+
+private fun isSingleHttpToken(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed.any(Char::isWhitespace)) return false
+    return trimmed.startsWith("https://", ignoreCase = true) || trimmed.startsWith("http://", ignoreCase = true)
 }

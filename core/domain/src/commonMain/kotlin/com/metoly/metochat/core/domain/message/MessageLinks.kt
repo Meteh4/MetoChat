@@ -53,8 +53,8 @@ public object MessageLinks {
         ".invalid",
     )
     private val NUMERIC_OR_HEX_HOST = Regex("""^(?:0x[0-9a-f]+|[0-9]+|[0-9x.]+)$""", RegexOption.IGNORE_CASE)
-    private val VALID_HOST_LABEL = Regex("""^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$""")
-    private val VALID_TLD = Regex("""^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$""")
+    private val VALID_HOST_LABEL = Regex("""^[\p{L}\p{N}](?:[\p{L}\p{N}\p{M}-]{0,61}[\p{L}\p{N}\p{M}])?$""")
+    private val VALID_TLD = Regex("""^(?:[\p{L}]{2,63}|xn--[a-z0-9-]{2,59})$""")
 
     /**
      * Extracts all valid `http://` and `https://` link spans in [text], preserving balanced
@@ -278,8 +278,13 @@ public object MessageLinks {
     }
 
     private fun isControlOrBidiOverride(ch: Char): Boolean =
-        ch.code <= 0x1F || ch.code in 0x7F..0x9F || isBidiOrZeroWidth(ch)
+        ch.code <= 0x1F || ch.code in 0x7F..0x9F || isBidiOrZeroWidth(ch) || isConfusableUrlDelimiter(ch)
 
     private fun isBidiOrZeroWidth(ch: Char): Boolean =
         ch.code in 0x200B..0x200F || ch.code in 0x202A..0x202E || ch.code in 0x2066..0x2069 || ch == '\uFEFF'
+
+    /** Rejects fullwidth/CJK dot, colon, slash, and `@` lookalikes used in IDN authority confusion. */
+    private fun isConfusableUrlDelimiter(ch: Char): Boolean =
+        ch == '\u3002' || ch == '\uFF0E' || ch == '\uFF61' || ch == '\uFF0F' ||
+            ch == '\uFF20' || ch == '\uFF1A' || ch == '\u2044' || ch == '\u2215'
 }

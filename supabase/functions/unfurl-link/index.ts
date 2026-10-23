@@ -1,23 +1,26 @@
 // Copyright MetoChat contributors.
-// unfurl-link: Server-side Open Graph / HTML metadata & thumbnail unfurl worker with strict
-// multi-layer SSRF allowlist enforcement (ADR 0045).
+// unfurl-link: Server-side Open Graph / HTML metadata, curated oEmbed & rich media unfurl worker
+// with strict multi-layer SSRF protection and privacy-preserving Storage rehosting (ADR 0045).
 //
 // Security invariants (`security-appsec-engineer`):
 //   1. Zero client third-party connections (HTML AND images):
 //      - Clients NEVER fetch third-party HTML directly.
-//      - `unfurl-link` also fetches, magic-byte-verifies (`JPEG`, `PNG`, `WebP`, `GIF` — never
-//        scriptable `image/svg+xml`), and rehosts `og:image` thumbnails inside the project's own
-//        `link-previews` Supabase Storage bucket (capped at 2 MiB), so recipient devices NEVER
-//        connect to attacker-controlled origin servers when rendering preview cards.
-//   2. Zero client spoofing:
+//      - `unfurl-link` fetches, magic-byte- & dimension-verifies (`JPEG`, `PNG`, `WebP`, `GIF` at
+//        least 64x64 px — never scriptable `image/svg+xml` or 1x1 tracking beacons), and rehosts
+//        thumbnails inside the project's own `link-previews` Supabase Storage bucket (capped at
+//        2 MiB), so recipient devices NEVER connect to origin servers when rendering cards.
+//   2. Zero client spoofing & atomic concurrency safety:
 //      - Clients NEVER write `public.messages.link_preview`; `url` and `domain` are derived strictly
 //        from the verified final HTTP destination URL (ignoring `<meta property="og:url">`).
-//   3. Positive multi-layer SSRF allowlist on EVERY HTML & image hop:
-//      - Protocol allowlist (`https:` / `http:` for pages; `https:` ONLY for subresource images;
+//      - `persistMessagePreview` predicates its `PATCH` on `body=eq.<expectedBody>` and
+//        `link_preview=is.null` so an in-flight worker can never overwrite a concurrent `edit_message`.
+//   3. Positive multi-layer SSRF enforcement on EVERY HTML, API, & image hop:
+//      - Protocol allowlist (`https:` / `http:` for pages; `https:` ONLY for subresources & APIs;
 //        `https:` -> `http:` redirect downgrades blocked).
 //      - Port & authority allowlist (default port 443/80 only; userinfo credentials blocked).
-//      - Hostname syntax & domain allowlist (`LINK_PREVIEW_ALLOWED_HOSTS`, no IP literals, no
-//        single-label hosts, no internal/reserved suffixes, never this Supabase host).
+//      - Hostname syntax & policy enforcement (no IP literals, no single-label hosts, no internal/
+//        reserved suffixes, never this Supabase host, optional `LINK_PREVIEW_ALLOWED_HOSTS` closed
+//        allowlist & `LINK_PREVIEW_BLOCKED_HOSTS` blocklist).
 //      - Pre-hop & post-header DNS `A` + `AAAA` Global Unicast verification (defeating 0-TTL DNS
 //        rebinding and blocking RFC 1918, loopback, link-local / IMDS 169.254.0.0/16, CGNAT
 //        100.64.0.0/10, non-`2000::/3` IPv6, IPv4-mapped IPv6, Teredo, 6to4/NAT64 private embeds).
@@ -30,6 +33,7 @@ export const MAX_REDIRECTS = 4;
 export const MAX_HTML_BYTES = 512 * 1024;
 export const MAX_OEMBED_BYTES = 64 * 1024;
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
+export const MIN_PREVIEW_IMAGE_DIMENSION = 64;
 export const MAX_URL_LENGTH = 2_048;
 export const MAX_TITLE_LENGTH = 200;
 export const MAX_DESCRIPTION_LENGTH = 400;
@@ -54,19 +58,19 @@ const BLOCKED_HOST_SUFFIXES = [
   ".onion",
   ".invalid",
 ];
-const LINK_BOT_USER_AGENT = "MetoChatLinkPreview/1.0 (+https://metochat.app)";
+export const LINK_BOT_USER_AGENT =
+  "MetoChatLinkPreview/1.0 (compatible; Twitterbot/1.0; +https://metochat.app)";
 const UTF8_ENCODER = new TextEncoder();
 const inFlightUnfurls = new Map<string, Promise<LinkPreviewPayload | null>>();
 
 /**
- * Default-deny SSRF host allowlist enforced out of the box when `LINK_PREVIEW_ALLOWED_HOSTS` is
- * unset. Operators may:
- *   - append extra domains with a leading `+` (`LINK_PREVIEW_ALLOWED_HOSTS="+metochat.app,*.metochat.app"`),
- *   - replace the allowlist entirely (`LINK_PREVIEW_ALLOWED_HOSTS="github.com,*.github.com"`), or
- *   - opt into unrestricted public Global-Unicast web mode (`LINK_PREVIEW_ALLOWED_HOSTS="*"`).
- * Every hop STILL undergoes full DNS `A` + `AAAA` Global Unicast verification regardless of host pattern.
+ * Optional curated host preset (`LINK_PREVIEW_ALLOWED_HOSTS="@curated"` or `"@curated,metochat.app"`)
+ * for restricted enterprise deployments. When `LINK_PREVIEW_ALLOWED_HOSTS` is unset or `"*"`,
+ * `unfurl-link` operates in public Global-Unicast web mode (`["*"]`), enforcing full DNS `A`/`AAAA`
+ * Global Unicast + scheme/port/authority/magic-byte SSRF protections on every hop across all public
+ * websites and CDNs.
  */
-export const DEFAULT_ALLOWED_HOST_PATTERNS: ReadonlyArray<string> = [
+export const CURATED_ALLOWED_HOST_PATTERNS: ReadonlyArray<string> = [
   "github.com",
   "*.github.com",
   "githubusercontent.com",
@@ -128,6 +132,8 @@ export const DEFAULT_ALLOWED_HOST_PATTERNS: ReadonlyArray<string> = [
   "*.x.com",
   "twitter.com",
   "*.twitter.com",
+  "fxtwitter.com",
+  "*.fxtwitter.com",
   "twimg.com",
   "*.twimg.com",
   "instagram.com",
@@ -192,6 +198,8 @@ export const DEFAULT_ALLOWED_HOST_PATTERNS: ReadonlyArray<string> = [
   "*.example.org",
 ];
 
+export const DEFAULT_ALLOWED_HOST_PATTERNS: ReadonlyArray<string> = CURATED_ALLOWED_HOST_PATTERNS;
+
 export interface LinkPreviewPayload {
   url: string;
   domain: string;
@@ -204,6 +212,8 @@ export interface LinkPreviewPayload {
 export interface SniffedImageFormat {
   mimeType: "image/jpeg" | "image/png" | "image/webp" | "image/gif";
   extension: "jpg" | "png" | "webp" | "gif";
+  width?: number;
+  height?: number;
 }
 
 export interface UnfurlConfig {
@@ -212,6 +222,7 @@ export interface UnfurlConfig {
   anonKey: string;
   webhookSecret: string | null;
   allowedHostPatterns: string[];
+  blockedHostPatterns?: string[];
   selfHostname: string;
 }
 
@@ -253,6 +264,7 @@ export type SsrfRejectionReason =
   | "ip_literal_not_allowed"
   | "internal_host_not_allowed"
   | "host_not_allowlisted"
+  | "host_blocked"
   | "dns_resolution_failed"
   | "non_public_ip_blocked"
   | "protocol_downgrade_blocked"
@@ -287,22 +299,28 @@ export const defaultDnsResolver: DnsResolver = {
 
 export function parseAllowedHostPatterns(raw: string | undefined | null): string[] {
   const trimmed = raw?.trim() ?? "";
-  if (trimmed.length === 0) {
-    return [...DEFAULT_ALLOWED_HOST_PATTERNS];
-  }
-  if (trimmed === "*") {
+  if (trimmed.length === 0 || trimmed === "*") {
     return ["*"];
   }
-  const additive = trimmed.startsWith("+");
-  const source = additive ? trimmed.slice(1) : trimmed;
+  const additive = trimmed.startsWith("+") || trimmed.toLowerCase().startsWith("@curated");
+  const source = trimmed.replace(/^@curated\b/i, "").replace(/^[+,]+/, "");
   const parsed = source
     .split(",")
     .map((entry) => entry.trim().toLowerCase().replace(/^\+/, "").replace(/\.+$/, ""))
     .filter((entry) => entry.length > 0);
-  if (parsed.length === 0) {
-    return [...DEFAULT_ALLOWED_HOST_PATTERNS];
+  if (additive) {
+    return Array.from(new Set([...CURATED_ALLOWED_HOST_PATTERNS, ...parsed]));
   }
-  return additive ? Array.from(new Set([...DEFAULT_ALLOWED_HOST_PATTERNS, ...parsed])) : parsed;
+  return parsed.length > 0 ? parsed : ["*"];
+}
+
+export function parseBlockedHostPatterns(raw: string | undefined | null): string[] {
+  const trimmed = raw?.trim() ?? "";
+  if (trimmed.length === 0) return [];
+  return trimmed
+    .split(",")
+    .map((entry) => entry.trim().toLowerCase().replace(/\.+$/, ""))
+    .filter((entry) => entry.length > 0);
 }
 
 export function isHostInAllowlist(hostname: string, patterns: string[]): boolean {
@@ -445,18 +463,111 @@ export function isIpLiteralOrNumericHost(hostname: string): boolean {
   return false;
 }
 
+function readBigEndianU32(bytes: Uint8Array, offset: number): number {
+  return (
+    ((bytes[offset] << 24) |
+      (bytes[offset + 1] << 16) |
+      (bytes[offset + 2] << 8) |
+      bytes[offset + 3]) >>> 0
+  );
+}
+
+function readRasterDimensions(
+  bytes: Uint8Array,
+  mimeType: SniffedImageFormat["mimeType"],
+): { width: number; height: number } | null {
+  if (mimeType === "image/png") {
+    if (
+      bytes.byteLength >= 24 &&
+      bytes[12] === 0x49 &&
+      bytes[13] === 0x48 &&
+      bytes[14] === 0x44 &&
+      bytes[15] === 0x52
+    ) {
+      const width = readBigEndianU32(bytes, 16);
+      const height = readBigEndianU32(bytes, 20);
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    return null;
+  }
+
+  if (mimeType === "image/gif") {
+    if (bytes.byteLength >= 10) {
+      const width = bytes[6] | (bytes[7] << 8);
+      const height = bytes[8] | (bytes[9] << 8);
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    return null;
+  }
+
+  if (mimeType === "image/webp") {
+    if (bytes.byteLength < 30) return null;
+    const chunk = String.fromCharCode(bytes[12], bytes[13], bytes[14], bytes[15]);
+    if (chunk === "VP8 " && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
+      const width = (bytes[26] | (bytes[27] << 8)) & 0x3fff;
+      const height = (bytes[28] | (bytes[29] << 8)) & 0x3fff;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (chunk === "VP8L" && bytes[20] === 0x2f) {
+      const packed = readBigEndianU32(
+        new Uint8Array([bytes[24], bytes[23], bytes[22], bytes[21]]),
+        0,
+      );
+      const width = (packed & 0x3fff) + 1;
+      const height = ((packed >>> 14) & 0x3fff) + 1;
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    if (chunk === "VP8X") {
+      const width = 1 + (bytes[24] | (bytes[25] << 8) | (bytes[26] << 16));
+      const height = 1 + (bytes[27] | (bytes[28] << 8) | (bytes[29] << 16));
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    return null;
+  }
+
+  // JPEG SOF0..SOF15 marker scan:
+  let offset = 2;
+  while (offset + 4 < bytes.byteLength) {
+    if (bytes[offset] !== 0xff) {
+      offset++;
+      continue;
+    }
+    while (offset < bytes.byteLength && bytes[offset] === 0xff) {
+      offset++;
+    }
+    if (offset >= bytes.byteLength) break;
+    const marker = bytes[offset++];
+    if (marker === 0xd9 || marker === 0xda) break;
+    if (marker === 0x01 || (marker >= 0xd0 && marker <= 0xd7)) continue;
+    if (offset + 1 >= bytes.byteLength) break;
+    const segmentLength = (bytes[offset] << 8) | bytes[offset + 1];
+    if (segmentLength < 2) break;
+    const isSof = (marker >= 0xc0 && marker <= 0xc3) ||
+      (marker >= 0xc5 && marker <= 0xc7) ||
+      (marker >= 0xc9 && marker <= 0xcb) ||
+      (marker >= 0xcd && marker <= 0xcf);
+    if (isSof && offset + 6 < bytes.byteLength) {
+      const height = (bytes[offset + 3] << 8) | bytes[offset + 4];
+      const width = (bytes[offset + 5] << 8) | bytes[offset + 6];
+      return width > 0 && height > 0 ? { width, height } : null;
+    }
+    offset += segmentLength;
+  }
+  return null;
+}
+
 /**
  * Verifies raster image magic bytes (`JPEG`, `PNG`, `WebP`, `GIF`), rejecting scriptable SVGs, HTML
- * polyglots, or mislabelled binary payloads even when the origin header claims `image/*`.
+ * polyglots, mislabelled binary payloads, and sub-64px tracking pixels / tiny favicons.
  */
 export function sniffSafeRasterImage(bytes: Uint8Array): SniffedImageFormat | null {
   if (bytes.byteLength < 12) return null;
+  let base: SniffedImageFormat | null = null;
   // JPEG: FF D8 FF
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
-    return { mimeType: "image/jpeg", extension: "jpg" };
-  }
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
-  if (
+    base = { mimeType: "image/jpeg", extension: "jpg" };
+  } else if (
+    // PNG: 89 50 4E 47 0D 0A 1A 0A
     bytes[0] === 0x89 &&
     bytes[1] === 0x50 &&
     bytes[2] === 0x4e &&
@@ -466,10 +577,9 @@ export function sniffSafeRasterImage(bytes: Uint8Array): SniffedImageFormat | nu
     bytes[6] === 0x1a &&
     bytes[7] === 0x0a
   ) {
-    return { mimeType: "image/png", extension: "png" };
-  }
-  // GIF87a / GIF89a: 47 49 46 38 (37|39) 61
-  if (
+    base = { mimeType: "image/png", extension: "png" };
+  } else if (
+    // GIF87a / GIF89a: 47 49 46 38 (37|39) 61
     bytes[0] === 0x47 &&
     bytes[1] === 0x49 &&
     bytes[2] === 0x46 &&
@@ -477,10 +587,9 @@ export function sniffSafeRasterImage(bytes: Uint8Array): SniffedImageFormat | nu
     (bytes[4] === 0x37 || bytes[4] === 0x39) &&
     bytes[5] === 0x61
   ) {
-    return { mimeType: "image/gif", extension: "gif" };
-  }
-  // WebP: RIFF....WEBP
-  if (
+    base = { mimeType: "image/gif", extension: "gif" };
+  } else if (
+    // WebP: RIFF....WEBP
     bytes[0] === 0x52 &&
     bytes[1] === 0x49 &&
     bytes[2] === 0x46 &&
@@ -490,9 +599,16 @@ export function sniffSafeRasterImage(bytes: Uint8Array): SniffedImageFormat | nu
     bytes[10] === 0x42 &&
     bytes[11] === 0x50
   ) {
-    return { mimeType: "image/webp", extension: "webp" };
+    base = { mimeType: "image/webp", extension: "webp" };
   }
-  return null;
+
+  if (!base) return null;
+  const dims = readRasterDimensions(bytes, base.mimeType);
+  if (!dims) return base;
+  if (dims.width < MIN_PREVIEW_IMAGE_DIMENSION || dims.height < MIN_PREVIEW_IMAGE_DIMENSION) {
+    return null;
+  }
+  return { ...base, width: dims.width, height: dims.height };
 }
 
 export function validateUrlSyntaxAndHost(
@@ -500,6 +616,7 @@ export function validateUrlSyntaxAndHost(
   options: {
     requireHttps: boolean;
     allowedHostPatterns: string[];
+    blockedHostPatterns?: string[];
     selfHostname: string;
   },
 ): URL {
@@ -567,6 +684,12 @@ export function validateUrlSyntaxAndHost(
     !/^(?:[a-z]{2,63}|xn--[a-z0-9-]{2,59})$/.test(tld)
   ) {
     throw new SsrfBlockedError("invalid_url", host);
+  }
+
+  if (options.blockedHostPatterns && options.blockedHostPatterns.length > 0) {
+    if (isHostInAllowlist(host, options.blockedHostPatterns)) {
+      throw new SsrfBlockedError("host_blocked", host);
+    }
   }
 
   if (!isHostInAllowlist(host, options.allowedHostPatterns)) {
@@ -691,6 +814,41 @@ export function sanitizePlainMetadata(raw: string | undefined | null, maxLength:
   return `${decoded.slice(0, maxLength - 1).trimEnd()}…`;
 }
 
+const BOT_WALL_EXACT_TITLES = new Set([
+  "just a moment...",
+  "just a moment…",
+  "attention required! | cloudflare",
+  "cloudflare",
+  "ddos-guard",
+  "access denied",
+  "403 forbidden",
+  "security check",
+  "verify you are human",
+  "are you a robot?",
+  "bot verification",
+  "- youtube",
+]);
+
+const BOT_WALL_PREFIXES = [
+  "just a moment",
+  "attention required!",
+  "checking your browser",
+  "checking if the site connection is secure",
+  "enable javascript and cookies to continue",
+  "please wait... | cloudflare",
+];
+
+/**
+ * Detects WAF / bot-challenge interstitials and unhydrated SPA shell titles so `unfurl-link`
+ * returns `null` rather than caching broken cards for 24 hours.
+ */
+export function isBotChallengeOrEmptyShellTitle(title: string | undefined): boolean {
+  if (!title) return false;
+  const normalized = title.trim().toLowerCase();
+  if (BOT_WALL_EXACT_TITLES.has(normalized)) return true;
+  return BOT_WALL_PREFIXES.some((prefix) => normalized.startsWith(prefix));
+}
+
 function parseTagAttributes(tagHtml: string): Record<string, string> {
   const attrs: Record<string, string> = {};
   const attrRegex = /([a-zA-Z_:][-a-zA-Z0-9_:.]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+))/g;
@@ -710,6 +868,7 @@ export function parseLinkPreviewHtml(
   finalUrl: URL,
   options: {
     allowedHostPatterns: string[];
+    blockedHostPatterns?: string[];
     selfHostname: string;
   },
 ): LinkPreviewPayload | null {
@@ -740,6 +899,9 @@ export function parseLinkPreviewHtml(
     metaMap.get("twitter:image") ?? metaMap.get("twitter:image:src");
 
   const title = sanitizePlainMetadata(rawTitle, MAX_TITLE_LENGTH);
+  if (isBotChallengeOrEmptyShellTitle(title)) {
+    return null;
+  }
   const description = sanitizePlainMetadata(rawDescription, MAX_DESCRIPTION_LENGTH);
   const siteName = sanitizePlainMetadata(rawSiteName, MAX_SITE_NAME_LENGTH);
 
@@ -751,6 +913,7 @@ export function parseLinkPreviewHtml(
       const validatedImage = validateUrlSyntaxAndHost(resolved.toString(), {
         requireHttps: true,
         allowedHostPatterns: options.allowedHostPatterns,
+        blockedHostPatterns: options.blockedHostPatterns,
         selfHostname: options.selfHostname,
       });
       imageUrl = validatedImage.toString();
@@ -780,6 +943,7 @@ export async function fetchImageBytesSafely(
   rawImageUrl: string,
   options: {
     allowedHostPatterns: string[];
+    blockedHostPatterns?: string[];
     selfHostname: string;
   },
   deps: UnfurlDependencies = { fetchFn: fetch, dns: defaultDnsResolver },
@@ -787,6 +951,7 @@ export async function fetchImageBytesSafely(
   let currentUrl = validateUrlSyntaxAndHost(rawImageUrl, {
     requireHttps: true,
     allowedHostPatterns: options.allowedHostPatterns,
+    blockedHostPatterns: options.blockedHostPatterns,
     selfHostname: options.selfHostname,
   });
 
@@ -815,6 +980,7 @@ export async function fetchImageBytesSafely(
         currentUrl = validateUrlSyntaxAndHost(nextUrl.toString(), {
           requireHttps: true,
           allowedHostPatterns: options.allowedHostPatterns,
+          blockedHostPatterns: options.blockedHostPatterns,
           selfHostname: options.selfHostname,
         });
         continue;
@@ -899,13 +1065,28 @@ export function extractYouTubeVideoId(url: URL): string | null {
   return null;
 }
 
+function extractTwitterStatusRef(url: URL): { handle: string; statusId: string } | null {
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
+  if (
+    host !== "x.com" &&
+    !host.endsWith(".x.com") &&
+    host !== "twitter.com" &&
+    !host.endsWith(".twitter.com")
+  ) {
+    return null;
+  }
+  const segments = url.pathname.split("/").filter(Boolean);
+  if (segments.length >= 3 && segments[1] === "status" && /^[0-9]{1,25}$/.test(segments[2])) {
+    return { handle: segments[0], statusId: segments[2] };
+  }
+  return null;
+}
+
 export function buildCuratedOEmbedSpec(targetUrl: URL): OEmbedProviderSpec | null {
   const host = targetUrl.hostname.toLowerCase().replace(/\.+$/, "");
   const segments = targetUrl.pathname.split("/").filter(Boolean);
 
   // 1. YouTube (`youtu.be`, `youtube.com/watch`, `/shorts/`, `/live/`, `/playlist`, `music.youtube.com`):
-  // Cloud datacenter IPs receive an unpopulated client-side Polymer shell with `<title> - YouTube</title>`,
-  // whereas YouTube's official RFC oEmbed endpoint deterministically returns JSON metadata in ~30ms.
   if (host === "youtu.be" || host === "youtube.com" || host.endsWith(".youtube.com")) {
     const videoId = extractYouTubeVideoId(targetUrl);
     if (videoId) {
@@ -913,8 +1094,6 @@ export function buildCuratedOEmbedSpec(targetUrl: URL): OEmbedProviderSpec | nul
       return {
         endpointUrl: `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watchUrl)}`,
         fallbackSiteName: "YouTube",
-        // Native 16:9 HD (`1280x720`) avoids 4:3 black letterbox bars when available; `oembed.thumbnail_url`
-        // (`hqdefault.jpg`) serves as the guaranteed fallback.
         preferredThumbnails: [`https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`],
       };
     }
@@ -946,13 +1125,7 @@ export function buildCuratedOEmbedSpec(targetUrl: URL): OEmbedProviderSpec | nul
   }
 
   // 4. X / Twitter (`x.com/<handle>/status/<id>`, `twitter.com/<handle>/status/<id>`):
-  if (
-    (host === "x.com" || host.endsWith(".x.com") || host === "twitter.com" ||
-      host.endsWith(".twitter.com")) &&
-    segments.length >= 3 &&
-    segments[1] === "status" &&
-    /^[0-9]{1,25}$/.test(segments[2])
-  ) {
+  if (extractTwitterStatusRef(targetUrl)) {
     return {
       endpointUrl: `https://publish.twitter.com/oembed?omit_script=true&dnt=true&url=${encodeURIComponent(targetUrl.toString())}`,
       fallbackSiteName: "X",
@@ -1005,6 +1178,7 @@ async function resolvePreviewImageCandidates(
   candidateUrls: string[],
   options: {
     allowedHostPatterns: string[];
+    blockedHostPatterns?: string[];
     selfHostname: string;
     rehostImage?: (
       bytes: Uint8Array,
@@ -1025,6 +1199,7 @@ async function resolvePreviewImageCandidates(
       validated = validateUrlSyntaxAndHost(trimmed, {
         requireHttps: true,
         allowedHostPatterns: options.allowedHostPatterns,
+        blockedHostPatterns: options.blockedHostPatterns,
         selfHostname: options.selfHostname,
       });
     } catch {
@@ -1054,10 +1229,11 @@ async function resolvePreviewImageCandidates(
   return undefined;
 }
 
-async function resolveCuratedOEmbedPreview(
+async function resolveRichTwitterPreview(
   targetUrl: URL,
   options: {
     allowedHostPatterns: string[];
+    blockedHostPatterns?: string[];
     selfHostname: string;
     rehostImage?: (
       bytes: Uint8Array,
@@ -1067,14 +1243,144 @@ async function resolveCuratedOEmbedPreview(
   },
   deps: UnfurlDependencies,
 ): Promise<LinkPreviewPayload | null> {
+  const ref = extractTwitterStatusRef(targetUrl);
+  if (!ref) return null;
+
+  let apiEndpoint: URL;
+  try {
+    apiEndpoint = validateUrlSyntaxAndHost(
+      `https://api.fxtwitter.com/${encodeURIComponent(ref.handle)}/status/${encodeURIComponent(ref.statusId)}`,
+      {
+        requireHttps: true,
+        allowedHostPatterns: options.allowedHostPatterns,
+        blockedHostPatterns: options.blockedHostPatterns,
+        selfHostname: options.selfHostname,
+      },
+    );
+  } catch {
+    return null;
+  }
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), OEMBED_FETCH_TIMEOUT_MS);
+  try {
+    await verifyHostnameResolvesStrictlyPublic(apiEndpoint.hostname, deps.dns);
+    const response = await deps.fetchFn(apiEndpoint.toString(), {
+      method: "GET",
+      redirect: "manual",
+      signal: controller.signal,
+      headers: {
+        "Accept": "application/json",
+        "User-Agent": LINK_BOT_USER_AGENT,
+      },
+    });
+    if (response.status < 200 || response.status >= 300 || !response.body) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+
+    await verifyHostnameResolvesStrictlyPublic(apiEndpoint.hostname, deps.dns);
+    const rawJsonText = await readHtmlHeadBounded(response, MAX_OEMBED_BYTES);
+    const parsed = JSON.parse(rawJsonText) as Record<string, unknown>;
+    const tweet = (parsed.tweet && typeof parsed.tweet === "object")
+      ? parsed.tweet as Record<string, unknown>
+      : null;
+    if (!tweet) return null;
+
+    const authorObj = (tweet.author && typeof tweet.author === "object")
+      ? tweet.author as Record<string, unknown>
+      : null;
+    const authorName = asNonEmptyString(authorObj?.name);
+    const screenName = asNonEmptyString(authorObj?.screen_name);
+    const tweetText = asNonEmptyString(tweet.text);
+
+    const mediaObj = (tweet.media && typeof tweet.media === "object")
+      ? tweet.media as Record<string, unknown>
+      : null;
+    const mediaCandidates: string[] = [];
+    const collectMediaUrls = (items: unknown) => {
+      if (!Array.isArray(items)) return;
+      for (const item of items) {
+        if (item && typeof item === "object") {
+          const rec = item as Record<string, unknown>;
+          const thumb = asNonEmptyString(rec.thumbnail_url);
+          const direct = asNonEmptyString(rec.url);
+          const type = asNonEmptyString(rec.type);
+          if (thumb) mediaCandidates.push(thumb);
+          if (direct && (type === "photo" || type === "image" || !type)) {
+            mediaCandidates.push(direct);
+          }
+        }
+      }
+    };
+    collectMediaUrls(mediaObj?.photos);
+    collectMediaUrls(mediaObj?.videos);
+    collectMediaUrls(mediaObj?.all);
+
+    const title = sanitizePlainMetadata(
+      authorName && screenName
+        ? `${authorName} (@${screenName})`
+        : (authorName ?? (screenName ? `@${screenName}` : undefined)),
+      MAX_TITLE_LENGTH,
+    );
+    const description = sanitizePlainMetadata(tweetText, MAX_DESCRIPTION_LENGTH);
+    const resolvedImageUrl = await resolvePreviewImageCandidates(mediaCandidates, options, deps);
+
+    if (!title && !description && !resolvedImageUrl) {
+      return null;
+    }
+
+    const domain = extractDisplayDomain(targetUrl);
+    const payload: LinkPreviewPayload = {
+      url: targetUrl.toString(),
+      domain,
+      site_name: "X",
+    };
+    if (title) payload.title = title;
+    if (description) payload.description = description;
+    if (resolvedImageUrl) payload.image_url = resolvedImageUrl;
+    return payload;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+async function resolveCuratedOEmbedPreview(
+  targetUrl: URL,
+  options: {
+    allowedHostPatterns: string[];
+    blockedHostPatterns?: string[];
+    selfHostname: string;
+    rehostImage?: (
+      bytes: Uint8Array,
+      format: SniffedImageFormat,
+      imageHash: string,
+    ) => Promise<string | null>;
+  },
+  deps: UnfurlDependencies,
+): Promise<LinkPreviewPayload | null> {
+  // Prefer rich media + text resolution on X / Twitter with seamless `publish.twitter.com` fallback.
+  if (extractTwitterStatusRef(targetUrl)) {
+    const richTweet = await resolveRichTwitterPreview(targetUrl, options, deps);
+    if (richTweet) return richTweet;
+  }
+
   const spec = buildCuratedOEmbedSpec(targetUrl);
   if (!spec) return null;
 
-  const endpoint = validateUrlSyntaxAndHost(spec.endpointUrl, {
-    requireHttps: true,
-    allowedHostPatterns: options.allowedHostPatterns,
-    selfHostname: options.selfHostname,
-  });
+  let endpoint: URL;
+  try {
+    endpoint = validateUrlSyntaxAndHost(spec.endpointUrl, {
+      requireHttps: true,
+      allowedHostPatterns: options.allowedHostPatterns,
+      blockedHostPatterns: options.blockedHostPatterns,
+      selfHostname: options.selfHostname,
+    });
+  } catch {
+    return null;
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), OEMBED_FETCH_TIMEOUT_MS);
@@ -1153,6 +1459,7 @@ export async function unfurlUrlSafely(
   rawUrl: string,
   options: {
     allowedHostPatterns: string[];
+    blockedHostPatterns?: string[];
     selfHostname: string;
     rehostImage?: (
       bytes: Uint8Array,
@@ -1165,11 +1472,12 @@ export async function unfurlUrlSafely(
   let currentUrl = validateUrlSyntaxAndHost(rawUrl, {
     requireHttps: false,
     allowedHostPatterns: options.allowedHostPatterns,
+    blockedHostPatterns: options.blockedHostPatterns,
     selfHostname: options.selfHostname,
   });
 
-  // Fast path: curated first-party RFC oEmbed endpoints resolve SPA platforms (YouTube, Spotify,
-  // Vimeo, X, Reddit, TikTok, SoundCloud) deterministically without cloud-IP SPA/consent walls.
+  // Fast path: curated first-party oEmbed & rich media endpoints resolve SPA platforms
+  // deterministically without cloud-IP SPA/consent walls.
   const directOEmbed = await resolveCuratedOEmbedPreview(currentUrl, options, deps);
   if (directOEmbed) {
     return directOEmbed;
@@ -1215,10 +1523,9 @@ export async function unfurlUrlSafely(
         currentUrl = validateUrlSyntaxAndHost(nextCandidate.toString(), {
           requireHttps: false,
           allowedHostPatterns: options.allowedHostPatterns,
+          blockedHostPatterns: options.blockedHostPatterns,
           selfHostname: options.selfHostname,
         });
-        // Short links (`redd.it/...`, `vm.tiktok.com/...`) that land on a curated oEmbed target
-        // resolve cleanly through oEmbed once their destination URL is known.
         const redirectedOEmbed = await resolveCuratedOEmbedPreview(currentUrl, options, deps);
         if (redirectedOEmbed) {
           return redirectedOEmbed;
@@ -1314,6 +1621,7 @@ function readConfig(): UnfurlConfig {
     anonKey,
     webhookSecret: Deno.env.get("PUSH_WEBHOOK_SECRET") ?? null,
     allowedHostPatterns: parseAllowedHostPatterns(Deno.env.get("LINK_PREVIEW_ALLOWED_HOSTS")),
+    blockedHostPatterns: parseBlockedHostPatterns(Deno.env.get("LINK_PREVIEW_BLOCKED_HOSTS")),
     selfHostname,
   };
 }
@@ -1428,7 +1736,8 @@ async function handleMessageUnfurl(
   if (
     message.deleted_at !== null ||
     message.kind !== "text" ||
-    message.link_preview_suppressed
+    message.link_preview_suppressed ||
+    message.body === null
   ) {
     return json({ status: "ignored", link_preview: null }, 200);
   }
@@ -1437,7 +1746,8 @@ async function handleMessageUnfurl(
     return json({ status: "ready", link_preview: message.link_preview }, 200);
   }
 
-  const targetUrl = extractFirstHttpUrl(message.body);
+  const originalBody = message.body;
+  const targetUrl = extractFirstHttpUrl(originalBody);
   if (!targetUrl) {
     return json({ status: "empty", link_preview: null }, 200);
   }
@@ -1445,7 +1755,10 @@ async function handleMessageUnfurl(
   const quotaOwner = authenticatedUserId ?? message.sender_id;
   const preview = await resolveOrFetchPreview(config, targetUrl, quotaOwner, deps);
   if (preview) {
-    await persistMessagePreview(config, message.id, preview);
+    const persisted = await persistMessagePreview(config, message.id, originalBody, preview);
+    if (!persisted) {
+      return json({ status: "ignored", reason: "message_modified", link_preview: null }, 200);
+    }
   }
   return json({ status: preview ? "ready" : "empty", link_preview: preview }, 200);
 }
@@ -1459,6 +1772,7 @@ async function resolveOrFetchPreview(
   const validated = validateUrlSyntaxAndHost(rawUrl, {
     requireHttps: false,
     allowedHostPatterns: config.allowedHostPatterns,
+    blockedHostPatterns: config.blockedHostPatterns,
     selfHostname: config.selfHostname,
   });
   const exactHash = await sha256Hex(rawUrl.trim());
@@ -1490,6 +1804,7 @@ async function resolveOrFetchPreview(
         normalizedUrl,
         {
           allowedHostPatterns: config.allowedHostPatterns,
+          blockedHostPatterns: config.blockedHostPatterns,
           selfHostname: config.selfHostname,
           rehostImage: (bytes, format, imageHash) =>
             uploadCachedThumbnail(config, bytes, format, imageHash, deps.fetchFn),
@@ -1599,30 +1914,43 @@ async function fetchMessageById(
   return rows[0] ?? null;
 }
 
-async function persistMessagePreview(
+/**
+ * Atomically writes `link_preview` ONLY if the row is still an active non-suppressed `text`
+ * message whose `body` matches `expectedBody` and whose `link_preview` is still `null` (G-03).
+ * A concurrent `edit_message` or `delete_message_for_everyone` causes 0 rows to match cleanly.
+ */
+export async function persistMessagePreview(
   config: UnfurlConfig,
   messageId: string,
+  expectedBody: string,
   preview: LinkPreviewPayload,
-): Promise<void> {
+  fetchFn: typeof fetch = fetch,
+): Promise<boolean> {
   const params = new URLSearchParams({
     id: `eq.${messageId}`,
     deleted_at: "is.null",
     kind: "eq.text",
     link_preview_suppressed: "eq.false",
+    link_preview: "is.null",
+    body: `eq.${expectedBody}`,
+    select: "id",
   });
-  await fetch(`${config.supabaseUrl}/rest/v1/messages?${params.toString()}`, {
+  const response = await fetchFn(`${config.supabaseUrl}/rest/v1/messages?${params.toString()}`, {
     method: "PATCH",
     headers: {
       apikey: config.serviceRoleKey,
       Authorization: `Bearer ${config.serviceRoleKey}`,
       "Content-Type": "application/json",
-      Prefer: "return=minimal",
+      Prefer: "return=representation",
     },
     body: JSON.stringify({
       link_preview: preview,
       updated_at: new Date().toISOString(),
     }),
   });
+  if (!response.ok) return false;
+  const updatedRows = await response.json() as unknown[];
+  return Array.isArray(updatedRows) && updatedRows.length > 0;
 }
 
 async function readFreshCacheEntry(

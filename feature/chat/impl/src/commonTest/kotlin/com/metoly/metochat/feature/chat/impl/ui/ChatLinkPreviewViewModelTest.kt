@@ -59,9 +59,14 @@ import com.metoly.metochat.core.domain.sticker.RequestStickerBackupUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
+import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.LinkPreview
+import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
+import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeComposerDraftRepository
@@ -302,5 +307,63 @@ class ChatLinkPreviewViewModelTest {
 
         assertNull(vm.state.value.composerLinkPreview)
         assertTrue(messages.unfurledUrls.isEmpty())
+    }
+
+    @Test
+    fun `message actions expose primaryLinkUrl for Copy link and search results include unfurled link title`() = runTest {
+        val youtubeMessage = Message(
+            id = MessageId("msg-yt"),
+            clientId = ClientMessageId("client-yt"),
+            conversationId = conversationId,
+            senderId = UserId("jane"),
+            content = MessageContent.Text("Check this out: https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M"),
+            sentAt = now,
+            linkPreview = LinkPreview(
+                url = "https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M",
+                domain = "youtu.be",
+                title = "Tame Impala - Loser (Official Video)",
+            ),
+        )
+        messages.timeline.tryEmit(
+            AppResult.Success(
+                MessageTimeline(
+                    viewerId = UserId("me"),
+                    messages = listOf(youtubeMessage),
+                    isLoaded = true,
+                ),
+            ),
+        )
+        messages.searchPages += AppResult.Success(SearchPage(items = listOf(youtubeMessage)))
+
+        val vm = createViewModel()
+        vm.onAction(ChatAction.OpenMessageActions("jane:client-yt"))
+        runCurrent()
+
+        assertEquals(
+            "https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M",
+            vm.state.value.messageActions?.primaryLinkUrl,
+        )
+
+        // Tombstoning the message clears `primaryLinkUrl` on open actions sheet:
+        messages.timeline.tryEmit(
+            AppResult.Success(
+                MessageTimeline(
+                    viewerId = UserId("me"),
+                    messages = listOf(youtubeMessage.copy(content = MessageContent.Deleted, linkPreview = null)),
+                    isLoaded = true,
+                ),
+            ),
+        )
+        runCurrent()
+        assertNull(vm.state.value.messageActions?.primaryLinkUrl)
+
+        // Searching "Tame Impala" displays the unfurled title & domain in `ChatSearchResultUi`:
+        vm.onAction(ChatAction.OpenSearch)
+        vm.onAction(ChatAction.SearchQueryChanged("Tame Impala"))
+        advanceUntilIdle()
+
+        val resultRow = vm.state.value.search.results.single()
+        assertEquals("youtu.be", resultRow.detail)
+        assertTrue(resultRow.text?.contains("Tame Impala - Loser (Official Video)") == true)
     }
 }

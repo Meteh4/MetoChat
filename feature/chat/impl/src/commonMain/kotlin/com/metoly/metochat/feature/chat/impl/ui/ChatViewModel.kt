@@ -755,6 +755,7 @@ internal class ChatViewModel(
                 canForward = false,
                 canEdit = false,
                 copyText = null,
+                primaryLinkUrl = null,
                 canOpenInViewer = false,
             )
         }
@@ -1337,6 +1338,12 @@ internal class ChatViewModel(
         val stored = current.messages.firstOrNull { it.itemKey() == key }
         val actions = if (stored != null) {
             val viewer = current.viewerId
+            val primaryLink = if (stored.isDeleted) {
+                null
+            } else {
+                stored.linkPreview?.url
+                    ?: (stored.content as? MessageContent.Text)?.let { MessageLinks.extractLinks(it.body).firstOrNull()?.url }
+            }
             MessageActionsUi(
                 key = key,
                 messageId = stored.id.value,
@@ -1347,6 +1354,7 @@ internal class ChatViewModel(
                 canForward = MessageActionPolicy.canForward(stored),
                 canEdit = MessageActionPolicy.canEdit(stored, viewer, clock.now()),
                 copyText = MessageActionPolicy.copyableText(stored),
+                primaryLinkUrl = primaryLink,
                 canOpenInViewer = stored.content.isSound(),
                 canDelete = true,
                 isStarred = stored.isStarred,
@@ -1354,11 +1362,14 @@ internal class ChatViewModel(
         } else {
             // Not stored yet: it can only be copied, or thrown away once it failed.
             val outgoing = current.outgoing.firstOrNull { "${current.viewerId.value}:${it.clientId.value}" == key } ?: return
+            val primaryLink = outgoing.linkPreview?.url
+                ?: (outgoing.content as? MessageContent.Text)?.let { MessageLinks.extractLinks(it.body).firstOrNull()?.url }
             MessageActionsUi(
                 key = key,
                 messageId = null,
                 clientId = outgoing.clientId.value,
                 copyText = MessageActionPolicy.copyableText(outgoing.content),
+                primaryLinkUrl = primaryLink,
                 canOpenInViewer = outgoing.content.isSound(),
                 canDelete = outgoing.status is OutgoingMessageStatus.Failed,
             )
@@ -2060,6 +2071,7 @@ internal class ChatViewModel(
     }
 
     private fun Message.searchDetail(): String? = when (val current = content) {
+        is MessageContent.Text -> linkPreview?.domain
         is MessageContent.Document -> current.document.fileName
         is MessageContent.AudioFile -> current.audio.fileName
         is MessageContent.Video -> current.video.durationMillis?.let(MediaFormatter::duration)
@@ -2075,11 +2087,18 @@ internal class ChatViewModel(
     }
 
     /**
-     * The text of a match the way the chat shows it: the body of a text message, the caption of an
-     * attachment, the question of a poll. `null` for a kind that carries no text (a system note).
+     * The text of a match the way the chat shows it: the body of a text message (enriched with its
+     * unfurled link title when present), the caption of an attachment, or the question of a poll.
      */
     private fun Message.searchSnippet(): String? = when (val content = content) {
-        is MessageContent.Text -> content.body
+        is MessageContent.Text -> {
+            val previewTitle = linkPreview?.title?.trim()?.takeIf { it.isNotEmpty() }
+            if (previewTitle != null && !content.body.contains(previewTitle, ignoreCase = true)) {
+                "$previewTitle · ${content.body}"
+            } else {
+                content.body
+            }
+        }
         is MessageContent.Image -> content.caption
         is MessageContent.MultiImage -> content.caption
         is MessageContent.Video -> content.caption
