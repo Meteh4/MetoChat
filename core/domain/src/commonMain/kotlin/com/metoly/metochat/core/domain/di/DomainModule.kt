@@ -90,6 +90,7 @@ import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
+import com.metoly.metochat.core.domain.message.usecase.UnfurlLinkUseCase
 import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObserveOnlineUsersUseCase
 import com.metoly.metochat.core.domain.presence.usecase.ObservePresenceVisibilityUseCase
@@ -211,6 +212,7 @@ public val domainModule: Module = module {
     factoryOf(::DeleteMessagesForMeUseCase)
     factoryOf(::SetMessageReactionUseCase)
     factoryOf(::SetMessageStarUseCase)
+    factoryOf(::UnfurlLinkUseCase)
     factoryOf(::VoteOnPollUseCase)
     factoryOf(::LoadStarredMessagesUseCase)
     factoryOf(::SearchMessagesUseCase)

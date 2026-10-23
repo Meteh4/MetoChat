@@ -509,6 +509,7 @@ async function executeExportJob(config: WorkerConfig, job: ExportJobRow): Promis
         latitude: isDeleted ? null : msg.latitude,
         longitude: isDeleted ? null : msg.longitude,
         location_label: isDeleted ? null : msg.location_label,
+        link_preview: isDeleted ? null : (msg.link_preview ?? null),
         created_at: msg.created_at,
         edited_at: msg.edited_at,
         deleted_at: msg.deleted_at,
@@ -884,7 +885,7 @@ async function fetchConversationMessagesKeyset(
     const params = new URLSearchParams({
       conversation_id: `eq.${conversationId}`,
       select:
-        "id,conversation_id,sender_id,kind,body,latitude,longitude,location_label,reply_to_id,created_at,edited_at,deleted_at",
+        "id,conversation_id,sender_id,kind,body,latitude,longitude,location_label,link_preview,reply_to_id,created_at,edited_at,deleted_at",
       order: "created_at.asc,id.asc",
       limit: `${PAGE_SIZE}`,
     });
@@ -951,7 +952,7 @@ async function uploadExportArchive(
       "Content-Type": "application/zip",
       "x-upsert": "true",
     },
-    body: zipBytes,
+    body: zipBytes as unknown as BodyInit,
   });
   if (!response.ok) {
     throw new Error(`Uploading export archive to dsar-exports/${storagePath} failed: ${response.status} ${await response.text()}`);

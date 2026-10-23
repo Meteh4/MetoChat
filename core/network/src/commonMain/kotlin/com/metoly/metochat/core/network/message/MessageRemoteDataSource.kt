@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.network.message
 
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
+import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
@@ -75,6 +76,18 @@ public interface MessageRemoteDataSource {
      * of the last row of the previous page, or `null` for the first page.
      */
     public suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto>
+
+    /**
+     * Unfurls [url] through the server-side `unfurl-link` Edge Function (ADR 0045). Clients never
+     * fetch third-party HTML directly.
+     */
+    public suspend fun unfurlLink(url: String, conversationId: String? = null): LinkPreviewDto?
+
+    /**
+     * Nudges `unfurl-link` to resolve and persist `messages.link_preview` for [messageId] when an
+     * environment lacks Vault `pg_net` secrets or when the background webhook has not completed yet.
+     */
+    public suspend fun unfurlMessageLink(messageId: String): LinkPreviewDto?
 
     /**
      * Emits when a message is added to [conversationId], and after every (re)join of the

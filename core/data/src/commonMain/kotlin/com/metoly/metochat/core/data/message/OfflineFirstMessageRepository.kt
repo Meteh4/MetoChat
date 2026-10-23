@@ -6,6 +6,7 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.data.common.LruCache
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.connectivity.awaitOnline
@@ -26,10 +27,12 @@ import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.entity.MessageEntity
 import com.metoly.metochat.core.database.entity.MetadataEntity
+import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.withVotes
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
@@ -182,6 +185,13 @@ internal class OfflineFirstMessageRepository(
     /** Shared by all conversations: a few uploads at a time use the connection best. */
     private val uploadPermits = Semaphore(MAX_PARALLEL_UPLOADS)
 
+    /** Session cache for composer link unfurling (ADR 0045); cleared whenever the signed-in owner changes. */
+    private val unfurlCache = LruCache<String, LinkPreview?>(maxSize = MAX_CACHED_LINK_PREVIEWS)
+
+    /** Message IDs already checked with `unfurl-link` in this session so previewless URLs never loop. */
+    private val attemptedUnfurlMessageIds = MutableStateFlow<Set<String>>(emptySet())
+    private val backgroundUnfurlPermits = Semaphore(MAX_BACKGROUND_UNFURLS)
+
     /** The forward whose attempt failed, so that its retry asks for the same message again. */
     private val pendingForward = MutableStateFlow<PendingForward?>(null)
 
@@ -193,6 +203,10 @@ internal class OfflineFirstMessageRepository(
                 val dropped = stores.getAndUpdate { current -> current.filterValues { it.userId == userId } }
                     .values.filter { it.userId != userId }
                 for (store in dropped) store.jobs.value.values.forEach { it.cancel() }
+                if (userId != resumedFor) {
+                    unfurlCache.clear()
+                    attemptedUnfurlMessageIds.value = emptySet()
+                }
 
                 if (userId == null) {
                     resumedFor = null
@@ -229,6 +243,11 @@ internal class OfflineFirstMessageRepository(
         val store = store(userId, conversationId)
         val clientId = ClientMessageId(newClientId())
         val plan = preparer.planWithoutFiles(draft)
+        val textDraft = draft as? MessageDraft.Text
+        val optimisticPreview = textDraft
+            ?.takeUnless { it.suppressLinkPreview }
+            ?.linkPreview
+            ?.let(MessageLinks::sanitizePreview)
         val message = OutgoingMessage(
             clientId = clientId,
             conversationId = conversationId,
@@ -236,7 +255,8 @@ internal class OfflineFirstMessageRepository(
             createdAt = clock.now(),
             status = OutgoingMessageStatus.Sending,
             replyTo = replyTo,
-            mentions = (draft as? MessageDraft.Text)?.mentions.orEmpty(),
+            mentions = textDraft?.mentions.orEmpty(),
+            linkPreview = optimisticPreview,
         )
         store.deliveries.update { it + (clientId to Delivery(draft = draft, plan = plan, replyTo = replyTo)) }
         store.outgoing.update { listOf(message) + it }
@@ -284,7 +304,9 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> =
         runAction("Editing a message") {
-            storeIfPresent(remote.editMessage(messageId.value, text).toDomain())
+            val updated = remote.editMessage(messageId.value, text).toDomain()
+            storeIfPresent(updated)
+            scheduleMessageUnfurlIfNeeded(updated, suppressLinkPreview = false)
         }
 
     override suspend fun deleteMessageForEveryone(messageId: MessageId): EmptyResult<MessageError> =
@@ -297,6 +319,7 @@ internal class OfflineFirstMessageRepository(
                     editedAt = null,
                     reactions = emptyList(),
                     mentions = emptyList(),
+                    linkPreview = null,
                 )
                 messages.upsert(listOf(deleted.toEntity()))
             }
@@ -433,6 +456,30 @@ internal class OfflineFirstMessageRepository(
         )
     }
 
+    override suspend fun unfurlLink(
+        url: String,
+        conversationId: ConversationId?,
+    ): AppResult<LinkPreview?, MessageError> {
+        val candidate = url.trim().takeIf { MessageLinks.isPreviewablePublicWebUrl(it) }
+            ?: return AppResult.Success(null)
+        unfurlCache.getOrMiss(candidate)?.let { hit -> return AppResult.Success(hit.value) }
+        if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
+
+        return suspendRunCatching {
+            remote.unfurlLink(candidate, conversationId?.value)?.toDomain()
+        }.fold(
+            onSuccess = { preview ->
+                unfurlCache.put(candidate, preview)
+                AppResult.Success(preview)
+            },
+            onFailure = { error ->
+                log.w(error) { "Unfurling a link on the server failed" }
+                AppResult.Failure(error.toMessageError())
+            },
+        )
+    }
+
     /** Runs an online-only action for the signed-in user and maps its failure. */
     private suspend fun runAction(description: String, action: suspend () -> Unit): EmptyResult<MessageError> {
         if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
@@ -503,7 +550,12 @@ internal class OfflineFirstMessageRepository(
                 .decoded()
                 .collect { event ->
                     when (event) {
-                        is PagerEvent.Loaded -> stored.value = event.list
+                        is PagerEvent.Loaded -> {
+                            stored.value = event.list
+                            event.list.items.take(RECENT_UNFURL_HEAL_WINDOW).forEach { message ->
+                                scheduleMessageUnfurlIfNeeded(message, suppressLinkPreview = false)
+                            }
+                        }
                         is PagerEvent.RefreshFailed -> send(AppResult.Failure(event.error.toMessageError()))
                     }
                 }
@@ -651,12 +703,82 @@ internal class OfflineFirstMessageRepository(
                 }
             }
             // Stored first: the timeline never shows the message twice or not at all.
-            store.pager.insert(listOf(stored.toDomain().toEntity()))
+            val storedDomain = stored.toDomain()
+            val outgoingPreview = store.outgoing.value.firstOrNull { it.clientId == clientId }?.linkPreview
+            if (plan.request.suppressLinkPreview) {
+                attemptedUnfurlMessageIds.update { it + storedDomain.id.value }
+            }
+            val mergedLocal = if (
+                storedDomain.linkPreview == null &&
+                !plan.request.suppressLinkPreview &&
+                outgoingPreview != null
+            ) {
+                storedDomain.copy(linkPreview = outgoingPreview)
+            } else {
+                storedDomain
+            }
+            store.pager.insert(listOf(mergedLocal.toEntity()))
             store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
             store.deliveries.update { it - clientId }
             outbox.remove(store.userId, clientId)
+            scheduleMessageUnfurlIfNeeded(
+                message = storedDomain,
+                suppressLinkPreview = plan.request.suppressLinkPreview,
+                optimisticFallback = outgoingPreview,
+            )
         }
         withContext(NonCancellable) { deleteScratchFiles(clientId, plan) }
+    }
+
+    /**
+     * When a newly committed or edited text message carries a previewable URL whose server unfurl
+     * has not yet populated `link_preview` (for example before `pg_net` finishes or in environments
+     * without Vault webhook secrets), nudges `unfurl-link` in the background and stores the result.
+     */
+    private fun scheduleMessageUnfurlIfNeeded(
+        message: Message,
+        suppressLinkPreview: Boolean,
+        optimisticFallback: LinkPreview? = null,
+    ) {
+        if (suppressLinkPreview || message.linkPreview != null) return
+        val textContent = message.content as? MessageContent.Text ?: return
+        if (MessageLinks.firstPreviewableUrl(textContent.body) == null) return
+        var claimed = false
+        attemptedUnfurlMessageIds.update { current ->
+            if (message.id.value in current) {
+                current
+            } else {
+                claimed = true
+                current + message.id.value
+            }
+        }
+        if (!claimed) return
+
+        applicationScope.launch {
+            delay(CLIENT_UNFURL_FALLBACK_DELAY)
+            if (!network.isOnline.value) return@launch
+            val preCheck = messages.get(message.id.value)?.toDomain()?.linkPreview
+            if (preCheck != null && preCheck != optimisticFallback) return@launch
+            backgroundUnfurlPermits.withPermit {
+                val underPermit = messages.get(message.id.value)?.toDomain()?.linkPreview
+                if (underPermit != null && underPermit != optimisticFallback) return@withPermit
+                suspendRunCatching {
+                    remote.unfurlMessageLink(message.id.value)?.toDomain()
+                }.onSuccess { resolved ->
+                    if (resolved != null) {
+                        transactions.write {
+                            val fresh = messages.get(message.id.value)?.toDomain() ?: return@write
+                            val canReplace = fresh.linkPreview == null || fresh.linkPreview == optimisticFallback
+                            if (fresh.content == message.content && canReplace) {
+                                messages.upsert(listOf(fresh.copy(linkPreview = resolved).toEntity()))
+                            }
+                        }
+                    }
+                }.onFailure { error ->
+                    log.w(error) { "Background link unfurl trigger failed" }
+                }
+            }
+        }
     }
 
     /**
@@ -784,6 +906,14 @@ internal class OfflineFirstMessageRepository(
 
         /** Messages uploading files at the same time (all conversations). */
         const val MAX_PARALLEL_UPLOADS: Int = 2
+
+        /** Session LRU capacity for composer URL unfurls. */
+        private const val MAX_CACHED_LINK_PREVIEWS = 128
+
+        /** Concurrent client-side `unfurl-link` message nudges. */
+        private const val MAX_BACKGROUND_UNFURLS = 2
+        private const val RECENT_UNFURL_HEAL_WINDOW = 5
+        private val CLIENT_UNFURL_FALLBACK_DELAY: Duration = 2.seconds
 
         /** One normal attempt plus one after re-uploading files the server reported missing. */
         private const val MAX_COMMIT_ATTEMPTS = 2

@@ -27,6 +27,7 @@ import com.metoly.metochat.core.model.media.RecordedAudio
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.ComposerDraft
+import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
@@ -221,6 +222,19 @@ class FakeMessageRepository : MessageRepository {
             searchPages.isNotEmpty() -> searchPages.first()
             else -> AppResult.Success(SearchPage(items = emptyList()))
         }
+    }
+
+    val unfurledUrls = mutableListOf<String>()
+    val linkPreviews = mutableMapOf<String, AppResult<LinkPreview?, MessageError>>()
+    var unfurlGate: CompletableDeferred<Unit>? = null
+
+    override suspend fun unfurlLink(
+        url: String,
+        conversationId: ConversationId?,
+    ): AppResult<LinkPreview?, MessageError> {
+        unfurlGate?.await()
+        unfurledUrls += url
+        return linkPreviews[url] ?: AppResult.Success(null)
     }
 
     override suspend fun setReaction(messageId: MessageId, emoji: String?): EmptyResult<MessageError> {

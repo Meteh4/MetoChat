@@ -22,11 +22,17 @@ public sealed interface MessageDraft {
      *
      * @property mentions the group members the text calls by name, in the order they are mentioned
      *   (ADR 0040); empty in a direct chat, with attachments, and when the text names nobody.
+     * @property suppressLinkPreview `true` when the sender dismissed the link preview above the
+     *   composer so the server leaves `link_preview` empty for this message (ADR 0045).
+     * @property linkPreview optional preview already unfurled by the server while composing, used
+     *   only for optimistic local rendering until the server copy arrives (never trusted by SQL).
      */
     @Serializable
     public data class Text(
         val text: String,
         val mentions: List<UserId> = emptyList(),
+        val suppressLinkPreview: Boolean = false,
+        val linkPreview: LinkPreview? = null,
     ) : MessageDraft
 
     /**

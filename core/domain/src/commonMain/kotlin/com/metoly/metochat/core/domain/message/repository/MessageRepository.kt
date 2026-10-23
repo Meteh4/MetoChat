@@ -6,6 +6,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
@@ -123,4 +124,14 @@ public interface MessageRepository {
         query: String,
         after: MessageCursor?,
     ): AppResult<SearchPage<Message, MessageCursor>, MessageError>
+
+    /**
+     * Resolves server-side Open Graph metadata for [url] via the SSRF-allowlisted `unfurl-link`
+     * Edge Function (ADR 0045). Returns `Success(null)` when the URL carries no previewable
+     * metadata or is blocked by the server's SSRF policy; never fetches third-party HTML on device.
+     */
+    public suspend fun unfurlLink(
+        url: String,
+        conversationId: ConversationId? = null,
+    ): AppResult<LinkPreview?, MessageError>
 }

@@ -7,8 +7,10 @@
  */
 package com.metoly.metochat.feature.chat.impl.ui.model
 
+import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.message.ImageAttachment
+import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessagePoll
 import com.metoly.metochat.core.model.message.MessageReaction
@@ -36,10 +38,15 @@ internal fun MessageContent.toBodyUi(
     mentions: List<UserId> = emptyList(),
     mentionNames: Map<String, String> = emptyMap(),
     viewerId: UserId? = null,
+    linkPreview: LinkPreview? = null,
 ): MessageBodyUi = when (this) {
     is MessageContent.Text -> MessageBodyUi.Text(
         text = body,
         mentions = mentionSpans(text = body, mentions = mentions, names = mentionNames, viewerId = viewerId),
+        links = MessageLinks.extractLinks(body)
+            .map { span -> TextLinkUi(start = span.start, end = span.end, url = span.url) }
+            .toImmutableList(),
+        linkPreview = linkPreview?.toLinkPreviewUi(),
     )
     is MessageContent.Image -> MessageBodyUi.Images(persistentListOf(image.toImageUi(sentAt, timeZone)), caption)
     is MessageContent.MultiImage -> MessageBodyUi.Images(

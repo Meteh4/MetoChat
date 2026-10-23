@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -175,7 +174,7 @@ private fun AppNotificationLayer(appViewModel: AppViewModel, content: @Composabl
     val desktopNotifications = koinInject<DesktopNotificationService>()
     // Whether the window is focused decides which surface the announcement takes; it starts
     // focused, because the window that just opened is the one the user is looking at.
-    val isWindowFocused = remember { observeDesktopWindowFocus() }.collectAsState(initial = true)
+    val isWindowFocused = remember { observeDesktopWindowFocus() }.collectAsStateWithLifecycle(initialValue = true)
     // The announcement waiting for the notification area. Only one waits at a time: a newer
     // announcement replaces an older one, the way banners replace each other.
     var pendingDesktopNotification by remember { mutableStateOf<InAppNotification?>(null) }

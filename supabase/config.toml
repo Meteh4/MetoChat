@@ -53,6 +53,9 @@ verify_jwt = false
 [functions.export-user-data]
 verify_jwt = false
 
+[functions.unfurl-link]
+verify_jwt = false
+
 # OAuth providers: set the env vars (e.g. in supabase/.env, git-ignored) and switch `enabled` to true.
 [auth.external.google]
 enabled = false

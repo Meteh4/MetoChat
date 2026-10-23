@@ -20,6 +20,7 @@ import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
 import com.metoly.metochat.feature.chat.impl.ui.ChatOpenIntents
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
+import com.metoly.metochat.feature.chat.impl.ui.model.toLinkPreviewUi
 import kotlin.time.Clock
 import kotlin.time.Instant
 import kotlinx.collections.immutable.toImmutableList
@@ -216,6 +217,7 @@ private fun Message.toStarredUi(
         isOwnMessage = isOwn,
         day = MetoDateTimeFormatter.messageDay(MetoDateTimeFormatter.localDate(sentAt, zone), today),
         time = MetoDateTimeFormatter.time(sentAt, zone),
+        linkPreview = linkPreview?.toLinkPreviewUi(),
     )
 }
 
@@ -276,5 +278,7 @@ private fun StarredMessageUi.matchesQuery(query: String): Boolean {
     return text?.contains(query, ignoreCase = true) == true ||
         detail?.contains(query, ignoreCase = true) == true ||
         conversationTitle?.contains(query, ignoreCase = true) == true ||
-        senderName?.contains(query, ignoreCase = true) == true
+        senderName?.contains(query, ignoreCase = true) == true ||
+        linkPreview?.title?.contains(query, ignoreCase = true) == true ||
+        linkPreview?.domain?.contains(query, ignoreCase = true) == true
 }

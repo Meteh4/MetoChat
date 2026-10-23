@@ -51,4 +51,6 @@ public data class MessageEntity(
     val isStarred: Boolean = false,
     @ColumnInfo(name = "mentions_json")
     val mentionsJson: String? = null,
+    @ColumnInfo(name = "link_preview_json")
+    val linkPreviewJson: String? = null,
 )

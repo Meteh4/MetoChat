@@ -54,6 +54,7 @@ internal data class MessageActionsUi(
     val canForward: Boolean = false,
     val canEdit: Boolean = false,
     val copyText: String? = null,
+    val primaryLinkUrl: String? = null,
     val canOpenInViewer: Boolean = false,
     val canDelete: Boolean = false,
     val isStarred: Boolean = false,

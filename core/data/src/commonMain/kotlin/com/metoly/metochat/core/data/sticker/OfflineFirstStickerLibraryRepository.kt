@@ -13,8 +13,8 @@ import com.metoly.metochat.core.database.entity.StickerPackItemEntity
 import com.metoly.metochat.core.database.entity.StickerRecentUseEntity
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import com.metoly.metochat.core.domain.sticker.StickerBackupRepository
+import com.metoly.metochat.core.domain.sticker.RECENT_STICKER_LIMIT
 import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository
-import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository.Companion.RECENT_STICKER_LIMIT
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.sticker.RecentSticker
 import com.metoly.metochat.core.model.sticker.StickerLibraryError

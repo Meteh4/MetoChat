@@ -61,7 +61,7 @@ private const val CONTENT_TYPE_DAY = 0
 private const val CONTENT_TYPE_TYPING = 1
 private const val CONTENT_TYPE_LOADING = 2
 private const val CONTENT_TYPE_MESSAGE_BASE = 3
-private const val MESSAGE_BODY_KIND_COUNT = 12
+private const val MESSAGE_BODY_KIND_COUNT = 13
 private const val MESSAGE_SIDE_VARIANTS = 2
 private const val MESSAGE_REPLY_VARIANTS = 2
 private const val CONTENT_TYPE_GROUP_EVENT = CONTENT_TYPE_MESSAGE_BASE +
@@ -78,7 +78,7 @@ internal fun ChatItemUi.contentType(): Int = when (this) {
 }
 
 private fun MessageBodyUi.kindIndex(): Int = when (this) {
-    is MessageBodyUi.Text -> 0
+    is MessageBodyUi.Text -> if (linkPreview != null) 12 else 0
     is MessageBodyUi.Images -> 1
     is MessageBodyUi.Video -> 2
     is MessageBodyUi.Audio -> 3

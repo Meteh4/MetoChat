@@ -7,6 +7,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -30,6 +32,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -51,7 +54,9 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -62,7 +67,9 @@ import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_link_open_domain
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_delete
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_deleted_mine
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_deleted_peer
@@ -77,6 +84,7 @@ import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.AudioFileMessage
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.DocumentRow
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ImageAlbum
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LinkPreviewCard
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LocationPreview
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.MediaBubbleWidth
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.mediaContentOutline
@@ -90,10 +98,12 @@ import com.metoly.metochat.feature.chat.impl.ui.component.bubble.UploadOverlay
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.VideoPreview
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.VoiceMessage
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
+import com.metoly.metochat.feature.chat.impl.ui.model.LinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -190,9 +200,14 @@ internal fun MessageBubble(
         if (isSelected) Res.string.chat_message_deselect_label else Res.string.chat_message_select_label,
     )
     val replyActionLabel = stringResource(Res.string.chat_reply_swipe_hint)
+    val textBody = message.body as? MessageBodyUi.Text
+    val linkAccessibilityActions = rememberLinkAccessibilityActions(
+        textBody = textBody,
+        onOpenLink = callbacks.onOpenLink,
+    )
     // The highlight is colour and weight, which a screen reader cannot see; when the message calls
     // the reader by name, say so once, as a state of the bubble (F-19).
-    val mentionsViewer = (message.body as? MessageBodyUi.Text)?.mentions?.any { it.isViewer } == true
+    val mentionsViewer = textBody?.mentions?.any { it.isViewer } == true
     val mentionDescription = stringResource(Res.string.chat_message_mentions_you)
     val highlight by animateColorAsState(
         targetValue = if (isHighlighted) colors.primary.copy(alpha = HIGHLIGHT_ALPHA) else Color.Transparent,
@@ -260,15 +275,18 @@ internal fun MessageBubble(
                                 }
                             }
                             if (mentionsViewer) stateDescription = mentionDescription
-                            customActions = if (message.messageId != null && isActive && !isSelectionMode) {
-                                listOf(
-                                    CustomAccessibilityAction(replyActionLabel) {
-                                        onReply()
-                                        true
-                                    },
-                                )
-                            } else {
-                                emptyList()
+                            customActions = buildList {
+                                if (message.messageId != null && isActive && !isSelectionMode) {
+                                    add(
+                                        CustomAccessibilityAction(replyActionLabel) {
+                                            onReply()
+                                            true
+                                        },
+                                    )
+                                }
+                                if (isActive && !isFailed && !isSelectionMode) {
+                                    addAll(linkAccessibilityActions)
+                                }
                             }
                         },
                 ) {
@@ -308,8 +326,12 @@ internal fun MessageBubble(
                 modifier = Modifier.fillMaxWidth(MAX_WIDTH_FRACTION),
                 horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start,
             ) {
+                val reactionsVisibility = remember(message.key) {
+                    MutableTransitionState(message.reactions.isNotEmpty())
+                }
+                reactionsVisibility.targetState = message.reactions.isNotEmpty()
                 AnimatedVisibility(
-                    visible = message.reactions.isNotEmpty(),
+                    visibleState = reactionsVisibility,
                     enter = expandVertically(motion.fastSpatialSpec(), expandFrom = Alignment.Top) +
                         scaleIn(
                             motion.fastSpatialSpec(),
@@ -328,8 +350,10 @@ internal fun MessageBubble(
                         modifier = Modifier.padding(horizontal = MetoSpacing.sm),
                     )
                 }
+                val failedVisibility = remember(message.key) { MutableTransitionState(isFailed) }
+                failedVisibility.targetState = isFailed
                 AnimatedVisibility(
-                    visible = isFailed,
+                    visibleState = failedVisibility,
                     enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
                     exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
                 ) {
@@ -410,14 +434,21 @@ private fun QuotedBubbleLayout(
  * plus underline is a second signal that survives colour blindness.
  */
 @Composable
-private fun MessageBodyUi.Text.highlightedText(isMine: Boolean, contentColor: Color): AnnotatedString {
-    if (mentions.isEmpty()) return AnnotatedString(text)
-    // The bubble's own text colour is the accent on a received bubble and onPrimaryContainer on the
-    // user's own one; the reader's mention is its stronger tint, not a different colour.
-    val tint = if (isMine) contentColor else MaterialTheme.colorScheme.primary
-    val background = tint.copy(alpha = MENTION_ALPHA)
-    val viewerBackground = tint.copy(alpha = MENTION_VIEWER_ALPHA)
-    return remember(this, background, viewerBackground) {
+private fun MessageBodyUi.Text.highlightedText(
+    isMine: Boolean,
+    contentColor: Color,
+    interactive: Boolean,
+    onOpenLink: (String) -> Unit,
+): AnnotatedString {
+    if (mentions.isEmpty() && links.isEmpty()) return AnnotatedString(text)
+    // Contrast-verified across all four theme × side combinations (ADR 0040 & ADR 0045):
+    // own bubbles use `onPrimaryContainer` (7.21:1 on `primaryContainer`), peer bubbles use
+    // `primary` (5.27:1 Light / 8.46:1 Dark on `surfaceContainerHigh`), plus underline (R-COMP-29).
+    val accent = if (isMine) contentColor else MaterialTheme.colorScheme.primary
+    val background = accent.copy(alpha = MENTION_ALPHA)
+    val viewerBackground = accent.copy(alpha = MENTION_VIEWER_ALPHA)
+    val currentOnOpenLink by rememberUpdatedState(onOpenLink)
+    return remember(this, accent, background, viewerBackground, interactive) {
         buildAnnotatedString {
             append(text)
             mentions.forEach { mention ->
@@ -427,9 +458,32 @@ private fun MessageBodyUi.Text.highlightedText(isMine: Boolean, contentColor: Co
                         fontWeight = FontWeight.SemiBold,
                         textDecoration = if (mention.isViewer) TextDecoration.Underline else null,
                     ),
-                    start = mention.start,
-                    end = mention.end,
+                    start = mention.start.coerceIn(0, text.length),
+                    end = mention.end.coerceIn(0, text.length),
                 )
+            }
+            val linkStyle = SpanStyle(
+                color = accent,
+                textDecoration = TextDecoration.Underline,
+            )
+            links.forEach { span ->
+                val start = span.start.coerceIn(0, text.length)
+                val end = span.end.coerceIn(0, text.length)
+                if (start < end) {
+                    if (interactive) {
+                        addLink(
+                            url = LinkAnnotation.Url(
+                                url = span.url,
+                                styles = TextLinkStyles(style = linkStyle),
+                                linkInteractionListener = { currentOnOpenLink(span.url) },
+                            ),
+                            start = start,
+                            end = end,
+                        )
+                    } else {
+                        addStyle(linkStyle, start = start, end = end)
+                    }
+                }
             }
         }
     }
@@ -456,35 +510,65 @@ private fun BubbleBody(
     }
 
     val motion = MaterialTheme.motionScheme
+    val bodyTransitionState = remember(message.key) { MutableTransitionState(message.body) }
+    bodyTransitionState.targetState = message.body
+    val bodyTransition = rememberTransition(bodyTransitionState, label = "MessageBody")
 
-    // An edit or a deletion swaps the body: the old and the new crossfade while the bubble
-    // resizes with them. Every `MessageBodyUi` is a data class, so equal bodies (a caption
-    // edit over a photo, say) blend as one constant image instead of blinking.
-    AnimatedContent(
-        targetState = message.body,
+    // Scoped to `message.key`: live edits/deletions crossfade & resize smoothly, whereas
+    // `LazyColumn` slot recycling across different messages starts settled on Frame 0 (R-MOT-3).
+    bodyTransition.AnimatedContent(
         transitionSpec = {
             (fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.defaultEffectsSpec()))
                 .using(SizeTransform(clip = true) { _, _ -> motion.defaultSpatialSpec() })
         },
-        // The mention spans are not part of what the body *is*: the member names arrive a frame
-        // after the messages, and that must not crossfade every mentioned text into itself.
         contentKey = { body -> if (body is MessageBodyUi.Text) body.text else body },
-        label = "MessageBody",
     ) { body ->
         when (body) {
-            is MessageBodyUi.Text -> Column(modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm)) {
-                Text(
-                    text = body.highlightedText(isMine = message.isMine, contentColor = contentColor),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                MessageMeta(
-                    message.time,
-                    message.status,
-                    message.isEdited,
-                    contentColor,
-                    Modifier.align(Alignment.End),
-                    isStarred = message.isStarred,
-                )
+            is MessageBodyUi.Text -> {
+                val lastLinkPreview = remember(message.key) { arrayOfNulls<LinkPreviewUi>(1) }
+                if (body.linkPreview != null) lastLinkPreview[0] = body.linkPreview
+                val previewVisibility = remember(message.key) {
+                    MutableTransitionState(body.linkPreview != null)
+                }
+                previewVisibility.targetState = body.linkPreview != null
+                Column(
+                    modifier = Modifier.padding(
+                        horizontal = MetoSpacing.md,
+                        vertical = MetoSpacing.sm,
+                    ),
+                ) {
+                    Text(
+                        text = body.highlightedText(
+                            isMine = message.isMine,
+                            contentColor = contentColor,
+                            interactive = interactive,
+                            onOpenLink = callbacks.onOpenLink,
+                        ),
+                        style = MaterialTheme.typography.bodyLarge,
+                    )
+                    AnimatedVisibility(
+                        visibleState = previewVisibility,
+                        enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
+                        exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
+                    ) {
+                        lastLinkPreview[0]?.let { preview ->
+                            LinkPreviewCard(
+                                preview = preview,
+                                enabled = interactive,
+                                onOpen = callbacks.onOpenLink,
+                                modifier = Modifier.padding(top = MetoSpacing.sm, bottom = MetoSpacing.xxs),
+                            )
+                        }
+                    }
+                    MessageMeta(
+                        message.time,
+                        message.status,
+                        message.isEdited,
+                        contentColor,
+                        Modifier.align(Alignment.End),
+                        isStarred = message.isStarred,
+                    )
+                }
             }
 
             is MessageBodyUi.Images -> MediaColumn(message, body.caption, contentColor) {
@@ -692,4 +776,85 @@ private fun DeletedBody(isMine: Boolean, time: String, contentColor: Color) {
         }
         MessageMeta(time, null, false, contentColor, Modifier.align(Alignment.End))
     }
+}
+
+@Immutable
+@Serializable
+internal data class AccessibleLinkTarget(
+    val url: String,
+    val labelTarget: String,
+)
+
+@Composable
+private fun rememberLinkAccessibilityActions(
+    textBody: MessageBodyUi.Text?,
+    onOpenLink: (String) -> Unit,
+): List<CustomAccessibilityAction> {
+    if (textBody == null) return emptyList()
+    val currentOnOpenLink by rememberUpdatedState(onOpenLink)
+    val targets = remember(textBody) { resolveAccessibleLinkTargets(textBody) }
+    if (targets.isEmpty()) return emptyList()
+    return targets.map { target ->
+        val label = stringResource(Res.string.chat_link_open_domain, target.labelTarget)
+        CustomAccessibilityAction(label) {
+            currentOnOpenLink(target.url)
+            true
+        }
+    }
+}
+
+private const val MAX_ACCESSIBLE_PATH_HINT_LENGTH = 28
+
+/**
+ * Resolves all distinct openable URLs in [textBody] in reading order so TalkBack / VoiceOver users
+ * can open every link in a multi-link message, disambiguating labels when multiple links share the
+ * same host.
+ */
+internal fun resolveAccessibleLinkTargets(textBody: MessageBodyUi.Text): List<AccessibleLinkTarget> {
+    if (textBody.linkPreview == null && textBody.links.isEmpty()) return emptyList()
+
+    val rawEntries = ArrayList<Pair<String, String>>(textBody.links.size + 1)
+    val seenNormalized = HashSet<String>(textBody.links.size + 1)
+
+    textBody.linkPreview?.let { preview ->
+        seenNormalized += normalizeUrlForDedup(preview.url)
+        textBody.links.firstOrNull()?.let { firstSpan -> seenNormalized += normalizeUrlForDedup(firstSpan.url) }
+        rawEntries += preview.url to preview.domain
+    }
+
+    textBody.links.forEach { span ->
+        if (seenNormalized.add(normalizeUrlForDedup(span.url))) {
+            rawEntries += span.url to (MessageLinks.extractDisplayDomain(span.url) ?: span.url)
+        }
+    }
+
+    val domainCounts = rawEntries.groupingBy { (_, domain) -> domain }.eachCount()
+    return rawEntries.map { (url, domain) ->
+        val label = if ((domainCounts[domain] ?: 0) > 1) {
+            compactUrlLabel(url, domain)
+        } else {
+            domain
+        }
+        AccessibleLinkTarget(url = url, labelTarget = label)
+    }
+}
+
+private fun normalizeUrlForDedup(url: String): String = url.trim().trimEnd('/')
+
+private fun compactUrlLabel(url: String, domain: String): String {
+    val schemeSep = url.indexOf("://")
+    val afterHost = if (schemeSep >= 0) {
+        val rest = url.substring(schemeSep + 3)
+        val slash = rest.indexOf('/')
+        if (slash >= 0) rest.substring(slash).trimEnd('/') else ""
+    } else {
+        ""
+    }
+    if (afterHost.isEmpty()) return domain
+    val clipped = if (afterHost.length <= MAX_ACCESSIBLE_PATH_HINT_LENGTH) {
+        afterHost
+    } else {
+        afterHost.substring(0, MAX_ACCESSIBLE_PATH_HINT_LENGTH - 1) + "…"
+    }
+    return "$domain$clipped"
 }

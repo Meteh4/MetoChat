@@ -4,6 +4,7 @@ package com.metoly.metochat.feature.chat.impl.ui.fake
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.domain.sticker.RECENT_STICKER_LIMIT
 import com.metoly.metochat.core.domain.sticker.StickerLibraryRepository
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.sticker.RecentSticker
@@ -89,7 +90,7 @@ internal class FakeStickerLibraryRepository : StickerLibraryRepository {
     override suspend fun recordStickerUse(ref: StickerRef) {
         val usedAt = (nextId++).toLong()
         recents.value = (listOf(RecentSticker(ref, usedAt)) + recents.value.filterNot { it.ref == ref })
-            .take(StickerLibraryRepository.RECENT_STICKER_LIMIT)
+            .take(RECENT_STICKER_LIMIT)
     }
 
     data class SavedSticker(val packId: String, val name: String, val mimeType: String, val sizeBytes: Int)

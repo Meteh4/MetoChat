@@ -8,8 +8,10 @@ import com.metoly.metochat.core.data.local.instantOfEpochMicros
 import com.metoly.metochat.core.data.local.toEpochMicros
 import com.metoly.metochat.core.data.paging.TimeKey
 import com.metoly.metochat.core.database.entity.MessageEntity
+import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
@@ -36,6 +38,7 @@ internal fun Message.toEntity(): MessageEntity = MessageEntity(
     reactionsJson = reactions.takeIf { it.isNotEmpty() }?.let { LocalJson.encodeToString(ReactionsSerializer, it) },
     isStarred = isStarred,
     mentionsJson = mentions.takeIf { it.isNotEmpty() }?.let { LocalJson.encodeToString(MentionsSerializer, it) },
+    linkPreviewJson = linkPreview?.let { LocalJson.encodeToString(LinkPreview.serializer(), it) },
 )
 
 private val ReactionsSerializer = ListSerializer(MessageReaction.serializer())
@@ -62,6 +65,9 @@ internal fun MessageEntity.toDomain(): Message = Message(
     reactions = reactionsJson?.let { json -> decodeOrNull { LocalJson.decodeFromString(ReactionsSerializer, json) } }.orEmpty(),
     isStarred = isStarred,
     mentions = mentionsJson?.let { json -> decodeOrNull { LocalJson.decodeFromString(MentionsSerializer, json) } }.orEmpty(),
+    linkPreview = linkPreviewJson
+        ?.let { json -> decodeOrNull { LocalJson.decodeFromString(LinkPreview.serializer(), json) } }
+        ?.let(MessageLinks::sanitizePreview),
 )
 
 /** Optional parts stored by another app version that this one cannot read are left out. */

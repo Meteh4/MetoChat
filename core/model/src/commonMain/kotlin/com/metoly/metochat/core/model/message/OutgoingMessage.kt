@@ -28,6 +28,7 @@ public data class OutgoingMessage(
     val status: OutgoingMessageStatus,
     val replyTo: ReplyPreview? = null,
     val mentions: List<UserId> = emptyList(),
+    val linkPreview: LinkPreview? = null,
 )
 
 @Serializable

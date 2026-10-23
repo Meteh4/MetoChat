@@ -48,6 +48,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_copy
+import com.metoly.metochat.feature.chat.impl.resources.chat_actions_copy_link
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_delete
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_edit
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_edit_offline_reason
@@ -146,6 +147,19 @@ internal fun MessageActionsSheet(
                     hasActed[0] = true
                     scope.launch {
                         clipboard.setClipEntry(plainTextClipEntry(text))
+                        sheetState.hide()
+                    }.invokeOnCompletion {
+                        onAction(ChatAction.DismissMessageActions)
+                        onCopied()
+                    }
+                }
+            }
+            actions.primaryLinkUrl?.let { linkUrl ->
+                ActionRow(MetoIcons.Link, Res.string.chat_actions_copy_link) {
+                    if (hasActed[0]) return@ActionRow
+                    hasActed[0] = true
+                    scope.launch {
+                        clipboard.setClipEntry(plainTextClipEntry(linkUrl))
                         sheetState.hide()
                     }.invokeOnCompletion {
                         onAction(ChatAction.DismissMessageActions)

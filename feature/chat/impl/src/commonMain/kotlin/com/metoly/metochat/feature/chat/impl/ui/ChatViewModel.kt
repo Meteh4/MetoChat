@@ -10,6 +10,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.onFailure
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
+import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.domain.message.TypingTimings
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
@@ -55,6 +56,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
 import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.ComposerLinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
@@ -74,6 +76,8 @@ import com.metoly.metochat.feature.chat.impl.ui.model.buildChatItems
 import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
 import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
+import com.metoly.metochat.feature.chat.impl.ui.model.toLinkPreviewUi
+import com.metoly.metochat.feature.chat.impl.ui.model.toDomain
 import com.metoly.metochat.feature.chat.impl.ui.model.toMentionCandidates
 import com.metoly.metochat.feature.chat.impl.ui.model.toMentionNames
 import com.metoly.metochat.feature.chat.impl.ui.model.toReplyUi
@@ -159,6 +163,8 @@ private data class LocalState(
     val attachments: ImmutableList<StagedAttachmentUi> = persistentListOf(),
     val openingDocumentKey: String? = null,
     val composerMode: ComposerModeUi = ComposerModeUi.Compose,
+    val composerLinkPreview: ComposerLinkPreviewUi? = null,
+    val dismissedLinkPreviewUrl: String? = null,
     val replyTo: ReplyPreview? = null,
     val messageActions: MessageActionsUi? = null,
     val messageDeletion: MessageDeletionUi? = null,
@@ -309,6 +315,8 @@ internal class ChatViewModel(
     /** The debounced draft writes; [draftWriteLock] keeps them and the final flush in order. */
     private val draftUpdates = MutableSharedFlow<ComposerDraft>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
     private val draftWriteLock = Mutex()
+    private val composerLinkTexts = MutableSharedFlow<String>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    private var composerUnfurlJob: Job? = null
 
     /** How many photos may be fetched at once; the rest of an album waits its turn. */
     private val automaticDownloads = Semaphore(AUTOMATIC_DOWNLOAD_CONCURRENCY)
@@ -513,6 +521,7 @@ internal class ChatViewModel(
             openingDocumentKey = local.openingDocumentKey,
             isOffline = screen.isOffline,
             composerMode = composerModeOf(local, viewerId = messages.viewerId?.let(::UserId), names = groupSenderNames.value),
+            composerLinkPreview = local.composerLinkPreview,
             messageActions = messageActionsOf(local.messageActions),
             messageDeletion = messageDeletionOf(local.messageDeletion),
             isDeleteChatDialogVisible = local.isDeleteChatDialogVisible,
@@ -552,6 +561,7 @@ internal class ChatViewModel(
         restoreComposerDraft()
         answerOpenIntents()
         writeDraftWhileTyping()
+        observeComposerLinks()
     }
 
     /**
@@ -571,6 +581,7 @@ internal class ChatViewModel(
                 if (draft.text.isNotEmpty()) {
                     restoredDraftText = draft.text
                     emit(ChatEffect.RestoreComposerDraft(draft.text))
+                    composerLinkTexts.tryEmit(draft.text)
                 }
                 val reply = draft.replyTo ?: return@launch
                 localState.update { local ->
@@ -591,6 +602,91 @@ internal class ChatViewModel(
             draftUpdates
                 .debounce { draft -> if (draft.isEmpty) 0L else DRAFT_DEBOUNCE_MILLIS }
                 .collectLatest { draft -> writeDraft(draft) }
+        }
+    }
+
+    /**
+     * Unfurls the first public URL typed in the composer on the server after a short typing pause
+     * (ADR 0045). Clients never fetch HTML directly; offline and previewless links stay silent.
+     */
+    private fun observeComposerLinks() {
+        val unfurlUseCase = useCases.unfurlLink ?: return
+        viewModelScope.launch {
+            composerLinkTexts
+                .map { text -> MessageLinks.firstPreviewableUrl(text) }
+                .distinctUntilChanged()
+                .debounce { url -> if (url == null) 0L else COMPOSER_UNFURL_DEBOUNCE_MILLIS }
+                .collectLatest { candidateUrl ->
+                    composerUnfurlJob?.cancel()
+                    composerUnfurlJob = null
+                    val currentLocal = localState.value
+                    if (
+                        candidateUrl == null ||
+                        currentLocal.composerMode is ComposerModeUi.Editing ||
+                        currentLocal.attachments.isNotEmpty()
+                    ) {
+                        localState.update {
+                            it.copy(
+                                composerLinkPreview = null,
+                                dismissedLinkPreviewUrl = if (candidateUrl == null) null else it.dismissedLinkPreviewUrl,
+                            )
+                        }
+                        return@collectLatest
+                    }
+
+                    if (currentLocal.dismissedLinkPreviewUrl == candidateUrl) {
+                        localState.update { it.copy(composerLinkPreview = null) }
+                        return@collectLatest
+                    }
+                    // A brand-new URL replaces any previous dismissal.
+                    val alreadyLoaded = (currentLocal.composerLinkPreview as? ComposerLinkPreviewUi.Loaded)
+                        ?.takeIf { currentLocal.composerLinkPreview.url == candidateUrl }
+                    if (alreadyLoaded != null || !isOnline.value) {
+                        if (!isOnline.value && alreadyLoaded == null) {
+                            localState.update { it.copy(composerLinkPreview = null, dismissedLinkPreviewUrl = null) }
+                        }
+                        return@collectLatest
+                    }
+
+                    val domain = MessageLinks.extractDisplayDomain(candidateUrl) ?: return@collectLatest
+                    localState.update {
+                        it.copy(
+                            dismissedLinkPreviewUrl = null,
+                            composerLinkPreview = ComposerLinkPreviewUi.Loading(url = candidateUrl, domain = domain),
+                        )
+                    }
+                    val job = viewModelScope.launch {
+                        val resolved = when (val result = unfurlUseCase(candidateUrl, conversationId)) {
+                            is AppResult.Success -> result.data?.toLinkPreviewUi()
+                            is AppResult.Failure -> null
+                        }
+                        localState.update { latest ->
+                            if (latest.dismissedLinkPreviewUrl == candidateUrl) {
+                                latest.copy(composerLinkPreview = null)
+                            } else {
+                                latest.copy(
+                                    composerLinkPreview = resolved?.let { previewUi ->
+                                        ComposerLinkPreviewUi.Loaded(url = candidateUrl, preview = previewUi)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    composerUnfurlJob = job
+                }
+        }
+    }
+
+    private fun dismissComposerLinkPreview() {
+        composerUnfurlJob?.cancel()
+        composerUnfurlJob = null
+        val activeUrl = localState.value.composerLinkPreview?.url
+            ?: pendingDraft?.text?.let(MessageLinks::firstPreviewableUrl)
+        localState.update {
+            it.copy(
+                composerLinkPreview = null,
+                dismissedLinkPreviewUrl = activeUrl,
+            )
         }
     }
 
@@ -659,6 +755,7 @@ internal class ChatViewModel(
                 canForward = false,
                 canEdit = false,
                 copyText = null,
+                primaryLinkUrl = null,
                 canOpenInViewer = false,
             )
         }
@@ -721,6 +818,7 @@ internal class ChatViewModel(
                             val draft = pendingDraft?.text.orEmpty()
                             val combined = listOf(draft, intent.text).filter { it.isNotBlank() }.joinToString("\n")
                             emit(ChatEffect.FillComposer(combined))
+                            composerLinkTexts.tryEmit(combined)
                             if (combined.length > MessageValidator.MAX_LENGTH) {
                                 emit(ChatEffect.ShowMessageError(MessageError.TooLong(MessageValidator.MAX_LENGTH)))
                             }
@@ -782,6 +880,7 @@ internal class ChatViewModel(
                 // nothing new to save.
                 val isRestored = action.text == restoredDraftText
                 restoredDraftText = null
+                composerLinkTexts.tryEmit(action.text)
                 if (!isRestored) {
                     composerEdits.tryEmit(action.text.isNotBlank())
                     publishDraft(draftOf(action.text))
@@ -824,7 +923,9 @@ internal class ChatViewModel(
                 localState.update { it.copy(composerMode = ComposerModeUi.Compose, replyTo = draft?.replyTo) }
                 if (wasEditing) emit(ChatEffect.RestoreComposerDraft(draft?.text.orEmpty()))
                 publishDraft(draftOf(draft?.text ?: pendingDraft?.text.orEmpty()))
+                composerLinkTexts.tryEmit(draft?.text ?: pendingDraft?.text.orEmpty())
             }
+            ChatAction.DismissComposerLinkPreview -> dismissComposerLinkPreview()
             is ChatAction.RequestMessageDeletion -> requestMessageDeletion(action.key)
             is ChatAction.ConfirmMessageDeletion -> deleteMessage(forEveryone = action.forEveryone)
             ChatAction.DismissMessageDeletion -> localState.update { it.copy(messageDeletion = null) }
@@ -1125,8 +1226,24 @@ internal class ChatViewModel(
         // The text is what mentions somebody (ADR 0040): a picked name is plain text once it is in
         // the field, so a draft or a restored draft needs no hidden selection to mean the same.
         val mentions = if (local.attachments.isEmpty()) mentionedUserIds(text) else emptyList()
+        val firstUrl = if (local.attachments.isEmpty()) MessageLinks.firstPreviewableUrl(text) else null
+        val isPreviewSuppressed = firstUrl != null && local.dismissedLinkPreviewUrl == firstUrl
+        val optimisticPreview = (local.composerLinkPreview as? ComposerLinkPreviewUi.Loaded)
+            ?.takeIf { firstUrl != null && !isPreviewSuppressed && it.url == firstUrl }
+            ?.preview
+            ?.toDomain()
         val drafts = buildDrafts(local.attachments, text)
-            .map { draft -> if (draft is MessageDraft.Text) draft.copy(mentions = mentions) else draft }
+            .map { draft ->
+                if (draft is MessageDraft.Text) {
+                    draft.copy(
+                        mentions = mentions,
+                        suppressLinkPreview = isPreviewSuppressed,
+                        linkPreview = optimisticPreview,
+                    )
+                } else {
+                    draft
+                }
+            }
             .map(MessageDraftValidator::normalize)
         if (drafts.isEmpty()) {
             emit(ChatEffect.ShowMessageError(MessageError.Blank))
@@ -1136,6 +1253,8 @@ internal class ChatViewModel(
             emit(ChatEffect.ShowMessageError(error))
             return
         }
+        composerUnfurlJob?.cancel()
+        composerUnfurlJob = null
         // Only the first message of a send quotes (an album and its caption are one message).
         var allQueued = true
         drafts.forEachIndexed { index, draft ->
@@ -1153,12 +1272,15 @@ internal class ChatViewModel(
             it.copy(
                 attachments = persistentListOf(),
                 composerMode = ComposerModeUi.Compose,
+                composerLinkPreview = null,
+                dismissedLinkPreviewUrl = null,
                 replyTo = null,
                 mediaEditor = null,
                 videoPreviews = persistentListOf(),
             )
         }
         composerEdits.tryEmit(false)
+        composerLinkTexts.tryEmit("")
         // Sent: what the composer held is no longer a draft.
         publishDraft(draftOf(""))
     }
@@ -1216,6 +1338,12 @@ internal class ChatViewModel(
         val stored = current.messages.firstOrNull { it.itemKey() == key }
         val actions = if (stored != null) {
             val viewer = current.viewerId
+            val primaryLink = if (stored.isDeleted) {
+                null
+            } else {
+                stored.linkPreview?.url
+                    ?: (stored.content as? MessageContent.Text)?.let { MessageLinks.extractLinks(it.body).firstOrNull()?.url }
+            }
             MessageActionsUi(
                 key = key,
                 messageId = stored.id.value,
@@ -1226,6 +1354,7 @@ internal class ChatViewModel(
                 canForward = MessageActionPolicy.canForward(stored),
                 canEdit = MessageActionPolicy.canEdit(stored, viewer, clock.now()),
                 copyText = MessageActionPolicy.copyableText(stored),
+                primaryLinkUrl = primaryLink,
                 canOpenInViewer = stored.content.isSound(),
                 canDelete = true,
                 isStarred = stored.isStarred,
@@ -1233,11 +1362,14 @@ internal class ChatViewModel(
         } else {
             // Not stored yet: it can only be copied, or thrown away once it failed.
             val outgoing = current.outgoing.firstOrNull { "${current.viewerId.value}:${it.clientId.value}" == key } ?: return
+            val primaryLink = outgoing.linkPreview?.url
+                ?: (outgoing.content as? MessageContent.Text)?.let { MessageLinks.extractLinks(it.body).firstOrNull()?.url }
             MessageActionsUi(
                 key = key,
                 messageId = null,
                 clientId = outgoing.clientId.value,
                 copyText = MessageActionPolicy.copyableText(outgoing.content),
+                primaryLinkUrl = primaryLink,
                 canOpenInViewer = outgoing.content.isSound(),
                 canDelete = outgoing.status is OutgoingMessageStatus.Failed,
             )
@@ -1347,6 +1479,7 @@ internal class ChatViewModel(
                     isCaption = message.content !is MessageContent.Text,
                     original = message.toReplyPreview().toReplyUi(current.viewerId),
                 ),
+                composerLinkPreview = null,
                 replyTo = null,
             )
         }
@@ -1938,6 +2071,7 @@ internal class ChatViewModel(
     }
 
     private fun Message.searchDetail(): String? = when (val current = content) {
+        is MessageContent.Text -> linkPreview?.domain
         is MessageContent.Document -> current.document.fileName
         is MessageContent.AudioFile -> current.audio.fileName
         is MessageContent.Video -> current.video.durationMillis?.let(MediaFormatter::duration)
@@ -1953,11 +2087,18 @@ internal class ChatViewModel(
     }
 
     /**
-     * The text of a match the way the chat shows it: the body of a text message, the caption of an
-     * attachment, the question of a poll. `null` for a kind that carries no text (a system note).
+     * The text of a match the way the chat shows it: the body of a text message (enriched with its
+     * unfurled link title when present), the caption of an attachment, or the question of a poll.
      */
     private fun Message.searchSnippet(): String? = when (val content = content) {
-        is MessageContent.Text -> content.body
+        is MessageContent.Text -> {
+            val previewTitle = linkPreview?.title?.trim()?.takeIf { it.isNotEmpty() }
+            if (previewTitle != null && !content.body.contains(previewTitle, ignoreCase = true)) {
+                "$previewTitle · ${content.body}"
+            } else {
+                content.body
+            }
+        }
         is MessageContent.Image -> content.caption
         is MessageContent.MultiImage -> content.caption
         is MessageContent.Video -> content.caption
@@ -2019,6 +2160,9 @@ internal class ChatViewModel(
 
         /** How long the user must stop typing before the draft of this chat is written (ADR 0034). */
         private const val DRAFT_DEBOUNCE_MILLIS = 400L
+
+        /** Typing pause before asking `unfurl-link` for a live composer link preview (ADR 0045). */
+        private const val COMPOSER_UNFURL_DEBOUNCE_MILLIS = 450L
 
         /** The server searches at most this much of a term; the box is capped the same way. */
         private const val SEARCH_QUERY_MAX_LENGTH = 64

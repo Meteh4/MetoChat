@@ -13,7 +13,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /** Never retain a sender's transient URI grant: stage files in private cache before opening the chooser. */
-internal data class AndroidShareResult(val text: String, val files: List<LocalFile>, val rejectedCount: Int)
+internal class AndroidShareResult(
+    val text: String,
+    val files: List<LocalFile>,
+    val rejectedCount: Int,
+)
 
 internal suspend fun ComponentActivity.readAndroidShare(intent: Intent): AndroidShareResult =
     withContext(Dispatchers.IO) {
@@ -38,8 +42,7 @@ internal suspend fun ComponentActivity.readAndroidShare(intent: Intent): Android
                     if (cursor.moveToFirst()) cursor.getString(0) else null
                 }?.substringAfterLast('/')?.substringAfterLast('\\')?.take(180)?.takeUnless { it.isBlank() || it == "." || it == ".." } ?: "shared-file"
                 val folder = File(cacheDir, "incoming/${UUID.randomUUID()}").apply { mkdirs() }
-                target = File(folder, name)
-                val destination = target!!
+                val destination = File(folder, name).also { target = it }
                 val size = contentResolver.openInputStream(uri)?.use { input ->
                     destination.outputStream().use { output ->
                         val buffer = ByteArray(8192)

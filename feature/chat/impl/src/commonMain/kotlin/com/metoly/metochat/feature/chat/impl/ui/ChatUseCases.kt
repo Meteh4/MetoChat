@@ -34,6 +34,7 @@ import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
+import com.metoly.metochat.core.domain.message.usecase.UnfurlLinkUseCase
 import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
@@ -69,6 +70,7 @@ internal class ChatUseCases(
     val stickers: ChatStickerUseCases,
     val peer: ChatPeerUseCases,
     val composerDraft: ChatComposerDraftUseCases,
+    val unfurlLink: UnfurlLinkUseCase? = null,
 )
 
 /**

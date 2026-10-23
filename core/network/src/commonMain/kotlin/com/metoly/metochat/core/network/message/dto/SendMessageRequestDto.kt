@@ -22,6 +22,7 @@ public data class SendMessageRequestDto(
     val location: NewLocationDto? = null,
     val replyToId: String? = null,
     val mentions: List<String> = emptyList(),
+    val suppressLinkPreview: Boolean = false,
 )
 
 /** An uploaded file referenced by `send_message` (`p_attachments` element). */

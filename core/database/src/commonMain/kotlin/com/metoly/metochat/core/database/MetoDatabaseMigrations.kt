@@ -278,6 +278,15 @@ internal object MetoDatabaseMigrations {
         )
     }
 
+    /**
+     * 17 → 18, server-side link previews (ADR 0045): cached messages store their verified
+     * Open Graph preview beside the content (`link_preview_json`) so previews render immediately
+     * offline while the outbox, drafts and sticker library stay untouched in place.
+     */
+    val MIGRATION_17_18: Migration = Migration(17, 18) { connection ->
+        connection.execSQL("ALTER TABLE `messages` ADD COLUMN `link_preview_json` TEXT")
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -295,6 +304,7 @@ internal object MetoDatabaseMigrations {
         MIGRATION_14_15,
         MIGRATION_15_16,
         MIGRATION_16_17,
+        MIGRATION_17_18,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

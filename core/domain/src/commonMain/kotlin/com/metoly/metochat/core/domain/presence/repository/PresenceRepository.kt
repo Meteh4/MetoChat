@@ -44,9 +44,7 @@ public interface PresenceRepository {
 
     /** Marks the signed-in user offline immediately (for example right before signing out). */
     public suspend fun disconnect(): EmptyResult<PresenceError> = AppResult.Success(Unit)
-
-    private companion object {
-        val DefaultOwnVisibility: StateFlow<PresenceVisibility> =
-            MutableStateFlow(PresenceVisibility.Default)
-    }
 }
+
+private val DefaultOwnVisibility: StateFlow<PresenceVisibility> =
+    MutableStateFlow(PresenceVisibility.Default)

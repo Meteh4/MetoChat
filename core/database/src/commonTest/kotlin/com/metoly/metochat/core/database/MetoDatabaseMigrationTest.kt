@@ -100,11 +100,47 @@ class MetoDatabaseMigrationTest {
     fun theLibraryMigrationIsTheOnlyStepThatAddsThePendingFlag() {
         assertEquals(16, MetoDatabaseMigrations.MIGRATION_16_17.startVersion)
         assertEquals(17, MetoDatabaseMigrations.MIGRATION_16_17.endVersion)
-        assertEquals(
-            expected = MetoDatabase.VERSION,
-            actual = MetoDatabaseMigrations.MIGRATION_16_17.endVersion,
-            "the pending flag arrives in the current version, not in a copy of it",
-        )
+    }
+
+    @Test
+    fun upgradingFromVersion17PreservesStoredMessagesAndOutboxRowsAndAddsNullableLinkPreviewColumn() = runTest {
+        val driver = BundledSQLiteDriver()
+        val connection = driver.open(":memory:")
+        try {
+            connection.execSQL(
+                "CREATE TABLE `messages` (`id` TEXT NOT NULL PRIMARY KEY, `content_json` TEXT NOT NULL)",
+            )
+            connection.execSQL(
+                "CREATE TABLE `outbox` (`client_id` TEXT NOT NULL PRIMARY KEY, `draft_json` TEXT NOT NULL)",
+            )
+            connection.execSQL(
+                "INSERT INTO `messages` (`id`, `content_json`) VALUES ('msg-1', '{\"type\":\"text\"}')",
+            )
+            connection.execSQL(
+                "INSERT INTO `outbox` (`client_id`, `draft_json`) VALUES ('client-1', '{\"text\":\"https://kotlinlang.org\"}')",
+            )
+
+            MetoDatabaseMigrations.MIGRATION_17_18.migrate(connection)
+
+            assertEquals(17, MetoDatabaseMigrations.MIGRATION_17_18.startVersion)
+            assertEquals(MetoDatabase.VERSION, MetoDatabaseMigrations.MIGRATION_17_18.endVersion)
+            assertEquals(
+                expected = "{\"type\":\"text\"}",
+                actual = connection.textValue("SELECT `content_json` FROM `messages` WHERE `id` = 'msg-1'"),
+            )
+            assertEquals(
+                expected = 1,
+                actual = connection.intValue(
+                    "SELECT CASE WHEN `link_preview_json` IS NULL THEN 1 ELSE 0 END FROM `messages` WHERE `id` = 'msg-1'",
+                ),
+            )
+            assertEquals(
+                expected = "{\"text\":\"https://kotlinlang.org\"}",
+                actual = connection.textValue("SELECT `draft_json` FROM `outbox` WHERE `client_id` = 'client-1'"),
+            )
+        } finally {
+            connection.close()
+        }
     }
 
     private fun SQLiteConnection.intValue(sql: String): Int {

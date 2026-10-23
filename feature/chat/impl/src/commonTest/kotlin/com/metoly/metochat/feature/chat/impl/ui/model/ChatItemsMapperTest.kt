@@ -8,6 +8,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.ImageAttachment
+import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
@@ -22,9 +23,17 @@ import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.time.DateLabel
+import com.metoly.metochat.feature.chat.impl.ui.component.AccessibleLinkTarget
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LinkPreviewImageLayout
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.formatLinkPreviewHeader
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.initialPreviewImageLayout
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.resolveLinkPreviewImageLayout
+import com.metoly.metochat.feature.chat.impl.ui.component.contentType
+import com.metoly.metochat.feature.chat.impl.ui.component.resolveAccessibleLinkTargets
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -379,5 +388,157 @@ class ChatItemsMapperTest {
         assertNull(item.reply)
         assertFalse(item.isEdited)
         assertTrue(item.reactions.isEmpty())
+    }
+
+    @Test
+    fun textMessagesCarryInlineLinkSpansAndUnfurledPreviewCardsWhileAntiSpoofingHeaderKeepsDomainFirst() {
+        val preview = LinkPreview(
+            url = "https://kotlinlang.org/docs/multiplatform.html",
+            domain = "kotlinlang.org",
+            title = "Kotlin Multiplatform",
+            description = "Share code across platforms.",
+            siteName = "Kotlin Docs",
+        )
+        val stored = message(1, "peer", "2026-10-08T10:00:00Z").copy(
+            content = MessageContent.Text("Docs: https://kotlinlang.org/docs/multiplatform.html!"),
+            linkPreview = preview,
+        )
+
+        val item = build(listOf(stored)).first() as MessageItemUi
+        val body = item.body as MessageBodyUi.Text
+
+        assertEquals(
+            listOf(TextLinkUi(start = 6, end = 52, url = "https://kotlinlang.org/docs/multiplatform.html")),
+            body.links.toList(),
+        )
+        assertEquals("kotlinlang.org", body.linkPreview?.domain)
+        assertEquals("Kotlin Multiplatform", body.linkPreview?.title)
+        assertEquals(
+            "evil.example" to "PayPal Security Center — Verify Your Account Immediately",
+            formatLinkPreviewHeader("Evil.Example ", "PayPal Security Center — Verify Your Account Immediately"),
+        )
+        assertEquals(
+            "github.com" to null,
+            formatLinkPreviewHeader("github.com", "GitHub.com"),
+        )
+    }
+
+    @Test
+    fun mentionsAndInlineLinksCoexistWithoutOverlappingSpans() {
+        val preview = LinkPreview(
+            url = "https://kotlinlang.org/",
+            domain = "kotlinlang.org",
+            title = "Kotlin",
+        )
+        val message = message(1, "peer", "2026-10-08T10:00:00Z").copy(
+            content = MessageContent.Text("Hey @Ada Lovelace, check https://kotlinlang.org!"),
+            mentions = listOf(UserId("ada")),
+            linkPreview = preview,
+        )
+
+        val item = buildChatItems(
+            timeline = MessageTimeline(
+                viewerId = UserId("ada"),
+                messages = listOf(message),
+                outgoing = emptyList(),
+                hasOlderMessages = false,
+                isLoaded = true,
+            ),
+            peerLastReadAt = null,
+            timeZone = TimeZone.UTC,
+            today = today,
+            mentionNames = mapOf("ada" to "Ada Lovelace"),
+        ).filterIsInstance<MessageItemUi>().single()
+
+        val body = item.body as MessageBodyUi.Text
+        assertEquals(listOf(MentionUi(start = 4, end = 17, isViewer = true)), body.mentions.toList())
+        assertEquals(
+            listOf(TextLinkUi(start = 25, end = 47, url = "https://kotlinlang.org")),
+            body.links.toList(),
+        )
+        assertEquals("Kotlin", body.linkPreview?.title)
+    }
+
+    @Test
+    fun adaptiveImageLayoutBareLinkReplyQuotesAndMultiLinkAccessibilityTargetsResolveCleanly() {
+        assertEquals(LinkPreviewImageLayout.HeroBanner, resolveLinkPreviewImageLayout(1280f, 720f))
+        assertEquals(LinkPreviewImageLayout.HeroBanner, resolveLinkPreviewImageLayout(1200f, 630f))
+        assertEquals(LinkPreviewImageLayout.CompactThumbnail, resolveLinkPreviewImageLayout(640f, 640f))
+        assertEquals(LinkPreviewImageLayout.CompactThumbnail, resolveLinkPreviewImageLayout(720f, 1280f))
+        assertEquals(LinkPreviewImageLayout.Hidden, resolveLinkPreviewImageLayout(1f, 1f))
+        assertEquals(
+            LinkPreviewImageLayout.HeroBanner,
+            initialPreviewImageLayout("https://cdn.example.com/yt.jpg", imageWidth = 1280, imageHeight = 720),
+        )
+        assertEquals(
+            LinkPreviewImageLayout.CompactThumbnail,
+            initialPreviewImageLayout("https://cdn.example.com/spotify.jpg", imageWidth = 640, imageHeight = 640),
+        )
+
+        // Plain-text and link-preview bubbles use distinct LazyColumn contentType buckets so recycling never bleeds:
+        val plainRow = build(listOf(message(20, "peer", "2026-10-08T10:00:00Z"))).filterIsInstance<MessageItemUi>().single()
+        val cardRow = build(
+            listOf(
+                message(21, "peer", "2026-10-08T10:01:00Z").copy(
+                    content = MessageContent.Text("https://youtu.be/s3a4OQR-10M"),
+                    linkPreview = LinkPreview(
+                        url = "https://youtu.be/s3a4OQR-10M",
+                        domain = "youtu.be",
+                        title = "Tame Impala - Loser",
+                        imageWidth = 1280,
+                        imageHeight = 720,
+                    ),
+                ),
+            ),
+        ).filterIsInstance<MessageItemUi>().single()
+        assertNotEquals(plainRow.contentType(), cardRow.contentType())
+
+        val bareYoutube = message(10, "peer", "2026-10-08T10:00:00Z").copy(
+            content = MessageContent.Text("https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M"),
+            linkPreview = LinkPreview(
+                url = "https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M",
+                domain = "youtu.be",
+                title = "Tame Impala - Loser (Official Video)",
+            ),
+        )
+        assertEquals("Tame Impala - Loser (Official Video)", bareYoutube.toReplyPreview().text)
+
+        val commentedYoutube = bareYoutube.copy(
+            content = MessageContent.Text("Listen to this track https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M"),
+        )
+        assertEquals(
+            "Listen to this track https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M",
+            commentedYoutube.toReplyPreview().text,
+        )
+
+        val multiLinkBody = MessageContent.Text(
+            "Compare https://github.com/JetBrains/kotlin with https://github.com/Meteh4/MetoChat and https://kotlinlang.org",
+        ).toBodyUi(
+            sentAt = sentAt,
+            timeZone = TimeZone.UTC,
+            linkPreview = LinkPreview(
+                url = "https://github.com/JetBrains/kotlin",
+                domain = "github.com",
+                title = "JetBrains/kotlin",
+            ),
+        ) as MessageBodyUi.Text
+
+        assertEquals(
+            listOf(
+                AccessibleLinkTarget(
+                    url = "https://github.com/JetBrains/kotlin",
+                    labelTarget = "github.com/JetBrains/kotlin",
+                ),
+                AccessibleLinkTarget(
+                    url = "https://github.com/Meteh4/MetoChat",
+                    labelTarget = "github.com/Meteh4/MetoChat",
+                ),
+                AccessibleLinkTarget(
+                    url = "https://kotlinlang.org",
+                    labelTarget = "kotlinlang.org",
+                ),
+            ),
+            resolveAccessibleLinkTargets(multiLinkBody),
+        )
     }
 }

@@ -8,7 +8,6 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
@@ -16,6 +15,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -32,7 +32,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
@@ -56,9 +55,9 @@ private const val OVERDRAG_RESISTANCE = 0.3f
  * to the chat list, while the bubble gets a bounded rubber-band offset. Crossing [ReplyThreshold]
  * gives one haptic tick; releasing past it invokes [onReply], while cancellation only springs home.
  *
- * The pointer callback updates snapshot state read only by the placement/draw lambdas, so the drag
- * does not recompose the message row. Its hit area spans the available message-row width but only
- * the bubble height; the caller keeps reactions outside that area so their scrolling and taps work.
+ * Importantly, [BubbleSwipeLayout] and [content] occupy one invariant Composable call site
+ * regardless of [enabled], so toggling multi-selection mode or confirming an outgoing message's
+ * server id NEVER disposes or recreates child state, image painters, or preview cards (R-MOT-3).
  */
 @Composable
 internal fun SwipeToReply(
@@ -69,16 +68,6 @@ internal fun SwipeToReply(
     maxBubbleWidthFraction: Float = 1f,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    if (!enabled) {
-        BubbleSwipeLayout(
-            modifier = modifier,
-            bubbleAlignment = bubbleAlignment,
-            maxBubbleWidthFraction = maxBubbleWidthFraction,
-            content = content,
-        )
-        return
-    }
-
     val density = LocalDensity.current
     val threshold = with(density) { ReplyThreshold.toPx() }
     val maxDrag = with(density) { MaxReplyDrag.toPx() }
@@ -130,8 +119,14 @@ internal fun SwipeToReply(
         }
     }
 
-    BubbleSwipeLayout(
-        modifier = modifier.pointerInput(isRtl, threshold, maxTravel) {
+    LaunchedEffect(enabled) {
+        if (!enabled && (isDragging.value || returnOffset.value != 0f)) {
+            settleToRest()
+        }
+    }
+
+    val gestureModifier = if (enabled) {
+        modifier.pointerInput(isRtl, threshold, maxTravel) {
             detectHorizontalDragGestures(
                 onDragStart = { _ -> beginDrag() },
                 onDragEnd = {
@@ -146,33 +141,46 @@ internal fun SwipeToReply(
                 dragTravel.floatValue = dragProgress.distancePx
                 if (crossedThreshold) currentHaptics.value.thresholdReached()
             }
-        },
+        }
+    } else {
+        modifier
+    }
+
+    BubbleSwipeLayout(
+        modifier = gestureModifier,
         bubbleAlignment = bubbleAlignment,
         maxBubbleWidthFraction = maxBubbleWidthFraction,
-        indicator = {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerHighest,
-                modifier = Modifier
-                    .align(Alignment.CenterStart)
-                    .padding(start = MetoSpacing.xs)
-                    .size(ReplyIconSize)
-                    .graphicsLayer {
-                        val progress = (currentVisualOffset() / threshold).coerceIn(0f, 1f)
-                        alpha = progress
-                        scaleX = progress
-                        scaleY = progress
-                    },
-            ) {
-                Icon(
-                    painter = painterResource(MetoIcons.Reply),
-                    contentDescription = null,
-                    modifier = Modifier.padding(MetoSpacing.xs + MetoSpacing.xxs),
-                )
+        indicator = if (enabled) {
+            {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .padding(start = MetoSpacing.xs)
+                        .size(ReplyIconSize)
+                        .graphicsLayer {
+                            val progress = (currentVisualOffset() / threshold).coerceIn(0f, 1f)
+                            alpha = progress
+                            scaleX = progress
+                            scaleY = progress
+                        },
+                ) {
+                    Icon(
+                        painter = painterResource(MetoIcons.Reply),
+                        contentDescription = null,
+                        modifier = Modifier.padding(MetoSpacing.xs + MetoSpacing.xxs),
+                    )
+                }
             }
+        } else {
+            null
         },
         content = {
-            Box(modifier = Modifier.offset { IntOffset(currentVisualOffset().roundToInt(), 0) }, content = content)
+            Box(
+                modifier = Modifier.graphicsLayer { translationX = currentVisualOffset() },
+                content = content,
+            )
         },
     )
 }

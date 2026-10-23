@@ -40,6 +40,7 @@ import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
+import com.metoly.metochat.core.domain.message.usecase.UnfurlLinkUseCase
 import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
@@ -141,6 +142,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
@@ -314,6 +316,7 @@ class ChatViewModelTest {
                     save = SaveComposerDraftUseCase(composerDrafts),
                     clear = ClearComposerDraftUseCase(composerDrafts),
                 ),
+                unfurlLink = UnfurlLinkUseCase(messages),
             ),
             clock = object : Clock {
                 override fun now(): Instant = now
@@ -323,9 +326,10 @@ class ChatViewModelTest {
             timeZone = { TimeZone.UTC },
             mappingDispatcher = dispatcher,
         )
+        val collectorDispatcher = UnconfinedTestDispatcher(testScheduler)
         val effects = mutableListOf<ChatEffect>()
-        if (collectState) backgroundScope.launch { viewModel.state.collect {} }
-        backgroundScope.launch { viewModel.effects.collect { effects += it } }
+        if (collectState) backgroundScope.launch(collectorDispatcher) { viewModel.state.collect {} }
+        backgroundScope.launch(collectorDispatcher) { viewModel.effects.collect { effects += it } }
         return viewModel to effects
     }
 
@@ -577,7 +581,7 @@ class ChatViewModelTest {
     @Test
     fun visibleStickerBytesAreCachedAcrossRowRecyclingAndReleasedWhenChatHides() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
-        val source = MediaSource.Local("/stickers/animated.webp")
+        val source: MediaSource = MediaSource.Local("/stickers/animated.webp")
         val expectedBytes = byteArrayOf(1, 2, 3)
 
         viewModel.onAction(ChatAction.VisibilityChanged(isVisible = true))
@@ -741,6 +745,7 @@ class ChatViewModelTest {
         assertTrue(viewModel.state.value.stickerPacks.single().stickers.isEmpty())
 
         viewModel.onAction(ChatAction.CancelStickerEditor)
+        runCurrent()
         assertEquals(null, viewModel.state.value.stickerEditor)
     }
 
@@ -1031,7 +1036,7 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.CloseMediaEditor)
         runCurrent()
         assertNull(viewModel.state.value.mediaEditor)
-        assertEquals(3, viewModel.state.value.attachments.size)
+        assertEquals(4, viewModel.state.value.attachments.size)
     }
 
     @Test
@@ -1103,7 +1108,7 @@ class ChatViewModelTest {
         runCurrent()
         recorder.levels.emit(0.5f)
         runCurrent()
-        assertEquals(listOf(0.5f), viewModel.recording.value?.levels)
+        assertEquals(listOf(0.5f), viewModel.recording.value?.levels?.toList())
 
         viewModel.onAction(ChatAction.StopRecording(send = true))
         runCurrent()
@@ -1375,7 +1380,7 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.SendMessage("Message 1, fixed"))
         runCurrent()
 
-        assertEquals(listOf(mine.id to "Message 1, fixed"), messages.edits)
+        assertEquals(listOf<Pair<MessageId, String?>>(mine.id to "Message 1, fixed"), messages.edits)
         assertTrue(messages.sent.isEmpty())
         assertEquals(ComposerModeUi.Compose, viewModel.state.value.composerMode)
     }
@@ -1460,7 +1465,7 @@ class ChatViewModelTest {
 
         viewModel.onAction(ChatAction.SendMessage("Message 1, offline edit"))
         runCurrent()
-        assertEquals(listOf(mine.id to "Message 1, offline edit"), messages.edits)
+        assertEquals(listOf<Pair<MessageId, String?>>(mine.id to "Message 1, offline edit"), messages.edits)
         assertEquals(ComposerModeUi.Compose, viewModel.state.value.composerMode)
     }
 

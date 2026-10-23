@@ -44,6 +44,13 @@ internal class FakeMessageDao : MessageDao {
         rows.update { current -> current + messages.associateBy { it.id } }
     }
 
+    override suspend fun setStarred(id: String, starred: Boolean) {
+        rows.update { current ->
+            val row = current[id] ?: return@update current
+            current + (id to row.copy(isStarred = starred))
+        }
+    }
+
     override suspend fun delete(ids: List<String>) {
         rows.update { current -> current - ids.toSet() }
     }
@@ -144,6 +151,10 @@ internal class FakeOutboxDao : OutboxDao {
 
     override suspend fun delete(clientId: String) {
         rows.update { current -> current - clientId }
+    }
+
+    override suspend fun deleteConversation(conversationId: String) {
+        rows.update { current -> current.filterValues { it.conversationId != conversationId } }
     }
 }
 

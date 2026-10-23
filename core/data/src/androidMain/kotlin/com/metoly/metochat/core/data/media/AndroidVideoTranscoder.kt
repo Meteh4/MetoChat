@@ -88,7 +88,11 @@ internal class AndroidVideoTranscoder(private val context: Context) : VideoTrans
             Effects.EMPTY
         }
         val edited = EditedMediaItem.Builder(item).setRemoveAudio(edits.muted).setEffects(effects).build()
-        return Composition.Builder(EditedMediaItemSequence.Builder(edited).build())
+        // Media3 1.11 keeps `EditedMediaItemSequence.fromSingleItem` package-private (b/445884217);
+        // `Builder(edited)` uses `TRACK_TYPE_NONE` so silent videos transmux without synthetic audio.
+        @Suppress("DEPRECATION")
+        val sequence = EditedMediaItemSequence.Builder(edited).build()
+        return Composition.Builder(sequence)
             .apply {
                 // Tone-mapping needs API 29; below it HDR video is kept as it is and may be refused.
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

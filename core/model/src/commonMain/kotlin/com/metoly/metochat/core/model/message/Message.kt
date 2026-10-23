@@ -34,6 +34,7 @@ public data class Message(
     val reactions: List<MessageReaction> = emptyList(),
     val isStarred: Boolean = false,
     val mentions: List<UserId> = emptyList(),
+    val linkPreview: LinkPreview? = null,
 )
 
 /** `true` when the message was deleted for everyone and only a placeholder remains. */

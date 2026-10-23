@@ -53,6 +53,15 @@ public object MetoSpacing {
     /** Default height of a location card inside a message. */
     public val messageMapPreviewHeight: Dp = 150.dp
 
+    /** Fixed hero image height for a landscape unfurled link preview card inside a message bubble (ADR 0045). */
+    public val messageLinkPreviewImageHeight: Dp = 140.dp
+
+    /** Compact square thumbnail size for 1:1 / portrait link preview cards inside a message bubble (ADR 0045). */
+    public val messageLinkPreviewThumbnailSize: Dp = 60.dp
+
+    /** Compact square thumbnail size for a live link preview bar above the composer (ADR 0045). */
+    public val composerLinkPreviewThumbSize: Dp = 52.dp
+
     /** Heights of the large and compact photo tiles in a message album. */
     public val messageAlbumTallTileHeight: Dp = 160.dp
     public val messageAlbumShortTileHeight: Dp = 120.dp
