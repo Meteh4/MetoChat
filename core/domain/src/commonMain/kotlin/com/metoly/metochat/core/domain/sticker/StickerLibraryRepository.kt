@@ -58,9 +58,7 @@ public interface StickerLibraryRepository {
 
     /** Notes that [ref] was just sent, so it moves to the front of the recent stickers. */
     public suspend fun recordStickerUse(ref: StickerRef)
-
-    public companion object {
-        /** How many recent stickers are kept: two rows of the picker, as every chat app keeps. */
-        public const val RECENT_STICKER_LIMIT: Int = 24
-    }
 }
+
+/** How many recent stickers are kept: two rows of the picker, as every chat app keeps. */
+public const val RECENT_STICKER_LIMIT: Int = 24

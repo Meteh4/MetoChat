@@ -17,6 +17,7 @@ import com.metoly.metochat.core.model.presence.PresenceError
 import com.metoly.metochat.core.model.presence.PresenceVisibility
 import com.metoly.metochat.core.model.presence.UserPresence
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.network.presence.PresenceLeaseDefaults
 import com.metoly.metochat.core.network.presence.PresenceRemoteDataSource
 import com.metoly.metochat.core.network.presence.dto.PeerPresenceDto
 import kotlin.math.min
@@ -86,7 +87,7 @@ internal class SupabasePresenceRepository(
     private val clock: Clock = Clock.System,
     private val clientId: String = Uuid.random().toString(),
     private val heartbeatInterval: Duration = DEFAULT_HEARTBEAT_INTERVAL,
-    private val leaseSeconds: Int = PresenceRemoteDataSource.DEFAULT_LEASE_SECONDS,
+    private val leaseSeconds: Int = PresenceLeaseDefaults.DEFAULT_LEASE_SECONDS,
     private val mapError: (Throwable) -> PresenceError = { it.toPresenceError() },
 ) : PresenceRepository {
 

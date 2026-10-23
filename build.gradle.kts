@@ -31,6 +31,30 @@ run {
     layout.projectDirectory.file("warnings.log").asFile.delete()
     layout.projectDirectory.dir(".kotlin/errors").asFile.deleteRecursively()
 
+    // Kotlin 2.4's classpath-snapshot incremental compiler (`ClasspathChangesComputer`) throws an
+    // unrecoverable `IllegalStateException` when `.git/HEAD` switches across branches whose upstream
+    // interfaces gained or changed nested members. Purge `*/build/kotlin` once per branch switch
+    // while keeping full incremental compilation within every branch.
+    val gitHeadFile = layout.projectDirectory.file(".git/HEAD").asFile
+    val currentHead = if (gitHeadFile.isFile) gitHeadFile.readText().trim() else ""
+    val icStampFile = layout.projectDirectory.file("build/kotlin-ic-head.txt").asFile
+    val recordedHead = if (icStampFile.isFile) icStampFile.readText().trim() else null
+    if (recordedHead != currentHead) {
+        val includeRegex = Regex("""include\(":([^"]+)"\)""")
+        val settingsFile = layout.projectDirectory.file("settings.gradle.kts").asFile
+        if (settingsFile.isFile) {
+            includeRegex.findAll(settingsFile.readText()).forEach { match ->
+                val relDir = match.groupValues[1].replace(':', '/')
+                layout.projectDirectory.dir("$relDir/build/kotlin").asFile.deleteRecursively()
+                layout.projectDirectory.dir("$relDir/build/classes/kotlin").asFile.deleteRecursively()
+                layout.projectDirectory.dir("$relDir/build/tmp/kotlin-classes").asFile.deleteRecursively()
+            }
+        }
+        layout.projectDirectory.dir("build/kotlin").asFile.deleteRecursively()
+        icStampFile.parentFile.mkdirs()
+        icStampFile.writeText("$currentHead\n")
+    }
+
     val dictionariesDir = layout.projectDirectory.dir(".idea/dictionaries").asFile
     val dicFile = dictionariesDir.resolve("metochat.dic")
     if (dicFile.exists()) {

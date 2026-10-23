@@ -33,8 +33,8 @@ public interface PresenceRemoteDataSource {
      * authoritative server `last_seen_at`.
      */
     public suspend fun heartbeatPresence(
-        ttlSeconds: Int = DEFAULT_LEASE_SECONDS,
-        clientId: String = DEFAULT_CLIENT_ID,
+        ttlSeconds: Int = PresenceLeaseDefaults.DEFAULT_LEASE_SECONDS,
+        clientId: String = PresenceLeaseDefaults.DEFAULT_CLIENT_ID,
     ): Instant
 
     /**
@@ -54,9 +54,10 @@ public interface PresenceRemoteDataSource {
 
     /** Fetches currently online peers across accepted friends and shared conversations. */
     public suspend fun getMyOnlinePeers(): List<PeerPresenceDto>
+}
 
-    public companion object {
-        public const val DEFAULT_LEASE_SECONDS: Int = 90
-        public const val DEFAULT_CLIENT_ID: String = "default"
-    }
+/** Default lease duration and client identifier for [PresenceRemoteDataSource]. */
+public object PresenceLeaseDefaults {
+    public const val DEFAULT_LEASE_SECONDS: Int = 90
+    public const val DEFAULT_CLIENT_ID: String = "default"
 }

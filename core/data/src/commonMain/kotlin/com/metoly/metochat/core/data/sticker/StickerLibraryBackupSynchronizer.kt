@@ -440,7 +440,7 @@ internal class StickerLibraryBackupSynchronizer(
         if (localMatches) {
             // The copy already equals the cloud's; the flag may be left over from a failed write
             // after the backup accepted the row (or from the 16 → 17 migration).
-            if (local?.backupPending == true) dao.markItemBackedUp(cloud.id)
+            if (local.backupPending) dao.markItemBackedUp(cloud.id)
             return
         }
 
