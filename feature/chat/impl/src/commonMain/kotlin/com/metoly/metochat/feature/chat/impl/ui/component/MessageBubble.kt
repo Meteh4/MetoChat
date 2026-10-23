@@ -7,6 +7,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.MutableTransitionState
+import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -324,8 +326,12 @@ internal fun MessageBubble(
                 modifier = Modifier.fillMaxWidth(MAX_WIDTH_FRACTION),
                 horizontalAlignment = if (message.isMine) Alignment.End else Alignment.Start,
             ) {
+                val reactionsVisibility = remember(message.key) {
+                    MutableTransitionState(message.reactions.isNotEmpty())
+                }
+                reactionsVisibility.targetState = message.reactions.isNotEmpty()
                 AnimatedVisibility(
-                    visible = message.reactions.isNotEmpty(),
+                    visibleState = reactionsVisibility,
                     enter = expandVertically(motion.fastSpatialSpec(), expandFrom = Alignment.Top) +
                         scaleIn(
                             motion.fastSpatialSpec(),
@@ -344,8 +350,10 @@ internal fun MessageBubble(
                         modifier = Modifier.padding(horizontal = MetoSpacing.sm),
                     )
                 }
+                val failedVisibility = remember(message.key) { MutableTransitionState(isFailed) }
+                failedVisibility.targetState = isFailed
                 AnimatedVisibility(
-                    visible = isFailed,
+                    visibleState = failedVisibility,
                     enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
                     exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
                 ) {
@@ -502,25 +510,27 @@ private fun BubbleBody(
     }
 
     val motion = MaterialTheme.motionScheme
+    val bodyTransitionState = remember(message.key) { MutableTransitionState(message.body) }
+    bodyTransitionState.targetState = message.body
+    val bodyTransition = rememberTransition(bodyTransitionState, label = "MessageBody")
 
-    // An edit or a deletion swaps the body: the old and the new crossfade while the bubble
-    // resizes with them. Every `MessageBodyUi` is a data class, so equal bodies (a caption
-    // edit over a photo, say) blend as one constant image instead of blinking.
-    AnimatedContent(
-        targetState = message.body,
+    // Scoped to `message.key`: live edits/deletions crossfade & resize smoothly, whereas
+    // `LazyColumn` slot recycling across different messages starts settled on Frame 0 (R-MOT-3).
+    bodyTransition.AnimatedContent(
         transitionSpec = {
             (fadeIn(motion.defaultEffectsSpec()) togetherWith fadeOut(motion.defaultEffectsSpec()))
                 .using(SizeTransform(clip = true) { _, _ -> motion.defaultSpatialSpec() })
         },
-        // The mention spans are not part of what the body *is*: the member names arrive a frame
-        // after the messages, and that must not crossfade every mentioned text into itself.
         contentKey = { body -> if (body is MessageBodyUi.Text) body.text else body },
-        label = "MessageBody",
     ) { body ->
         when (body) {
             is MessageBodyUi.Text -> {
-                val lastLinkPreview = remember { arrayOfNulls<LinkPreviewUi>(1) }
+                val lastLinkPreview = remember(message.key) { arrayOfNulls<LinkPreviewUi>(1) }
                 if (body.linkPreview != null) lastLinkPreview[0] = body.linkPreview
+                val previewVisibility = remember(message.key) {
+                    MutableTransitionState(body.linkPreview != null)
+                }
+                previewVisibility.targetState = body.linkPreview != null
                 Column(
                     modifier = Modifier.padding(
                         horizontal = MetoSpacing.md,
@@ -537,7 +547,7 @@ private fun BubbleBody(
                         style = MaterialTheme.typography.bodyLarge,
                     )
                     AnimatedVisibility(
-                        visible = body.linkPreview != null,
+                        visibleState = previewVisibility,
                         enter = expandVertically(motion.defaultSpatialSpec()) + fadeIn(motion.defaultEffectsSpec()),
                         exit = shrinkVertically(motion.defaultSpatialSpec()) + fadeOut(motion.defaultEffectsSpec()),
                     ) {

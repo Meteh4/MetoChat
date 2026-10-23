@@ -207,6 +207,14 @@ export interface LinkPreviewPayload {
   description?: string;
   site_name?: string;
   image_url?: string;
+  image_width?: number;
+  image_height?: number;
+}
+
+interface ResolvedPreviewImage {
+  url: string;
+  width?: number;
+  height?: number;
 }
 
 export interface SniffedImageFormat {
@@ -1187,7 +1195,7 @@ async function resolvePreviewImageCandidates(
     ) => Promise<string | null>;
   },
   deps: UnfurlDependencies,
-): Promise<string | undefined> {
+): Promise<ResolvedPreviewImage | undefined> {
   const seen = new Set<string>();
   for (const rawCandidate of candidateUrls) {
     const trimmed = rawCandidate.trim();
@@ -1216,11 +1224,17 @@ async function resolvePreviewImageCandidates(
         fetchedImage.format,
         imageHash,
       );
-      if (hostedUrl) return hostedUrl;
+      if (hostedUrl) {
+        return {
+          url: hostedUrl,
+          width: fetchedImage.format.width,
+          height: fetchedImage.format.height,
+        };
+      }
     } else {
       try {
         await verifyHostnameResolvesStrictlyPublic(validated.hostname, deps.dns);
-        return originImageUrl;
+        return { url: originImageUrl };
       } catch {
         continue;
       }
@@ -1324,9 +1338,9 @@ async function resolveRichTwitterPreview(
       MAX_TITLE_LENGTH,
     );
     const description = sanitizePlainMetadata(tweetText, MAX_DESCRIPTION_LENGTH);
-    const resolvedImageUrl = await resolvePreviewImageCandidates(mediaCandidates, options, deps);
+    const resolvedImage = await resolvePreviewImageCandidates(mediaCandidates, options, deps);
 
-    if (!title && !description && !resolvedImageUrl) {
+    if (!title && !description && !resolvedImage) {
       return null;
     }
 
@@ -1338,7 +1352,11 @@ async function resolveRichTwitterPreview(
     };
     if (title) payload.title = title;
     if (description) payload.description = description;
-    if (resolvedImageUrl) payload.image_url = resolvedImageUrl;
+    if (resolvedImage) {
+      payload.image_url = resolvedImage.url;
+      if (resolvedImage.width) payload.image_width = resolvedImage.width;
+      if (resolvedImage.height) payload.image_height = resolvedImage.height;
+    }
     return payload;
   } catch {
     return null;
@@ -1430,9 +1448,9 @@ async function resolveCuratedOEmbedPreview(
       ...spec.preferredThumbnails,
       ...(rawThumb ? [decodeHtmlEntities(rawThumb)] : []),
     ];
-    const resolvedImageUrl = await resolvePreviewImageCandidates(thumbCandidates, options, deps);
+    const resolvedImage = await resolvePreviewImageCandidates(thumbCandidates, options, deps);
 
-    if (!title && !description && !resolvedImageUrl) {
+    if (!title && !description && !resolvedImage) {
       return null;
     }
 
@@ -1446,7 +1464,11 @@ async function resolveCuratedOEmbedPreview(
     if (siteName && siteName.toLowerCase() !== domain.toLowerCase()) {
       payload.site_name = siteName;
     }
-    if (resolvedImageUrl) payload.image_url = resolvedImageUrl;
+    if (resolvedImage) {
+      payload.image_url = resolvedImage.url;
+      if (resolvedImage.width) payload.image_width = resolvedImage.width;
+      if (resolvedImage.height) payload.image_height = resolvedImage.height;
+    }
     return payload;
   } catch {
     return null;
@@ -1554,7 +1576,9 @@ export async function unfurlUrlSafely(
     if (preview?.image_url) {
       const hosted = await resolvePreviewImageCandidates([preview.image_url], options, deps);
       if (hosted) {
-        preview.image_url = hosted;
+        preview.image_url = hosted.url;
+        if (hosted.width) preview.image_width = hosted.width;
+        if (hosted.height) preview.image_height = hosted.height;
       } else {
         delete preview.image_url;
       }

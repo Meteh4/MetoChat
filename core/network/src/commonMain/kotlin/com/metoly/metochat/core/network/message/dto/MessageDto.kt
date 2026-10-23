@@ -57,6 +57,8 @@ public data class LinkPreviewDto(
     @SerialName("description") val description: String? = null,
     @SerialName("site_name") val siteName: String? = null,
     @SerialName("image_url") val imageUrl: String? = null,
+    @SerialName("image_width") val imageWidth: Int? = null,
+    @SerialName("image_height") val imageHeight: Int? = null,
 )
 
 /** Response envelope returned by the `unfurl-link` Edge Function. */

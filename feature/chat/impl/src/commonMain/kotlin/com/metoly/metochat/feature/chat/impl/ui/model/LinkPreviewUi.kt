@@ -27,6 +27,8 @@ internal data class LinkPreviewUi(
     val title: String? = null,
     val description: String? = null,
     val imageUrl: String? = null,
+    val imageWidth: Int? = null,
+    val imageHeight: Int? = null,
 )
 
 /**
@@ -70,6 +72,8 @@ internal fun LinkPreview.toLinkPreviewUi(): LinkPreviewUi = LinkPreviewUi(
     title = title,
     description = description,
     imageUrl = imageUrl,
+    imageWidth = imageWidth,
+    imageHeight = imageHeight,
 )
 
 internal fun LinkPreviewUi.toDomain(): LinkPreview = LinkPreview(
@@ -79,4 +83,6 @@ internal fun LinkPreviewUi.toDomain(): LinkPreview = LinkPreview(
     description = description,
     siteName = siteName,
     imageUrl = imageUrl,
+    imageWidth = imageWidth,
+    imageHeight = imageHeight,
 )

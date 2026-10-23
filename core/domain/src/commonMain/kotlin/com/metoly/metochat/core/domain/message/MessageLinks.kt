@@ -38,6 +38,7 @@ public object MessageLinks {
     public const val MAX_DESCRIPTION_LENGTH: Int = 400
     public const val MAX_SITE_NAME_LENGTH: Int = 80
     public const val MAX_DOMAIN_LENGTH: Int = 253
+    private const val MAX_IMAGE_DIMENSION: Int = 16_384
 
     private val CANDIDATE_REGEX = Regex("""(?i)(?:^|(?<![\p{L}\p{N}]))(https?://[^\s<>"]+)""")
     private val TRAILING_PUNCTUATION = setOf('.', ',', '!', '?', ';', ':', '\'', '`', ']', '}', '>')
@@ -136,6 +137,8 @@ public object MessageLinks {
         val cleanImageUrl = preview.imageUrl
             ?.trim()
             ?.takeIf { isPreviewablePublicWebUrl(it, requireHttps = true) }
+        val cleanImageWidth = preview.imageWidth?.takeIf { cleanImageUrl != null && it in 1..MAX_IMAGE_DIMENSION }
+        val cleanImageHeight = preview.imageHeight?.takeIf { cleanImageUrl != null && it in 1..MAX_IMAGE_DIMENSION }
 
         if (cleanTitle == null && cleanDescription == null && cleanImageUrl == null) {
             return null
@@ -148,6 +151,8 @@ public object MessageLinks {
             description = cleanDescription,
             siteName = cleanSiteName,
             imageUrl = cleanImageUrl,
+            imageWidth = cleanImageWidth,
+            imageHeight = cleanImageHeight,
         )
     }
 

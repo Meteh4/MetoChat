@@ -26,11 +26,14 @@ import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.component.AccessibleLinkTarget
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LinkPreviewImageLayout
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.formatLinkPreviewHeader
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.initialPreviewImageLayout
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.resolveLinkPreviewImageLayout
+import com.metoly.metochat.feature.chat.impl.ui.component.contentType
 import com.metoly.metochat.feature.chat.impl.ui.component.resolveAccessibleLinkTargets
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -463,6 +466,32 @@ class ChatItemsMapperTest {
         assertEquals(LinkPreviewImageLayout.CompactThumbnail, resolveLinkPreviewImageLayout(640f, 640f))
         assertEquals(LinkPreviewImageLayout.CompactThumbnail, resolveLinkPreviewImageLayout(720f, 1280f))
         assertEquals(LinkPreviewImageLayout.Hidden, resolveLinkPreviewImageLayout(1f, 1f))
+        assertEquals(
+            LinkPreviewImageLayout.HeroBanner,
+            initialPreviewImageLayout("https://cdn.example.com/yt.jpg", imageWidth = 1280, imageHeight = 720),
+        )
+        assertEquals(
+            LinkPreviewImageLayout.CompactThumbnail,
+            initialPreviewImageLayout("https://cdn.example.com/spotify.jpg", imageWidth = 640, imageHeight = 640),
+        )
+
+        // Plain-text and link-preview bubbles use distinct LazyColumn contentType buckets so recycling never bleeds:
+        val plainRow = build(listOf(message(20, "peer", "2026-10-08T10:00:00Z"))).filterIsInstance<MessageItemUi>().single()
+        val cardRow = build(
+            listOf(
+                message(21, "peer", "2026-10-08T10:01:00Z").copy(
+                    content = MessageContent.Text("https://youtu.be/s3a4OQR-10M"),
+                    linkPreview = LinkPreview(
+                        url = "https://youtu.be/s3a4OQR-10M",
+                        domain = "youtu.be",
+                        title = "Tame Impala - Loser",
+                        imageWidth = 1280,
+                        imageHeight = 720,
+                    ),
+                ),
+            ),
+        ).filterIsInstance<MessageItemUi>().single()
+        assertNotEquals(plainRow.contentType(), cardRow.contentType())
 
         val bareYoutube = message(10, "peer", "2026-10-08T10:00:00Z").copy(
             content = MessageContent.Text("https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M"),

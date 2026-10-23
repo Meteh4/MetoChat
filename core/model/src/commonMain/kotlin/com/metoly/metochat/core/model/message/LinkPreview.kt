@@ -27,6 +27,8 @@ public data class LinkPreview(
     val description: String? = null,
     val siteName: String? = null,
     val imageUrl: String? = null,
+    val imageWidth: Int? = null,
+    val imageHeight: Int? = null,
 ) {
     /** Whether the preview carries at least one piece of rich summary content worth rendering. */
     public val hasSummary: Boolean

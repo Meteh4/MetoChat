@@ -2,13 +2,7 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -34,7 +28,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,13 +40,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil3.compose.AsyncImagePainter
-import coil3.compose.LocalPlatformContext
-import coil3.compose.rememberAsyncImagePainter
-import coil3.request.ImageRequest
-import coil3.request.crossfade
-import com.metoly.metochat.core.designsystem.component.MetoShimmer
+import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.chat.impl.resources.Res
@@ -64,16 +54,17 @@ private const val DESCRIPTION_MAX_LINES_WITH_HERO = 2
 private const val DESCRIPTION_MAX_LINES_COMPACT = 3
 private const val LANDSCAPE_HERO_ASPECT_THRESHOLD = 1.25f
 private const val MIN_INTRINSIC_IMAGE_PX = 48f
+private const val MAX_LAYOUT_CACHE_ENTRIES = 256
 private val AccentStripeWidth = MetoSpacing.xxs
 private val HeaderGlyphSize = MetoSpacing.md
 
 /**
- * Adaptive image slot layout selected from the decoded raster image's intrinsic aspect ratio:
+ * Adaptive image slot layout selected from server-verified or decoded intrinsic dimensions:
  * - [HeroBanner]: full-width `140.dp` banner for landscape media (`aspectRatio >= 1.25f`, e.g.
  *   16:9 YouTube HD, 1.91:1 Open Graph social cards, 2:1 article banners).
  * - [CompactThumbnail]: crisp side-by-side `60.dp` rounded square thumbnail for `1:1` or portrait
  *   art (`aspectRatio < 1.25f`, e.g. Spotify album art, GitHub avatars, portrait clips).
- * - [Hidden]: collapsed cleanly when loading fails or when a legacy tiny tracking pixel slips in.
+ * - [Hidden]: omitted cleanly when absent, failed, or smaller than `48×48` px.
  */
 internal enum class LinkPreviewImageLayout {
     Hidden,
@@ -82,20 +73,35 @@ internal enum class LinkPreviewImageLayout {
 }
 
 /**
+ * Session-wide cache of resolved [LinkPreviewImageLayout]s keyed by `imageUrl` so even legacy
+ * messages without stored `imageWidth`/`imageHeight` preserve their exact Frame-0 height across
+ * `LazyColumn` virtualization without layout shifts or entrance animation replays (R-MOT-3).
+ */
+private object PreviewImageLayoutCache {
+    private val entries = LinkedHashMap<String, LinkPreviewImageLayout>(64)
+
+    fun get(url: String): LinkPreviewImageLayout? = entries[url]
+
+    fun put(url: String, layout: LinkPreviewImageLayout) {
+        if (entries[url] == layout) return
+        if (entries.size >= MAX_LAYOUT_CACHE_ENTRIES && url !in entries) {
+            entries.keys.firstOrNull()?.let(entries::remove)
+        }
+        entries[url] = layout
+    }
+}
+
+/**
  * Rich adaptive bubble card for a server-unfurled Open Graph / oEmbed preview (ADR 0045).
  *
- * Visual & security properties:
- * - **Zero client HTML or third-party fetches:** renders strictly pre-validated `link_preview` JSON
- *   fields and first-party `link-previews` Storage thumbnails stored by `unfurl-link`.
+ * Performance & motion guarantees (`R-MOT-3`, `R-MOT-4`, `R-PERF-8`):
+ * - **Zero scroll animation replay:** never uses internal `AnimatedVisibility` or Coil crossfade;
+ *   resolves exact [LinkPreviewImageLayout] synchronously on Frame 0 from server `imageWidth` /
+ *   `imageHeight` (or [PreviewImageLayoutCache]), drawing cached bitmaps immediately in one pass.
  * - **Anti-spoofing domain eyebrow:** [LinkPreviewUi.domain] (derived from the actual verified URL
- *   host) is always drawn first without yielding space to [LinkPreviewUi.siteName], so an attacker
- *   cannot hide a phishing domain behind a long `og:site_name`.
- * - **Adaptive landscape / square presentation:** landscape images (`>= 1.25:1`) render as a
- *   full-bleed top hero banner, whereas `1:1` / portrait images (Spotify, GitHub, SoundCloud)
- *   render uncropped in a compact side-by-side `60.dp` thumbnail without cropping faces or art.
+ *   host) is always drawn first without yielding space to [LinkPreviewUi.siteName].
  * - **Expressive tactile feedback:** shares one [MutableInteractionSource] driving both Material 3
- *   bounded ripple ([LocalIndication]) and spring press scale in `graphicsLayer` (R-COMP-17,
- *   R-COMP-24, R-MOT-3, R-MOT-4).
+ *   bounded ripple ([LocalIndication]) and spring press scale in `graphicsLayer` only.
  */
 @Composable
 internal fun LinkPreviewCard(
@@ -120,21 +126,15 @@ internal fun LinkPreviewCard(
     }
 
     val cleanImageUrl = preview.imageUrl?.takeIf { it.isNotBlank() }
-    val imageState = cleanImageUrl?.let { rememberPreviewImageState(it) }
-    val resolvedLayout = when (val current = imageState) {
-        null, is AsyncImagePainter.State.Error -> LinkPreviewImageLayout.Hidden
-        is AsyncImagePainter.State.Success -> {
-            val intrinsic = current.painter.intrinsicSize
-            if (intrinsic.isSpecified) {
-                resolveLinkPreviewImageLayout(intrinsic.width, intrinsic.height)
-            } else {
-                LinkPreviewImageLayout.HeroBanner
-            }
-        }
-        is AsyncImagePainter.State.Loading, AsyncImagePainter.State.Empty -> LinkPreviewImageLayout.CompactThumbnail
+    val initialLayout = initialPreviewImageLayout(
+        imageUrl = cleanImageUrl,
+        imageWidth = preview.imageWidth,
+        imageHeight = preview.imageHeight,
+    )
+    var resolvedLayout by remember(cleanImageUrl, preview.imageWidth, preview.imageHeight) {
+        mutableStateOf(initialLayout)
     }
-    val showHeroBanner = resolvedLayout == LinkPreviewImageLayout.HeroBanner
-    val showCompactThumbnail = resolvedLayout == LinkPreviewImageLayout.CompactThumbnail
+    val showHeroBanner = cleanImageUrl != null && resolvedLayout == LinkPreviewImageLayout.HeroBanner
 
     Column(
         modifier = modifier
@@ -157,29 +157,19 @@ internal fun LinkPreviewCard(
                 onClick = { onOpen(preview.url) },
             ),
     ) {
-        AnimatedVisibility(
-            visible = showHeroBanner,
-            enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
-            exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
-        ) {
-            Box(
+        if (cleanImageUrl != null && resolvedLayout == LinkPreviewImageLayout.HeroBanner) {
+            PreviewThumbnailSlot(
+                imageUrl = cleanImageUrl,
+                hasServerDimensions = preview.imageWidth != null && preview.imageHeight != null,
+                onResolvedLayout = { next ->
+                    PreviewImageLayoutCache.put(cleanImageUrl, next)
+                    if (resolvedLayout != next) resolvedLayout = next
+                },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(MetoSpacing.messageLinkPreviewImageHeight)
                     .background(colors.surfaceContainerHighest),
-            ) {
-                val success = imageState as? AsyncImagePainter.State.Success
-                if (success != null) {
-                    Image(
-                        painter = success.painter,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                } else {
-                    MetoShimmer(modifier = Modifier.fillMaxSize())
-                }
-            }
+            )
         }
         Row(
             modifier = Modifier
@@ -224,43 +214,51 @@ internal fun LinkPreviewCard(
                     )
                 }
             }
-            if (showCompactThumbnail) {
-                Box(
+            if (cleanImageUrl != null && resolvedLayout == LinkPreviewImageLayout.CompactThumbnail) {
+                PreviewThumbnailSlot(
+                    imageUrl = cleanImageUrl,
+                    hasServerDimensions = preview.imageWidth != null && preview.imageHeight != null,
+                    onResolvedLayout = { next ->
+                        PreviewImageLayoutCache.put(cleanImageUrl, next)
+                        if (resolvedLayout != next) resolvedLayout = next
+                    },
                     modifier = Modifier
                         .padding(end = MetoSpacing.sm, top = MetoSpacing.sm, bottom = MetoSpacing.sm)
                         .size(MetoSpacing.messageLinkPreviewThumbnailSize)
                         .clip(MaterialTheme.shapes.medium)
                         .background(colors.surfaceContainerHighest),
-                ) {
-                    val success = imageState as? AsyncImagePainter.State.Success
-                    if (success != null) {
-                        Image(
-                            painter = success.painter,
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    } else {
-                        MetoShimmer(modifier = Modifier.fillMaxSize())
-                    }
-                }
+                )
             }
         }
     }
 }
 
 @Composable
-private fun rememberPreviewImageState(imageUrl: String): AsyncImagePainter.State {
-    val context = LocalPlatformContext.current
-    val request = remember(context, imageUrl) {
-        ImageRequest.Builder(context)
-            .data(imageUrl)
-            .crossfade(true)
-            .build()
+private fun PreviewThumbnailSlot(
+    imageUrl: String,
+    hasServerDimensions: Boolean,
+    onResolvedLayout: (LinkPreviewImageLayout) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Box(modifier = modifier) {
+        AsyncImage(
+            model = imageUrl,
+            contentDescription = null,
+            contentScale = ContentScale.Crop,
+            onSuccess = { success ->
+                if (!hasServerDimensions) {
+                    val intrinsic = success.painter.intrinsicSize
+                    if (intrinsic.isSpecified) {
+                        onResolvedLayout(resolveLinkPreviewImageLayout(intrinsic.width, intrinsic.height))
+                    }
+                }
+            },
+            onError = {
+                onResolvedLayout(LinkPreviewImageLayout.Hidden)
+            },
+            modifier = Modifier.fillMaxSize(),
+        )
     }
-    val painter = rememberAsyncImagePainter(request)
-    val state by painter.state.collectAsStateWithLifecycle()
-    return state
 }
 
 @Composable
@@ -307,6 +305,23 @@ private fun LinkDomainRow(
             modifier = Modifier.size(HeaderGlyphSize),
         )
     }
+}
+
+internal fun initialPreviewImageLayout(
+    imageUrl: String?,
+    imageWidth: Int?,
+    imageHeight: Int?,
+): LinkPreviewImageLayout {
+    if (imageUrl.isNullOrBlank()) return LinkPreviewImageLayout.Hidden
+    PreviewImageLayoutCache.get(imageUrl)?.let { cached ->
+        // Error overrides even server dimensions if the asset is unreachable.
+        if (cached == LinkPreviewImageLayout.Hidden) return LinkPreviewImageLayout.Hidden
+        if (imageWidth == null || imageHeight == null) return cached
+    }
+    if (imageWidth != null && imageHeight != null && imageWidth > 0 && imageHeight > 0) {
+        return resolveLinkPreviewImageLayout(imageWidth.toFloat(), imageHeight.toFloat())
+    }
+    return LinkPreviewImageLayout.HeroBanner
 }
 
 /**

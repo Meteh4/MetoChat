@@ -59,6 +59,8 @@ internal fun LinkPreviewDto.toDomain(): LinkPreview? = MessageLinks.sanitizePrev
         description = description,
         siteName = siteName,
         imageUrl = imageUrl,
+        imageWidth = imageWidth,
+        imageHeight = imageHeight,
     ),
 )
 

@@ -385,6 +385,8 @@ Deno.test("sniffSafeRasterImage verifies dimensions >= 64x64, rejects 1x1 tracki
   );
   ok(rehosted?.image_url?.startsWith("https://project.supabase.co/storage/v1/object/public/link-previews/"));
   ok(rehosted?.image_url?.endsWith(".png"));
+  equal(rehosted?.image_width, 640);
+  equal(rehosted?.image_height, 360);
 
   const quotaAllowed = await consumeUnfurlQuota(
     {
