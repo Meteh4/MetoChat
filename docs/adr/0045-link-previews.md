@@ -26,7 +26,7 @@ Unfurling URLs directly on client devices introduces severe security, privacy, a
 
 ## Decisions
 
-### 1. Server-only unfurling via `unfurl-link` with five-layer SSRF protection (`index.ts` v5)
+### 1. Server-only unfurling via `unfurl-link` with five-layer SSRF protection (`index.ts` v6)
 
 All HTML, oEmbed, rich media, and thumbnail fetching runs exclusively inside
 `supabase/functions/unfurl-link/index.ts`. Clients **never** fetch third-party HTML or third-party
@@ -73,10 +73,11 @@ oEmbed/API call, and every candidate `og:image` URL passes a five-layer SSRF gat
      HTML polyglots, `1×1` tracking pixels, and tiny favicons) and rehosted into the public
      `link-previews` Supabase Storage bucket.
 
-### 2. Schema, caching, concurrency, search, and lifecycle (`20261106120000..20261106120200`)
+### 2. Schema, caching, concurrency, search, and lifecycle (`20261106120000..20261106120300`)
 
 - `public.messages` stores `link_preview jsonb` and `link_preview_suppressed boolean not null default false`,
-  enforced by `messages_link_preview_shape` (`CHECK` constraint).
+  enforced by `messages_link_preview_shape` (`CHECK` constraint, including optional positive raster
+  `image_width` and `image_height` added in `20261106120300_link_preview_dimensions.sql`).
 - `persistMessagePreview` uses an atomic compare-and-set filter (`body=eq.<expectedBody>&link_preview=is.null`)
   so slow background workers never overwrite concurrent `edit_message` updates.
 - `public.cached_link_preview_for_url` normalizes URL `#fragment` suffixes and bare-origin trailing
