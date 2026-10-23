@@ -5,9 +5,11 @@
 
 import { deepEqual, equal, ok } from "node:assert/strict";
 import {
+  buildCuratedOEmbedSpec,
   consumeUnfurlQuota,
   extractDisplayDomain,
   extractFirstHttpUrl,
+  extractYouTubeVideoId,
   fetchImageBytesSafely,
   isGlobalUnicastIpv4,
   isGlobalUnicastIpv6,
@@ -347,3 +349,86 @@ Deno.test("sniffSafeRasterImage accepts JPEG/PNG/WebP/GIF magic headers, rejects
   );
   equal(quotaAllowed, false);
 });
+
+Deno.test("curated oEmbed resolves YouTube short/mix/shorts URLs and X status posts with rehosted thumbnails", async () => {
+  equal(
+    extractYouTubeVideoId(new URL("https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M")),
+    "s3a4OQR-10M",
+  );
+  equal(
+    extractYouTubeVideoId(new URL("https://www.youtube.com/shorts/s3a4OQR-10M")),
+    "s3a4OQR-10M",
+  );
+  ok(buildCuratedOEmbedSpec(new URL("https://open.spotify.com/track/4uLU6hMCjMI75M1A2tKUQC")));
+
+  const jpegHeader = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0x4a, 0x46, 0x49, 0x46, 0x00, 0x01]);
+  const ytPreview = await unfurlUrlSafely(
+    "https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M",
+    {
+      allowedHostPatterns: parseAllowedHostPatterns(undefined),
+      selfHostname: "project.supabase.co",
+      rehostImage: async (_bytes, format, hash) =>
+        `https://project.supabase.co/storage/v1/object/public/link-previews/${hash}.${format.extension}`,
+    },
+    {
+      dns: { resolveA: async () => ["142.250.196.142"], resolveAaaa: async () => [] },
+      fetchFn: async (input) => {
+        const url = String(input);
+        if (url.startsWith("https://www.youtube.com/oembed?")) {
+          return new Response(
+            JSON.stringify({
+              title: "Tame Impala - Loser (Official Video)",
+              author_name: "tameimpalaVEVO",
+              provider_name: "YouTube",
+              thumbnail_url: "https://i.ytimg.com/vi/s3a4OQR-10M/hqdefault.jpg",
+            }),
+            { status: 200, headers: { "content-type": "application/json" } },
+          );
+        }
+        // Simulate 404 on maxresdefault.jpg and 200 on hqdefault.jpg fallback:
+        if (url.endsWith("/maxresdefault.jpg")) {
+          return new Response("Not Found", { status: 404 });
+        }
+        if (url.endsWith("/hqdefault.jpg")) {
+          return new Response(jpegHeader, {
+            status: 200,
+            headers: { "content-type": "image/jpeg" },
+          });
+        }
+        throw new Error(`Unexpected URL: ${url}`);
+      },
+    },
+  );
+
+  equal(ytPreview?.url, "https://youtu.be/s3a4OQR-10M?list=RDs3a4OQR-10M");
+  equal(ytPreview?.domain, "youtu.be");
+  equal(ytPreview?.site_name, "YouTube");
+  equal(ytPreview?.title, "Tame Impala - Loser (Official Video)");
+  equal(ytPreview?.description, "tameimpalaVEVO");
+  ok(ytPreview?.image_url?.startsWith("https://project.supabase.co/storage/v1/object/public/link-previews/"));
+  ok(ytPreview?.image_url?.endsWith(".jpg"));
+
+  const tweetPreview = await unfurlUrlSafely(
+    "https://x.com/kotlin/status/1800000000000000000",
+    {
+      allowedHostPatterns: parseAllowedHostPatterns(undefined),
+      selfHostname: "project.supabase.co",
+    },
+    {
+      dns: { resolveA: async () => ["104.244.42.1"], resolveAaaa: async () => [] },
+      fetchFn: async () =>
+        new Response(
+          JSON.stringify({
+            author_name: "Kotlin",
+            provider_name: "Twitter",
+            html: '<blockquote><p lang="en">Kotlin 2.4 is out &amp; faster than ever!</p></blockquote>',
+          }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+    },
+  );
+  equal(tweetPreview?.domain, "x.com");
+  equal(tweetPreview?.title, "Twitter — Kotlin");
+  equal(tweetPreview?.description, "Kotlin 2.4 is out & faster than ever!");
+});
+

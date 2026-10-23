@@ -23,10 +23,12 @@
 //        100.64.0.0/10, non-`2000::/3` IPv6, IPv4-mapped IPv6, Teredo, 6to4/NAT64 private embeds).
 //      - Fail-closed per-user quota (`consume_link_unfurl_quota`) + in-isolate flight coalescing.
 
-export const FETCH_TIMEOUT_MS = 4_000;
-export const IMAGE_FETCH_TIMEOUT_MS = 3_000;
-export const MAX_REDIRECTS = 3;
-export const MAX_HTML_BYTES = 256 * 1024;
+export const FETCH_TIMEOUT_MS = 5_000;
+export const IMAGE_FETCH_TIMEOUT_MS = 3_500;
+export const OEMBED_FETCH_TIMEOUT_MS = 3_500;
+export const MAX_REDIRECTS = 4;
+export const MAX_HTML_BYTES = 512 * 1024;
+export const MAX_OEMBED_BYTES = 64 * 1024;
 export const MAX_IMAGE_BYTES = 2 * 1024 * 1024;
 export const MAX_URL_LENGTH = 2_048;
 export const MAX_TITLE_LENGTH = 200;
@@ -119,18 +121,41 @@ export const DEFAULT_ALLOWED_HOST_PATTERNS: ReadonlyArray<string> = [
   "reddit.com",
   "*.reddit.com",
   "redd.it",
+  "*.redd.it",
+  "redditmedia.com",
+  "*.redditmedia.com",
   "x.com",
   "*.x.com",
   "twitter.com",
   "*.twitter.com",
   "twimg.com",
   "*.twimg.com",
+  "instagram.com",
+  "*.instagram.com",
+  "cdninstagram.com",
+  "*.cdninstagram.com",
   "linkedin.com",
   "*.linkedin.com",
   "spotify.com",
   "*.spotify.com",
+  "scdn.co",
+  "*.scdn.co",
+  "spotifycdn.com",
+  "*.spotifycdn.com",
   "vimeo.com",
   "*.vimeo.com",
+  "vimeocdn.com",
+  "*.vimeocdn.com",
+  "tiktok.com",
+  "*.tiktok.com",
+  "tiktokcdn.com",
+  "*.tiktokcdn.com",
+  "tiktokcdn-us.com",
+  "*.tiktokcdn-us.com",
+  "soundcloud.com",
+  "*.soundcloud.com",
+  "sndcdn.com",
+  "*.sndcdn.com",
   "twitch.tv",
   "*.twitch.tv",
   "figma.com",
@@ -843,6 +868,287 @@ export async function fetchImageBytesSafely(
   }
 }
 
+interface OEmbedProviderSpec {
+  endpointUrl: string;
+  fallbackSiteName: string;
+  preferredThumbnails: string[];
+}
+
+const YOUTUBE_VIDEO_ID_PATTERN = /^[A-Za-z0-9_-]{11}$/;
+
+export function extractYouTubeVideoId(url: URL): string | null {
+  const host = url.hostname.toLowerCase().replace(/\.+$/, "");
+  const segments = url.pathname.split("/").filter(Boolean);
+
+  if (host === "youtu.be") {
+    const id = segments[0] ?? "";
+    return YOUTUBE_VIDEO_ID_PATTERN.test(id) ? id : null;
+  }
+
+  if (host === "youtube.com" || host.endsWith(".youtube.com")) {
+    const vParam = url.searchParams.get("v") ?? "";
+    if (YOUTUBE_VIDEO_ID_PATTERN.test(vParam)) return vParam;
+    if (
+      segments.length >= 2 &&
+      (segments[0] === "shorts" || segments[0] === "live" || segments[0] === "embed" ||
+        segments[0] === "v")
+    ) {
+      return YOUTUBE_VIDEO_ID_PATTERN.test(segments[1]) ? segments[1] : null;
+    }
+  }
+  return null;
+}
+
+export function buildCuratedOEmbedSpec(targetUrl: URL): OEmbedProviderSpec | null {
+  const host = targetUrl.hostname.toLowerCase().replace(/\.+$/, "");
+  const segments = targetUrl.pathname.split("/").filter(Boolean);
+
+  // 1. YouTube (`youtu.be`, `youtube.com/watch`, `/shorts/`, `/live/`, `/playlist`, `music.youtube.com`):
+  // Cloud datacenter IPs receive an unpopulated client-side Polymer shell with `<title> - YouTube</title>`,
+  // whereas YouTube's official RFC oEmbed endpoint deterministically returns JSON metadata in ~30ms.
+  if (host === "youtu.be" || host === "youtube.com" || host.endsWith(".youtube.com")) {
+    const videoId = extractYouTubeVideoId(targetUrl);
+    if (videoId) {
+      const watchUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+      return {
+        endpointUrl: `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(watchUrl)}`,
+        fallbackSiteName: "YouTube",
+        // Native 16:9 HD (`1280x720`) avoids 4:3 black letterbox bars when available; `oembed.thumbnail_url`
+        // (`hqdefault.jpg`) serves as the guaranteed fallback.
+        preferredThumbnails: [`https://i.ytimg.com/vi/${videoId}/maxresdefault.jpg`],
+      };
+    }
+    if (targetUrl.pathname === "/playlist" && targetUrl.searchParams.get("list")) {
+      return {
+        endpointUrl: `https://www.youtube.com/oembed?format=json&url=${encodeURIComponent(targetUrl.toString())}`,
+        fallbackSiteName: "YouTube",
+        preferredThumbnails: [],
+      };
+    }
+  }
+
+  // 2. Spotify (`open.spotify.com/track|album|playlist|episode|show|artist/...`):
+  if (host === "open.spotify.com" && segments.length >= 2) {
+    return {
+      endpointUrl: `https://open.spotify.com/oembed?url=${encodeURIComponent(targetUrl.toString())}`,
+      fallbackSiteName: "Spotify",
+      preferredThumbnails: [],
+    };
+  }
+
+  // 3. Vimeo (`vimeo.com/<id>`):
+  if ((host === "vimeo.com" || host === "player.vimeo.com") && segments.length >= 1) {
+    return {
+      endpointUrl: `https://vimeo.com/api/oembed.json?url=${encodeURIComponent(targetUrl.toString())}`,
+      fallbackSiteName: "Vimeo",
+      preferredThumbnails: [],
+    };
+  }
+
+  // 4. X / Twitter (`x.com/<handle>/status/<id>`, `twitter.com/<handle>/status/<id>`):
+  if (
+    (host === "x.com" || host.endsWith(".x.com") || host === "twitter.com" ||
+      host.endsWith(".twitter.com")) &&
+    segments.length >= 3 &&
+    segments[1] === "status" &&
+    /^[0-9]{1,25}$/.test(segments[2])
+  ) {
+    return {
+      endpointUrl: `https://publish.twitter.com/oembed?omit_script=true&dnt=true&url=${encodeURIComponent(targetUrl.toString())}`,
+      fallbackSiteName: "X",
+      preferredThumbnails: [],
+    };
+  }
+
+  // 5. Reddit (`reddit.com/r/.../comments/...`):
+  if (
+    (host === "reddit.com" || host.endsWith(".reddit.com")) &&
+    segments.includes("comments")
+  ) {
+    return {
+      endpointUrl: `https://www.reddit.com/oembed?url=${encodeURIComponent(targetUrl.toString())}`,
+      fallbackSiteName: "Reddit",
+      preferredThumbnails: [],
+    };
+  }
+
+  // 6. TikTok (`tiktok.com/@.../video/...`):
+  if ((host === "tiktok.com" || host.endsWith(".tiktok.com")) && segments.includes("video")) {
+    return {
+      endpointUrl: `https://www.tiktok.com/oembed?url=${encodeURIComponent(targetUrl.toString())}`,
+      fallbackSiteName: "TikTok",
+      preferredThumbnails: [],
+    };
+  }
+
+  // 7. SoundCloud (`soundcloud.com/<artist>/<track>`):
+  if ((host === "soundcloud.com" || host === "m.soundcloud.com") && segments.length >= 2) {
+    return {
+      endpointUrl: `https://soundcloud.com/oembed?format=json&url=${encodeURIComponent(targetUrl.toString())}`,
+      fallbackSiteName: "SoundCloud",
+      preferredThumbnails: [],
+    };
+  }
+
+  return null;
+}
+
+function extractBlockquoteText(rawHtml: string | undefined): string | undefined {
+  if (!rawHtml) return undefined;
+  const paragraphMatch = /<p\b[^>]*>([\s\S]{1,1200}?)<\/p>/i.exec(rawHtml);
+  const candidate = paragraphMatch ? paragraphMatch[1] : rawHtml;
+  const withBreaks = candidate.replace(/<br\s*\/?>/gi, " ");
+  return sanitizePlainMetadata(withBreaks, MAX_DESCRIPTION_LENGTH);
+}
+
+async function resolvePreviewImageCandidates(
+  candidateUrls: string[],
+  options: {
+    allowedHostPatterns: string[];
+    selfHostname: string;
+    rehostImage?: (
+      bytes: Uint8Array,
+      format: SniffedImageFormat,
+      imageHash: string,
+    ) => Promise<string | null>;
+  },
+  deps: UnfurlDependencies,
+): Promise<string | undefined> {
+  const seen = new Set<string>();
+  for (const rawCandidate of candidateUrls) {
+    const trimmed = rawCandidate.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+
+    let validated: URL;
+    try {
+      validated = validateUrlSyntaxAndHost(trimmed, {
+        requireHttps: true,
+        allowedHostPatterns: options.allowedHostPatterns,
+        selfHostname: options.selfHostname,
+      });
+    } catch {
+      continue;
+    }
+
+    const originImageUrl = validated.toString();
+    if (options.rehostImage) {
+      const fetchedImage = await fetchImageBytesSafely(originImageUrl, options, deps);
+      if (!fetchedImage) continue;
+      const imageHash = await sha256Hex(originImageUrl);
+      const hostedUrl = await options.rehostImage(
+        fetchedImage.bytes,
+        fetchedImage.format,
+        imageHash,
+      );
+      if (hostedUrl) return hostedUrl;
+    } else {
+      try {
+        await verifyHostnameResolvesStrictlyPublic(validated.hostname, deps.dns);
+        return originImageUrl;
+      } catch {
+        continue;
+      }
+    }
+  }
+  return undefined;
+}
+
+async function resolveCuratedOEmbedPreview(
+  targetUrl: URL,
+  options: {
+    allowedHostPatterns: string[];
+    selfHostname: string;
+    rehostImage?: (
+      bytes: Uint8Array,
+      format: SniffedImageFormat,
+      imageHash: string,
+    ) => Promise<string | null>;
+  },
+  deps: UnfurlDependencies,
+): Promise<LinkPreviewPayload | null> {
+  const spec = buildCuratedOEmbedSpec(targetUrl);
+  if (!spec) return null;
+
+  const endpoint = validateUrlSyntaxAndHost(spec.endpointUrl, {
+    requireHttps: true,
+    allowedHostPatterns: options.allowedHostPatterns,
+    selfHostname: options.selfHostname,
+  });
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), OEMBED_FETCH_TIMEOUT_MS);
+  try {
+    await verifyHostnameResolvesStrictlyPublic(endpoint.hostname, deps.dns);
+    const response = await deps.fetchFn(endpoint.toString(), {
+      method: "GET",
+      redirect: "manual",
+      signal: controller.signal,
+      headers: {
+        "Accept": "application/json",
+        "Accept-Language": "en-US,en;q=0.9",
+        "User-Agent": LINK_BOT_USER_AGENT,
+      },
+    });
+    if (response.status < 200 || response.status >= 300 || !response.body) {
+      await response.body?.cancel().catch(() => undefined);
+      return null;
+    }
+
+    await verifyHostnameResolvesStrictlyPublic(endpoint.hostname, deps.dns);
+    const rawJsonText = await readHtmlHeadBounded(response, MAX_OEMBED_BYTES);
+    let data: Record<string, unknown>;
+    try {
+      data = JSON.parse(rawJsonText) as Record<string, unknown>;
+    } catch {
+      return null;
+    }
+
+    const rawTitle = asNonEmptyString(data.title);
+    const rawAuthor = asNonEmptyString(data.author_name);
+    const rawProvider = asNonEmptyString(data.provider_name) ?? spec.fallbackSiteName;
+    const rawThumb = asNonEmptyString(data.thumbnail_url);
+    const htmlExcerpt = extractBlockquoteText(asNonEmptyString(data.html) ?? undefined);
+
+    const title = sanitizePlainMetadata(
+      rawTitle ?? (rawAuthor ? `${rawProvider} — ${rawAuthor}` : undefined),
+      MAX_TITLE_LENGTH,
+    );
+    const description = sanitizePlainMetadata(
+      rawTitle ? (rawAuthor ?? htmlExcerpt) : (htmlExcerpt ?? rawAuthor),
+      MAX_DESCRIPTION_LENGTH,
+    );
+    const siteName = sanitizePlainMetadata(rawProvider, MAX_SITE_NAME_LENGTH);
+
+    const thumbCandidates = [
+      ...spec.preferredThumbnails,
+      ...(rawThumb ? [decodeHtmlEntities(rawThumb)] : []),
+    ];
+    const resolvedImageUrl = await resolvePreviewImageCandidates(thumbCandidates, options, deps);
+
+    if (!title && !description && !resolvedImageUrl) {
+      return null;
+    }
+
+    const domain = extractDisplayDomain(targetUrl);
+    const payload: LinkPreviewPayload = {
+      url: targetUrl.toString(),
+      domain,
+    };
+    if (title) payload.title = title;
+    if (description && description !== title) payload.description = description;
+    if (siteName && siteName.toLowerCase() !== domain.toLowerCase()) {
+      payload.site_name = siteName;
+    }
+    if (resolvedImageUrl) payload.image_url = resolvedImageUrl;
+    return payload;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function unfurlUrlSafely(
   rawUrl: string,
   options: {
@@ -861,6 +1167,13 @@ export async function unfurlUrlSafely(
     allowedHostPatterns: options.allowedHostPatterns,
     selfHostname: options.selfHostname,
   });
+
+  // Fast path: curated first-party RFC oEmbed endpoints resolve SPA platforms (YouTube, Spotify,
+  // Vimeo, X, Reddit, TikTok, SoundCloud) deterministically without cloud-IP SPA/consent walls.
+  const directOEmbed = await resolveCuratedOEmbedPreview(currentUrl, options, deps);
+  if (directOEmbed) {
+    return directOEmbed;
+  }
 
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -904,6 +1217,12 @@ export async function unfurlUrlSafely(
           allowedHostPatterns: options.allowedHostPatterns,
           selfHostname: options.selfHostname,
         });
+        // Short links (`redd.it/...`, `vm.tiktok.com/...`) that land on a curated oEmbed target
+        // resolve cleanly through oEmbed once their destination URL is known.
+        const redirectedOEmbed = await resolveCuratedOEmbedPreview(currentUrl, options, deps);
+        if (redirectedOEmbed) {
+          return redirectedOEmbed;
+        }
         continue;
       }
       break;
@@ -926,32 +1245,11 @@ export async function unfurlUrlSafely(
     const html = await readHtmlHeadBounded(response, MAX_HTML_BYTES);
     const preview = parseLinkPreviewHtml(html, currentUrl, options);
     if (preview?.image_url) {
-      const originImageUrl = preview.image_url;
-      if (options.rehostImage) {
-        const fetchedImage = await fetchImageBytesSafely(originImageUrl, options, deps);
-        if (fetchedImage) {
-          const imageHash = await sha256Hex(originImageUrl);
-          const hostedUrl = await options.rehostImage(
-            fetchedImage.bytes,
-            fetchedImage.format,
-            imageHash,
-          );
-          if (hostedUrl) {
-            preview.image_url = hostedUrl;
-          } else {
-            delete preview.image_url;
-          }
-        } else {
-          // Never expose raw third-party tracking URLs when server rehosting is configured.
-          delete preview.image_url;
-        }
+      const hosted = await resolvePreviewImageCandidates([preview.image_url], options, deps);
+      if (hosted) {
+        preview.image_url = hosted;
       } else {
-        try {
-          const imageHost = new URL(originImageUrl).hostname;
-          await verifyHostnameResolvesStrictlyPublic(imageHost, deps.dns);
-        } catch {
-          delete preview.image_url;
-        }
+        delete preview.image_url;
       }
       if (!preview.title && !preview.description && !preview.image_url) {
         return null;
