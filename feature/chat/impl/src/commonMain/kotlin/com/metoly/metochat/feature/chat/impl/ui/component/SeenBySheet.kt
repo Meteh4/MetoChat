@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
@@ -43,6 +44,7 @@ private const val CONTENT_TYPE_READER = "seenByReader"
  * read it first, then the members who have not yet. Each is a person tile, as in the other people
  * sheets (ADR 0019). Read-only: nothing here changes the message.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun SeenBySheet(
     receipt: GroupReceiptUi,
