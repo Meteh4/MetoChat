@@ -3,6 +3,8 @@
 package com.metoly.metochat.feature.chat.impl.ui.model
 
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationParticipant
+import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.location.GeoPoint
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.ClientMessageId
@@ -22,6 +24,7 @@ import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.message.VideoAttachment
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.time.DateLabel
 import com.metoly.metochat.feature.chat.impl.ui.component.AccessibleLinkTarget
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.LinkPreviewImageLayout
@@ -34,6 +37,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Instant
@@ -63,6 +67,7 @@ class ChatItemsMapperTest {
         hasOlder: Boolean = false,
         peerLastReadAt: Instant? = null,
         senderNames: Map<String, String> = emptyMap(),
+        groupMembers: List<ConversationParticipant> = emptyList(),
     ): List<ChatItemUi> = buildChatItems(
         timeline = MessageTimeline(
             viewerId = UserId("me"),
@@ -75,6 +80,7 @@ class ChatItemsMapperTest {
         senderNames = senderNames,
         timeZone = TimeZone.UTC,
         today = today,
+        groupMembers = groupMembers,
     )
 
     @Test
@@ -540,5 +546,131 @@ class ChatItemsMapperTest {
             ),
             resolveAccessibleLinkTargets(multiLinkBody),
         )
+    }
+
+    /** A group member with their own read cursor (ADR 0046). */
+    private fun member(
+        name: String,
+        readAt: String?,
+        role: ConversationRole = ConversationRole.Member,
+        joinedAt: String? = null,
+    ) = ConversationParticipant(
+        profile = UserProfile(id = UserId(name), username = name, displayName = name.replaceFirstChar { it.uppercase() }),
+        role = role,
+        lastReadAt = readAt?.let(Instant::parse),
+        joinedAt = joinedAt?.let(Instant::parse),
+    )
+
+    private fun statusOf(items: List<ChatItemUi>, messageId: String): MessageStatusUi? =
+        items.filterIsInstance<MessageItemUi>().first { it.messageId == messageId }.status
+
+    private fun receiptOf(items: List<ChatItemUi>, messageId: String): GroupReceiptUi? =
+        items.filterIsInstance<MessageItemUi>().first { it.messageId == messageId }.groupReceipt
+
+    @Test
+    fun groupReceiptSplitsMembersByTheirOwnReadCursor() {
+        val items = build(
+            messages = listOf(message(1, "me", "2026-10-08T10:03:00Z")),
+            groupMembers = listOf(
+                member("ann", readAt = "2026-10-08T10:05:00Z"),
+                member("ben", readAt = "2026-10-08T10:02:00Z"),
+                member("cy", readAt = null),
+                member("me", readAt = "2026-10-08T10:09:00Z", role = ConversationRole.Admin),
+            ),
+        )
+
+        val receipt = receiptOf(items, "id-1")
+        assertEquals(listOf("Ann"), receipt?.seen?.map { it.name })
+        assertEquals(listOf("Ben", "Cy"), receipt?.notSeen?.map { it.name })
+    }
+
+    @Test
+    fun groupReceiptPutsTheMostRecentReaderFirst() {
+        val items = build(
+            messages = listOf(message(1, "me", "2026-10-08T10:03:00Z")),
+            groupMembers = listOf(
+                member("ann", readAt = "2026-10-08T10:04:00Z"),
+                member("dee", readAt = "2026-10-08T10:06:00Z"),
+            ),
+        )
+
+        assertEquals(listOf("Dee", "Ann"), receiptOf(items, "id-1")?.seen?.map { it.name })
+    }
+
+    @Test
+    fun groupReceiptIsOnlyForOwnStoredMessagesInAGroup() {
+        val items = build(
+            messages = listOf(
+                message(1, "me", "2026-10-08T10:03:00Z"),
+                message(2, "ann", "2026-10-08T10:04:00Z"),
+            ),
+            groupMembers = listOf(member("ann", readAt = "2026-10-08T10:05:00Z")),
+        )
+
+        assertNotNull(receiptOf(items, "id-1"))
+        assertNull(receiptOf(items, "id-2"))
+    }
+
+    @Test
+    fun directChatHasNoGroupReceipt() {
+        val items = build(messages = listOf(message(1, "me", "2026-10-08T10:03:00Z")))
+
+        assertNull(receiptOf(items, "id-1"))
+    }
+
+    @Test
+    fun deletedMessageHasNoGroupReceipt() {
+        val deleted = message(1, "me", "2026-10-08T10:03:00Z").copy(content = MessageContent.Deleted)
+        val items = build(
+            messages = listOf(deleted),
+            groupMembers = listOf(member("ann", readAt = "2026-10-08T10:05:00Z")),
+        )
+
+        assertNull(receiptOf(items, "id-1"))
+    }
+
+    @Test
+    fun groupMemberAddedAfterTheMessageIsNotWaitingForIt() {
+        val items = build(
+            messages = listOf(message(1, "me", "2026-10-08T10:03:00Z")),
+            groupMembers = listOf(
+                member("ann", readAt = "2026-10-08T10:05:00Z"),
+                // Added after the message: never had the chance to read it.
+                member("late", readAt = null, joinedAt = "2026-10-08T10:20:00Z"),
+            ),
+        )
+
+        val receipt = receiptOf(items, "id-1")
+        assertEquals(listOf("Ann"), receipt?.seen?.map { it.name })
+        assertEquals(emptyList(), receipt?.notSeen?.map { it.name })
+        assertEquals(MessageStatusUi.Seen, statusOf(items, "id-1"))
+    }
+
+    @Test
+    fun groupMessageIsSeenOnlyWhenEveryMemberWhoWasThereHasRead() {
+        val members = listOf(
+            member("ann", readAt = "2026-10-08T10:05:00Z"),
+            member("ben", readAt = null, joinedAt = "2026-10-08T09:00:00Z"),
+        )
+
+        val items = build(messages = listOf(message(1, "me", "2026-10-08T10:03:00Z")), groupMembers = members)
+
+        assertEquals(MessageStatusUi.Sent, statusOf(items, "id-1"))
+    }
+
+    @Test
+    fun groupStatusFollowsEveryMemberNotTheEarliestCursorOfTheGroup() {
+        val items = build(
+            messages = listOf(message(1, "me", "2026-10-08T10:03:00Z")),
+            // A peer cursor that says "read" must not override the per-member answer.
+            peerLastReadAt = Instant.parse("2026-10-08T10:30:00Z"),
+            groupMembers = listOf(
+                member("ann", readAt = "2026-10-08T10:05:00Z"),
+                member("ben", readAt = "2026-10-08T10:02:00Z", joinedAt = "2026-10-08T09:00:00Z"),
+            ),
+        )
+
+        assertEquals(MessageStatusUi.Sent, statusOf(items, "id-1"))
+        assertEquals(listOf("Ben"), receiptOf(items, "id-1")?.notSeen?.map { it.name })
     }
 }

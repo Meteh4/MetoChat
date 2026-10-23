@@ -205,7 +205,7 @@ Social-graph and chat writes go through `security definer` RPCs that enforce the
 | `get_incoming_friend_requests(p_before_sent_at?, p_before_id?, p_limit = 50)` | Add friend sheet, keyset pagination (newest first) |
 | `get_friends(p_after_sort_key?, p_after_id?, p_limit = 50)` | Create chat sheet, keyset pagination by `profile_sort_key(display_name, username)` |
 | `create_direct_conversation(p_friend_id)` | Create chat sheet. Returns the existing chat if there already is one. |
-| `get_my_group_conversations(p_conversation_id?, p_before_activity_at?, p_before_id?, p_limit = 50)` | Groups tab and group settings: group photo path, member roles, last message, unread count, participants, and `last_message_mentions_me` ([ADR 0040](../docs/adr/0040-group-mentions.md)). |
+| `get_my_group_conversations(p_conversation_id?, p_before_activity_at?, p_before_id?, p_limit = 50)` | Groups tab and group settings: group photo path, member roles, last message, unread count, participants (each with their `last_read_at` read cursor, for the per-member "Seen by" lists — [ADR 0046](../docs/adr/0046-group-member-read-receipts.md)), and `last_message_mentions_me` ([ADR 0040](../docs/adr/0040-group-mentions.md)). |
 | `create_group_conversation(p_title, p_member_ids)` | Creates a group with the caller as administrator and server-persisted member-added events. |
 | `rename_group_conversation(p_conversation_id, p_title)` | Renames a group; administrator only. |
 | `set_group_photo(p_conversation_id, p_photo_path)` | Changes the private group photo; administrator only, and validates that the path belongs to an uploaded image in `chat-media`. |

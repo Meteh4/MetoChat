@@ -47,6 +47,8 @@ internal fun ConversationPreviewDto.toDomain(): ConversationPreview {
                     avatarUrl = participant.avatarUrl,
                 ),
                 role = ConversationRole.fromValue(participant.role),
+                lastReadAt = participant.lastReadAt,
+                joinedAt = participant.joinedAt,
             )
         },
         currentUserRole = currentUserRole?.let { ConversationRole.fromValue(it) },

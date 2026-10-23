@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.model
 
+import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.isDeleted
@@ -34,6 +35,7 @@ private class Entry(
     val isEdited: Boolean,
     val isStarred: Boolean,
     val reactions: ImmutableList<ReactionUi>,
+    val groupReceipt: GroupReceiptUi?,
 )
 
 /**
@@ -45,6 +47,9 @@ private class Entry(
  *   at or before this instant.
  * @param mentionNames how each member is written after `@` (ADR 0040), so a bubble can highlight
  *   the names a message actually calls.
+ * @param groupMembers the participants of a group, with their own read cursors (ADR 0046); empty
+ *   for a direct chat. Each stored message the signed-in user sent gets the members who have read
+ *   it and those who have not.
  */
 internal fun buildChatItems(
     timeline: MessageTimeline,
@@ -53,9 +58,12 @@ internal fun buildChatItems(
     today: LocalDate,
     senderNames: Map<String, String> = emptyMap(),
     mentionNames: Map<String, String> = emptyMap(),
+    groupMembers: List<ConversationParticipant> = emptyList(),
 ): ImmutableList<ChatItemUi> {
     val viewer = timeline.viewerId.value
     val entries = ArrayList<Entry>(timeline.outgoing.size + timeline.messages.size)
+    // Everyone a group message can be read by: the other members, the viewer excluded.
+    val readers = groupMembers.filter { it.profile.id != timeline.viewerId }
 
     timeline.outgoing.forEach { message ->
         entries += entry(
@@ -88,10 +96,12 @@ internal fun buildChatItems(
             isStarred = false,
             reactions = persistentListOf(),
             timeZone = timeZone,
+            groupReceipt = null,
         )
     }
     timeline.messages.forEach { message ->
         val isMine = message.senderId.value == viewer
+        val receipt = if (isMine && !message.isDeleted) groupReceiptFor(message.sentAt, readers) else null
         entries += entry(
             key = "${message.senderId.value}:${message.clientId.value}",
             clientId = message.clientId.value,
@@ -109,6 +119,11 @@ internal fun buildChatItems(
             isMine = isMine,
             status = when {
                 !isMine -> null
+                // A group: seen once every member who was in it has read it (ADR 0046).
+                receipt != null -> when {
+                    receipt.seen.isNotEmpty() && receipt.notSeen.isEmpty() -> MessageStatusUi.Seen
+                    else -> MessageStatusUi.Sent
+                }
                 peerLastReadAt != null && message.sentAt <= peerLastReadAt -> MessageStatusUi.Seen
                 else -> MessageStatusUi.Sent
             },
@@ -119,6 +134,7 @@ internal fun buildChatItems(
             isStarred = message.isStarred,
             reactions = if (message.isDeleted) persistentListOf() else message.reactions.toReactionUi(timeline.viewerId),
             timeZone = timeZone,
+            groupReceipt = receipt,
         )
     }
 
@@ -154,6 +170,7 @@ internal fun buildChatItems(
                     reactions = entry.reactions,
                     isFirstInGroup = older == null || !isSameGroup(older = older, newer = entry),
                     isLastInGroup = newer == null || !isSameGroup(older = entry, newer = newer),
+                    groupReceipt = entry.groupReceipt,
                 )
             }
         }
@@ -182,6 +199,7 @@ private fun entry(
     isStarred: Boolean,
     reactions: ImmutableList<ReactionUi>,
     timeZone: TimeZone,
+    groupReceipt: GroupReceiptUi?,
 ): Entry = Entry(
     key = key,
     clientId = clientId,
@@ -198,7 +216,36 @@ private fun entry(
     isEdited = isEdited,
     isStarred = isStarred,
     reactions = reactions,
+    groupReceipt = groupReceipt,
 )
+
+/**
+ * Splits the other members of a group into those whose read cursor reaches [sentAt] (they have
+ * read the message) and those who have not. A member who has never opened the chat has no cursor
+ * and is in the second group, unless they joined after [sentAt]: a message sent before they were
+ * added is not theirs to read. `null` when there is nobody else to read the message.
+ */
+private fun groupReceiptFor(sentAt: Instant, readers: List<ConversationParticipant>): GroupReceiptUi? {
+    if (readers.isEmpty()) return null
+    val seen = readers.filter { it.hasReadThrough(sentAt) }
+    val notSeen = readers.filter { !it.hasReadThrough(sentAt) && it.wasMemberAt(sentAt) }
+    return GroupReceiptUi(
+        // The most recent reader first: the last to have read is the one the user is most likely asking about.
+        seen = seen
+            .sortedWith(compareByDescending<ConversationParticipant> { it.lastReadAt })
+            .map { it.toGroupReaderUi() }
+            .toImmutableList(),
+        notSeen = notSeen.map { it.toGroupReaderUi() }.toImmutableList(),
+    )
+}
+
+/** The member's read cursor reaches [sentAt]: they have read that message. */
+private fun ConversationParticipant.hasReadThrough(sentAt: Instant): Boolean =
+    lastReadAt?.let { sentAt <= it } == true
+
+/** The member had joined by [sentAt]. A server that does not say counts them as a member. */
+private fun ConversationParticipant.wasMemberAt(sentAt: Instant): Boolean =
+    joinedAt?.let { it <= sentAt } ?: true
 
 private fun isSameGroup(older: Entry, newer: Entry): Boolean =
     older.body !is MessageBodyUi.System && newer.body !is MessageBodyUi.System &&

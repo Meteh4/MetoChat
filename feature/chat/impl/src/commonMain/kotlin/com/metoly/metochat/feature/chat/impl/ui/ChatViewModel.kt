@@ -18,6 +18,7 @@ import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
+import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.media.LocalFile
@@ -415,6 +416,20 @@ internal class ChatViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
     /**
+     * The participants of a group with their own read cursors (ADR 0046); empty for a direct chat.
+     * A change of any cursor arrives as a new conversation preview, so the seen-by lists follow it.
+     */
+    private val groupMembers: StateFlow<List<ConversationParticipant>> = conversation
+        .map { state ->
+            (state as? ConversationState.Loaded)?.preview
+                ?.takeIf { it.kind == ConversationKind.Group }
+                ?.participants
+                .orEmpty()
+        }
+        .distinctUntilChanged()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyList())
+
+    /**
      * How each member is written after `@` (ADR 0040): the picker inserts exactly this, and the
      * bubbles look for exactly this, so a highlight is never a guess.
      */
@@ -434,7 +449,8 @@ internal class ChatViewModel(
         peerLastReadAt,
         groupSenderNames,
         groupMentionNames,
-    ) { timeline, readAt, senderNames, mentionNames ->
+        groupMembers,
+    ) { timeline, readAt, senderNames, mentionNames, members ->
         val zone = timeZone()
         MessagesState(
             isLoaded = timeline.isLoaded,
@@ -445,6 +461,7 @@ internal class ChatViewModel(
                 today = MetoDateTimeFormatter.localDate(clock.now(), zone),
                 senderNames = senderNames,
                 mentionNames = mentionNames,
+                groupMembers = members,
             ),
             canLoadOlder = timeline.hasOlderMessages,
             viewerId = timeline.viewerId.value,

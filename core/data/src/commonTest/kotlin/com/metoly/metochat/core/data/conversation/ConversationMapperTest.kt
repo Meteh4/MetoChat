@@ -137,4 +137,33 @@ class ConversationMapperTest {
 
         assertEquals(false, dto.toDomain().lastMessage?.mentionsMe)
     }
+
+    @Test
+    fun groupParticipantsCarryTheirOwnReadCursor() {
+        val memberReadAt = Instant.parse("2026-10-11T12:45:00Z")
+        val dto = ConversationPreviewDto(
+            conversationId = "group-id",
+            createdAt = Instant.parse("2026-10-10T09:00:00Z"),
+            conversationKind = "group",
+            conversationTitle = "Project crew",
+            participants = listOf(
+                ConversationParticipantDto(
+                    userId = "reader-id",
+                    username = "reader",
+                    role = "member",
+                    lastReadAt = memberReadAt,
+                ),
+                ConversationParticipantDto(
+                    userId = "silent-id",
+                    username = "silent",
+                    role = "member",
+                ),
+            ),
+        )
+
+        val participants = dto.toDomain().participants
+
+        assertEquals(memberReadAt, participants[0].lastReadAt)
+        assertNull(participants[1].lastReadAt)
+    }
 }

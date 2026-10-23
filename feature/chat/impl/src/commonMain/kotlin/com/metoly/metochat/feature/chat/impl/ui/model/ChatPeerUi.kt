@@ -4,6 +4,7 @@ package com.metoly.metochat.feature.chat.impl.ui.model
 
 import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.model.conversation.ConversationKind
+import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
@@ -38,6 +39,13 @@ internal fun UserProfile.toChatPeerUi(): ChatPeerUi = ChatPeerUi(
     handle = "@$username",
     avatarUrl = avatarUrl,
     userId = id.value,
+)
+
+/** A group member as a reader of a message; the name is the one [toGroupMemberNames] shows. */
+internal fun ConversationParticipant.toGroupReaderUi(): GroupReaderUi = GroupReaderUi(
+    userId = profile.id.value,
+    name = profile.displayName?.takeIf(String::isNotBlank) ?: "@${profile.username}",
+    avatarUrl = profile.avatarUrl,
 )
 
 internal fun ConversationPreview.toGroupMemberNames(): Map<String, String> =

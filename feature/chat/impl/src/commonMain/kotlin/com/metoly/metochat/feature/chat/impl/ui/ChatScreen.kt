@@ -134,6 +134,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.MessageList
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageSelectionTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListPlaceholder
+import com.metoly.metochat.feature.chat.impl.ui.component.SeenBySheet
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
@@ -437,11 +438,13 @@ internal fun ChatScreen(
     }
     val clipboard = LocalClipboard.current
     val uriHandler = LocalUriHandler.current
+    // The message whose "Seen by" list is open (ADR 0046); a screen-only state, kept across rotation.
+    val seenByState = rememberSaveable { mutableStateOf<String?>(null) }
 
     // Stable callbacks: created once per onAction (R-PERF-9), so list rows can skip.
     val onLoadOlder = remember(onAction) { { onAction(ChatAction.LoadOlderMessages) } }
     val onRetryLoadOlder = remember(onAction) { { onAction(ChatAction.RetryLoadOlderMessages) } }
-    val callbacks = remember(onAction, navigation, scope, listState, toastState, composerFocus, onToggleMessageSelection, uriHandler) {
+    val callbacks = remember(onAction, navigation, scope, listState, toastState, composerFocus, onToggleMessageSelection, uriHandler, seenByState) {
         MessageCallbacks(
             onRetry = { clientId -> onAction(ChatAction.RetryMessage(clientId)) },
             onDelete = { clientId -> onAction(ChatAction.DeleteMessage(clientId)) },
@@ -473,6 +476,7 @@ internal fun ChatScreen(
                 }
             },
             onToggleReaction = { messageId, emoji -> onAction(ChatAction.ToggleReaction(messageId, emoji)) },
+            onOpenSeenBy = { key -> seenByState.value = key },
             onVotePoll = { messageId, optionIds -> onAction(ChatAction.VoteOnPoll(messageId, optionIds)) },
             isVotingOnPoll = { messageId -> messageId in currentVotingPollIds },
             stickerAssetForMessage = { key -> currentStickerAssets.firstOrNull { it.messageKey == key } },
@@ -876,6 +880,14 @@ internal fun ChatScreen(
         )
     }
 
+    // Looked up from the list so the sheet follows the message; it closes if the message is gone.
+    val seenByKey = seenByState.value
+    val seenByReceipt = seenByKey?.let { key ->
+        currentItems.firstNotNullOfOrNull { item -> (item as? MessageItemUi)?.takeIf { it.key == key }?.groupReceipt }
+    }
+    seenByReceipt?.let { receipt ->
+        SeenBySheet(receipt = receipt, onDismiss = { seenByState.value = null })
+    }
     state.messageActions?.let { actions ->
         MessageActionsSheet(
             actions = actions,
