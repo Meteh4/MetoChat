@@ -38,6 +38,8 @@ internal sealed interface ChatItemUi {
  * @property reactions grouped by emoji, in the order they were first given.
  * @property isFirstInGroup oldest bubble of a run of messages from the same sender.
  * @property isLastInGroup newest bubble of such a run (gets the bubble "tail").
+ * @property groupReceipt who in a group has read the signed-in user's message; `null` for other
+ *   people's messages, direct chats, unsent messages and deleted ones (ADR 0046).
  */
 @Immutable
 @Serializable
@@ -58,7 +60,30 @@ internal data class MessageItemUi(
     val reactions: ImmutableList<ReactionUi> = persistentListOf(),
     val isFirstInGroup: Boolean,
     val isLastInGroup: Boolean,
+    val groupReceipt: GroupReceiptUi? = null,
 ) : ChatItemUi
+
+/**
+ * The members of a group who have read one message, and those who have not (ADR 0046).
+ *
+ * @property seen members whose read cursor reaches the message, most recent reader first.
+ * @property notSeen the other members, by name, whose cursor does not reach it yet.
+ */
+@Immutable
+@Serializable
+internal data class GroupReceiptUi(
+    val seen: ImmutableList<GroupReaderUi>,
+    val notSeen: ImmutableList<GroupReaderUi>,
+)
+
+/** A group member as a reader of a message: who, and the avatar to show with the name. */
+@Immutable
+@Serializable
+internal data class GroupReaderUi(
+    val userId: String,
+    val name: String,
+    val avatarUrl: String?,
+)
 
 /** A persisted group-membership event; deliberately separate from interactive message bubbles. */
 @Immutable

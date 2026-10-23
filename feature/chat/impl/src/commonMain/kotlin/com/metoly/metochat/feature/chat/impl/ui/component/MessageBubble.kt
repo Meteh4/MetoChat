@@ -93,6 +93,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.bubble.StickerBody
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.MessageMeta
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ReactionChips
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.ReplyQuote
+import com.metoly.metochat.feature.chat.impl.ui.component.bubble.SeenByLine
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.SECONDARY_CONTENT_ALPHA
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.UploadOverlay
 import com.metoly.metochat.feature.chat.impl.ui.component.bubble.VideoPreview
@@ -196,6 +197,7 @@ internal fun MessageBubble(
         }
     }
     val onReply = remember(message.key, callbacks) { { callbacks.onReply(message.key) } }
+    val onSeenBy = remember(message.key, callbacks) { { callbacks.onOpenSeenBy(message.key) } }
     val longPressLabel = stringResource(
         if (isSelected) Res.string.chat_message_deselect_label else Res.string.chat_message_select_label,
     )
@@ -349,6 +351,20 @@ internal fun MessageBubble(
                         onToggle = { emoji -> message.messageId?.let { callbacks.onToggleReaction(it, emoji) } },
                         modifier = Modifier.padding(horizontal = MetoSpacing.sm),
                     )
+                }
+                // Under the last message of a run a group has read: who has seen it (ADR 0046).
+                val seenBy = message.groupReceipt?.takeIf { message.isLastInGroup && !isSelectionMode && it.seen.isNotEmpty() }
+                val seenByVisibility = remember(message.key) { MutableTransitionState(seenBy != null) }
+                seenByVisibility.targetState = seenBy != null
+                AnimatedVisibility(
+                    visibleState = seenByVisibility,
+                    enter = expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec()),
+                    exit = shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec()),
+                ) {
+                    seenBy?.let { receipt ->
+                        // Aligned to the end by the bubble column, like the failure note.
+                        SeenByLine(receipt = receipt, onClick = onSeenBy)
+                    }
                 }
                 val failedVisibility = remember(message.key) { MutableTransitionState(isFailed) }
                 failedVisibility.targetState = isFailed

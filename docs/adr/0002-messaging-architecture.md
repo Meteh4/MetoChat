@@ -30,7 +30,9 @@ when `sent_at <= peer.last_read_at`. The unread count is the number of the peer'
 capped at 100 by `get_my_conversations`.
 - One small update for each "read" event, instead of one insert per message and reader.
 - No table that keeps growing, and "seen" ticks and unread badges come from a single comparison.
-- For one-to-one chats we lose nothing. Group chats could add per-member cursors on the same column.
+- For one-to-one chats we lose nothing. Group chats use per-member cursors on the same column: the
+  group-level "seen" stays the earliest cursor of the other members, and [ADR 0046](0046-group-member-read-receipts.md)
+  adds who has read each message.
 
 ### 3. Realtime signals use database Broadcast on private channels, not Postgres Changes
 Triggers call `realtime.send(..., private => true)`:

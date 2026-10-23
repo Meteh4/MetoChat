@@ -33,7 +33,8 @@ Navigation 3, Koin and Supabase.
   - Optimistic sending with upload progress, retry and discard; files in a private Supabase Storage bucket
   - Full-screen photo and video viewer with pinch zoom; documents open in the system's default app
   - Location picker and viewer on OpenStreetMap (free: no API key, no billing)
-  - Typing indicator, read receipts
+  - Typing indicator, read receipts; in a group, the "Seen by …" line under a message lists who has read it
+    and who has not yet ([ADR 0046](./docs/adr/0046-group-member-read-receipts.md))
   - Unsent text is kept per chat, with the reply it quotes, and is there again when the chat is
     opened — even after the app was closed ([ADR 0034](./docs/adr/0034-composer-drafts.md))
 - **Pagination & offline first** ([ADR 0004](./docs/adr/0004-offline-first-pagination.md))
