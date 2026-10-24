@@ -3,6 +3,7 @@
 package com.metoly.metochat.feature.chat.impl.ui.component.actions
 
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
@@ -15,6 +16,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.feature.chat.impl.ui.ChatAction
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
+import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
 
@@ -97,11 +99,12 @@ private fun MessageActionsEmptySearchLightPreview() {
     )
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Preview(name = "Actions sheet — Interactive")
 @Composable
 private fun MessageActionsInteractivePreview() {
     var selected by remember { mutableStateOf<String?>("🔥") }
-    var recents by remember { mutableStateOf(persistentListOf("🔥", "🎉", "🚀")) }
+    var recents by remember { mutableStateOf<ImmutableList<String>>(persistentListOf("🔥", "🎉", "🚀")) }
     var expanded by remember { mutableStateOf(true) }
 
     MetoChatTheme(darkTheme = true) {
@@ -132,6 +135,7 @@ private fun MessageActionsInteractivePreview() {
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SheetPreviewHost(
     actions: MessageActionsUi,
