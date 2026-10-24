@@ -6,6 +6,7 @@ import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.feature.profile.impl.navigation.ProfileEntryProviderInstaller
 import com.metoly.metochat.feature.profile.impl.ui.ProfileViewModel
 import com.metoly.metochat.feature.profile.impl.ui.devices.DevicesViewModel
+import com.metoly.metochat.feature.profile.impl.ui.RetentionViewModel
 import com.metoly.metochat.feature.profile.impl.ui.storage.StorageViewModel
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.viewModel
@@ -65,6 +66,12 @@ val profileFeatureModule: Module = module {
             revokeDeviceSession = get(),
             revokeOtherDeviceSessions = get(),
             clock = get(),
+        )
+    }
+    viewModel {
+        RetentionViewModel(
+            runRetentionJob = get(),
+            observeRetentionRuns = get(),
         )
     }
     single<EntryProviderInstaller>(named("profile")) { ProfileEntryProviderInstaller() }

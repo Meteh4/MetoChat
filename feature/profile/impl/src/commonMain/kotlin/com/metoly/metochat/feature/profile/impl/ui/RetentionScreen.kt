@@ -21,7 +21,6 @@ import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoDisclosureRow
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
-import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import org.jetbrains.compose.resources.stringResource
@@ -60,20 +59,23 @@ internal fun RetentionScreen(
         // TTL info rows.
         MetoDisclosureRow(
             title = stringResource(Res.string.retention_tombstones_label),
+            onClick = { },
             supportingText = "30 days",
             icon = MetoIcons.Delete,
-            tint = MetoSettingColors.Delete,
+            tint = MaterialTheme.colorScheme.error,
             enabled = false,
         )
         MetoDisclosureRow(
             title = stringResource(Res.string.retention_hidden_label),
+            onClick = { },
             supportingText = "90 days",
             icon = MetoIcons.Delete,
-            tint = MetoSettingColors.Delete,
+            tint = MaterialTheme.colorScheme.error,
             enabled = false,
         )
         MetoDisclosureRow(
             title = stringResource(Res.string.retention_storage_label),
+            onClick = { },
             supportingText = "Daily sweep",
             icon = MetoIcons.Storage,
             tint = MetoSettingColors.Storage,

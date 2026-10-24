@@ -481,6 +481,7 @@ internal fun ProfileSheet.sanitizedAfterProcessDeath(): ProfileSheet = when (thi
     ProfileSheet.Notifications,
     ProfileSheet.Theme,
     ProfileSheet.PresencePrivacy,
+    ProfileSheet.Retention,
     -> this
 }
 

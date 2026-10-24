@@ -376,6 +376,7 @@ internal class ProfileViewModel(
         is ProfileSheet.Bio -> open.isSaving
         is ProfileSheet.DeleteAccount -> open.isDeleting || open.isResendingCode
         is ProfileSheet.DataExport -> open.isRequesting || open.isDownloading
+        is ProfileSheet.Retention -> false
         ProfileSheet.Photo,
         ProfileSheet.Notifications,
         ProfileSheet.Theme,

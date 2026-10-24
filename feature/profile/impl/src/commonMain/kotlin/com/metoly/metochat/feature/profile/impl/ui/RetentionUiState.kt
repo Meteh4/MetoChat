@@ -6,13 +6,14 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.message.repository.RetentionJobResult
 import com.metoly.metochat.core.domain.message.repository.RetentionRunLog
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.collections.immutable.emptyImmutableList
 import kotlin.time.Instant
 
 /** UI state for the data retention screen. */
 public data class RetentionUiState(
     public val isLoading: Boolean = false,
     public val result: AppResult<RetentionJobResult, String>? = null,
-    public val runs: ImmutableList<RetentionRunLog> = ImmutableList.empty,
+    public val runs: ImmutableList<RetentionRunLog> = emptyImmutableList(),
     public val error: String? = null,
     public val isConfirmDialogOpen: Boolean = false,
     public val isRunning: Boolean = false,

@@ -12,6 +12,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import org.koin.compose.viewmodel.koinViewModel
 import com.metoly.metochat.core.model.presence.PresenceVisibility
 import com.metoly.metochat.core.model.settings.ThemePreference
 import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
@@ -42,6 +43,7 @@ private fun ProfilePreview(state: ProfileUiState, darkTheme: Boolean) {
             canPromptForNotifications = true,
             onOpenStorage = {},
             onOpenDevices = {},
+            retentionViewModel = koinViewModel<RetentionViewModel>(),
         )
     }
 }
