@@ -128,6 +128,10 @@ internal sealed interface ProfileSheet {
         val isDeleting: Boolean = false,
     ) : ProfileSheet
 
+    /** Data retention: tombstone TTL, hidden-message TTL, Storage orphan cleanup. */
+    @Serializable
+    data object Retention : ProfileSheet
+
     /**
      * Glass sheet for requesting, inspecting, and downloading a DSAR personal data archive (ADR 0037).
      */
@@ -350,6 +354,10 @@ internal sealed interface ProfileAction {
     @Serializable
     data class PresenceVisibilitySelected(val visibility: PresenceVisibility) : ProfileAction
 
+    /** Data retention: opens the retention sheet. */
+    @Serializable
+    data object OpenRetentionClicked : ProfileAction
+
     // DSAR data export (ADR 0037)
 
     @Serializable
@@ -473,6 +481,7 @@ internal fun ProfileSheet.sanitizedAfterProcessDeath(): ProfileSheet = when (thi
     ProfileSheet.Notifications,
     ProfileSheet.Theme,
     ProfileSheet.PresencePrivacy,
+    ProfileSheet.Retention,
     -> this
 }
 

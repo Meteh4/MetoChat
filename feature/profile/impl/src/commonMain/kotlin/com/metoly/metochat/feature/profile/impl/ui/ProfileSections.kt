@@ -57,6 +57,8 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_stick
 import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row
 import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row_description
 import com.metoly.metochat.feature.profile.impl.resources.profile_theme_title
+import com.metoly.metochat.feature.profile.impl.resources.retention_row_subtitle
+import com.metoly.metochat.feature.profile.impl.resources.retention_row_title
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Clock
@@ -115,6 +117,7 @@ internal fun ProfileSettingsGroup(
     onAction: (ProfileAction) -> Unit,
     onOpenStorage: () -> Unit,
     onOpenDevices: () -> Unit,
+    onOpenRetention: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -208,6 +211,13 @@ internal fun ProfileSettingsGroup(
             icon = MetoIcons.Storage,
             tint = MetoSettingColors.Storage,
             supportingText = stringResource(Res.string.profile_storage_row_description),
+        )
+        MetoDisclosureRow(
+            title = stringResource(Res.string.retention_row_title),
+            onClick = onOpenRetention,
+            icon = MetoIcons.Delete,
+            tint = MaterialTheme.colorScheme.error,
+            supportingText = stringResource(Res.string.retention_row_subtitle),
         )
     }
 }

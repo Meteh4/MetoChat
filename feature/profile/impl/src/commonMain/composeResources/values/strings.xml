@@ -293,4 +293,24 @@
     <string name="profile_presence_privacy_error_network">You are offline. Presence privacy changes need a connection.</string>
     <string name="profile_presence_privacy_error_session_expired">Your session expired. Sign in again to change privacy settings.</string>
     <string name="profile_presence_privacy_error_unknown">Couldn\'t save your privacy setting. Please try again.</string>
+
+    <!-- Data retention: tombstone TTL, hidden-message TTL, Storage orphan cleanup (retention job). -->
+    <string name="profile_group_data_retention">Data retention</string>
+    <string name="retention_row_title">Message and file retention</string>
+    <string name="retention_row_subtitle">How long deleted messages and orphaned files are kept before cleanup</string>
+    <string name="retention_title">Data retention</string>
+    <string name="retention_subtitle">Deleted messages stay as tombstones and hidden messages stay out of view until their TTL passes. Orphaned Storage files are swept daily.</string>
+    <string name="retention_tombstones_label">Deleted messages (tombstones)</string>
+    <string name="retention_hidden_label">Hidden messages</string>
+    <string name="retention_storage_label">Orphaned Storage files</string>
+    <string name="retention_last_run_label">Last cleanup</string>
+    <string name="retention_never">Never</string>
+    <string name="retention_run_now_action">Run cleanup now</string>
+    <string name="retention_running">Running cleanup…</string>
+    <string name="retention_confirm_title">Run retention cleanup now?</string>
+    <string name="retention_confirm_body">This permanently deletes tombstones older than 30 days, hidden markers older than 90 days, and Storage files no message references. This cannot be undone.</string>
+    <string name="retention_confirm_delete">Delete now</string>
+    <string name="retention_confirm_cancel">Cancel</string>
+    <string name="retention_success_toast">Retention cleanup completed.</string>
+    <string name="retention_failed_toast">Retention cleanup could not run. Please try again.</string>
 </resources>
