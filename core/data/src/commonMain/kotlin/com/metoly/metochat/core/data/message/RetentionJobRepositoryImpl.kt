@@ -8,15 +8,21 @@ import com.metoly.metochat.core.domain.message.repository.RetentionJobResult
 import com.metoly.metochat.core.domain.message.repository.RetentionRunLog
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
+import io.github.jan.supabase.postgrest.query.Columns
+import io.github.jan.supabase.postgrest.query.Order
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.datetime.Instant as KtInstant
-import kotlinx.datetime.toInstant
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.asInt
-import kotlinx.serialization.json.asString
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlin.time.Instant
+
+private val json = Json { ignoreUnknownKeys = true; explicitNulls = false; coerceInputValues = true }
 
 /**
  * Server-side message / tombstone retention job repository.
@@ -32,16 +38,17 @@ public class RetentionJobRepositoryImpl(
 
     override suspend fun runRetentionJob(): AppResult<RetentionJobResult, String> =
         try {
-            val result: JsonObject = supabase.postgrest
+            val element = supabase.postgrest
                 .rpc("retention_run", buildJsonObject {})
-                .decode<JsonObject>()
+                .decodeAs<JsonElement>()
+            val result = json.decodeFromJsonElement(JsonObject.serializer(), element)
 
             AppResult.Success(
                 RetentionJobResult(
-                    tombstonesDeleted = (result["tombstones_deleted"]?.asInt ?: 0),
-                    hiddenDeleted = (result["hidden_deleted"]?.asInt ?: 0),
-                    storageOrphansDeleted = (result["storage_orphans_deleted"]?.asInt ?: 0),
-                    status = result["status"]?.asString ?: "unknown",
+                    tombstonesDeleted = result["tombstones_deleted"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
+                    hiddenDeleted = result["hidden_deleted"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
+                    storageOrphansDeleted = result["storage_orphans_deleted"]?.jsonPrimitive?.contentOrNull?.toIntOrNull() ?: 0,
+                    status = result["status"]?.jsonPrimitive?.contentOrNull ?: "unknown",
                 )
             )
         } catch (e: Exception) {
@@ -52,10 +59,10 @@ public class RetentionJobRepositoryImpl(
         // The retention run log is a small append-only audit table; fetch the latest 50 rows.
         val rows = supabase.postgrest
             .from("retention_run_log")
-            .select("id, started_at, finished_at, tombstones_deleted, hidden_deleted, storage_orphans_deleted, status, error_message")
-            .order("started_at", ascending = false)
-            .limit(50)
-            .execute()
+            .select(Columns.list("id", "started_at", "finished_at", "tombstones_deleted", "hidden_deleted", "storage_orphans_deleted", "status", "error_message")) {
+                order("started_at", Order.DESCENDING)
+                limit(50L)
+            }
             .decodeList<RetentionRunLogDto>()
 
         emit(rows.map { it.toDomain() })
@@ -74,8 +81,8 @@ private data class RetentionRunLogDto(
 ) {
     public fun toDomain(): RetentionRunLog = RetentionRunLog(
         id = id,
-        startedAt = KtInstant.parse(started_at).toInstant(),
-        finishedAt = finished_at?.let { KtInstant.parse(it).toInstant() },
+        startedAt = KtInstant.parse(started_at),
+        finishedAt = finished_at?.let { KtInstant.parse(it) },
         tombstonesDeleted = tombstones_deleted,
         hiddenDeleted = hidden_deleted,
         storageOrphansDeleted = storage_orphans_deleted,
