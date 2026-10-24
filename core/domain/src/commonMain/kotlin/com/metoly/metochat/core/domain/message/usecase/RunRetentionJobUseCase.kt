@@ -17,6 +17,6 @@ public class RunRetentionJobUseCase(
     private val repository: RetentionJobRepository,
 ) {
 
-    public suspend operator fun invoke(): AppResult<RetentionJobResult> =
+    public suspend operator fun invoke(): AppResult<RetentionJobResult, String> =
         repository.runRetentionJob()
 }
