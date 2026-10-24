@@ -67,6 +67,7 @@ val chatFeatureModule: Module = module {
             peer = get(),
             composerDraft = get(),
             unfurlLink = get(),
+            observeRecentReactions = get(),
         )
     }
     factoryOf(::ChatPeerUseCases)

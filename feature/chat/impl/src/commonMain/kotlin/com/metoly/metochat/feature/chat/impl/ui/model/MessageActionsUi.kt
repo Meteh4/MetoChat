@@ -36,6 +36,7 @@ internal sealed interface ComposerModeUi {
  * The actions sheet of the single selected message [key]. Everything not offered is hidden.
  *
  * @property reactions one-tap emoji; empty when the message cannot be reacted to.
+ * @property recentReactions recently used reactions for the signed-in account.
  * @property selectedReaction the user's current reaction (tapping it again removes it).
  * @property copyText what "Copy" puts on the clipboard, `null` to hide it.
  * @property canOpenInViewer "Open in full screen": voice messages and audio files, which play in
@@ -49,6 +50,7 @@ internal data class MessageActionsUi(
     val messageId: String?,
     val clientId: String,
     val reactions: ImmutableList<String> = persistentListOf(),
+    val recentReactions: ImmutableList<String> = persistentListOf(),
     val selectedReaction: String? = null,
     val canReply: Boolean = false,
     val canForward: Boolean = false,

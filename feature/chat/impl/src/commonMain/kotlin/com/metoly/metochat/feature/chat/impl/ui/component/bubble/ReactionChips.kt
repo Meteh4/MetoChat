@@ -41,6 +41,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -127,7 +128,10 @@ private fun ReactionChip(reaction: ReactionUi, popsIn: Boolean, enabled: Boolean
                 haptics.toggled(isOn = !reaction.isMine)
                 onToggle(reaction.emoji)
             }
-            .semantics { contentDescription = description },
+            .semantics {
+                contentDescription = description
+                selected = reaction.isMine
+            },
         contentAlignment = Alignment.Center,
     ) {
         Row(

@@ -6,6 +6,7 @@ import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_save_edit
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_edit_offline_reason
+import com.metoly.metochat.feature.chat.impl.resources.chat_actions_react_offline_reason
 import com.metoly.metochat.feature.chat.impl.resources.chat_composer_editing
 import com.metoly.metochat.feature.chat.impl.resources.chat_composer_editing_offline
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_message_body
@@ -41,6 +42,17 @@ class OfflineMessageActionsUiStateTest {
         val offline = resolveEditActionRowState(isOffline = true)
         assertFalse(offline.enabled)
         assertEquals(Res.string.chat_actions_edit_offline_reason, offline.supportingTextRes)
+    }
+
+    @Test
+    fun `reaction bar and emoji picker disable with honest supporting reason when offline`() {
+        val online = resolveReactionBarState(isOffline = false)
+        assertTrue(online.enabled)
+        assertNull(online.supportingTextRes)
+
+        val offline = resolveReactionBarState(isOffline = true)
+        assertFalse(offline.enabled)
+        assertEquals(Res.string.chat_actions_react_offline_reason, offline.supportingTextRes)
     }
 
     @Test

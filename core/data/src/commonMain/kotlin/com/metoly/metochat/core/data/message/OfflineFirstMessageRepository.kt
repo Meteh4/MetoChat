@@ -27,6 +27,7 @@ import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.entity.MessageEntity
 import com.metoly.metochat.core.database.entity.MetadataEntity
+import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.withVotes
@@ -39,6 +40,7 @@ import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
@@ -195,6 +197,10 @@ internal class OfflineFirstMessageRepository(
     /** The forward whose attempt failed, so that its retry asks for the same message again. */
     private val pendingForward = MutableStateFlow<PendingForward?>(null)
 
+    /** Serializes updates to the account's device-local recent reaction list. */
+    private val recentReactionsMutex = Mutex()
+    private val recentReactionsVersion = MutableStateFlow(0)
+
     init {
         applicationScope.launch {
             var resumedFor: String? = null
@@ -338,10 +344,57 @@ internal class OfflineFirstMessageRepository(
             transactions.write { for (chunk in ids.chunked(MAX_IDS_PER_STATEMENT)) messages.delete(chunk) }
         }
 
-    override suspend fun setReaction(messageId: MessageId, emoji: String?): EmptyResult<MessageError> =
-        runAction("Reacting to a message") {
-            storeIfPresent(remote.setReaction(messageId.value, emoji).toDomain())
+    override suspend fun setReaction(messageId: MessageId, emoji: String?): EmptyResult<MessageError> {
+        val viewerId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
+        val before = messages.get(messageId.value)
+        val previewed = before?.toDomain()?.withReaction(UserId(viewerId), emoji)?.toEntity()
+        if (previewed != null) messages.upsert(listOf(previewed))
+        suspendRunCatching { remote.setReaction(messageId.value, emoji).toDomain() }
+            .onSuccess { updated ->
+                storeIfPresent(updated)
+                if (emoji != null && owner.userId.value == viewerId) {
+                    recordRecentReaction(viewerId, emoji)
+                }
+            }
+            .onFailure { error ->
+                log.w(error) { "Reacting to a message failed" }
+                if (before != null && previewed != null) restoreUnlessChanged(previewed, before)
+                return AppResult.Failure(error.toMessageError())
+            }
+        return AppResult.Success(Unit)
+    }
+
+    private fun Message.withReaction(viewerId: UserId, emoji: String?): Message {
+        val others = reactions.filterNot { it.userId == viewerId }
+        val updated = if (emoji == null) others else others + MessageReaction(userId = viewerId, emoji = emoji)
+        return copy(reactions = updated)
+    }
+
+    override fun observeRecentReactions(): Flow<List<String>> =
+        combine(owner.userId, recentReactionsVersion) { userId, _ ->
+            if (userId == null) emptyList() else loadRecentReactions(userId)
+        }.distinctUntilChanged()
+
+    private suspend fun recordRecentReaction(userId: String, emoji: String) {
+        recentReactionsMutex.withLock {
+            val current = loadRecentReactions(userId)
+            val updated = MessageActionPolicy.recordRecentReaction(current, emoji)
+            if (updated != current) {
+                metadata.put(MetadataEntity(RECENT_REACTIONS_PREFIX + userId, updated.joinToString("\n")))
+                recentReactionsVersion.update { it + 1 }
+            }
         }
+    }
+
+    private suspend fun loadRecentReactions(userId: String): List<String> =
+        metadata.get(RECENT_REACTIONS_PREFIX + userId)
+            ?.lineSequence()
+            ?.filter(MessageActionPolicy::isValidReactionEmoji)
+            ?.distinct()
+            ?.take(MessageActionPolicy.MAX_RECENT_REACTIONS)
+            ?.toList()
+            .orEmpty()
 
     override suspend fun setStarred(messageId: MessageId, starred: Boolean): EmptyResult<MessageError> =
         runAction("Starring a message") {
@@ -885,6 +938,9 @@ internal class OfflineFirstMessageRepository(
 
         /** Metadata key prefix of the change-sync cursor of a conversation. */
         const val CHANGES_CURSOR_PREFIX: String = "message_changes:"
+
+        /** Metadata key prefix of the signed-in user's recent reactions. */
+        const val RECENT_REACTIONS_PREFIX: String = "recent_reactions:"
 
         /** Changes read per `get_message_changes` call. */
         const val CHANGES_PAGE_SIZE: Int = 200

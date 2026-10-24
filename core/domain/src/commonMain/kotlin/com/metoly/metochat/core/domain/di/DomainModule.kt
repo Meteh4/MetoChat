@@ -81,6 +81,7 @@ import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadStarredMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveConversationMediaUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.ObserveRecentReactionsUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.ReadComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
@@ -211,6 +212,7 @@ public val domainModule: Module = module {
     factoryOf(::DeleteMessageForEveryoneUseCase)
     factoryOf(::DeleteMessagesForMeUseCase)
     factoryOf(::SetMessageReactionUseCase)
+    factoryOf(::ObserveRecentReactionsUseCase)
     factoryOf(::SetMessageStarUseCase)
     factoryOf(::UnfurlLinkUseCase)
     factoryOf(::VoteOnPollUseCase)

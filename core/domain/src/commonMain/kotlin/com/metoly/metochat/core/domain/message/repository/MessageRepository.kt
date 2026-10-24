@@ -17,6 +17,7 @@ import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.paging.SearchPage
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
 
 /** Messages of the signed-in user's conversations. */
 public interface MessageRepository {
@@ -65,6 +66,9 @@ public interface MessageRepository {
 
     /** Sets the user's reaction to a message, replacing an earlier one; `null` removes it. */
     public suspend fun setReaction(messageId: MessageId, emoji: String?): EmptyResult<MessageError>
+
+    /** Emits the signed-in user's most recently applied reactions, newest first. */
+    public fun observeRecentReactions(): Flow<List<String>> = emptyFlow()
 
     /** Stars or unstars a message for the signed-in user only. */
     public suspend fun setStarred(messageId: MessageId, starred: Boolean): EmptyResult<MessageError>

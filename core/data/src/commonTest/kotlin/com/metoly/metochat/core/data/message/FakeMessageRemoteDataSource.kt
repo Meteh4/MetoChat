@@ -258,7 +258,10 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         ).also { stored += it }
     }
 
+    var reactionGate: kotlinx.coroutines.CompletableDeferred<Unit>? = null
+
     override suspend fun setReaction(messageId: String, emoji: String?): MessageDto {
+        reactionGate?.await()
         actionError?.let { throw it }
         return update(messageId) { message ->
             val others = message.reactions.filterNot { it.userId == ME }
