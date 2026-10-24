@@ -24,6 +24,7 @@ import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.media.PersistentMediaFileRepository
 import com.metoly.metochat.core.data.media.SupabaseMediaRepository
 import com.metoly.metochat.core.data.media.VideoTranscoder
+import com.metoly.metochat.core.data.message.RetentionJobRepositoryImpl
 import com.metoly.metochat.core.data.message.MessagePreparer
 import com.metoly.metochat.core.data.message.OfflineFirstComposerDraftRepository
 import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
@@ -61,6 +62,7 @@ import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.media.video.VideoCompressor
 import com.metoly.metochat.core.domain.message.repository.ComposerDraftRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
+import com.metoly.metochat.core.domain.message.repository.RetentionJobRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
 import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
@@ -297,6 +299,7 @@ public val dataModule: Module = module {
         )
     }
     // The composer's unsent text (ADR 0034): device-local, written when typing pauses.
+    single<RetentionJobRepository> { RetentionJobRepositoryImpl(supabase = get()) }
     single<ComposerDraftRepository> {
         OfflineFirstComposerDraftRepository(drafts = get(), owner = get(), clock = get())
     }

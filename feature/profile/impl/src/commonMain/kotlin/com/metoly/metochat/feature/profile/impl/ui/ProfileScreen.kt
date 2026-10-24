@@ -181,6 +181,7 @@ internal fun ProfileDestination(
             canPromptForNotifications = !hasAnsweredThePrompt,
             onOpenStorage = onOpenStorage,
             onOpenDevices = onOpenDevices,
+            retentionViewModel = koinViewModel<RetentionViewModel>(),
         )
     }
 }
@@ -202,6 +203,7 @@ internal fun ProfileScreen(
     canPromptForNotifications: Boolean,
     onOpenStorage: () -> Unit,
     onOpenDevices: () -> Unit,
+    retentionViewModel: RetentionViewModel,
     modifier: Modifier = Modifier,
 ) {
     val bottomBarInset = LocalMetoBottomBarInset.current
@@ -216,14 +218,15 @@ internal fun ProfileScreen(
         // clear of the bar (R-UI: the inset is content padding, never a wall the page stops at).
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             // The page is the toast's backdrop (R-COMP-43): captured first, the toast drawn after it.
-            ProfilePage(
-                state = state,
-                onAction = onAction,
-                onOpenStorage = onOpenStorage,
-                onOpenDevices = onOpenDevices,
-                bottomBarInset = bottomBarInset,
-                modifier = Modifier.fillMaxSize().metoBackdropSource(profileBackdrop),
-            )
+        ProfilePage(
+            state = state,
+            onAction = onAction,
+            onOpenStorage = onOpenStorage,
+            onOpenDevices = onOpenDevices,
+            onOpenRetention = { onAction(ProfileAction.OpenRetentionClicked) },
+            bottomBarInset = bottomBarInset,
+            modifier = Modifier.fillMaxSize().metoBackdropSource(profileBackdrop),
+        )
             CompositionLocalProvider(LocalMetoBackdropState provides profileBackdrop) {
                 MetoToastHost(
                     state = toastState,
@@ -235,13 +238,14 @@ internal fun ProfileScreen(
             }
         }
     }
-    ProfileSheets(
-        state = state,
-        onAction = onAction,
-        onRequestNotificationPermission = onRequestNotificationPermission,
-        onOpenNotificationSettings = onOpenNotificationSettings,
-        canPromptForNotifications = canPromptForNotifications,
-    )
+            ProfileSheets(
+                state = state,
+                onAction = onAction,
+                onRequestNotificationPermission = onRequestNotificationPermission,
+                onOpenNotificationSettings = onOpenNotificationSettings,
+                canPromptForNotifications = canPromptForNotifications,
+                retentionViewModel = retentionViewModel,
+            )
     if (state.isSignOutConfirmationVisible) {
         SignOutConfirmationDialog(
             pendingStickerBackupChanges = state.pendingStickerBackupChanges,
@@ -265,6 +269,7 @@ private fun ProfilePage(
     onAction: (ProfileAction) -> Unit,
     onOpenStorage: () -> Unit,
     onOpenDevices: () -> Unit,
+    onOpenRetention: () -> Unit,
     bottomBarInset: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -287,6 +292,7 @@ private fun ProfilePage(
                 onAction = onAction,
                 onOpenStorage = onOpenStorage,
                 onOpenDevices = onOpenDevices,
+                onOpenRetention = { onAction(ProfileAction.OpenRetentionClicked) },
             )
             Spacer(Modifier.height(MetoSpacing.xl))
             // A backlog used to be visible only inside a chat (ADR 0041, B-11): here it is one tap
@@ -314,6 +320,7 @@ private fun ProfileSheets(
     onRequestNotificationPermission: () -> Unit,
     onOpenNotificationSettings: (() -> Unit)?,
     canPromptForNotifications: Boolean,
+    retentionViewModel: RetentionViewModel,
 ) {
     when (val sheet = state.sheet) {
         ProfileSheet.Photo -> ProfilePhotoSheet(onAction = onAction)
@@ -350,6 +357,10 @@ private fun ProfileSheets(
             sheet = sheet,
             latestJob = state.latestDataExportJob,
             onAction = onAction,
+        )
+        ProfileSheet.Retention -> RetentionScreen(
+            state = retentionViewModel.uiState.collectAsStateWithLifecycle().value,
+            onAction = retentionViewModel::onAction,
         )
         null -> Unit
     }

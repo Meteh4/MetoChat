@@ -70,5 +70,8 @@ internal object RemoteErrorCodes {
     /** `set_presence_visibility`: visibility is not `everyone`, `friends`, or `nobody` (ADR 0039). */
     const val INVALID_PRESENCE_VISIBILITY: String = "MC030"
 
+    /** `retention_run`: pg_cron not installed / retention job not available. */
+    const val RETENTION_NOT_AVAILABLE: String = "MC031"
+
     const val NOT_AUTHENTICATED: String = "MC401"
 }

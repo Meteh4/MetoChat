@@ -84,6 +84,8 @@ import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveRecentReactionsUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.ReadComposerDraftUseCase
+import com.metoly.metochat.core.domain.message.usecase.ObserveRetentionRunsUseCase
+import com.metoly.metochat.core.domain.message.usecase.RunRetentionJobUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SaveComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
@@ -271,4 +273,7 @@ public val domainModule: Module = module {
 
     factoryOf(::ObserveThemePreferenceUseCase)
     factoryOf(::SetThemePreferenceUseCase)
+
+    factoryOf(::RunRetentionJobUseCase)
+    factoryOf(::ObserveRetentionRunsUseCase)
 }

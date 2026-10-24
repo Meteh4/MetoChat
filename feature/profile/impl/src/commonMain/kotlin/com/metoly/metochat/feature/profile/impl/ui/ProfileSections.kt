@@ -115,6 +115,7 @@ internal fun ProfileSettingsGroup(
     onAction: (ProfileAction) -> Unit,
     onOpenStorage: () -> Unit,
     onOpenDevices: () -> Unit,
+    onOpenRetention: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -208,6 +209,13 @@ internal fun ProfileSettingsGroup(
             icon = MetoIcons.Storage,
             tint = MetoSettingColors.Storage,
             supportingText = stringResource(Res.string.profile_storage_row_description),
+        )
+        MetoDisclosureRow(
+            title = stringResource(Res.string.retention_row_title),
+            onClick = onOpenRetention,
+            icon = MetoIcons.Delete,
+            tint = MetoSettingColors.Delete,
+            supportingText = stringResource(Res.string.retention_row_subtitle),
         )
     }
 }

@@ -331,6 +331,7 @@ internal class ProfileViewModel(
             is ProfileAction.NotificationPermissionAnswered -> onPermissionAnswered(action.granted)
             is ProfileAction.ThemeSelected -> selectTheme(action.theme)
             is ProfileAction.PresenceVisibilitySelected -> selectPresenceVisibility(action.visibility)
+            ProfileAction.OpenRetentionClicked -> openRetentionSheet()
             ProfileAction.OpenDataExportClicked -> openDataExportSheet()
             is ProfileAction.SelectDataExportDeliveryMethod ->
                 updateDataExportSheet { copy(deliveryMethod = action.method) }
@@ -739,6 +740,11 @@ internal class ProfileViewModel(
     }
 
     // DSAR data export (ADR 0037)
+
+    private fun openRetentionSheet() {
+        if (isBusyInSheet()) return
+        openSheet(ProfileSheet.Retention)
+    }
 
     private fun openDataExportSheet() {
         if (isBusyInSheet()) return
