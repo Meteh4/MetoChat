@@ -207,7 +207,7 @@ exception when others then
         error_message = v_error_message
     where id = v_log_id;
 
-    raise exception 'retention_run failed: %' using errcode = 'MC031';
+    raise exception 'retention_run failed: %', sqlerrm using errcode = 'MC031';
 end;
 $$;
 
