@@ -57,6 +57,8 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_stick
 import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row
 import com.metoly.metochat.feature.profile.impl.resources.profile_storage_row_description
 import com.metoly.metochat.feature.profile.impl.resources.profile_theme_title
+import com.metoly.metochat.feature.profile.impl.resources.retention_row_subtitle
+import com.metoly.metochat.feature.profile.impl.resources.retention_row_title
 import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import kotlin.time.Clock

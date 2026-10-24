@@ -24,6 +24,18 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.feature.profile.impl.resources.Res
+import com.metoly.metochat.feature.profile.impl.resources.retention_confirm_body
+import com.metoly.metochat.feature.profile.impl.resources.retention_confirm_cancel
+import com.metoly.metochat.feature.profile.impl.resources.retention_confirm_delete
+import com.metoly.metochat.feature.profile.impl.resources.retention_confirm_title
+import com.metoly.metochat.feature.profile.impl.resources.retention_hidden_label
+import com.metoly.metochat.feature.profile.impl.resources.retention_last_run_label
+import com.metoly.metochat.feature.profile.impl.resources.retention_never
+import com.metoly.metochat.feature.profile.impl.resources.retention_run_now_action
+import com.metoly.metochat.feature.profile.impl.resources.retention_storage_label
+import com.metoly.metochat.feature.profile.impl.resources.retention_subtitle
+import com.metoly.metochat.feature.profile.impl.resources.retention_title
+import com.metoly.metochat.feature.profile.impl.resources.retention_tombstones_label
 import org.jetbrains.compose.resources.stringResource
 
 /**
