@@ -217,6 +217,7 @@ private data class ScreenState(
     val stickers: StickerLibraryState,
     val isScreenVisible: Boolean,
     val isPeerBlocked: Boolean,
+    val recentReactions: ImmutableList<String> = persistentListOf(),
 )
 
 /** The on-device sticker library as the picker shows it: packs, recents and the backup status. */
@@ -285,6 +286,8 @@ internal class ChatViewModel(
     private val stickerAssetJobs = mutableMapOf<String, Job>()
     // The latest choice made on a poll while its earlier vote is still on its way (see votePoll).
     private val waitingVotes = mutableMapOf<String, List<String>>()
+    // Serializes reaction toggles per message so rapid consecutive taps never reorder over the network.
+    private val reactionLocks = mutableMapOf<String, Mutex>()
     // Lazy list rows are disposed while scrolling; keep a small byte cache so revisiting a sticker
     // does not reread its full file on every pass. It is cleared as soon as the chat is hidden.
     private val cachedStickerBytes = BoundedLruCache<MediaSource, ByteArray>(
@@ -367,14 +370,21 @@ internal class ChatViewModel(
     private val isPeerBlocked = MutableStateFlow(false)
     private val isOnline: StateFlow<Boolean> = useCases.observeConnectivity()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), true)
+    private val recentReactions: StateFlow<ImmutableList<String>> =
+        (useCases.observeRecentReactions?.invoke() ?: flowOf(emptyList()))
+            .map { list -> list.filter(MessageActionPolicy::isValidReactionEmoji).toImmutableList() }
+            .catch { emit(persistentListOf()) }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), persistentListOf())
 
     private val screen: Flow<ScreenState> = combine(
         localState,
         olderMessages.status,
         isOnline,
         stickerLibrary,
-        combine(isVisible, isPeerBlocked) { visible, blocked -> visible to blocked },
-    ) { local, loadOlderStatus, online, stickers, (isScreenVisible, isPeerBlocked) ->
+        combine(isVisible, isPeerBlocked, recentReactions) { visible, blocked, recents ->
+            Triple(visible, blocked, recents)
+        },
+    ) { local, loadOlderStatus, online, stickers, (isScreenVisible, isPeerBlocked, recents) ->
         ScreenState(
             local = local,
             loadOlderStatus = loadOlderStatus,
@@ -382,6 +392,7 @@ internal class ChatViewModel(
             stickers = stickers,
             isScreenVisible = isScreenVisible,
             isPeerBlocked = isPeerBlocked,
+            recentReactions = recents,
         )
     }
 
@@ -539,7 +550,7 @@ internal class ChatViewModel(
             isOffline = screen.isOffline,
             composerMode = composerModeOf(local, viewerId = messages.viewerId?.let(::UserId), names = groupSenderNames.value),
             composerLinkPreview = local.composerLinkPreview,
-            messageActions = messageActionsOf(local.messageActions),
+            messageActions = messageActionsOf(local.messageActions, screen.recentReactions),
             messageDeletion = messageDeletionOf(local.messageDeletion),
             isDeleteChatDialogVisible = local.isDeleteChatDialogVisible,
             isDeletingChat = local.isDeletingChat,
@@ -759,7 +770,10 @@ internal class ChatViewModel(
      * edit window expires while the sheet is on screen (e.g. while waiting for a connection to
      * return, ADR 0005).
      */
-    private fun messageActionsOf(actions: MessageActionsUi?): MessageActionsUi? {
+    private fun messageActionsOf(
+        actions: MessageActionsUi?,
+        recentReactions: ImmutableList<String>,
+    ): MessageActionsUi? {
         val current = actions ?: return null
         val messageId = current.messageId ?: return current
         val latest = timeline.replayCache.lastOrNull() ?: return current
@@ -767,6 +781,7 @@ internal class ChatViewModel(
         if (live.isDeleted) {
             return current.copy(
                 reactions = persistentListOf(),
+                recentReactions = persistentListOf(),
                 selectedReaction = null,
                 canReply = MessageActionPolicy.canReply(live),
                 canForward = false,
@@ -776,8 +791,29 @@ internal class ChatViewModel(
                 canOpenInViewer = false,
             )
         }
+        val canReact = MessageActionPolicy.canReact(live)
+        val liveSelected = live.reactions.firstOrNull { it.userId == latest.viewerId }?.emoji
+        val liveQuickReactions = if (canReact) {
+            MessageActionPolicy.quickReactionsFor(liveSelected).toImmutableList()
+        } else {
+            persistentListOf()
+        }
+        val liveRecentReactions = if (canReact) recentReactions else persistentListOf()
         val canStillEdit = current.canEdit && MessageActionPolicy.canEdit(live, latest.viewerId, clock.now())
-        return if (canStillEdit == current.canEdit) current else current.copy(canEdit = canStillEdit)
+        if (
+            canStillEdit == current.canEdit &&
+            liveSelected == current.selectedReaction &&
+            liveQuickReactions == current.reactions &&
+            liveRecentReactions == current.recentReactions
+        ) {
+            return current
+        }
+        return current.copy(
+            reactions = liveQuickReactions,
+            recentReactions = liveRecentReactions,
+            selectedReaction = liveSelected,
+            canEdit = canStillEdit,
+        )
     }
 
     /**
@@ -1355,6 +1391,8 @@ internal class ChatViewModel(
         val stored = current.messages.firstOrNull { it.itemKey() == key }
         val actions = if (stored != null) {
             val viewer = current.viewerId
+            val canReact = MessageActionPolicy.canReact(stored)
+            val selectedReaction = stored.reactions.firstOrNull { it.userId == viewer }?.emoji
             val primaryLink = if (stored.isDeleted) {
                 null
             } else {
@@ -1365,8 +1403,13 @@ internal class ChatViewModel(
                 key = key,
                 messageId = stored.id.value,
                 clientId = stored.clientId.value,
-                reactions = if (MessageActionPolicy.canReact(stored)) QuickReactions else persistentListOf(),
-                selectedReaction = stored.reactions.firstOrNull { it.userId == viewer }?.emoji,
+                reactions = if (canReact) {
+                    MessageActionPolicy.quickReactionsFor(selectedReaction).toImmutableList()
+                } else {
+                    persistentListOf()
+                },
+                recentReactions = if (canReact) recentReactions.value else persistentListOf(),
+                selectedReaction = selectedReaction,
                 canReply = MessageActionPolicy.canReply(stored),
                 canForward = MessageActionPolicy.canForward(stored),
                 canEdit = MessageActionPolicy.canEdit(stored, viewer, clock.now()),
@@ -1402,10 +1445,16 @@ internal class ChatViewModel(
         val current = timeline.replayCache.lastOrNull() ?: return
         val message = current.messages.firstOrNull { it.id.value == messageId } ?: return
         if (!MessageActionPolicy.canReact(message)) return
-        val mine = message.reactions.firstOrNull { it.userId == current.viewerId }?.emoji
+        val canonical = MessageActionPolicy.canonicalizeReactionEmoji(emoji)
+        val mine = message.reactions.firstOrNull { it.userId == current.viewerId }
+            ?.emoji
+            ?.let(MessageActionPolicy::canonicalizeReactionEmoji)
+        val lock = reactionLocks.getOrPut(messageId) { Mutex() }
         viewModelScope.launch {
-            useCases.setMessageReaction(message.id, emoji.takeUnless { it == mine })
-                .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+            lock.withLock {
+                useCases.setMessageReaction(message.id, canonical.takeUnless { it == mine })
+                    .onFailure { error -> emit(ChatEffect.ShowMessageError(error)) }
+            }
         }
     }
 

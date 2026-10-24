@@ -852,6 +852,70 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(Instant.parse(stored) - OfflineFirstMessageRepository.CHANGES_OVERLAP, remote.changesRequests.last())
     }
 
+    @Test
+    fun settingReactionsRecordsAccountScopedRecentEmojisAcrossRestarts() = runTest {
+        val message = remote.storeFromPeer("Hi")
+        val repository = repository()
+        observe(repository)
+        val seen = mutableListOf<List<String>>()
+        backgroundScope.launch { repository.observeRecentReactions().collect { seen += it } }
+        runCurrent()
+        assertEquals(listOf(emptyList()), seen)
+
+        repository.setReaction(MessageId(message.id), "🔥")
+        repository.setReaction(MessageId(message.id), "🎉")
+        repository.setReaction(MessageId(message.id), "🔥")
+        repository.setReaction(MessageId(message.id), null)
+        runCurrent()
+
+        assertEquals(listOf("🔥", "🎉"), seen.last())
+
+        // Offline reactions fail before reaching the server and do not record a recent entry.
+        network.isOnline.value = false
+        assertEquals(AppResult.Failure(MessageError.Network), repository.setReaction(MessageId(message.id), "🚀"))
+        assertEquals(listOf("🔥", "🎉"), seen.last())
+
+        // Re-creating the repository reads the persisted order from Room metadata.
+        val restarted = repository()
+        val restored = mutableListOf<List<String>>()
+        backgroundScope.launch { restarted.observeRecentReactions().collect { restored += it } }
+        runCurrent()
+        assertEquals(listOf("🔥", "🎉"), restored.last())
+
+        // Another signed-in account starts clean and never sees the previous owner's reactions.
+        owner.userId.value = null
+        runCurrent()
+        assertEquals(emptyList(), seen.last())
+
+        owner.userId.value = "another-user"
+        runCurrent()
+        assertEquals(emptyList(), seen.last())
+    }
+
+    @Test
+    fun optimisticReactionShowsImmediatelyAndRollsBackWhenServerRejects() = runTest {
+        val stored = remote.storeFromPeer("Ship it")
+        val repository = repository()
+        observe(repository)
+        val gate = CompletableDeferred<Unit>()
+        remote.reactionGate = gate
+
+        var outcome: AppResult<Unit, MessageError>? = null
+        backgroundScope.launch { outcome = repository.setReaction(MessageId(stored.id), "🔥") }
+        runCurrent()
+
+        // Frame 0: visible locally before the network call completes.
+        assertEquals(listOf(MessageReaction(UserId(ME), "🔥")), latest.messages.single().reactions)
+
+        // Server rejects: local optimistic reaction rolls back cleanly.
+        remote.actionError = rejected
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(AppResult.Failure(MessageError.Unknown), outcome)
+        assertEquals(emptyList(), latest.messages.single().reactions)
+    }
+
     private companion object {
         const val AUDIO_DURATION_MILLIS = 95_000L
     }

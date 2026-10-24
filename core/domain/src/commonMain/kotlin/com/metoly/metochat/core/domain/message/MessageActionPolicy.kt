@@ -26,6 +26,67 @@ public object MessageActionPolicy {
     /** Emoji offered for one-tap reactions, in display order. */
     public val QUICK_REACTIONS: List<String> = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
 
+    /**
+     * Upper bound of `message_reactions_emoji_check` (`char_length(emoji) between 1 and 16`),
+     * measured in Unicode scalar code points rather than UTF-16 code units.
+     */
+    public const val MAX_REACTION_CODE_POINTS: Int = 16
+
+    /** Maximum number of recently used reactions remembered per account on device. */
+    public const val MAX_RECENT_REACTIONS: Int = 24
+
+    /** Counts Unicode code points across multiplatform targets to match PostgreSQL `char_length`. */
+    public fun codePointCount(text: String): Int = EmojiGraphemeParser.codePointCount(text)
+
+    /** Normalizes variation selectors so identical BMP emojis (`❤` vs `❤️`) share one canonical key. */
+    public fun canonicalizeReactionEmoji(emoji: String): String = EmojiGraphemeParser.canonicalize(emoji)
+
+    /** Splits a pure emoji sequence into individual UAX #29 emoji grapheme clusters (`1..16` code points). */
+    public fun splitEmojiGraphemes(text: String): List<String> = EmojiGraphemeParser.splitClusters(text)
+
+    /**
+     * Enforces both PostgreSQL's `message_reactions_emoji_check` (`1..16` code points, no whitespace)
+     * and single-emoji grapheme integrity so multi-emoji strings (`"🔥🔥"`) cannot become one chip.
+     */
+    public fun isValidReactionEmoji(emoji: String): Boolean =
+        emoji.isNotEmpty() &&
+            emoji.none(Char::isWhitespace) &&
+            codePointCount(emoji) in 1..MAX_REACTION_CODE_POINTS &&
+            splitEmojiGraphemes(emoji).size == 1
+
+    /**
+     * Quick reactions shown at the top of the actions sheet: the default six, with the viewer's
+     * active custom emoji replacing the final slot so it stays visible and one-tap removable.
+     */
+    public fun quickReactionsFor(selectedReaction: String?): List<String> {
+        val canonical = selectedReaction?.let(::canonicalizeReactionEmoji)
+        return if (
+            canonical == null ||
+            canonical in QUICK_REACTIONS ||
+            !isValidReactionEmoji(canonical)
+        ) {
+            QUICK_REACTIONS
+        } else {
+            QUICK_REACTIONS.dropLast(1) + canonical
+        }
+    }
+
+    /** Inserts [emoji] at the front of the account's recent reactions without duplicates. */
+    public fun recordRecentReaction(existing: List<String>, emoji: String): List<String> {
+        val canonical = canonicalizeReactionEmoji(emoji)
+        if (!isValidReactionEmoji(canonical)) return existing.take(MAX_RECENT_REACTIONS)
+        return buildList {
+            add(canonical)
+            for (item in existing) {
+                val normalizedItem = canonicalizeReactionEmoji(item)
+                if (normalizedItem != canonical && isValidReactionEmoji(normalizedItem)) {
+                    add(normalizedItem)
+                    if (size == MAX_RECENT_REACTIONS) break
+                }
+            }
+        }
+    }
+
     public fun canReply(message: Message): Boolean = message.isActive
 
     public fun canReact(message: Message): Boolean = message.isActive

@@ -279,6 +279,53 @@ that conversation**; otherwise the copy arrives with the page that opens it, bec
 timeline the device never paged would leave a gap in it (§8.8). Feature modules inject only use
 cases (R-MOD-3/4); DTOs stay in `core:network`.
 
+### 9. Custom emoji reaction picker
+
+Users frequently react with emojis outside the six default quick slots (`🔥`, `🎉`, `🚀`, `💯`,
+`🫡`, `🫶`, flags, skin-toned or ZWJ sequences). The database and RPC already support arbitrary
+Unicode emojis:
+
+- `public.message_reactions.emoji` checks `char_length(emoji) between 1 and 16 and emoji !~ '[[:space:]]'`.
+- `public.set_message_reaction(p_message_id uuid, p_emoji text default null)` accepts any string
+  passing that check without an allowlist.
+
+Therefore **zero database migrations, Edge Functions or DTO changes are needed**.
+
+**Client architecture & UX decisions:**
+- *Quick strip + inline disclosure:* `QuickReactionBar` renders the six quick slots (`48dp` touch
+  targets across a `360dp` narrow phone via seven equal-weight slots) followed by a circular `+`
+  button that rotates `45°` into `×` in `graphicsLayer` (`fastSpatialSpec`). Tapping `+` expands
+  `ReactionEmojiPicker` directly beneath `QUICK_REACTIONS` inside `MessageActionsSheet`, folding
+  away the action rows cleanly without nested scroll conflicts or a second stacked dialog. System
+  Back (`NavigationBackHandler`, `R-NAV-16`) hides the keyboard and collapses back to the action
+  rows before dismissing the sheet.
+- *Active custom reaction visibility:* `MessageActionPolicy.quickReactionsFor(selectedReaction)`
+  keeps `QUICK_REACTIONS` verbatim when no reaction or a default quick reaction is active, and
+  replaces slot 6 with canonical `selectedReaction` when the viewer reacted with a custom emoji,
+  keeping it visible and one-tap removable directly from the collapsed strip.
+- *Optimistic zero-latency reactions & FIFO per-message serialization:* `OfflineFirstMessageRepository.setReaction`
+  applies the reaction immediately to local SQLite (`Message.withReaction`) at frame 0 and rolls
+  back cleanly via `restoreUnlessChanged` if the RPC fails, while `ChatViewModel.toggleReaction`
+  serializes concurrent taps per message with a FIFO `Mutex` so out-of-order HTTP responses can
+  never overwrite newer reactions on the server.
+- *Honest offline UI (`R-OFF-10`, `R-COMP-20`):* `resolveReactionBarState(isOffline)` disables
+  `QuickReactionBar`, `MoreReactionsToggleButton`, and `ReactionEmojiPicker` in place (`0.38f`
+  alpha in `graphicsLayer`, zero false haptic confirmation) and displays
+  `chat_actions_react_offline_reason` (*"Reacting needs a connection."*) while keeping any open
+  picker or typed search text intact across transient disconnects.
+- *Account-scoped recent reactions:* `OfflineFirstMessageRepository` records non-null canonical
+  reactions under `metadata` key `recent_reactions:<userId>` (MRU deduplicated, capped at 24,
+  cleared on sign-out with the account database per `R-OFF-6`) and exposes them via
+  `ObserveRecentReactionsUseCase`.
+- *UAX #29 single-grapheme validation, VS16 canonicalization & 100% Unicode coverage:*
+  `EmojiGraphemeParser` (`core:domain`) canonicalizes text-default BMP symbols (`❤` -> `❤️`) and
+  splits emoji input along Unicode RGI extended-pictographic / ZWJ / skin-tone / flag / keycap /
+  tag boundaries, preventing multi-emoji strings (`"🔥🔥"`, `"🇹🇷🇦🇿"`) from smuggling into a single
+  reaction chip while splitting pasted multi-emoji strings into individual selectable tiles inside
+  `ReactionEmojiCatalog.resolve`. Curated RGI entries span eight browseable categories (`Smileys`,
+  `Hands & people`, `Hearts & symbols`, `Nature`, `Food & drink`, `Activities`, `Travel & objects`,
+  `Flags`) plus `Recent`, paired with human-readable CLDR names for screen readers (`R-COMP-28`).
+
 ## Consequences
 
 - A deleted message keeps a row forever (until the conversation is deleted); the cost is tiny.

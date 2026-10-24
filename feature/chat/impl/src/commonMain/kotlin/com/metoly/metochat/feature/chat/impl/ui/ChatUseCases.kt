@@ -25,6 +25,7 @@ import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.ObserveRecentReactionsUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.ReadComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
@@ -71,6 +72,7 @@ internal class ChatUseCases(
     val peer: ChatPeerUseCases,
     val composerDraft: ChatComposerDraftUseCases,
     val unfurlLink: UnfurlLinkUseCase? = null,
+    val observeRecentReactions: ObserveRecentReactionsUseCase? = null,
 )
 
 /**

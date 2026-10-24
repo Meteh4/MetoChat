@@ -9,6 +9,7 @@ import com.metoly.metochat.core.domain.conversation.repository.ConversationRepos
 import com.metoly.metochat.core.domain.media.library.DeviceMediaSaver
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
+import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.repository.ComposerDraftRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
@@ -237,8 +238,18 @@ class FakeMessageRepository : MessageRepository {
         return linkPreviews[url] ?: AppResult.Success(null)
     }
 
+    val recentReactions = MutableStateFlow<List<String>>(emptyList())
+
+    override fun observeRecentReactions(): Flow<List<String>> = recentReactions
+
+    var reactionGate: CompletableDeferred<Unit>? = null
+
     override suspend fun setReaction(messageId: MessageId, emoji: String?): EmptyResult<MessageError> {
+        reactionGate?.await()
         reactions += messageId to emoji
+        if (emoji != null && actionResult is AppResult.Success) {
+            recentReactions.value = MessageActionPolicy.recordRecentReaction(recentReactions.value, emoji)
+        }
         return actionResult
     }
 

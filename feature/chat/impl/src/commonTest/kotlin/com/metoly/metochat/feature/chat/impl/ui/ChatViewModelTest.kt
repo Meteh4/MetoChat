@@ -31,6 +31,7 @@ import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
+import com.metoly.metochat.core.domain.message.usecase.ObserveRecentReactionsUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.ReadComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
@@ -317,6 +318,7 @@ class ChatViewModelTest {
                     clear = ClearComposerDraftUseCase(composerDrafts),
                 ),
                 unfurlLink = UnfurlLinkUseCase(messages),
+                observeRecentReactions = ObserveRecentReactionsUseCase(messages),
             ),
             clock = object : Clock {
                 override fun now(): Instant = now
@@ -1578,6 +1580,60 @@ class ChatViewModelTest {
         runCurrent()
 
         assertEquals(listOf(reacted.id to null, reacted.id to "❤️"), messages.reactions)
+    }
+
+    @Test
+    fun customReactionsUpdateRecentHistoryAndSurfaceActiveEmojiInQuickStrip() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val target = message(1)
+        messages.timeline.emit(timeline(target))
+        advanceUntilIdle()
+
+        // Reacting with a custom emoji closes the sheet, sends the emoji, and records recent history.
+        viewModel.onAction(ChatAction.ToggleReaction(target.id.value, "🔥"))
+        viewModel.onAction(ChatAction.ToggleReaction(target.id.value, "🎉"))
+        advanceUntilIdle()
+        assertEquals(listOf(target.id to "🔥", target.id to "🎉"), messages.reactions)
+
+        // When the message carries the viewer's custom emoji, opening actions surfaces it on the strip.
+        val withCustom = target.copy(reactions = listOf(MessageReaction(UserId("me"), "🎉")))
+        messages.timeline.emit(timeline(withCustom))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenMessageActions(key(withCustom)))
+        runCurrent()
+        val openActions = assertNotNull(viewModel.state.value.messageActions)
+        assertEquals("🎉", openActions.selectedReaction)
+        assertEquals(listOf("👍", "❤️", "😂", "😮", "😢", "🎉"), openActions.reactions.toList())
+        assertEquals(listOf("🎉", "🔥"), openActions.recentReactions.toList())
+
+        // Removing the custom reaction in real time restores the standard six quick reactions.
+        messages.timeline.emit(timeline(target))
+        advanceUntilIdle()
+        val reconciled = assertNotNull(viewModel.state.value.messageActions)
+        assertNull(reconciled.selectedReaction)
+        assertEquals(MessageActionPolicy.QUICK_REACTIONS, reconciled.reactions.toList())
+    }
+
+    @Test
+    fun rapidReactionTogglesSerializePerMessageWithoutNetworkReordering() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        val target = message(1)
+        messages.timeline.emit(timeline(target))
+        advanceUntilIdle()
+
+        val firstCallGate = CompletableDeferred<Unit>()
+        messages.reactionGate = firstCallGate
+
+        // First tap stalls in flight; second tap queues cleanly behind the message's FIFO mutex.
+        viewModel.onAction(ChatAction.ToggleReaction(target.id.value, "🔥"))
+        viewModel.onAction(ChatAction.ToggleReaction(target.id.value, "🎉"))
+        runCurrent()
+        assertEquals(emptyList(), messages.reactions)
+
+        firstCallGate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf(target.id to "🔥", target.id to "🎉"), messages.reactions)
     }
 
     @Test
