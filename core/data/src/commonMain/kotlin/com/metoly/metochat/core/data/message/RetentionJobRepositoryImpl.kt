@@ -7,12 +7,16 @@ import com.metoly.metochat.core.domain.message.repository.RetentionJobRepository
 import com.metoly.metochat.core.domain.message.repository.RetentionJobResult
 import com.metoly.metochat.core.domain.message.repository.RetentionRunLog
 import io.github.jan.supabase.SupabaseClient
+import io.github.jan.supabase.postgrest.postgrest
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.datetime.Instant as KtInstant
+import kotlinx.datetime.toInstant
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.asInt
+import kotlinx.serialization.json.asString
 import kotlinx.serialization.json.buildJsonObject
-import kotlin.time.Instant.Companion.toInstant
+import kotlin.time.Instant
 
 /**
  * Server-side message / tombstone retention job repository.
