@@ -14,31 +14,38 @@ import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.feature.contacts.impl.ui.model.ContactUi
 import kotlinx.collections.immutable.persistentListOf
 
-@Preview
+@Preview(name = "Add friend · scanner available · light")
 @Composable
 private fun AddFriendLightPreview() {
-    AddFriendPreview(darkTheme = false)
+    AddFriendPreview(darkTheme = false, canScan = true)
 }
 
-@Preview
+@Preview(name = "Add friend · scanner available · dark")
 @Composable
 private fun AddFriendDarkPreview() {
-    AddFriendPreview(darkTheme = true)
+    AddFriendPreview(darkTheme = true, canScan = true)
+}
+
+@Preview(name = "Add friend · paste fallback")
+@Composable
+private fun AddFriendNoScannerPreview() {
+    AddFriendPreview(darkTheme = false, canScan = false)
 }
 
 @Composable
-private fun AddFriendPreview(darkTheme: Boolean) {
+private fun AddFriendPreview(darkTheme: Boolean, canScan: Boolean) {
     MetoChatTheme(darkTheme = darkTheme) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = MaterialTheme.colorScheme.surface,
         ) {
             AddFriendScreen(
-                state = addFriendPreviewState,
+                state = addFriendPreviewState.copy(canScanQrCode = canScan),
                 // The found person shows only while the field still holds their username.
                 nicknameState = rememberTextFieldState(initialText = "@janedoe"),
                 toastState = rememberMetoToastState(),
                 onAction = {},
+                onMyQrCodeClick = {},
             )
         }
     }
@@ -46,6 +53,7 @@ private fun AddFriendPreview(darkTheme: Boolean) {
 
 private val addFriendPreviewState = AddFriendUiState(
     me = ContactUi(id = "me", nickname = "@metoly", fullName = "Meto", avatarUrl = null),
+    canScanQrCode = true,
     search = UserSearchUiState(
         foundUser = FoundUserUi(
             user = ContactUi(id = "jane", nickname = "@janedoe", fullName = "Jane Doe", avatarUrl = null),

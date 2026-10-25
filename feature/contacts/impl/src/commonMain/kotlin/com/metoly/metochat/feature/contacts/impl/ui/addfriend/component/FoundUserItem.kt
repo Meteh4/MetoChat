@@ -23,6 +23,7 @@ import com.metoly.metochat.core.ui.user.UserTile
 import com.metoly.metochat.feature.contacts.impl.resources.Res
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_action_send_request
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_request_sent
+import com.metoly.metochat.feature.contacts.impl.resources.invite_already_friends
 import com.metoly.metochat.feature.contacts.impl.ui.addfriend.FoundUserUi
 import com.metoly.metochat.feature.contacts.impl.ui.addfriend.OutgoingRequestStatus
 import org.jetbrains.compose.resources.painterResource
@@ -76,6 +77,11 @@ internal fun FoundUserItem(
                         OutgoingRequestStatus.Sent -> Icon(
                             painter = painterResource(MetoIcons.CheckCircle),
                             contentDescription = stringResource(Res.string.add_friend_request_sent),
+                            tint = MaterialTheme.colorScheme.primary,
+                        )
+                        OutgoingRequestStatus.Friends -> Icon(
+                            painter = painterResource(MetoIcons.CheckCircle),
+                            contentDescription = stringResource(Res.string.invite_already_friends),
                             tint = MaterialTheme.colorScheme.primary,
                         )
                     }

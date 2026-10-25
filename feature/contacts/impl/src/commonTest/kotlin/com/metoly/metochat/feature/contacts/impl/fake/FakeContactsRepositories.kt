@@ -13,9 +13,9 @@ import com.metoly.metochat.core.model.auth.AuthError
 import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.auth.AuthUser
 import com.metoly.metochat.core.model.conversation.ConversationCursor
-import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.friend.FriendCursor
 import com.metoly.metochat.core.model.friend.FriendError
@@ -43,16 +43,20 @@ fun profile(id: String, username: String = id): UserProfile =
 fun friendRequest(id: String, requester: UserProfile): FriendRequest =
     FriendRequest(id = FriendRequestId(id), requester = requester, sentAt = Instant.fromEpochSeconds(0))
 
-class FakeSessionRepository : SessionRepository {
-    override val authState: StateFlow<AuthState> = MutableStateFlow(AuthState.SignedIn(AuthUser(id = MY_USER_ID)))
+class FakeSessionRepository(signedInUserId: String = MY_USER_ID) : SessionRepository {
+    override val authState: StateFlow<AuthState> = MutableStateFlow(AuthState.SignedIn(AuthUser(id = signedInUserId)))
     override suspend fun signOut(): EmptyResult<AuthError> = AppResult.Success(Unit)
     override suspend fun sendReauthenticationCode(): EmptyResult<AuthError> = AppResult.Success(Unit)
 }
 
-class FakeUserRepository(private val users: List<UserProfile> = emptyList()) : UserRepository {
-    override fun observeCurrentUserProfile(): Flow<UserProfile?> = flowOf(null)
+class FakeUserRepository(
+    private val users: List<UserProfile> = emptyList(),
+    private val currentProfile: UserProfile? = null,
+    private val findResult: AppResult<UserProfile?, FriendError>? = null,
+) : UserRepository {
+    override fun observeCurrentUserProfile(): Flow<UserProfile?> = flowOf(currentProfile)
     override suspend fun findByUsername(username: String): AppResult<UserProfile?, FriendError> =
-        AppResult.Success(users.firstOrNull { it.username == username })
+        findResult ?: AppResult.Success(users.firstOrNull { it.username == username })
     override suspend fun getProfile(userId: UserId): AppResult<UserProfile?, FriendError> =
         AppResult.Success(users.firstOrNull { it.id == userId })
 }

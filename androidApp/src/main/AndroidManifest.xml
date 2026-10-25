@@ -30,7 +30,8 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!--
         No CAMERA permission on purpose: photos are taken by the system camera app
-        (ACTION_IMAGE_CAPTURE), which needs no permission unless the app declares CAMERA.
+        (ACTION_IMAGE_CAPTURE), and QR codes are scanned by Google Play services' code scanner,
+        which owns its camera UI. Neither needs the app to declare CAMERA (ADR 0025 / ADR 0047).
         Files picked or taken are shared through FileKit's own FileProvider.
     -->
 
@@ -104,6 +105,18 @@
                     android:host="friend-requests"
                     android:scheme="metochat" />
             </intent-filter>
+            <!-- Friend invites: metochat://user/<handle>, also what every QR code encodes (ADR 0047). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+
+                <data
+                    android:host="user"
+                    android:pathPrefix="/"
+                    android:scheme="metochat" />
+            </intent-filter>
         </activity>
 
         <!--
@@ -128,6 +141,10 @@
         <meta-data
             android:name="firebase_messaging_installation_id_enabled"
             android:value="true" />
+        <!-- Pre-download Google Play services' permission-free QR scanner module when available. -->
+        <meta-data
+            android:name="com.google.mlkit.vision.DEPENDENCIES"
+            android:value="barcode_ui" />
         <service
             android:name=".push.MetoFirebaseMessagingService"
             android:exported="false">

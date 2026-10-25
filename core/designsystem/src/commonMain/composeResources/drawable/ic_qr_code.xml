@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material-style QR symbol: three finder frames and a few data modules. All subpaths are
+     filled rectangles, so no stroke or fillType support is needed on any target. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M3,3h7v1H4v5H3V3z M9,3h1v7H9V3z M3,9h1v1H3V9z M5,5h3v3H5V5z
+                          M14,3h1v6h-1V3z M15,3h6v1h-6V3z M20,4h1v6h-1V4z M14,9h7v1h-7V9z M16,5h3v3h-3V5z
+                          M3,14h1v6H3V14z M3,14h6v1H3V14z M9,14h1v7H9V14z M3,20h7v1H3V20z M5,16h3v3H5V16z
+                          M12,14h1v1h-1V14z M14,14h2v2h-2V14z M17,14h1v1h-1V14z M19,14h2v2h-2V14z
+                          M12,17h2v2h-2V17z M15,17h1v1h-1V17z M17,17h2v2h-2V17z M20,17h1v1h-1V17z
+                          M14,20h1v1h-1V20z M16,19h2v2h-2V19z M19,20h2v1h-2V20z M12,20h1v1h-1V20z" />
+</vector>

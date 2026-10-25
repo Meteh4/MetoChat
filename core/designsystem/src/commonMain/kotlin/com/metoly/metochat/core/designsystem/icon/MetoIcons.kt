@@ -39,6 +39,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_eraser
 import com.metoly.metochat.core.designsystem.resources.ic_error
 import com.metoly.metochat.core.designsystem.resources.ic_fit_screen
 import com.metoly.metochat.core.designsystem.resources.ic_flip
+import com.metoly.metochat.core.designsystem.resources.ic_forward
 import com.metoly.metochat.core.designsystem.resources.ic_gesture
 import com.metoly.metochat.core.designsystem.resources.ic_gif
 import com.metoly.metochat.core.designsystem.resources.ic_groups
@@ -52,6 +53,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_light_mode
 import com.metoly.metochat.core.designsystem.resources.ic_link
 import com.metoly.metochat.core.designsystem.resources.ic_location_on
 import com.metoly.metochat.core.designsystem.resources.ic_lock
+import com.metoly.metochat.core.designsystem.resources.ic_lock_open
 import com.metoly.metochat.core.designsystem.resources.ic_logout
 import com.metoly.metochat.core.designsystem.resources.ic_mail
 import com.metoly.metochat.core.designsystem.resources.ic_mic
@@ -73,11 +75,11 @@ import com.metoly.metochat.core.designsystem.resources.ic_photo_library
 import com.metoly.metochat.core.designsystem.resources.ic_play_arrow
 import com.metoly.metochat.core.designsystem.resources.ic_poll
 import com.metoly.metochat.core.designsystem.resources.ic_push_pin
+import com.metoly.metochat.core.designsystem.resources.ic_qr_code
+import com.metoly.metochat.core.designsystem.resources.ic_qr_code_scanner
 import com.metoly.metochat.core.designsystem.resources.ic_radio_unchecked
 import com.metoly.metochat.core.designsystem.resources.ic_redo
 import com.metoly.metochat.core.designsystem.resources.ic_remove
-import com.metoly.metochat.core.designsystem.resources.ic_forward
-import com.metoly.metochat.core.designsystem.resources.ic_lock_open
 import com.metoly.metochat.core.designsystem.resources.ic_reply
 import com.metoly.metochat.core.designsystem.resources.ic_rotate_right
 import com.metoly.metochat.core.designsystem.resources.ic_schedule
@@ -157,6 +159,10 @@ public object MetoIcons {
     public val PlayArrow: DrawableResource get() = Res.drawable.ic_play_arrow
     public val Poll: DrawableResource get() = Res.drawable.ic_poll
     public val PushPin: DrawableResource get() = Res.drawable.ic_push_pin
+    /** The signed-in user's own invite QR code (ADR 0047). */
+    public val QrCode: DrawableResource get() = Res.drawable.ic_qr_code
+    /** Scanning another person's invite QR code (ADR 0047). */
+    public val QrCodeScanner: DrawableResource get() = Res.drawable.ic_qr_code_scanner
     public val RadioUnchecked: DrawableResource get() = Res.drawable.ic_radio_unchecked
     public val Remove: DrawableResource get() = Res.drawable.ic_remove
     public val Reply: DrawableResource get() = Res.drawable.ic_reply

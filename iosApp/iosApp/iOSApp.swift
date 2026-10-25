@@ -10,12 +10,13 @@ struct iOSApp: App {
     @State private var shareError = false
 
     init() {
-        // Native Google / Apple sign-in, Core Location and push notifications are implemented in
-        // Swift and injected into Kotlin.
+        // Native Google / Apple sign-in, Core Location, push notifications and the AVFoundation
+        // QR scanner are implemented in Swift and injected into Kotlin.
         IosKoinInitializerKt.doInitKoin(
             nativeSignIn: NativeSignInBridge(),
             location: LocationBridge(),
-            push: PushBridge.shared
+            push: PushBridge.shared,
+            qrScanner: QrCodeScannerBridge()
         )
     }
 

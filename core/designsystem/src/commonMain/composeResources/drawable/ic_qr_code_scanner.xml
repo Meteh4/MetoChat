@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Material-style QR scanner: four viewfinder corners and the scanning line. All subpaths are
+     filled rectangles, so no stroke or fillType support is needed on any target. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF000000"
+        android:pathData="M3,3h7v2H5v5H3V3z M14,3h7v7h-2V5h-5V3z
+                          M3,14h2v5h5v2H3V14z M19,14h2v7h-7v-2h5V14z
+                          M6,11h12v1.5H6V11z" />
+</vector>

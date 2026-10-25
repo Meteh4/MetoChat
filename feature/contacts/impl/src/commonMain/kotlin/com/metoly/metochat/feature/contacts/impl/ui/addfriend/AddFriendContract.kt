@@ -27,6 +27,8 @@ internal data class AddFriendUiState(
     val search: UserSearchUiState = UserSearchUiState(),
     val incomingRequests: IncomingRequestsUiState = IncomingRequestsUiState(),
     val me: ContactUi? = null,
+    /** `false` on platforms with no camera scanner; the Scan action is then hidden (R-PERM-5). */
+    val canScanQrCode: Boolean = false,
 )
 
 @Immutable
@@ -45,7 +47,7 @@ internal data class FoundUserUi(
 )
 
 @Serializable
-internal enum class OutgoingRequestStatus { NotSent, Sending, Sent }
+internal enum class OutgoingRequestStatus { NotSent, Sending, Sent, Friends }
 
 @Immutable
 @Serializable
@@ -87,6 +89,15 @@ internal sealed interface AddFriendAction {
 
     @Serializable
     data object RetryLoadMoreRequests : AddFriendAction
+
+    /** Opens the native camera sheet; labels are resolved from Compose Resources (R-LANG-3). */
+    @Serializable
+    data class ScanQrCodeClicked(
+        val accentArgb: Long,
+        val title: String,
+        val subtitle: String,
+        val cancelLabel: String,
+    ) : AddFriendAction
 }
 
 @Serializable
@@ -102,6 +113,26 @@ internal sealed interface AddFriendEffect {
     @Serializable
     data object RequestRejected : AddFriendEffect
 
+    /** The requested relationship state already exists, so no retry or alarm is needed. */
+    @Serializable
+    data class ShowInfo(val reason: FriendError) : AddFriendEffect
+
     @Serializable
     data class ShowError(val error: FriendError) : AddFriendEffect
+
+    /** A scanned/pasted invite link resolved to a handle: the screen asks the shell to open it. */
+    @Serializable
+    data class OpenInvite(val handle: String) : AddFriendEffect
+
+    /** The camera read a code that is not a MetoChat invite. */
+    @Serializable
+    data object InvalidQrCode : AddFriendEffect
+
+    /** Camera access was refused: the screen offers the app's system settings page (R-PERM-2). */
+    @Serializable
+    data object ScanPermissionDenied : AddFriendEffect
+
+    /** The scanner could not start: offer the permission-free invite-link fallback. */
+    @Serializable
+    data object ScanUnavailable : AddFriendEffect
 }
