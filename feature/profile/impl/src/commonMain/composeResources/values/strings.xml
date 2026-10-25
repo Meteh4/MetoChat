@@ -294,23 +294,37 @@
     <string name="profile_presence_privacy_error_session_expired">Your session expired. Sign in again to change privacy settings.</string>
     <string name="profile_presence_privacy_error_unknown">Couldn\'t save your privacy setting. Please try again.</string>
 
-    <!-- Data retention: tombstone TTL, hidden-message TTL, Storage orphan cleanup (retention job). -->
-    <string name="profile_group_data_retention">Data retention</string>
+    <!-- Server-managed retention: informational, not a per-account control. -->
     <string name="retention_row_title">Message and file retention</string>
-    <string name="retention_row_subtitle">How long deleted messages and orphaned files are kept before cleanup</string>
-    <string name="retention_title">Data retention</string>
-    <string name="retention_subtitle">Deleted messages stay as tombstones and hidden messages stay out of view until their TTL passes. Orphaned Storage files are swept daily.</string>
-    <string name="retention_tombstones_label">Deleted messages (tombstones)</string>
-    <string name="retention_hidden_label">Hidden messages</string>
-    <string name="retention_storage_label">Orphaned Storage files</string>
-    <string name="retention_last_run_label">Last cleanup</string>
-    <string name="retention_never">Never</string>
-    <string name="retention_run_now_action">Run cleanup now</string>
-    <string name="retention_running">Running cleanup…</string>
-    <string name="retention_confirm_title">Run retention cleanup now?</string>
-    <string name="retention_confirm_body">This permanently deletes tombstones older than 30 days, hidden markers older than 90 days, and Storage files no message references. This cannot be undone.</string>
-    <string name="retention_confirm_delete">Delete now</string>
-    <string name="retention_confirm_cancel">Cancel</string>
-    <string name="retention_success_toast">Retention cleanup completed.</string>
-    <string name="retention_failed_toast">Retention cleanup could not run. Please try again.</string>
+    <string name="retention_row_subtitle">How the app cleans up deleted messages and unused files</string>
+    <string name="retention_title">Message and file retention</string>
+    <string name="retention_subtitle">Cleanup runs automatically for everyone. These timings are managed by the service, not by this account.</string>
+    <string name="retention_tombstones_label">Deleted messages</string>
+    <string name="retention_tombstones_description">Deletion markers are kept temporarily so other devices can sync the change before they are cleaned up.</string>
+    <string name="retention_hidden_label">Messages hidden from view</string>
+    <string name="retention_hidden_description">Hidden-message markers are retained temporarily. This is not permanent deletion; a message may appear again after its marker expires.</string>
+    <string name="retention_storage_label">Unused attachments</string>
+    <string name="retention_storage_description">Unreferenced chat media is periodically cleaned up on the server.</string>
+
+    <!-- Blocked accounts management sheet (ADR 0029 §3, second amendment). -->
+    <string name="profile_blocked_row_title">Blocked accounts</string>
+    <string name="profile_blocked_row_description">Review the people you blocked and let them back in.</string>
+    <string name="profile_blocked_title">Blocked accounts</string>
+    <string name="profile_blocked_subtitle">People you blocked can\'t message you, add you as a friend, or see when you\'re online.</string>
+    <string name="profile_blocked_notice">They aren\'t told when you unblock them. Messages they sent while blocked won\'t be delivered later.</string>
+    <string name="profile_blocked_empty_title">No blocked accounts</string>
+    <string name="profile_blocked_empty_body">Accounts you block will appear here, and you can unblock them at any time.</string>
+    <string name="profile_blocked_error_body">Couldn\'t load your blocked accounts.</string>
+    <string name="profile_blocked_retry">Try again</string>
+    <string name="profile_blocked_action_unblock">Unblock</string>
+    <string name="profile_blocked_action_unblock_cd">Unblock %1$s</string>
+    <string name="profile_blocked_confirm_title">Unblock %1$s?</string>
+    <string name="profile_blocked_confirm_body">They\'ll be able to message you and see when you\'re online again. They won\'t be told that you unblocked them.</string>
+    <string name="profile_blocked_toast_unblocked">%1$s can message you again</string>
+    <string name="profile_blocked_toast_restored">%1$s is blocked again</string>
+    <string name="profile_blocked_toast_undo">Undo</string>
+    <plurals name="profile_blocked_count">
+        <item quantity="one">%1$d account</item>
+        <item quantity="other">%1$d accounts</item>
+    </plurals>
 </resources>

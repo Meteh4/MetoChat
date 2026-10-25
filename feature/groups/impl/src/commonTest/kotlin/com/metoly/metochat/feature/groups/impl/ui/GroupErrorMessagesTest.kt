@@ -1,0 +1,30 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.feature.groups.impl.ui
+
+import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.model.friend.FriendError
+import com.metoly.metochat.feature.groups.impl.resources.Res
+import com.metoly.metochat.feature.groups.impl.resources.groups_error_friends
+import com.metoly.metochat.feature.groups.impl.resources.groups_error_mute_unknown
+import kotlin.test.Test
+import kotlin.test.assertEquals
+
+/**
+ * ADR 0029 §3: the group surfaces were already generic before the amendment. These guard them so
+ * a future edit cannot turn a `Blocked` branch into a block-specific sentence.
+ */
+class GroupErrorMessagesTest {
+
+    @Test
+    fun `a block while managing friends reads like an unknown failure`() {
+        assertEquals(Res.string.groups_error_friends, FriendError.Blocked.groupsMessage())
+        assertEquals(FriendError.Unknown.groupsMessage(), FriendError.Blocked.groupsMessage())
+    }
+
+    @Test
+    fun `a block while muting a group reads like an unknown failure`() {
+        assertEquals(Res.string.groups_error_mute_unknown, ConversationError.Blocked.muteMessage())
+        assertEquals(ConversationError.Unknown.muteMessage(), ConversationError.Blocked.muteMessage())
+    }
+}

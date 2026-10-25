@@ -138,7 +138,13 @@ internal class OfflineFirstFriendRepository(
             } else {
                 requestPagers[userId]
                     .observe(changes = remote.friendshipChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
-                    .map { event -> event.toResult(Throwable::toFriendError, FriendRequestEntity::toDomain) }
+                    .map { event ->
+                        // Explicit lambda: `toFriendError` has a pure `RemoteFailure` overload too.
+                        event.toResult(
+                            { error: Throwable -> error.toFriendError() },
+                            FriendRequestEntity::toDomain,
+                        )
+                    }
             }
         }
 
@@ -152,7 +158,13 @@ internal class OfflineFirstFriendRepository(
             } else {
                 friendPagers[userId]
                     .observe(changes = remote.friendshipChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
-                    .map { event -> event.toResult(Throwable::toFriendError, FriendEntity::toDomain) }
+                    .map { event ->
+                        // Explicit lambda: `toFriendError` has a pure `RemoteFailure` overload too.
+                        event.toResult(
+                            { error: Throwable -> error.toFriendError() },
+                            FriendEntity::toDomain,
+                        )
+                    }
             }
         }
 

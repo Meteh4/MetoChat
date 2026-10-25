@@ -77,6 +77,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_radio_unchecked
 import com.metoly.metochat.core.designsystem.resources.ic_redo
 import com.metoly.metochat.core.designsystem.resources.ic_remove
 import com.metoly.metochat.core.designsystem.resources.ic_forward
+import com.metoly.metochat.core.designsystem.resources.ic_lock_open
 import com.metoly.metochat.core.designsystem.resources.ic_reply
 import com.metoly.metochat.core.designsystem.resources.ic_rotate_right
 import com.metoly.metochat.core.designsystem.resources.ic_schedule
@@ -136,6 +137,7 @@ public object MetoIcons {
     public val Link: DrawableResource get() = Res.drawable.ic_link
     public val LocationOn: DrawableResource get() = Res.drawable.ic_location_on
     public val Lock: DrawableResource get() = Res.drawable.ic_lock
+    public val LockOpen: DrawableResource get() = Res.drawable.ic_lock_open
     public val Logout: DrawableResource get() = Res.drawable.ic_logout
     public val Mail: DrawableResource get() = Res.drawable.ic_mail
     public val Mic: DrawableResource get() = Res.drawable.ic_mic

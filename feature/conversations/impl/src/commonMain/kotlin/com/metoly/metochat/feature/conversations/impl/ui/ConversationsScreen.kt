@@ -43,7 +43,6 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
@@ -500,21 +499,21 @@ private fun ConversationList(
     }
 }
 
-private fun ConversationError.message(): StringResource = when (this) {
+internal fun ConversationError.message(): StringResource = when (this) {
     ConversationError.Network -> Res.string.conversations_error_network
     ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
     ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown -> Res.string.conversations_error_unknown
 }
 
 /** A pin that could not be stored is its own news, not a failed list load. */
-private fun ConversationError.pinMessage(): StringResource = when (this) {
+internal fun ConversationError.pinMessage(): StringResource = when (this) {
     ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
     ConversationError.Network, ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown ->
         Res.string.conversations_pin_failed
 }
 
 /** An archive that could not be stored is its own news too (ADR 0033). */
-private fun ConversationError.archiveMessage(): StringResource = when (this) {
+internal fun ConversationError.archiveMessage(): StringResource = when (this) {
     ConversationError.SessionExpired -> Res.string.conversations_error_session_expired
     ConversationError.Network, ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown ->
         Res.string.conversations_archive_failed

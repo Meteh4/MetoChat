@@ -8,7 +8,8 @@ package com.metoly.metochat.core.data.common
  * MC401), `supabase/migrations/20261008200000_messaging.sql` (MC007, MC008),
  * `supabase/migrations/20261009120000_media_messages.sql` (MC009),
  * `supabase/migrations/20261011120000_message_actions.sql` (MC010, MC011), and
- * `supabase/migrations/20261015120400_group_conversations.sql` (MC012–MC016), and
+ * `supabase/migrations/20261015120400_group_conversations.sql` (MC012–MC016),
+ * `supabase/migrations/20261025120000_user_relationships.sql` (MC017), and
  * `supabase/migrations/20261016120000_notifications.sql` (MC020).
  * `supabase/migrations/20261101120000_device_sessions.sql` (MC028, MC029).
  */

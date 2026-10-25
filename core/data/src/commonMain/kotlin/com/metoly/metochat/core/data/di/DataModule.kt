@@ -11,6 +11,7 @@ import com.metoly.metochat.core.data.connectivity.NetworkConnectivityRepository
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.connectivity.RealtimeLiveUpdatesRepository
 import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
+import com.metoly.metochat.core.data.friend.BlockedUsersRepositoryImpl
 import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
 import com.metoly.metochat.core.data.group.OfflineFirstGroupRepository
 import com.metoly.metochat.core.data.local.LocalDataOwner
@@ -53,6 +54,7 @@ import com.metoly.metochat.core.domain.auth.repository.SocialAuthRepository
 import com.metoly.metochat.core.domain.connectivity.repository.ConnectivityRepository
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
+import com.metoly.metochat.core.domain.friend.repository.BlockedUsersRepository
 import com.metoly.metochat.core.domain.friend.repository.FriendRepository
 import com.metoly.metochat.core.domain.group.repository.GroupRepository
 import com.metoly.metochat.core.domain.location.repository.LocationRepository
@@ -164,6 +166,8 @@ public val dataModule: Module = module {
             ioDispatcher = get(named(IO_DISPATCHER)),
         )
     }
+    // The Profile tab's blocked-accounts sheet (ADR 0029 §3): a management list read on demand.
+    single<BlockedUsersRepository> { BlockedUsersRepositoryImpl(remote = get()) }
     single<FriendRepository> {
         OfflineFirstFriendRepository(
             remote = get(),

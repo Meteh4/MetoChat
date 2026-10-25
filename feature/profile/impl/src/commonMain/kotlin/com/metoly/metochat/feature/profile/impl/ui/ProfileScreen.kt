@@ -64,6 +64,8 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_error_sign_out
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_hidden_by_system
 import com.metoly.metochat.feature.profile.impl.resources.profile_photo_pick_failed
 import com.metoly.metochat.feature.profile.impl.resources.profile_title
+import com.metoly.metochat.feature.profile.impl.ui.blocked.BlockedUsersViewModel
+import com.metoly.metochat.feature.profile.impl.ui.blocked.ProfileBlockedUsersSheet
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import org.jetbrains.compose.resources.getString
@@ -181,7 +183,7 @@ internal fun ProfileDestination(
             canPromptForNotifications = !hasAnsweredThePrompt,
             onOpenStorage = onOpenStorage,
             onOpenDevices = onOpenDevices,
-            retentionViewModel = koinViewModel<RetentionViewModel>(),
+            blockedUsersViewModel = koinViewModel<BlockedUsersViewModel>(),
         )
     }
 }
@@ -203,7 +205,7 @@ internal fun ProfileScreen(
     canPromptForNotifications: Boolean,
     onOpenStorage: () -> Unit,
     onOpenDevices: () -> Unit,
-    retentionViewModel: RetentionViewModel,
+    blockedUsersViewModel: BlockedUsersViewModel,
     modifier: Modifier = Modifier,
 ) {
     val bottomBarInset = LocalMetoBottomBarInset.current
@@ -244,7 +246,7 @@ internal fun ProfileScreen(
                 onRequestNotificationPermission = onRequestNotificationPermission,
                 onOpenNotificationSettings = onOpenNotificationSettings,
                 canPromptForNotifications = canPromptForNotifications,
-                retentionViewModel = retentionViewModel,
+                blockedUsersViewModel = blockedUsersViewModel,
             )
     if (state.isSignOutConfirmationVisible) {
         SignOutConfirmationDialog(
@@ -320,7 +322,7 @@ private fun ProfileSheets(
     onRequestNotificationPermission: () -> Unit,
     onOpenNotificationSettings: (() -> Unit)?,
     canPromptForNotifications: Boolean,
-    retentionViewModel: RetentionViewModel,
+    blockedUsersViewModel: BlockedUsersViewModel,
 ) {
     when (val sheet = state.sheet) {
         ProfileSheet.Photo -> ProfilePhotoSheet(onAction = onAction)
@@ -358,9 +360,12 @@ private fun ProfileSheets(
             latestJob = state.latestDataExportJob,
             onAction = onAction,
         )
-        ProfileSheet.Retention -> RetentionScreen(
-            state = retentionViewModel.uiState.collectAsStateWithLifecycle().value,
-            onAction = retentionViewModel::onAction,
+        ProfileSheet.Retention -> ProfileRetentionSheet(
+            onDismiss = { onAction(ProfileAction.SheetDismissed) },
+        )
+        ProfileSheet.BlockedUsers -> ProfileBlockedUsersSheet(
+            viewModel = blockedUsersViewModel,
+            onDismiss = { onAction(ProfileAction.SheetDismissed) },
         )
         null -> Unit
     }

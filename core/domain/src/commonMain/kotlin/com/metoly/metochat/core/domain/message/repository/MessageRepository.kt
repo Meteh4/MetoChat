@@ -98,7 +98,8 @@ public interface MessageRepository {
      * caller is not in ([MessageError.ConversationNotFound]), a source that is gone, deleted for
      * everyone or a membership event ([MessageError.MessageNotFound],
      * [MessageError.ActionNotAllowed]), a direct chat where either side has blocked the other
-     * ([MessageError.Blocked]) and a message whose files it does not copy
+     * ([MessageError.Blocked], shown to the sender as a generic failure — ADR 0029 §3) and a
+     * message whose files it does not copy
      * ([MessageError.ActionNotAllowed]) — that one is forwarded through [sendMessage] instead.
      *
      * On success the server's answer is written to the target conversation's stored timeline when

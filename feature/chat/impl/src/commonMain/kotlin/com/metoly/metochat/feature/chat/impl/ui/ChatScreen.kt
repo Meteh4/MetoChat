@@ -69,7 +69,6 @@ import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.message.MessageLinks
-import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.RecordingError
 import com.metoly.metochat.core.model.message.MessageDraft
@@ -89,7 +88,6 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bot
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_blocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_no_app_for_file
@@ -99,7 +97,6 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_too_
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsupported
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
-import com.metoly.metochat.feature.chat.impl.resources.chat_forward_success
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_unmuted
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_animation_too_long
@@ -1025,12 +1022,7 @@ private fun openWithDefaultApp(path: String): Boolean = try {
 
 private suspend fun ChatEffect.message(): String = when (this) {
     is ChatEffect.ShowMessageError -> messageErrorText(error)
-    is ChatEffect.ShowConversationError -> when (error) {
-        ConversationError.SessionExpired -> getString(Res.string.chat_error_session_expired)
-        ConversationError.Network -> getString(Res.string.chat_error_network)
-        ConversationError.Blocked -> getString(Res.string.chat_error_blocked)
-        ConversationError.NotFriends, ConversationError.Unknown -> getString(Res.string.chat_error_unknown)
-    }
+    is ChatEffect.ShowConversationError -> getString(error.chatErrorResource())
     is ChatEffect.ShowRecordingError -> when (error) {
         RecordingError.PermissionDenied -> getString(Res.string.chat_error_recording_permission)
         RecordingError.Unsupported -> getString(Res.string.chat_error_recording_unsupported)

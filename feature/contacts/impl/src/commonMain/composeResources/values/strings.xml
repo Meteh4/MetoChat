@@ -51,7 +51,6 @@
     <string name="contacts_error_already_friends">You're already friends</string>
     <string name="contacts_error_request_already_sent">You've already sent a request to this user</string>
     <string name="contacts_error_request_not_found">This request is no longer available</string>
-    <string name="contacts_error_blocked">You can't reach this user right now</string>
     <string name="contacts_error_session_expired">Your session has expired. Please sign in again.</string>
     <string name="contacts_error_network">No internet connection. Please try again.</string>
     <string name="contacts_error_unknown">Something went wrong. Please try again.</string>

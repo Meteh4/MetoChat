@@ -298,6 +298,7 @@ internal class ProfileViewModel(
             ProfileAction.OpenNotificationsClicked -> openSheet(ProfileSheet.Notifications)
             ProfileAction.OpenThemeClicked -> openSheet(ProfileSheet.Theme)
             ProfileAction.OpenPresencePrivacyClicked -> openPresencePrivacySheet()
+            ProfileAction.OpenBlockedUsersClicked -> openSheet(ProfileSheet.BlockedUsers)
             is ProfileAction.SheetRestored -> restoreSheet(action.sheet)
             ProfileAction.SheetDismissed -> dismissSheet()
             ProfileAction.FirstNameEdited -> updateDetailsSheet { copy(firstNameError = null) }
@@ -381,6 +382,7 @@ internal class ProfileViewModel(
         ProfileSheet.Notifications,
         ProfileSheet.Theme,
         ProfileSheet.PresencePrivacy,
+        ProfileSheet.BlockedUsers,
         null,
         -> false
     }

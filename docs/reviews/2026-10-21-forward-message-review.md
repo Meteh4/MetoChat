@@ -1,5 +1,7 @@
 # Mesaj İletme (Forward) — Kıdemli Analist İncelemesi
 
+> **Superseded note (2026-10-25, English per R-LANG-6):** the `MC017 → MessageError.Blocked → chat_error_blocked` chain cited below no longer renders a block-specific string. [ADR 0029 §3](../adr/0029-contact-info.md) was amended: the sender sees a generic failure and `Blocked` is logged in `core:data`. See the [2026-10-25 review](2026-10-25-blocked-refusal-privacy-review.md) and [analysis](2026-10-25-blocked-refusal-privacy-analysis.md).
+
 **Tarih:** 2026-10-21 · **Dal:** `arena/180a60b1-metochat` (`5a8e815`) · **Kapsam:** ADR 0005 §8, `supabase/migrations/20261029120000_forward_message.sql`, `core:domain` (`MessageActionPolicy`, `ForwardMessageUseCase`, `MessageRepository`), `core:network`, `core:data` (`OfflineFirstMessageRepository`), `feature:chat:impl` (`ui/forward/*`, `MessageActionsSheet`, `ChatViewModel`, navigasyon, string'ler, preview'lar, testler).
 
 **Yöntem:** Tamamen statik inceleme + şema çapraz doğrulaması. Bu sandbox'ta JVM/Gradle/kotlinc yok (GitHub release asset host'ları kapalı) ve bağlı bir Supabase projesi yok; dolayısıyla **derleme, `allTests`, `spotlessCheck`, `detekt` ve `supabase db push` çalıştırılamadı**. Aşağıdaki her bulgu dosya:satır kanıtına dayanır; "kesin" olarak işaretlenenler şema/kod okumasıyla doğrulanmıştır, "risk" olarak işaretlenenler çalıştırılarak teyit edilmelidir.
