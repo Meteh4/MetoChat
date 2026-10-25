@@ -45,6 +45,8 @@ import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.message.isSealableEndToEnd
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
@@ -286,15 +288,19 @@ internal class OfflineFirstMessageRepository(
     }
 
     /**
-     * Seals the text of [draft] for the peer key the conversation is pinned to (ADR 0048).
-     * `null` when this content kind is not sealed yet (only text is), when there is no peer key, or
-     * when sealing fails — the caller then fails the message instead of sending it in the clear.
+     * Seals [content] — the whole message, not only its text — for the peer key the conversation
+     * is pinned to (ADR 0048).
+     *
+     * `null` when this kind cannot be sealed end to end ([isSealableEndToEnd]: a file, whose bytes
+     * would stay readable in Storage, or a poll, which the server has to tally), when there is no
+     * peer key, or when sealing fails — the caller then fails the message instead of sending it in
+     * the clear.
      */
-    private suspend fun sealDraft(draft: MessageDraft?, peerKey: String?): MessageContent.Encrypted? {
-        val text = (draft as? MessageDraft.Text)?.text ?: return null
+    private fun seal(content: MessageContent, peerKey: String?): MessageContent.Encrypted? {
+        if (!content.isSealableEndToEnd) return null
         val remotePublicKey = peerKey ?: return null
         return runCatching {
-            val encrypted = crypto.encryptSession(remotePublicKey, text.encodeToByteArray())
+            val encrypted = crypto.encryptSession(remotePublicKey, SealedContent.encode(content))
             MessageContent.Encrypted(
                 ciphertext = encrypted.ciphertext,
                 nonce = encrypted.nonce,
@@ -800,9 +806,9 @@ internal class OfflineFirstMessageRepository(
                     // and a kind that cannot be sealed yet (polls, media) fails visibly rather
                     // than leaking its content to the server.
                     val sealedContent = store.sealed.value[clientId]
-                        ?: sealDraft(store.deliveries.value[clientId]?.draft, e2eeState.peerKey)
+                        ?: seal(plan.content, e2eeState.peerKey)
                             ?.also { copy -> store.sealed.update { it + (clientId to copy) } }
-                    if (poll != null || sealedContent == null) {
+                    if (sealedContent == null) {
                         log.w { "E2EE conversation: content could not be sealed, refusing to send" }
                         fail(store, clientId, MessageError.EncryptionFailed)
                         return

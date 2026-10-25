@@ -11,6 +11,7 @@ import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.SealedContent
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -60,7 +61,11 @@ public class DecryptMessageUseCase(
         }
 
         return plaintext.fold(
-            onSuccess = { bytes -> AppResult.Success(MessageContent.Text(bytes.decodeToString())) },
+            onSuccess = { bytes ->
+                // A sealed message carries the whole content (text, caption, location, sticker) in
+                // a versioned envelope; a payload without it is raw text from an earlier build.
+                AppResult.Success(SealedContent.decode(bytes) ?: MessageContent.Text(bytes.decodeToString()))
+            },
             onFailure = { error -> AppResult.Failure(error.toMessageError()) },
         )
     }
