@@ -368,7 +368,7 @@ class ChatViewModel(
 
 | Rule | Description |
 | --- | --- |
-| **R-DC-1** | **Every `data class` and `data object` MUST be `@Serializable`.** No exceptions (DTOs, domain models, UI models, UiState, NavKeys, Actions, Effects included). |
+| **R-DC-1** | **Every `data class` and `data object` MUST be `@Serializable`.** No exceptions (DTOs, domain models, UI models, UiState, NavKeys, Actions, Effects included). This is a **runtime** requirement for anything decoded/encoded through Supabase: `decodeList<T>()` / `decodeAs<T>()` / `upsert(value)` resolve `serializer(typeOf<T>())`, and Kotlin/Native has no reflection fallback — a missing annotation throws `platformSpecificSerializerNotRegistered` and crashes iOS. Every new network DTO ships with a `commonTest` that decodes a realistic PostgREST payload using `SupabaseJson`. |
 | **R-DC-2** | All properties are `val`. `var` is **forbidden**. |
 | **R-DC-3** | Collections: read-only `List`/`Map`/`Set` in the domain/DTO layers; `ImmutableList`/`ImmutableMap`/`ImmutableSet` in the **UI layer** (`…Ui`, `…UiState`). |
 | **R-DC-4** | UI-layer data classes are annotated with `@Immutable`. |
