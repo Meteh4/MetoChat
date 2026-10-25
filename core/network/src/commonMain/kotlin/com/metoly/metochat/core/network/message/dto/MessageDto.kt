@@ -23,6 +23,10 @@ public data class MessageDto(
     @SerialName("client_id") val clientId: String,
     @SerialName("kind") val kind: String = MessageKindDto.TEXT,
     @SerialName("body") val body: String? = null,
+    @SerialName("ciphertext") val ciphertext: String? = null,
+    @SerialName("nonce") val nonce: String? = null,
+    @SerialName("sender_key_id") val senderKeyId: String? = null,
+    @SerialName("is_encrypted") val isEncrypted: Boolean = false,
     @SerialName("latitude") val latitude: Double? = null,
     @SerialName("longitude") val longitude: Double? = null,
     @SerialName("location_label") val locationLabel: String? = null,
@@ -48,7 +52,10 @@ public data class MessageDto(
     @SerialName("link_preview") val linkPreview: LinkPreviewDto? = null,
 )
 
-/** Server-unfurled Open Graph / HTML preview stored in `messages.link_preview` (ADR 0045). */
+    /** E2EE ciphertext message kind (ADR 0048). */
+    public const val ENCRYPTED: String = "encrypted"
+
+    /** Server-unfurled Open Graph / HTML preview stored in `messages.link_preview` (ADR 0045). */
 @Serializable
 public data class LinkPreviewDto(
     @SerialName("url") val url: String,
