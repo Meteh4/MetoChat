@@ -11,18 +11,12 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.metoly.metochat.core.crypto.CryptoPlatform
-import com.metoly.metochat.core.crypto.KeyBackup
 import com.metoly.metochat.core.crypto.RecoveryPhrase
 import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
-import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.feature.profile.impl.resources.Res
-import kotlinx.coroutines.launch
 
 /**
  * Key backup setup screen (ADR 0048 §2.9).
@@ -34,18 +28,11 @@ import kotlinx.coroutines.launch
 @Composable
 internal fun KeyBackupSetupScreen(
     backupKeysUseCase: BackupKeysUseCase,
+    recoveryPhrase: RecoveryPhrase,
     onBackupComplete: () -> Unit,
 ) {
     var password by rememberSaveable { mutableStateOf("") }
     var confirmPassword by rememberSaveable { mutableStateOf("") }
-    val phrase by remember {
-        mutableStateOf(
-            RecoveryPhrase(
-                words = "abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon abandon about",
-                createdAt = java.time.Instant.now().toString(),
-            ),
-        )
-    }
 
     val canSubmit = password.isNotBlank() && password == confirmPassword
 
