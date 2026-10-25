@@ -11,6 +11,7 @@ import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.NewAttachmentDto
 import com.metoly.metochat.core.network.message.dto.NewLocationDto
+import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.UnfurlLinkResponseDto
 import com.metoly.metochat.core.network.realtime.RealtimeTopics
@@ -102,6 +103,43 @@ internal class SupabaseMessageRemoteDataSource(
             .decodeAs<JsonElement>()
         return singleRow(response, "send_message")
     }
+
+    override suspend fun sendEncryptedMessage(
+        conversationId: String,
+        clientId: String,
+        request: SendEncryptedMessageRequestDto,
+    ): MessageDto {
+        val response = supabase.postgrest
+            .rpc(
+                "send_encrypted_message",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_client_id", clientId)
+                    put("p_ciphertext", request.ciphertext)
+                    put("p_nonce", request.nonce)
+                    put("p_key_id", request.senderKeyId)
+                },
+            )
+            .decodeAs<JsonElement>()
+        return singleRow(response, "send_encrypted_message")
+    }
+
+    override suspend fun fetchEncryptedMessages(
+        conversationId: String,
+        before: MessageCursorDto?,
+        limit: Int,
+    ): List<MessageDto> =
+        supabase.postgrest
+            .rpc(
+                "get_encrypted_messages",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_before_created_at", before?.createdAt?.toString())
+                    put("p_before_id", before?.id)
+                    put("p_limit", limit)
+                },
+            )
+            .decodeList<MessageDto>()
 
     override suspend fun fetchChanges(conversationId: String, since: Instant, limit: Int): MessageChangesDto {
         val response = supabase.postgrest
