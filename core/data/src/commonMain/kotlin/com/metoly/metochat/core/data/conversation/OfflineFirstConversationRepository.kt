@@ -303,12 +303,14 @@ internal class OfflineFirstConversationRepository(
         suspendRunCatching { remote.createDirectConversation(friendId.value) }.fold(
             onSuccess = { id ->
                 val conversationId = ConversationId(id)
-                // A new chat is end-to-end encrypted (ADR 0048): designate it and pin the peer's
-                // device key now. When that fails (offline, or the peer has not published a key
-                // yet) the designation stays behind and the next send tries again — the chat never
-                // falls back to plaintext. A conversation that already has history is not
-                // converted, which keeps legacy chats exactly as they were.
-                startEncryption(conversationId)
+                // A new chat is end-to-end encrypted (ADR 0048). The designation is awaited, so a
+                // message sent the instant the chat opens is already sealed; the peer key is pinned
+                // in the background (it needs the network), and the next send retries when that
+                // failed — the chat never falls back to plaintext. A conversation that already has
+                // history is not converted, which keeps legacy chats exactly as they were.
+                suspendRunCatching { e2ee.designate(conversationId, friendId.value) }
+                    .onFailure { error -> log.w(error) { "Marking $conversationId as E2EE failed" } }
+                pinPeerKey(conversationId)
                 AppResult.Success(conversationId)
             },
             onFailure = { error ->
@@ -318,15 +320,13 @@ internal class OfflineFirstConversationRepository(
         )
 
     /**
-     * Marks a freshly created chat as E2EE and pins the peer key when the network allows it.
+     * Pins the peer key of a freshly created chat when the network allows it.
      *
      * Runs in the application scope so the chat opens immediately; the pin is retried on the next
      * send and whenever a ciphertext arrives in the conversation.
      */
-    private fun startEncryption(conversationId: ConversationId) {
+    private fun pinPeerKey(conversationId: ConversationId) {
         applicationScope.launch {
-            suspendRunCatching { e2ee.designate(conversationId, friendId.value) }
-                .onFailure { error -> log.w(error) { "Marking $conversationId as E2EE failed" } }
             suspendRunCatching { e2ee.activate(conversationId, allowWithHistory = false) }
                 .onFailure { error -> log.w(error) { "Pinning the peer key of $conversationId failed" } }
         }
