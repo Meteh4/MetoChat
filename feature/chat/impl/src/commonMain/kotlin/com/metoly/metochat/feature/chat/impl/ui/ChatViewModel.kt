@@ -455,31 +455,53 @@ internal class ChatViewModel(
      * messages instead of flashing the loading placeholder, which would also recreate the list
      * and lose the reading position.
      */
-    private val messages: StateFlow<MessagesState> = combine(
-        timeline,
-        peerLastReadAt,
-        groupSenderNames,
-        groupMentionNames,
-        groupMembers,
-    ) { timeline, readAt, senderNames, mentionNames, members ->
-        val zone = timeZone()
-        MessagesState(
-            isLoaded = timeline.isLoaded,
-            items = buildChatItems(
-                timeline = timeline,
-                peerLastReadAt = readAt,
-                timeZone = zone,
-                today = MetoDateTimeFormatter.localDate(clock.now(), zone),
-                senderNames = senderNames,
-                mentionNames = mentionNames,
-                groupMembers = members,
-            ),
-            canLoadOlder = timeline.hasOlderMessages,
-            viewerId = timeline.viewerId.value,
-        )
-    }
+    private val messages: StateFlow<MessagesState> = timeline
+        .flatMapLatest { timeline ->
+            combine(
+                peerLastReadAt,
+                groupSenderNames,
+                groupMentionNames,
+                groupMembers,
+            ) { readAt, senderNames, mentionNames, members ->
+                val zone = timeZone()
+                val decrypted = decryptTimeline(timeline)
+                MessagesState(
+                    isLoaded = timeline.isLoaded,
+                    items = buildChatItems(
+                        timeline = decrypted,
+                        peerLastReadAt = readAt,
+                        timeZone = zone,
+                        today = MetoDateTimeFormatter.localDate(clock.now(), zone),
+                        senderNames = senderNames,
+                        mentionNames = mentionNames,
+                        groupMembers = members,
+                    ),
+                    canLoadOlder = timeline.hasOlderMessages,
+                    viewerId = timeline.viewerId.value,
+                )
+            }
+        }
         .flowOn(mappingDispatcher)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), MessagesState())
+
+    /** Decrypts every [MessageContent.Encrypted] message off the main thread; failed decryptions keep ciphertext and emit an effect. */
+    private suspend fun decryptTimeline(timeline: MessageTimeline): MessageTimeline {
+        val decryptedMessages = timeline.messages.map { message ->
+            when (val content = message.content) {
+                is MessageContent.Encrypted -> {
+                    when (val result = useCases.decryptMessage(message.id)) {
+                        is AppResult.Success -> message.copy(content = result.data)
+                        is AppResult.Failure -> {
+                            _effects.trySend(ChatEffect.ShowDecryptionError(message.id.value, result.error))
+                            message
+                        }
+                    }
+                }
+                else -> message
+            }
+        }
+        timeline.copy(messages = decryptedMessages.toImmutableList())
+    }
 
     private val peerId: Flow<UserId?> = conversation
         .map { (it as? ConversationState.Loaded)?.preview?.peer?.id }

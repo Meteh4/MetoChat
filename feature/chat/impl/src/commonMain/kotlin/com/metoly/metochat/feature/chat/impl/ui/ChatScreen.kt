@@ -276,6 +276,13 @@ internal fun ChatDestination(
             ChatEffect.StickerRemoved -> scope.launch {
                 stickerToastState.show(getString(Res.string.chat_sticker_toast_removed), MetoToastKind.Success)
             }
+            // E2EE: decryption failure or untrusted device key.
+            is ChatEffect.ShowDecryptionError -> scope.launch {
+                toastState.show(getString(Res.string.chat_error_decryption_failed), MetoToastKind.Error)
+            }
+            is ChatEffect.KeyUntrusted -> scope.launch {
+                toastState.show(getString(Res.string.chat_error_key_untrusted), MetoToastKind.Warning)
+            }
             // Every other effect reports a failure.
             else -> scope.launch {
                 val host = if (state.mediaEditor != null) mediaToastState else toastState

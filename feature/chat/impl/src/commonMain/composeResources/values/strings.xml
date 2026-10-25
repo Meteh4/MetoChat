@@ -616,3 +616,16 @@
     <string name="chat_seen_by_section_seen">Seen</string>
     <string name="chat_seen_by_section_not_seen">Not seen yet</string>
 </resources>
+    <!-- E2EE (ADR 0048) -->
+    <string name="chat_error_decryption_failed">This message could not be decrypted.</string>
+    <string name="chat_error_key_untrusted">This message is from an unverified device.</string>
+    <string name="chat_e2ee_encrypted">Encrypted</string>
+    <string name="chat_e2ee_verified">Verified</string>
+    <string name="chat_e2ee_unverified">Unverified device</string>
+    <!-- E2EE (ADR 0048) -->
+    <string name="chat_error_decryption_failed">This message could not be decrypted.</string>
+    <string name="chat_error_key_untrusted">This message is from an unverified device.</string>
+    <string name="chat_e2ee_encrypted">Encrypted</string>
+    <string name="chat_e2ee_verified">Verified</string>
+    <string name="chat_e2ee_unverified">Unverified device</string>
+</resources>

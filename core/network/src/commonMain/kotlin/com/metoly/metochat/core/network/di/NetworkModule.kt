@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.network.di
 
+import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.network.FirebaseAndroidConfig
 import com.metoly.metochat.core.network.OAuthClientIds
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
@@ -43,6 +44,7 @@ import org.koin.core.module.dsl.singleOf
 import org.koin.dsl.module
 
 public val networkModule: Module = module {
+    single { CryptoPlatform }
     single<SupabaseClient> { createMetoSupabaseClient() }
     single<Auth> { get<SupabaseClient>().auth }
     single<OAuthClientIds> { oAuthClientIdsFromBuildConfig() }

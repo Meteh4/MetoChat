@@ -19,8 +19,10 @@ import com.metoly.metochat.core.domain.media.usecase.PreviewVideoUseCase
 import com.metoly.metochat.core.domain.media.usecase.SendVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.media.usecase.StartVoiceRecordingUseCase
 import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
+import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
+import com.metoly.metochat.core.domain.message.usecase.DeviceTrustUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
@@ -54,6 +56,8 @@ internal class ChatUseCases(
     val sendMessage: SendMessageUseCase,
     val retryMessage: RetryMessageUseCase,
     val discardMessage: DiscardMessageUseCase,
+    val decryptMessage: DecryptMessageUseCase,
+    val deviceTrust: DeviceTrustUseCase,
     val setTyping: SetTypingUseCase,
     val markConversationRead: MarkConversationReadUseCase,
     val observeConnectivity: ObserveConnectivityUseCase,

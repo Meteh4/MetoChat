@@ -17,6 +17,8 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_too_long
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_too_many_files
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_decryption_failed
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_untrusted
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unsupported_file
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_video_too_large_as_picked
@@ -49,6 +51,8 @@ internal fun MessageError.textResource(): StringResource = when (this) {
     MessageError.ActionNotAllowed -> Res.string.chat_error_action_not_allowed
     MessageError.MessageNotFound -> Res.string.chat_error_message_not_found
     MessageError.Blocked, MessageError.Unknown -> Res.string.chat_error_unknown
+    MessageError.DecryptionFailed -> Res.string.chat_error_decryption_failed
+    MessageError.KeyUntrusted -> Res.string.chat_error_key_untrusted
 }
 
 /**
@@ -74,5 +78,7 @@ internal suspend fun messageErrorText(error: MessageError): String = when (error
     MessageError.MessageNotFound,
     MessageError.Blocked,
     MessageError.Unknown,
+    MessageError.DecryptionFailed,
+    MessageError.KeyUntrusted,
     -> getString(error.textResource())
 }

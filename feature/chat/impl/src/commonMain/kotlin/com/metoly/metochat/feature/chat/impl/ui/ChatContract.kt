@@ -581,6 +581,14 @@ internal sealed interface ChatEffect {
     @Serializable
     data class ShowConversationError(val error: ConversationError) : ChatEffect
 
+    /** E2EE: the ciphertext of this message could not be decrypted. */
+    @Serializable
+    data class ShowDecryptionError(val messageId: String, val error: MessageError) : ChatEffect
+
+    /** E2EE: the sender's device key is not yet trusted. */
+    @Serializable
+    data class KeyUntrusted(val messageId: String, val deviceId: String) : ChatEffect
+
     /** Notifications of this chat were silenced ([isMuted]), or switched back on. */
     @Serializable
     data class ConversationMuteChanged(val isMuted: Boolean) : ChatEffect
