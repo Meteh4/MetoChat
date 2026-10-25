@@ -63,9 +63,9 @@ public sealed interface MessageError {
 
     /**
      * The message was refused: one of the two users has blocked the other (ADR 0029 §3).
-     * Diagnostics only — a block is private, so the UI reports this with the same generic failure
-     * text as [Unknown] and `core:data` records `Blocked` in a Kermit log. Never render a
-     * block-specific string from this value.
+     * The type also drives the outbox failure state and retry policy, but its **reason** is private:
+     * the UI reports this with the same generic failure text as [Unknown] and `core:data` records
+     * `Blocked` in a Kermit log. Never render a block-specific string from this value.
      */
     @Serializable
     public data object Blocked : MessageError

@@ -179,7 +179,13 @@ internal class OfflineFirstConversationRepository(
                 pagers[userId]
                     .of(list)
                     .observe(changes = remote.conversationChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
-                    .map { event -> event.toResult(Throwable::toConversationError, ConversationEntity::toDomain) }
+                    .map { event ->
+                        // Explicit lambda: `toConversationError` has a pure `RemoteFailure` overload too.
+                        event.toResult(
+                            { error: Throwable -> error.toConversationError() },
+                            ConversationEntity::toDomain,
+                        )
+                    }
             }
         }
 

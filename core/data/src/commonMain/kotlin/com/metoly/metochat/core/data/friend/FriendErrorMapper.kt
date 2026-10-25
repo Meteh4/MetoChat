@@ -9,12 +9,18 @@ import com.metoly.metochat.core.data.common.logBlockedRefusal
 import com.metoly.metochat.core.data.common.toRemoteFailure
 import com.metoly.metochat.core.model.friend.FriendError
 
-internal fun Throwable.toFriendError(): FriendError = toRemoteFailure().toFriendError()
+/**
+ * The boundary every real failure passes through. ADR 0029 §3: the block reason is recorded here,
+ * once, in a Kermit line — never handed to a UI surface as a distinguishable sentence.
+ */
+internal fun Throwable.toFriendError(): FriendError =
+    toRemoteFailure().toFriendError().also { error ->
+        if (error == FriendError.Blocked) logBlockedRefusal(BlockedAction.Friendship)
+    }
 
 /**
- * The typed reason of a failed call (ADR 0029 §3). Its one side effect is the diagnostic
- * [logBlockedRefusal] for `MC017`: the reason must be recorded for support, but never shown to the
- * sender. Keeping the overload on [RemoteFailure] makes the mapping directly testable.
+ * A pure `when` over the sealed [RemoteFailure]: no side effects, so tests can assert the typed
+ * reason directly. The diagnostic log belongs to `Throwable.toFriendError()`, not here.
  */
 internal fun RemoteFailure.toFriendError(): FriendError = when (this) {
     is RemoteFailure.Domain -> when (code) {
@@ -23,10 +29,7 @@ internal fun RemoteFailure.toFriendError(): FriendError = when (this) {
         RemoteErrorCodes.ALREADY_FRIENDS -> FriendError.AlreadyFriends
         RemoteErrorCodes.REQUEST_ALREADY_SENT -> FriendError.RequestAlreadySent
         RemoteErrorCodes.REQUEST_NOT_FOUND -> FriendError.RequestNotFound
-        RemoteErrorCodes.USER_BLOCKED -> {
-            logBlockedRefusal(BlockedAction.Friendship)
-            FriendError.Blocked
-        }
+        RemoteErrorCodes.USER_BLOCKED -> FriendError.Blocked
         else -> FriendError.Unknown
     }
     RemoteFailure.SessionExpired -> FriendError.SessionExpired

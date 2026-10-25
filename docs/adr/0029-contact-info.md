@@ -4,7 +4,8 @@
 - **Status:** Accepted
 - **Date:** 2026-10-16
 - **Amended:** 2026-10-25 — decision 3 no longer shows the sender the reason for a refusal
-  ([senior review](../reviews/2026-10-25-blocked-refusal-privacy-review.md))
+  ([senior review](../reviews/2026-10-25-blocked-refusal-privacy-review.md),
+  [analyst gap register](../reviews/2026-10-25-blocked-refusal-privacy-analysis.md))
 
 ## Context
 
@@ -67,8 +68,12 @@ the reason), yet every UI surface renders it with exactly the words of an unexpl
 bubble keeps its ordinary *"Not sent. Tap for options."* note and the error toast says *"Something
 went wrong. Please try again."* — the sender cannot tell a block from a broken send. `core:data`
 records `Blocked (MC017)` in an English Kermit line without personal data at the one point every
-refusal passes through (the error mappers), so the diagnostic trail survives. The
-`chat_error_blocked` and `contacts_error_blocked` strings are gone. Meanwhile, the chat of a user
+refusal passes through (the `Throwable.to…Error()` boundaries), so the diagnostic trail survives.
+Every user-facing branch delegates to a **pure, shared `StringResource` mapper** whose `Blocked`
+case is grouped with `Unknown`, asserted in `commonTest`, and guarded by
+[`PROJECT_RULES.md` §17/§18](../../PROJECT_RULES.md); a dedicated string — however generic — is
+forbidden because it is a differential oracle. The `chat_error_blocked` and
+`contacts_error_blocked` strings are gone. Meanwhile, the chat of a user
 who blocked the peer still replaces its composer with the blocked bar and its "Unblock" button: the
 blocker, who owns the decision, is told everything.
 
@@ -153,15 +158,19 @@ sheet as on the screen, opens their contact info (`GroupsEffect.OpenContact`).
   shared `rememberGroupPhotoPicker`, and member rows that open a contact's info.
 - **Amendment 2026-10-25 needs no migration:** `MC017` still refuses the write; only its
   presentation changed. The typed `Blocked` errors stay in `core:model` with KDoc that forbids a
-  block-specific string; `core:data` logs `Blocked (MC017)` through Kermit at the single choke point
-  where the SQLSTATE becomes a domain error (`MessageErrorMapper`, `ConversationErrorMapper`,
-  `FriendErrorMapper`); and every user-facing `Blocked` branch — `MessageErrorText`, `ChatScreen`,
-  `ContactInfoMessages`, `ForwardMessages`, `ContactsErrorMessages`, plus the already-generic
-  groups/conversations mappers — resolves to the very same resource as `Unknown`. No new string is
+  block-specific string (they still drive outbox `failure_json` and retry policy); `core:data` logs
+  `Blocked (MC017)` through Kermit at the `Throwable.to…Error()` boundaries, where the SQLSTATE
+  becomes a domain error (`MessageErrorMapper`, `ConversationErrorMapper`, `FriendErrorMapper`).
+  The `RemoteFailure.to…Error()` overloads they delegate to are pure, so the mapping is unit
+  testable without side effects. Every user-facing surface — `MessageErrorText`,
+  `ConversationErrorText` (chat screen and forward picker), `ContactInfoMessages`,
+  `ContactsErrorMessages`, and the already-generic groups/conversations mappers — resolves `Blocked`
+  to the very same resource as `Unknown`; all of them are asserted in `commonTest`. No new string is
   introduced: a dedicated "blocked" string would itself be a differential oracle.
 - **Residual risk (security-architect):** a modified client can still read `MC017` and the
   `user_blocked` message from the raw PostgREST response, and a blocked sender's messages fail
   deterministically. Client wording cannot hide a server error code. Closing that channel (a
   generic SQLSTATE/message, or the accept-and-discard pipeline) is a server-side decision for a
   later ADR; see the risk register in the
-  [senior review](../reviews/2026-10-25-blocked-refusal-privacy-review.md).
+  [senior review](../reviews/2026-10-25-blocked-refusal-privacy-review.md) and the ranked options
+  in the [analyst gap register](../reviews/2026-10-25-blocked-refusal-privacy-analysis.md).

@@ -26,7 +26,7 @@ public sealed interface FriendError {
 
     /**
      * Nothing passes between the two users: one of them has blocked the other (ADR 0029 §3).
-     * Diagnostics only — the UI reports this with the same generic failure text as [Unknown],
+     * The reason is private: the UI reports this with the same generic failure text as [Unknown],
      * while `core:data` records `Blocked` in a Kermit log. Never render the reason to the user.
      */
     @Serializable

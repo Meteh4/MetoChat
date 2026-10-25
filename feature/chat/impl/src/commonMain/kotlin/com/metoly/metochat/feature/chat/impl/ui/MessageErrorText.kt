@@ -51,12 +51,28 @@ internal fun MessageError.textResource(): StringResource = when (this) {
     MessageError.Blocked, MessageError.Unknown -> Res.string.chat_error_unknown
 }
 
-/** User-facing text of a [MessageError]; shared by the chat screen and the location picker. */
+/**
+ * User-facing text of a [MessageError]; shared by the chat screen and the location picker.
+ * Exhaustive on purpose: a new error carrying format arguments cannot silently fall into a
+ * no-argument [getString] call (the compiler forces a branch here and in [textResource]).
+ */
 internal suspend fun messageErrorText(error: MessageError): String = when (error) {
     is MessageError.TooLong -> getString(error.textResource(), error.maxLength)
     is MessageError.TooManyFiles -> getString(error.textResource(), error.maxCount)
     is MessageError.FileTooLarge -> getString(error.textResource(), MediaFormatter.fileSize(error.maxBytes))
     is MessageError.VideoTooLargeAsPicked ->
         getString(error.textResource(), MediaFormatter.fileSize(error.maxBytes))
-    else -> getString(error.textResource())
+    MessageError.Blank,
+    MessageError.UnsupportedFile,
+    MessageError.FileUnreadable,
+    MessageError.InvalidLocation,
+    MessageError.InvalidPoll,
+    MessageError.ConversationNotFound,
+    MessageError.SessionExpired,
+    MessageError.Network,
+    MessageError.ActionNotAllowed,
+    MessageError.MessageNotFound,
+    MessageError.Blocked,
+    MessageError.Unknown,
+    -> getString(error.textResource())
 }

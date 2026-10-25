@@ -10,11 +10,13 @@ import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.message.MessageError
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 /**
  * ADR 0029 §3: `MC017` still becomes a typed `Blocked` error (written to a `Blocked` Kermit line by
- * [logBlockedRefusal]), while the UI collapses it to a generic failure. These guard the reason that
- * diagnostics depend on, and that no other code is misreported as a block.
+ * [logBlockedRefusal] at the `Throwable`-to-domain boundary), while the UI collapses it to a generic
+ * failure. These guard the reason diagnostics depend on, the wording of that log line, and the fact
+ * that no other code is misreported as a block.
  */
 class BlockedRefusalMapperTest {
 
@@ -42,5 +44,22 @@ class BlockedRefusalMapperTest {
         assertEquals(ConversationError.SessionExpired, RemoteFailure.SessionExpired.toConversationError())
         assertEquals(FriendError.Network, RemoteFailure.Network.toFriendError())
         assertEquals(FriendError.SessionExpired, RemoteFailure.SessionExpired.toFriendError())
+    }
+
+    @Test
+    fun `the diagnostic line names Blocked and MC017 but carries no personal data`() {
+        for (action in BlockedAction.entries) {
+            val line = action.diagnosticMessage()
+            assertTrue("Blocked" in line, "$action must record the reason")
+            assertTrue(RemoteErrorCodes.USER_BLOCKED in line, "$action must record the SQLSTATE")
+            assertTrue(action.label in line, "$action must name the refused operation")
+            assertTrue(line.none { it == '@' || it == '\n' }, "$action must stay a single PII-free line")
+        }
+    }
+
+    @Test
+    fun `each refused operation has its own diagnostic label`() {
+        val lines = BlockedAction.entries.map { it.diagnosticMessage() }.toSet()
+        assertEquals(BlockedAction.entries.size, lines.size)
     }
 }

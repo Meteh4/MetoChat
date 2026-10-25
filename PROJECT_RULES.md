@@ -1016,6 +1016,11 @@ pipeline is repository-level work, not part of any one feature.
 - Session tokens are stored in the platform's secure storage (Android: EncryptedSharedPreferences/DataStore + Keystore, iOS: Keychain) — the supabase-kt `SessionManager` is customized accordingly.
 - User input (messages, profile fields) is validated server-side with length/format constraints (`CHECK` constraints).
 - R8/obfuscation is enabled in release builds; logs contain no personal data.
+- A private relationship decision (a block, a mute, hidden presence) is **never disclosed by its
+  reason**: a refused action is reported to the acting user with exactly the same generic failure
+  wording as an unexplained error, and the specific reason is written only to an English, PII-free
+  Kermit line. A dedicated user-facing string — however generic its wording — is a differential
+  oracle and is forbidden ([ADR 0029 §3](docs/adr/0029-contact-info.md)).
 
 ---
 
@@ -1055,6 +1060,9 @@ The following list must be ticked in every PR description:
 - [ ] Visible state changes are animated with `MaterialTheme.motionScheme` specs and do not replay on scroll (R-MOT-*).
 - [ ] Permissions are asked at the moment of use, with an explanation, a settings path after refusal, and a permission-free fallback (R-PERM-*).
 - [ ] Actions give perceivable feedback through `MetoHaptics` and typed toasts (`MetoToastKind`), are safe against double taps, and follow platform conventions (R-FB-*).
+
+**Privacy**
+- [ ] No user-facing string or effect reveals a private relationship decision (section 17): a refused action reuses the generic failure copy, and the specific reason appears only in a PII-free diagnostic log.
 
 **Quality**
 - [ ] Unit tests were added/updated; `allTests` is green.
