@@ -74,8 +74,10 @@ import com.metoly.metochat.core.domain.notification.usecase.SetConversationMuted
 import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
+import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
+import com.metoly.metochat.core.domain.message.usecase.DeviceTrustUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.ForwardMessageUseCase
@@ -233,6 +235,8 @@ public val domainModule: Module = module {
     factoryOf(::ReadComposerDraftUseCase)
     factoryOf(::SaveComposerDraftUseCase)
     factoryOf(::ClearComposerDraftUseCase)
+    factoryOf(::DecryptMessageUseCase)
+    factoryOf(::DeviceTrustUseCase)
 
     factoryOf(::DownloadMediaUseCase)
     factoryOf(::GetPlayableUrlUseCase)
