@@ -12,31 +12,53 @@ import com.metoly.metochat.core.common.qr.QrCodeEncoder
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 
-@Preview
+@Preview(name = "My QR · ready · light")
 @Composable
 private fun MyQrCodeLightPreview() {
-    MyQrCodePreview(darkTheme = false)
+    MyQrCodePreview(darkTheme = false, state = readyState())
 }
 
-@Preview
+@Preview(name = "My QR · ready · dark")
 @Composable
 private fun MyQrCodeDarkPreview() {
-    MyQrCodePreview(darkTheme = true)
+    MyQrCodePreview(darkTheme = true, state = readyState())
+}
+
+@Preview(name = "My QR · compact · 200% text", widthDp = 320, heightDp = 480, fontScale = 2f)
+@Composable
+private fun MyQrCodeLargeTextPreview() {
+    MyQrCodePreview(darkTheme = false, state = readyState())
+}
+
+@Preview(name = "My QR · loading")
+@Composable
+private fun MyQrCodeLoadingPreview() {
+    MyQrCodePreview(darkTheme = false, state = MyQrCodeUiState())
+}
+
+@Preview(name = "My QR · unavailable")
+@Composable
+private fun MyQrCodeUnavailablePreview() {
+    MyQrCodePreview(darkTheme = false, state = MyQrCodeUiState(isLoading = false))
+}
+
+private fun readyState(): MyQrCodeUiState {
+    val link = "metochat://user/metoly"
+    return MyQrCodeUiState(
+        isLoading = false,
+        displayName = "Meto",
+        handle = "@metoly",
+        link = link,
+        qr = QrCodeEncoder.encode(link).toQrCodeUi(),
+    )
 }
 
 @Composable
-private fun MyQrCodePreview(darkTheme: Boolean) {
-    val link = "metochat://user/metoly"
+private fun MyQrCodePreview(darkTheme: Boolean, state: MyQrCodeUiState) {
     MetoChatTheme(darkTheme = darkTheme) {
         Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
             MyQrCodeScreen(
-                state = MyQrCodeUiState(
-                    isLoading = false,
-                    displayName = "Meto",
-                    handle = "@metoly",
-                    link = link,
-                    qr = QrCodeEncoder.encode(link).toQrCodeUi(),
-                ),
+                state = state,
                 toastState = rememberMetoToastState(),
                 canShare = true,
                 onAction = {},

@@ -70,7 +70,7 @@ internal fun RootNavigation(root: RootState, appViewModel: AppViewModel) {
         val stack = pendingDeepLink ?: return@LaunchedEffect
         if (root != RootState.Main) return@LaunchedEffect
         navigator.replaceAll(stack)
-        deepLinkRoutes.consume()
+        deepLinkRoutes.consume(stack)
     }
 
     val inbox = remember(koin) { koin.get<IncomingShareInbox>() }

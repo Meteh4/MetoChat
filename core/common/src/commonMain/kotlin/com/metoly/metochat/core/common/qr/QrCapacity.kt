@@ -5,10 +5,13 @@ package com.metoly.metochat.core.common.qr
 /** Capacity formulas and ISO/IEC 18004 tables 9 and 13–22. */
 internal object QrCapacity {
 
-    fun dataCodewords(version: Int, level: QrErrorCorrectionLevel): Int =
-        rawDataModules(version) / 8 - eccCodewordsPerBlock(version, level) * blockCount(version, level)
+    fun dataCodewords(version: Int, level: QrErrorCorrectionLevel): Int {
+        requireVersion(version)
+        return rawDataModules(version) / 8 - eccCodewordsPerBlock(version, level) * blockCount(version, level)
+    }
 
     fun rawDataModules(version: Int): Int {
+        requireVersion(version)
         var result = (16 * version + 128) * version + 64
         if (version >= 2) {
             val align = version / 7 + 2
@@ -18,11 +21,19 @@ internal object QrCapacity {
         return result
     }
 
-    fun eccCodewordsPerBlock(version: Int, level: QrErrorCorrectionLevel): Int =
-        ECC_CODEWORDS_PER_BLOCK[level.ordinal][version]
+    fun eccCodewordsPerBlock(version: Int, level: QrErrorCorrectionLevel): Int {
+        requireVersion(version)
+        return ECC_CODEWORDS_PER_BLOCK[level.ordinal][version]
+    }
 
-    fun blockCount(version: Int, level: QrErrorCorrectionLevel): Int =
-        ERROR_CORRECTION_BLOCKS[level.ordinal][version]
+    fun blockCount(version: Int, level: QrErrorCorrectionLevel): Int {
+        requireVersion(version)
+        return ERROR_CORRECTION_BLOCKS[level.ordinal][version]
+    }
+
+    private fun requireVersion(version: Int) {
+        require(version in 1..40) { "QR version must be in 1..40, was $version" }
+    }
 
     // Index 0 is unused, then versions 1..40; level order is Low / Medium / Quartile / High.
     private val ECC_CODEWORDS_PER_BLOCK: Array<IntArray> = arrayOf(

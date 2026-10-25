@@ -67,25 +67,68 @@ class QrCodeTest {
     }
 
     @Test
-    fun everyCorrectionLevelAcceptsTheBoundedMaximum() {
-        for (level in QrErrorCorrectionLevel.entries) {
-            val code = QrCodeEncoder.encode("x".repeat(QrCodeEncoder.MAX_PAYLOAD_BYTES), level)
-            assertEquals(code.version * 4 + 17, code.size)
-            assertTrue(code.size <= 177, "Version 40 is the largest valid symbol")
+    fun version40ByteCapacitiesMatchTheStandardAtEveryCorrectionLevel() {
+        val capacities = mapOf(
+            QrErrorCorrectionLevel.Low to 2_953,
+            QrErrorCorrectionLevel.Medium to 2_331,
+            QrErrorCorrectionLevel.Quartile to 1_663,
+            QrErrorCorrectionLevel.High to 1_273,
+        )
+        for ((level, capacity) in capacities) {
+            assertEquals(capacity, QrCodeEncoder.maxPayloadBytes(level))
+            val code = QrCodeEncoder.encode("~".repeat(capacity), level)
+            assertEquals(40, code.version)
+            assertEquals(177, code.size)
         }
     }
 
     @Test
-    fun emptyAndOversizedPayloadsAreRejected() {
+    fun highVersionSymbolsMatchIndependentGoldenFingerprints() {
+        // FNV-1a fingerprints of matrices generated independently with Segno 1.6.6 in forced byte
+        // mode. These span version-information, multi-block interleaving and the version-40 limit.
+        val vectors = listOf(
+            HighVersionVector(bytes = 231, version = 10, mask = 0, fingerprint = 0x3835E9F92CC82C5DuL),
+            HighVersionVector(bytes = 1_368, version = 27, mask = 1, fingerprint = 0xEB58115C9DD1FF28uL),
+            HighVersionVector(bytes = 2_953, version = 40, mask = 0, fingerprint = 0x33645141AFB418B9uL),
+        )
+        for (vector in vectors) {
+            val code = QrCodeEncoder.encode("~".repeat(vector.bytes), QrErrorCorrectionLevel.Low)
+            assertEquals(vector.version, code.version)
+            assertEquals(vector.mask, code.mask)
+            assertEquals(vector.fingerprint, code.fingerprint())
+        }
+    }
+
+    @Test
+    fun emptyAndLevelSpecificOversizedPayloadsAreRejected() {
         assertFailsWith<IllegalArgumentException> { QrCodeEncoder.encode("") }
-        assertFailsWith<IllegalArgumentException> {
-            QrCodeEncoder.encode("x".repeat(QrCodeEncoder.MAX_PAYLOAD_BYTES + 1))
+        for (level in QrErrorCorrectionLevel.entries) {
+            assertFailsWith<IllegalArgumentException> {
+                QrCodeEncoder.encode("x".repeat(QrCodeEncoder.maxPayloadBytes(level) + 1), level)
+            }
         }
     }
 
     private fun String.toBooleanRows(): List<String> = trimIndent().lines().map { row ->
         row.map { if (it == '#') '1' else '0' }.joinToString("")
     }
+
+    private fun QrCode.fingerprint(): ULong {
+        var hash = 0xCBF29CE484222325uL
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                hash = (hash xor (if (this[x, y]) 1uL else 0uL)) * 0x100000001B3uL
+            }
+        }
+        return hash
+    }
+
+    private class HighVersionVector(
+        val bytes: Int,
+        val version: Int,
+        val mask: Int,
+        val fingerprint: ULong,
+    )
 
     private companion object {
         // 29x29, version 3, mask 4, EC Quartile. '#' = dark module, '.' = light module.

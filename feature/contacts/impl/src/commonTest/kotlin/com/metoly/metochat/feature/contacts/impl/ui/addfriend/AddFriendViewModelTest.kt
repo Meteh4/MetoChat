@@ -156,13 +156,14 @@ class AddFriendViewModelTest {
         viewModel.onAction(AddFriendAction.SendRequestClicked)
         advanceUntilIdle()
 
+        assertEquals(OutgoingRequestStatus.Friends, viewModel.state.value.search.foundUser?.requestStatus)
         assertEquals(listOf<AddFriendEffect>(AddFriendEffect.NowFriends("@jane")), effects)
     }
 
     @Test
-    fun alreadySentRequestIsShownAsSentInsteadOfOfferingARetry() = runTest(dispatcher) {
+    fun alreadySentRequestIsShownAsSentWithInformationalFeedback() = runTest(dispatcher) {
         friends.sendResult = AppResult.Failure(FriendError.RequestAlreadySent)
-        val (viewModel, _) = createViewModel()
+        val (viewModel, effects) = createViewModel()
 
         viewModel.onAction(AddFriendAction.SearchClicked("jane"))
         advanceUntilIdle()
@@ -170,6 +171,27 @@ class AddFriendViewModelTest {
         advanceUntilIdle()
 
         assertEquals(OutgoingRequestStatus.Sent, viewModel.state.value.search.foundUser?.requestStatus)
+        assertEquals(
+            listOf<AddFriendEffect>(AddFriendEffect.ShowInfo(FriendError.RequestAlreadySent)),
+            effects,
+        )
+    }
+
+    @Test
+    fun alreadyFriendsIsShownAsDoneWithInformationalFeedback() = runTest(dispatcher) {
+        friends.sendResult = AppResult.Failure(FriendError.AlreadyFriends)
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(AddFriendAction.SearchClicked("jane"))
+        advanceUntilIdle()
+        viewModel.onAction(AddFriendAction.SendRequestClicked)
+        advanceUntilIdle()
+
+        assertEquals(OutgoingRequestStatus.Friends, viewModel.state.value.search.foundUser?.requestStatus)
+        assertEquals(
+            listOf<AddFriendEffect>(AddFriendEffect.ShowInfo(FriendError.AlreadyFriends)),
+            effects,
+        )
     }
 
     @Test
@@ -299,6 +321,31 @@ class AddFriendViewModelTest {
     }
 
     @Test
+    fun scannerStartExceptionBecomesUnavailableAndAllowsARetry() = runTest(dispatcher) {
+        qrScanner.startError = IllegalStateException("scanner service failed")
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(scanAction(1))
+        advanceUntilIdle()
+
+        assertEquals(listOf<AddFriendEffect>(AddFriendEffect.ScanUnavailable), effects)
+        qrScanner.startError = null
+        viewModel.onAction(scanAction(2))
+        assertEquals(2, qrScanner.starts)
+    }
+
+    @Test
+    fun racingNativeTerminalCallbacksProduceExactlyOneOutcome() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(scanAction())
+        qrScanner.codeThenUnavailable("metochat://user/jane")
+        advanceUntilIdle()
+
+        assertEquals(listOf<AddFriendEffect>(AddFriendEffect.OpenInvite("jane")), effects)
+    }
+
+    @Test
     fun deniedCameraOffersTheSettingsPath() = runTest(dispatcher) {
         val (viewModel, effects) = createViewModel()
 
@@ -317,6 +364,20 @@ class AddFriendViewModelTest {
         assertFalse(viewModel.state.value.canScanQrCode)
 
         viewModel.onAction(scanAction(0))
+        advanceUntilIdle()
+
+        assertEquals(0, qrScanner.starts)
+        assertEquals(listOf<AddFriendEffect>(AddFriendEffect.ScanUnavailable), effects)
+    }
+
+    @Test
+    fun capabilityExceptionAlsoFallsBackWithoutCrashingConstruction() = runTest(dispatcher) {
+        qrScanner.availabilityError = IllegalStateException("framework lookup failed")
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+
+        assertFalse(viewModel.state.value.canScanQrCode)
+        viewModel.onAction(scanAction())
         advanceUntilIdle()
 
         assertEquals(0, qrScanner.starts)

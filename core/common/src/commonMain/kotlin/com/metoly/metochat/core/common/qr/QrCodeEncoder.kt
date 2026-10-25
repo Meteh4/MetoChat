@@ -7,7 +7,9 @@ package com.metoly.metochat.core.common.qr
  *
  * MetoChat invite links are short ASCII strings (`metochat://user/<handle>`), so byte mode with
  * automatic mask selection is all the app needs; no numeric/alphanumeric/kanji segmentation, ECI
- * or Micro QR. The layout, Reed–Solomon arithmetic and penalty rules follow ISO/IEC 18004 and the
+ * or Micro QR. The encoder nevertheless supports the complete version 1..40 byte-mode capacity;
+ * product-level input bounds belong to the invite-link contract, not to this generic primitive.
+ * The layout, Reed–Solomon arithmetic and penalty rules follow ISO/IEC 18004 and the
  * public reference structure of Project Nayuki's MIT-licensed QR Code generator. Keeping the
  * encoder in common code avoids an Android-only QR dependency and works on every target.
  *
@@ -15,18 +17,28 @@ package com.metoly.metochat.core.common.qr
  */
 public object QrCodeEncoder {
 
-    /** Maximum UTF-8 payload accepted, to keep the symbol scannable on a phone screen. */
-    public const val MAX_PAYLOAD_BYTES: Int = 256
+    /** Largest byte-mode payload a version-40 symbol can hold at [level], excluding mode overhead. */
+    public fun maxPayloadBytes(level: QrErrorCorrectionLevel): Int {
+        val capacityBits = QrCapacity.dataCodewords(MAX_VERSION, level) * BITS_PER_BYTE
+        return (capacityBits - MODE_BITS - charCountBits(MAX_VERSION)) / BITS_PER_BYTE
+    }
 
     /**
      * Encodes [text] into the smallest symbol that fits at [level].
      *
-     * @throws IllegalArgumentException when the payload is empty, longer than
-     *   [MAX_PAYLOAD_BYTES] or does not fit into a version-40 symbol.
+     * Text is encoded as UTF-8 bytes without an ECI designator, which is interoperable for the
+     * ASCII canonical invite contract. Callers needing arbitrary international text should use a
+     * segmented/ECI-aware encoder instead.
+     *
+     * @throws IllegalArgumentException when the payload is empty or exceeds the byte-mode capacity
+     *   returned by [maxPayloadBytes] for [level].
      */
     public fun encode(text: String, level: QrErrorCorrectionLevel = QrErrorCorrectionLevel.Quartile): QrCode {
         val data = text.encodeToByteArray()
-        require(data.isNotEmpty() && data.size <= MAX_PAYLOAD_BYTES) { "QR payload length is out of range" }
+        val maxPayloadBytes = maxPayloadBytes(level)
+        require(data.isNotEmpty() && data.size <= maxPayloadBytes) {
+            "QR payload must contain 1..$maxPayloadBytes UTF-8 bytes at ${level.name} correction"
+        }
 
         var version = 1
         while (version <= MAX_VERSION) {

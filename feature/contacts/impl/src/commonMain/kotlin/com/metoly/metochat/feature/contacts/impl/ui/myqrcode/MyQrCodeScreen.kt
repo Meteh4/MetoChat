@@ -159,7 +159,10 @@ internal fun MyQrCodeScreen(
                     icon = MetoIcons.QrCode,
                     title = stringResource(Res.string.my_qr_unavailable_title),
                     body = stringResource(Res.string.my_qr_unavailable_body),
-                    modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.xxl),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(top = MetoSpacing.xxl, bottom = MetoSpacing.xxxl),
                 )
             }
         }
@@ -241,19 +244,26 @@ private fun QrCodeImage(qr: QrCodeUi, description: String, modifier: Modifier = 
         modifier = modifier.semantics { contentDescription = description },
     ) {
         drawRect(MetoQrCodeColors.Background)
-        val totalModules = qr.size + QUIET_ZONE_MODULES * 2
-        val moduleSize = size.minDimension / totalModules
-        val codeSize = moduleSize * qr.size
-        val left = (size.width - codeSize) / 2f
-        val top = (size.height - codeSize) / 2f
+        val canvasSize = size.minDimension.toInt()
+        val layout = qrCodePixelLayout(
+            canvasSize = canvasSize,
+            matrixSize = qr.size,
+            quietZoneModules = QUIET_ZONE_MODULES,
+        ) ?: return@Canvas
+        // Keep every edge on an integer physical pixel. The Canvas is square in production, while
+        // these insets also keep the symbol centred if a test or preview gives it unequal sides.
+        val horizontalInset = (size.width.toInt() - canvasSize) / 2
+        val verticalInset = (size.height.toInt() - canvasSize) / 2
+        val moduleSize = layout.moduleSize.toFloat()
         for (index in qr.darkModules) {
             val x = index % qr.size
             val y = index / qr.size
-            val startX = left + x * moduleSize
-            val startY = top + y * moduleSize
             drawRect(
                 color = MetoQrCodeColors.Foreground,
-                topLeft = Offset(startX, startY),
+                topLeft = Offset(
+                    x = (horizontalInset + layout.moduleOffset(x)).toFloat(),
+                    y = (verticalInset + layout.moduleOffset(y)).toFloat(),
+                ),
                 size = Size(moduleSize, moduleSize),
             )
         }

@@ -131,4 +131,5 @@ The app handles these URLs of the `metochat` scheme:
   invite opens a profile confirmation before any request is sent; malformed invites open an
   explanatory state instead of reaching auth. Desktop does not register a custom URL scheme and
   accepts the same value through Add friend's paste field instead
-  ([ADR 0047](./docs/adr/0047-qr-user-invites.md), R-NAV-13)
+  ([ADR 0047](./docs/adr/0047-qr-user-invites.md), R-NAV-13). Physical release validation follows
+  the [QR invite QA checklist](./docs/qa/qr-user-invites-release-checklist.md).

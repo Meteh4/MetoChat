@@ -64,6 +64,13 @@ internal class AddFriendViewModel(
     private val answeredRequestIds = MutableStateFlow<Set<String>>(emptySet())
     private var searchJob: Job? = null
     private var scanActive: Boolean = false
+    // Capability discovery is platform code too; a broken service/framework must degrade to the
+    // permission-free paste path rather than abort ViewModel construction.
+    private val scannerAvailable: Boolean = try {
+        qrCodeScanner.isAvailable
+    } catch (_: Exception) {
+        false
+    }
 
     private val loadMoreRequests = LoadMoreController(
         scope = viewModelScope,
@@ -118,7 +125,7 @@ internal class AddFriendViewModel(
                 search = search,
                 incomingRequests = incoming,
                 me = me?.toContactUi(),
-                canScanQrCode = qrCodeScanner.isAvailable,
+                canScanQrCode = scannerAvailable,
             )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), AddFriendUiState())
 
@@ -144,43 +151,55 @@ internal class AddFriendViewModel(
      * path, and the invite-link field remains the permission-free fallback (R-PERM-2/4).
      */
     private fun scanQrCode(action: AddFriendAction.ScanQrCodeClicked) {
-        if (!qrCodeScanner.isAvailable) {
+        if (!scannerAvailable) {
             emit(AddFriendEffect.ScanUnavailable)
             return
         }
         // One camera session per tap: a second tap while the scanner opens does nothing (R-FB-6).
         if (scanActive) return
         scanActive = true
-        qrCodeScanner.startScan(
-            accentArgb = action.accentArgb,
-            title = action.title,
-            subtitle = action.subtitle,
-            cancelLabel = action.cancelLabel,
-            callback = object : QrCodeScannerCallback {
-                override fun onCode(value: String) {
-                    scanActive = false
-                    // Unlike the text field, a QR must carry our full link contract. Accepting an
-                    // arbitrary bare word would make an unrelated code look like a MetoChat invite.
-                    val handle = value.takeIf(UserInviteLink::isUserLink)?.let(UserInviteLink::parse)
-                    val effect = handle?.let { AddFriendEffect.OpenInvite(it) } ?: AddFriendEffect.InvalidQrCode
-                    emit(effect)
-                }
+        val callback = object : QrCodeScannerCallback {
+            // Native APIs can race success, dismissal and lifecycle callbacks. Whichever terminal
+            // answer arrives first owns this scan; all later answers are deliberately ignored.
+            private var finished: Boolean = false
 
-                override fun onCancelled() {
-                    scanActive = false
-                }
+            private fun finish(block: () -> Unit = {}) {
+                if (finished) return
+                finished = true
+                scanActive = false
+                block()
+            }
 
-                override fun onPermissionDenied() {
-                    scanActive = false
-                    emit(AddFriendEffect.ScanPermissionDenied)
-                }
+            override fun onCode(value: String) = finish {
+                // Unlike the text field, a QR must carry our full link contract. Accepting an
+                // arbitrary bare word would make an unrelated code look like a MetoChat invite.
+                val handle = value.takeIf(UserInviteLink::isUserLink)?.let(UserInviteLink::parse)
+                val effect = handle?.let { AddFriendEffect.OpenInvite(it) } ?: AddFriendEffect.InvalidQrCode
+                emit(effect)
+            }
 
-                override fun onUnavailable() {
-                    scanActive = false
-                    emit(AddFriendEffect.ScanUnavailable)
-                }
-            },
-        )
+            override fun onCancelled() = finish()
+
+            override fun onPermissionDenied() = finish {
+                emit(AddFriendEffect.ScanPermissionDenied)
+            }
+
+            override fun onUnavailable() = finish {
+                emit(AddFriendEffect.ScanUnavailable)
+            }
+        }
+        try {
+            qrCodeScanner.startScan(
+                accentArgb = action.accentArgb,
+                title = action.title,
+                subtitle = action.subtitle,
+                cancelLabel = action.cancelLabel,
+                callback = callback,
+            )
+        } catch (_: Exception) {
+            // Service lookup and native presentation can both fail synchronously.
+            callback.onUnavailable()
+        }
     }
 
     /** Platform callbacks arrive on the main thread; the buffered channel keeps every effect. */
@@ -228,22 +247,32 @@ internal class AddFriendViewModel(
         viewModelScope.launch {
             when (val result = sendFriendRequest(UserId(target.user.id))) {
                 is AppResult.Success -> {
-                    setRequestStatus(target.user.id, OutgoingRequestStatus.Sent)
-                    val effect = when (result.data) {
-                        FriendRequestOutcome.RequestSent -> AddFriendEffect.RequestSent(target.user.nickname)
-                        FriendRequestOutcome.BecameFriends -> AddFriendEffect.NowFriends(target.user.nickname)
+                    val (status, effect) = when (result.data) {
+                        FriendRequestOutcome.RequestSent ->
+                            OutgoingRequestStatus.Sent to AddFriendEffect.RequestSent(target.user.nickname)
+                        FriendRequestOutcome.BecameFriends ->
+                            OutgoingRequestStatus.Friends to AddFriendEffect.NowFriends(target.user.nickname)
                     }
+                    setRequestStatus(target.user.id, status)
                     _effects.send(effect)
                 }
                 is AppResult.Failure -> {
                     // Nothing left to send for these: show the row as done instead of offering a retry.
                     val nothingToSend = result.error == FriendError.AlreadyFriends ||
                         result.error == FriendError.RequestAlreadySent
-                    setRequestStatus(
-                        target.user.id,
-                        if (nothingToSend) OutgoingRequestStatus.Sent else OutgoingRequestStatus.NotSent,
+                    val requestStatus = when (result.error) {
+                        FriendError.AlreadyFriends -> OutgoingRequestStatus.Friends
+                        FriendError.RequestAlreadySent -> OutgoingRequestStatus.Sent
+                        else -> OutgoingRequestStatus.NotSent
+                    }
+                    setRequestStatus(target.user.id, requestStatus)
+                    _effects.send(
+                        if (nothingToSend) {
+                            AddFriendEffect.ShowInfo(result.error)
+                        } else {
+                            AddFriendEffect.ShowError(result.error)
+                        },
                     )
-                    _effects.send(AddFriendEffect.ShowError(result.error))
                 }
             }
         }

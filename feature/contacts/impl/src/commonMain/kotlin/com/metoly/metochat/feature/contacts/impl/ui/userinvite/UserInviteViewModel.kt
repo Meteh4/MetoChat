@@ -108,7 +108,15 @@ internal class UserInviteViewModel(
                         else -> InviteRequestStatus.NotSent
                     }
                     mutableState.update { it.copy(requestStatus = requestStatus) }
-                    _effects.send(UserInviteEffect.ShowError(result.error))
+                    _effects.send(
+                        if (result.error == FriendError.AlreadyFriends ||
+                            result.error == FriendError.RequestAlreadySent
+                        ) {
+                            UserInviteEffect.ShowInfo(result.error)
+                        } else {
+                            UserInviteEffect.ShowError(result.error)
+                        },
+                    )
                 }
             }
         }

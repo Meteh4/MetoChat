@@ -51,15 +51,16 @@ class MyQrCodeViewModelTest {
     }
 
     @Test
-    fun missingProfileKeepsTheColdStartLoadingState() = runTest(dispatcher) {
+    fun missingProfileMovesFromColdStartLoadingToUnavailable() = runTest(dispatcher) {
         val viewModel = MyQrCodeViewModel(
             ObserveCurrentUserProfileUseCase(FakeUserRepository()),
         )
+        assertTrue(viewModel.state.value.isLoading)
         backgroundScope.launch { viewModel.state.collect {} }
 
         advanceUntilIdle()
 
-        assertTrue(viewModel.state.value.isLoading)
+        assertFalse(viewModel.state.value.isLoading)
         assertNull(viewModel.state.value.link)
         assertNull(viewModel.state.value.qr)
     }

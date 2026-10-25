@@ -148,15 +148,35 @@ class UserInviteViewModelTest {
     }
 
     @Test
-    fun alreadyFriendsCompletesWithTheRightLabelState() = runTest(dispatcher) {
+    fun alreadyFriendsCompletesWithAnInformationalOutcome() = runTest(dispatcher) {
         friends.sendResult = AppResult.Failure(FriendError.AlreadyFriends)
-        val (viewModel, _) = createViewModel("jane")
+        val (viewModel, effects) = createViewModel("jane")
         advanceUntilIdle()
 
         viewModel.onAction(UserInviteAction.SendRequestClicked)
         advanceUntilIdle()
 
         assertEquals(InviteRequestStatus.Friends, viewModel.state.value.requestStatus)
+        assertEquals(
+            listOf<UserInviteEffect>(UserInviteEffect.ShowInfo(FriendError.AlreadyFriends)),
+            effects,
+        )
+    }
+
+    @Test
+    fun requestAlreadySentCompletesWithAnInformationalOutcome() = runTest(dispatcher) {
+        friends.sendResult = AppResult.Failure(FriendError.RequestAlreadySent)
+        val (viewModel, effects) = createViewModel("jane")
+        advanceUntilIdle()
+
+        viewModel.onAction(UserInviteAction.SendRequestClicked)
+        advanceUntilIdle()
+
+        assertEquals(InviteRequestStatus.RequestSent, viewModel.state.value.requestStatus)
+        assertEquals(
+            listOf<UserInviteEffect>(UserInviteEffect.ShowInfo(FriendError.RequestAlreadySent)),
+            effects,
+        )
     }
 
     @Test

@@ -10,6 +10,10 @@ internal object QrReedSolomon {
         version: Int,
         level: QrErrorCorrectionLevel,
     ): ByteArray {
+        val expectedDataCodewords = QrCapacity.dataCodewords(version, level)
+        require(data.size == expectedDataCodewords) {
+            "Version $version ${level.name} requires $expectedDataCodewords data codewords, got ${data.size}"
+        }
         val numBlocks = QrCapacity.blockCount(version, level)
         val eccLen = QrCapacity.eccCodewordsPerBlock(version, level)
         val rawCodewords = QrCapacity.rawDataModules(version) / 8
@@ -39,6 +43,9 @@ internal object QrReedSolomon {
                     result[resultIndex++] = blocks[j][i]
                 }
             }
+        }
+        check(resultIndex == rawCodewords) {
+            "Interleaving produced $resultIndex of $rawCodewords required codewords"
         }
         return result
     }

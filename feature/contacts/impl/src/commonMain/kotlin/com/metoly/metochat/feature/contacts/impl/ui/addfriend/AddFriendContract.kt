@@ -47,7 +47,7 @@ internal data class FoundUserUi(
 )
 
 @Serializable
-internal enum class OutgoingRequestStatus { NotSent, Sending, Sent }
+internal enum class OutgoingRequestStatus { NotSent, Sending, Sent, Friends }
 
 @Immutable
 @Serializable
@@ -112,6 +112,10 @@ internal sealed interface AddFriendEffect {
 
     @Serializable
     data object RequestRejected : AddFriendEffect
+
+    /** The requested relationship state already exists, so no retry or alarm is needed. */
+    @Serializable
+    data class ShowInfo(val reason: FriendError) : AddFriendEffect
 
     @Serializable
     data class ShowError(val error: FriendError) : AddFriendEffect

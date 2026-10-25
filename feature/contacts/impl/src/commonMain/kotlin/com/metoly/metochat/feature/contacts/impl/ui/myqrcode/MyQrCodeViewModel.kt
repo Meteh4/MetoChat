@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -24,9 +25,9 @@ internal class MyQrCodeViewModel(observeCurrentUserProfile: ObserveCurrentUserPr
 
     val state: StateFlow<MyQrCodeUiState> = observeCurrentUserProfile()
         .map { profile ->
-            // Room emits null before its first cached/remote row; keep the loading pane instead of
-            // flashing a false "not ready" state during cold start or an offline database open.
-            if (profile == null) return@map MyQrCodeUiState(isLoading = true)
+            // Null is a completed repository snapshot with no usable profile. Loading is modelled
+            // separately by onStart, so an offline/missing profile can never leave an endless spinner.
+            if (profile == null) return@map MyQrCodeUiState(isLoading = false)
             val link = UserInviteLink.build(profile.username)
             if (link == null) {
                 MyQrCodeUiState(isLoading = false)
@@ -40,6 +41,7 @@ internal class MyQrCodeViewModel(observeCurrentUserProfile: ObserveCurrentUserPr
                 )
             }
         }
+        .onStart { emit(MyQrCodeUiState(isLoading = true)) }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),

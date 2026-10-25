@@ -120,6 +120,8 @@ internal fun AddFriendDestination(
                     )
                 AddFriendEffect.RequestRejected ->
                     toastState.show(getString(Res.string.add_friend_message_request_rejected))
+                is AddFriendEffect.ShowInfo ->
+                    toastState.show(getString(effect.reason.message()), MetoToastKind.Info)
                 is AddFriendEffect.ShowError -> toastState.show(getString(effect.error.message()), MetoToastKind.Error)
                 is AddFriendEffect.OpenInvite -> onOpenInvite(effect.handle)
                 AddFriendEffect.InvalidQrCode ->

@@ -41,9 +41,12 @@ internal class DeepLinkRoutes {
         return true
     }
 
-    /** Called by the shell once it showed the stack; the next link is handled on its own. */
-    fun consume() {
-        requested.value = null
+    /**
+     * Called by the shell once it showed [stack]. Compare-and-set prevents a newer URL that arrived
+     * during navigation from being erased by completion of the older one.
+     */
+    fun consume(stack: List<NavKey>) {
+        requested.compareAndSet(stack, null)
     }
 
     private fun stackOf(url: String): List<NavKey>? {

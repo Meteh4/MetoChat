@@ -114,15 +114,26 @@
 | Check | Expected evidence |
 | --- | --- |
 | Link builder/parser unit tests | canonicalization, bare handle, query/fragment, malformed escapes, limits |
-| QR unit tests | two complete reference matrices, deterministic output, finder/timing structure, capacity/error level |
-| Add friend ViewModel tests | pasted link, valid/invalid scan, permission denial, unavailable scanner, double-tap guard |
-| Personal QR ViewModel tests | profile → canonical link + matrix, unavailable profile, copy/share parity |
-| Invite ViewModel tests | confirmation before send, invalid/not-found/self, one send, retryable failure |
-| Deep-link tests | valid and malformed user synthetic stacks; auth/chat behavior unchanged |
+| QR unit tests | invite matrices; deterministic output; pixel geometry; v10/27/40 independent fingerprints; all capacity/block partitions |
+| Add friend ViewModel tests | pasted/valid/invalid scan; denial/unavailable; startup exception; duplicate start and racing-terminal guards |
+| Personal QR ViewModel tests | explicit loading → ready/unavailable; canonical matrix; copy/share parity |
+| Invite ViewModel tests | confirmation; invalid/not-found/self; one send; retry; informational idempotent outcomes |
+| Deep-link tests | user/auth/chat/request stacks; malformed input; race-safe consumption of newer warm links |
 | Resource/manifest checks | Android user host + scanner metadata; iOS camera reason; English Compose copy |
 | Manual mobile QA | physical Android and iPhone: cold/warm link, first permission, denial/settings, scan at glare/distance |
 
+## 6. Production-hardening follow-up
+
+The follow-up pass added integer physical-pixel QR layout tests; complete version-40 encoder capacity
+and high-version golden coverage; synchronous-start and first-terminal-wins scanner guards; iOS
+setup, background, interruption, rotation, restricted-permission and dismissal handling; duplicate
+share protection and robust iPad presentation; explicit profile-unavailable UI; informational
+idempotent request outcomes; scroll-safe state panes; expanded state/200%-text previews; race-safe
+deep-link consumption; and reproducible release-build commands. The physical-device matrix is maintained in
+[`docs/qa/qr-user-invites-release-checklist.md`](../qa/qr-user-invites-release-checklist.md).
+
 The Linux agent workspace cannot run Xcode or obtain the Gradle distribution host, so final release
-QA must still build all targets and exercise physical cameras. Pure Kotlin QR/link vectors were
-compiled and executed locally in the workspace, and all generated QR payloads in the verification
-set decoded successfully with an independent OpenCV reader.
+QA must still build all targets and exercise physical cameras. Pure Kotlin QR/link vectors from the
+initial pass were compiled and executed locally, and all generated QR payloads in that verification
+set decoded successfully with an independent OpenCV reader. Documentation is not treated as a
+substitute for successful release builds or physical Android/iPhone/iPad sign-off.

@@ -75,6 +75,9 @@ internal object QrSymbolBuilder {
             }
             right -= 2
         }
+        check(bitIndex == codewords.size * 8) {
+            "QR matrix accepted $bitIndex of ${codewords.size * 8} required data bits"
+        }
     }
 
     private fun drawFinder(x: Int, y: Int, size: Int, set: (Int, Int, Boolean) -> Unit) {

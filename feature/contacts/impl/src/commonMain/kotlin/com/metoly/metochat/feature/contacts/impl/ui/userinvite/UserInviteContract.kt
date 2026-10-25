@@ -47,6 +47,10 @@ internal sealed interface UserInviteEffect {
     @Serializable
     data class NowFriends(val handle: String) : UserInviteEffect
 
+    /** An idempotent server outcome: the requested relationship state already exists. */
+    @Serializable
+    data class ShowInfo(val reason: FriendError) : UserInviteEffect
+
     @Serializable
     data class ShowError(val error: FriendError) : UserInviteEffect
 }

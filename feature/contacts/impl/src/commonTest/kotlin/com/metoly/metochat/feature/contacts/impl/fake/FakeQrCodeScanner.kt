@@ -5,7 +5,19 @@ package com.metoly.metochat.feature.contacts.impl.fake
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.core.domain.qrcode.QrCodeScannerCallback
 
-class FakeQrCodeScanner(override var isAvailable: Boolean = true) : QrCodeScanner {
+class FakeQrCodeScanner(isAvailable: Boolean = true) : QrCodeScanner {
+    private var available: Boolean = isAvailable
+    override var isAvailable: Boolean
+        get() {
+            availabilityError?.let { throw it }
+            return available
+        }
+        set(value) {
+            available = value
+        }
+
+    var availabilityError: Exception? = null
+    var startError: Exception? = null
     var starts: Int = 0
         private set
     var accentArgb: Long? = null
@@ -22,10 +34,18 @@ class FakeQrCodeScanner(override var isAvailable: Boolean = true) : QrCodeScanne
         starts++
         this.accentArgb = accentArgb
         this.callback = callback
+        startError?.let { throw it }
     }
 
     fun code(value: String) {
         callback?.onCode(value)
+        callback = null
+    }
+
+    fun codeThenUnavailable(value: String) {
+        val current = callback
+        current?.onCode(value)
+        current?.onUnavailable()
         callback = null
     }
 

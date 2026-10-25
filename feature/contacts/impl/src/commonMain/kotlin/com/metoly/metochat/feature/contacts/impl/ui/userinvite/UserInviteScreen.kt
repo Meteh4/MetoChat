@@ -13,9 +13,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
@@ -83,6 +86,10 @@ internal fun UserInviteDestination(
                     getString(Res.string.add_friend_message_now_friends, effect.handle),
                     MetoToastKind.Success,
                 )
+                is UserInviteEffect.ShowInfo -> toastState.show(
+                    getString(effect.reason.message()),
+                    MetoToastKind.Info,
+                )
                 is UserInviteEffect.ShowError -> toastState.show(
                     getString(effect.error.message()),
                     MetoToastKind.Error,
@@ -116,9 +123,15 @@ internal fun UserInviteScreen(
         modifier = modifier,
     ) {
         val motion = MaterialTheme.motionScheme
+        val scrollState = rememberScrollState()
+        LaunchedEffect(state.status) { scrollState.scrollTo(0) }
         AnimatedContent(
             targetState = state.status,
-            modifier = Modifier.fillMaxWidth().weight(1f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+                .verticalScroll(scrollState)
+                .padding(bottom = MetoSpacing.xxxl),
             transitionSpec = {
                 (fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec(), initialScale = 0.96f)) togetherWith
                     (fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec(), targetScale = 0.96f))
