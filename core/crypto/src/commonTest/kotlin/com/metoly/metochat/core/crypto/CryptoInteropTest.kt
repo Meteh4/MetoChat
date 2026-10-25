@@ -180,6 +180,47 @@ public class CryptoInteropTest {
         assertEquals(TrustDecision.Unknown, platform.trustDevice(fingerprint))
     }
 
+    /**
+     * The same wire format, produced by an implementation that shares no code with this module:
+     * `tools/e2ee-vectors/reference.py` (Python `cryptography`) sealed this ciphertext for the
+     * private key below. If this test passes, the format is not merely self-consistent — a second
+     * implementation derives the same HKDF key from the same bytes, reads the same header as
+     * associated data and agrees on the fingerprint. Regenerate the vectors with that script.
+     */
+    @Test
+    public fun opensACiphertextFromAnIndependentImplementation() = runTest {
+        val device = CryptoPlatform()
+        device.importKeyBundle(
+            """{"version":1,"deviceId":"00000000-0000-4000-8000-000000000000",""" +
+                """"publicKey":"$VECTOR_RECEIVER_PUBLIC_KEY",""" +
+                """"privateKey":"$VECTOR_RECEIVER_PRIVATE_KEY",""" +
+                """"createdAt":"2026-10-26T00:00:00Z"}""",
+        )
+
+        val opened = device.decryptSession(
+            EncryptedMessage(
+                ciphertext = VECTOR_CIPHERTEXT,
+                nonce = VECTOR_NONCE,
+                senderKeyId = VECTOR_SENDER_KEY_ID,
+            ),
+            expectedSenderKeys = listOf(VECTOR_SENDER_PUBLIC_KEY),
+        )
+        assertEquals(VECTOR_PLAINTEXT, opened.decodeToString())
+
+        // The same row is refused when the conversation is pinned to another key.
+        val wrongPin = assertFailsWith<CryptoException> {
+            device.decryptSession(
+                EncryptedMessage(
+                    ciphertext = VECTOR_CIPHERTEXT,
+                    nonce = VECTOR_NONCE,
+                    senderKeyId = VECTOR_SENDER_KEY_ID,
+                ),
+                expectedSenderKeys = listOf(VECTOR_RECEIVER_PUBLIC_KEY),
+            )
+        }
+        assertEquals(CryptoError.KeyUntrusted, wrongPin.error)
+    }
+
     @Test
     public fun fingerprintOf_isStableAndDistinguishing() = runTest {
         val first = device()
@@ -190,5 +231,23 @@ public class CryptoInteropTest {
         assertEquals(32, first.fingerprintOf(keyA).length)
         assertEquals(first.fingerprintOf(keyA), second.fingerprintOf(keyA))
         assertNotEquals(first.fingerprintOf(keyA), first.fingerprintOf(keyB))
+    }
+
+    private companion object {
+        // --- Known-answer vectors from tools/e2ee-vectors/reference.py --------------------------
+        // The scalar is a fixed test value; no device ever uses it.
+        const val VECTOR_RECEIVER_PRIVATE_KEY =
+            "ERERERERERERERERERERERERERERERERERERERERERE"
+        const val VECTOR_RECEIVER_PUBLIC_KEY =
+            "BAIX5hfwtkQ5KCePlpmeaaI6TywVK99tbN9m5bgCgtTtGUp968uXcS0t2jyoWqh2Wlb0X8dYWZZS8ol8ZTBuV5Q"
+        const val VECTOR_SENDER_PUBLIC_KEY =
+            "BNZak5d8qj0bCBhS_1ennkZfFmBXcwS66tUF3TpIWJzzUBheiVNy32Ih6joTdVfkc_3bZ1XwW9UHw8Uz_OnJEoU"
+        const val VECTOR_PLAINTEXT = "MetoChat E2EE cross-implementation vector"
+        const val VECTOR_CIPHERTEXT =
+            "AEEEUadYCDOJjqGxg8vXNQpAmQeMbvHB4Y6XDNdoMDXyXn0BEFInErC1p8_wgWhUhphKlOaDHtrEbnNg-p2D" +
+                "SnqBoQBBBNZak5d8qj0bCBhS_1ennkZfFmBXcwS66tUF3TpIWJzzUBheiVNy32Ih6joTdVfkc_3bZ1XwW9UHw8U" +
+                "z_OnJEoUxVXRIqNmc01VOWp7RA66zhBSbiBqumfrmEKoAAo_2gkwNiSA84ZKUKjBd2qL2tWnSaGA_KH16L-I"
+        const val VECTOR_NONCE = "AAECAwQFBgcICQoL"
+        const val VECTOR_SENDER_KEY_ID = "6FC66A90486171CA69B512BE185D66A7"
     }
 }

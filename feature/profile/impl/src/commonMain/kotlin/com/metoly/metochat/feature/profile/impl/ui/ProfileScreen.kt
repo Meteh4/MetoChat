@@ -49,6 +49,7 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.layout.LocalMetoBottomBarInset
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
+import com.metoly.metochat.core.domain.message.usecase.RestoreKeysUseCase
 import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.core.ui.file.rememberSaveFileAs
@@ -63,6 +64,7 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_sa
 import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_saved_toast
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_code_sent
 import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_created_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_restore_success_toast
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_photo_too_large
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_sign_out
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_hidden_by_system
@@ -89,7 +91,9 @@ internal fun ProfileDestination(
     val scope = rememberCoroutineScope()
     // E2EE key backup (ADR 0048 §2.9): the sealing happens on the device, inside the use case.
     val backupKeysUseCase = koinInject<BackupKeysUseCase>()
+    val restoreKeysUseCase = koinInject<RestoreKeysUseCase>()
     var showKeyBackup by rememberSaveable { mutableStateOf(false) }
+    var showKeyRestore by rememberSaveable { mutableStateOf(false) }
     // Asked from the settings, right where the user sees that notifications are off (R-UI-*).
     val requestNotifications = rememberPermissionRequest(AppPermission.Notifications) { granted ->
         viewModel.onAction(ProfileAction.NotificationPermissionAnswered(granted))
@@ -193,6 +197,7 @@ internal fun ProfileDestination(
             onOpenDevices = onOpenDevices,
             blockedUsersViewModel = koinViewModel<BlockedUsersViewModel>(),
             onOpenKeyBackup = { showKeyBackup = true },
+            onOpenKeyRestore = { showKeyRestore = true },
         )
     }
 
@@ -208,6 +213,26 @@ internal fun ProfileDestination(
                     scope.launch {
                         toastState.show(
                             getString(Res.string.profile_e2ee_backup_created_toast),
+                            MetoToastKind.Success,
+                        )
+                    }
+                },
+            )
+        }
+    }
+
+    if (showKeyRestore) {
+        Dialog(
+            onDismissRequest = { showKeyRestore = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
+            KeyRestoreScreen(
+                restoreKeysUseCase = restoreKeysUseCase,
+                onRestored = {
+                    showKeyRestore = false
+                    scope.launch {
+                        toastState.show(
+                            getString(Res.string.profile_e2ee_restore_success_toast),
                             MetoToastKind.Success,
                         )
                     }
@@ -236,6 +261,7 @@ internal fun ProfileScreen(
     onOpenDevices: () -> Unit,
     blockedUsersViewModel: BlockedUsersViewModel,
     onOpenKeyBackup: () -> Unit = {},
+    onOpenKeyRestore: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val bottomBarInset = LocalMetoBottomBarInset.current
@@ -257,6 +283,7 @@ internal fun ProfileScreen(
             onOpenDevices = onOpenDevices,
             onOpenRetention = { onAction(ProfileAction.OpenRetentionClicked) },
             onOpenKeyBackup = onOpenKeyBackup,
+            onOpenKeyRestore = onOpenKeyRestore,
             bottomBarInset = bottomBarInset,
             modifier = Modifier.fillMaxSize().metoBackdropSource(profileBackdrop),
         )
@@ -304,6 +331,7 @@ private fun ProfilePage(
     onOpenDevices: () -> Unit,
     onOpenRetention: () -> Unit,
     onOpenKeyBackup: () -> Unit,
+    onOpenKeyRestore: () -> Unit = {},
     bottomBarInset: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -328,6 +356,7 @@ private fun ProfilePage(
                 onOpenDevices = onOpenDevices,
                 onOpenRetention = { onAction(ProfileAction.OpenRetentionClicked) },
                 onOpenKeyBackup = onOpenKeyBackup,
+                onOpenKeyRestore = onOpenKeyRestore,
             )
             Spacer(Modifier.height(MetoSpacing.xl))
             // A backlog used to be visible only inside a chat (ADR 0041, B-11): here it is one tap

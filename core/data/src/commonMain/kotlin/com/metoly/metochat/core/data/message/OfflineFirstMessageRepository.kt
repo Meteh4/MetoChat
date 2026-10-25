@@ -150,7 +150,7 @@ internal class OfflineFirstMessageRepository(
 
         /**
          * The sealed copy of each outgoing message (ADR 0048), so a network retry re-sends the same
-         * ciphertext instead of advancing the ratchet again for a message the peer already has.
+         * ciphertext instead of re-sealing a message the peer already has.
          */
         val sealed = MutableStateFlow<Map<ClientMessageId, MessageContent.Encrypted>>(emptyMap())
 

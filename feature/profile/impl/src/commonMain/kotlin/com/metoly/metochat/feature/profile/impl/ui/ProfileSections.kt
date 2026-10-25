@@ -121,6 +121,7 @@ internal fun ProfileSettingsGroup(
     onOpenDevices: () -> Unit,
     onOpenRetention: () -> Unit,
     onOpenKeyBackup: () -> Unit = {},
+    onOpenKeyRestore: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -190,6 +191,14 @@ internal fun ProfileSettingsGroup(
             icon = MetoIcons.Lock,
             tint = MetoSettingColors.Privacy,
             supportingText = stringResource(Res.string.profile_e2ee_backup_subtitle),
+            enabled = !state.isSigningOut && !state.isDeletingAccount,
+        )
+        MetoDisclosureRow(
+            title = stringResource(Res.string.profile_e2ee_restore_title),
+            onClick = onOpenKeyRestore,
+            icon = MetoIcons.History,
+            tint = MetoSettingColors.Privacy,
+            supportingText = stringResource(Res.string.profile_e2ee_restore_subtitle),
             enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
         MetoDisclosureRow(

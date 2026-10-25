@@ -340,4 +340,12 @@
     <string name="profile_e2ee_create_backup">Create backup</string>
     <string name="profile_e2ee_backup_created_toast">Key backup saved</string>
     <string name="profile_e2ee_backup_warning">If you lose the backup password you lose access to your encrypted messages. MetoChat does not store your password.</string>
+    <string name="profile_e2ee_restore_title">Restore encrypted keys</string>
+    <string name="profile_e2ee_restore_subtitle">Read your encrypted messages again after a reinstall or on a new device.</string>
+    <string name="profile_e2ee_restore_password_label">Backup password</string>
+    <string name="profile_e2ee_restore_password_placeholder">The password you chose when backing up</string>
+    <string name="profile_e2ee_restore_action">Restore keys</string>
+    <string name="profile_e2ee_restore_wrong_password">That password does not open the backup.</string>
+    <string name="profile_e2ee_restore_no_backup">This account has no key backup yet.</string>
+    <string name="profile_e2ee_restore_success_toast">Keys restored</string>
 </resources>

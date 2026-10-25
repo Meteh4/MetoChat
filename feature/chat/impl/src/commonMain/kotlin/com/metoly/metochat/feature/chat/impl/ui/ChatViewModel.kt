@@ -487,10 +487,10 @@ internal class ChatViewModel(
     /**
      * Plaintext of the messages decrypted on this screen, keyed by message id and ciphertext.
      *
-     * The cache is not an optimisation: a Double Ratchet message key is deleted once used
-     * (ADR 0048), so decrypting the same row twice would fail the second time. Every emission of
-     * the timeline re-runs this mapping, and only a new ciphertext (an edit or a resend) is worth
-     * another attempt.
+     * Decryption is stateless and repeatable (ADR 0048 — no ratchet state to burn), so this cache
+     * is an optimisation: every emission of the timeline re-runs the mapping, and only a new
+     * ciphertext (an edit or a resend) is worth another pass. Keying on the ciphertext is what
+     * keeps a *replaced* row from showing the previous plaintext.
      */
     private val decryptedContents = mutableMapOf<String, Pair<String, MessageContent>>()
 

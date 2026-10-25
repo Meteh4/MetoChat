@@ -15,14 +15,14 @@ import dev.whyoleg.cryptography.algorithms.SHA256
 import dev.whyoleg.cryptography.random.CryptographyRandom
 
 /**
- * The primitives MetoChat's Double Ratchet is built from (ADR 0048).
+ * The primitives MetoChat's message sealing is built from (ADR 0048).
  *
  * This module does not implement cryptography itself: every operation is delegated to
  * [CryptographyProvider.Default], which is the platform's own audited implementation —
  * JCA/Conscrypt on Android, CryptoKit/CommonCrypto on iOS, JCA on the Desktop JVM. The algorithm
  * choice is made once, here:
  *
- * - **ECDH on NIST P-256** for the Diffie-Hellman ratchet. Signal uses X25519; P-256 is used
+ * - **ECDH on NIST P-256** for key agreement. Signal uses X25519; P-256 is used
  *   because it is the curve every target provider supports (Android's Conscrypt exposes XDH only
  *   from API 33, so P-256 keeps API 24 devices working).
  * - **HKDF-SHA256** for the root, chain and message key schedule.

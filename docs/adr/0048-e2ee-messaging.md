@@ -150,6 +150,11 @@ Exported data contains ciphertext only; plaintext is not exportable from the ser
 - `core:crypto` is a real implementation over `cryptography-kotlin` (no `expect/actual` stubs):
   `CryptoInteropTest` drives two devices through seal/open, tampering, unpinned-key refusal, backup
   and restore on Android, iOS and Desktop.
+- The wire format is checked against a second, independent implementation:
+  `tools/e2ee-vectors/reference.py` (Python `cryptography`) seals a message for a fixed test key and
+  `CryptoInteropTest.opensACiphertextFromAnIndependentImplementation` opens that exact ciphertext.
+  A change to the key schedule, the associated data or the fingerprint breaks that test, not just a
+  self-consistent one.
 - Dual-write: `send_message` (legacy) and `send_encrypted_message` (new) coexist; a conversation
   with history keeps its format.
 - `MessageContent.Encrypted` exists in the domain model; the chat screen decrypts off the main
@@ -166,4 +171,7 @@ Exported data contains ciphertext only; plaintext is not exportable from the ser
 - **Media E2EE**: seal file bytes in Storage with a per-file key carried in the message.
 - **Group chats**: sender keys for the group session (schema already sketched in
   `20261112120000_e2ee_group_sessions.sql`), currently groups stay plaintext.
+- **Safety-number dialog entry point**: the dialog and `VerifySafetyNumberUseCase` exist, but no
+  chat-screen action opens it yet — the pins already refuse a substituted key, so this is the
+  user-facing badge only.
 - **Security sign-off** by security-architect and security-appsec-engineer before merge to `main`.

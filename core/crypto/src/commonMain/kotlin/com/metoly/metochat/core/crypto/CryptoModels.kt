@@ -54,9 +54,9 @@ public data class DeviceIdentity(
  */
 @Serializable
 public data class EncryptedMessage(
-    /** Base64-encoded ciphertext (double-ratchet encrypted payload). */
+    /** Base64-encoded ciphertext: the sealed payload plus its key header (ADR 0048). */
     val ciphertext: String,
-    /** Base64-encoded nonce / IV used by the symmetric ratchet. */
+    /** Base64-encoded AES-GCM IV (12 bytes); also the HKDF salt of the message key. */
     val nonce: String,
     /** Base64-encoded sender identity public key fingerprint for session lookup. */
     val senderKeyId: String,

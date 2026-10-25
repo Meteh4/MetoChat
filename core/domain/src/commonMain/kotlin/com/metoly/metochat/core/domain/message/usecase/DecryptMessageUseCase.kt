@@ -18,7 +18,7 @@ import kotlinx.coroutines.withContext
 /**
  * Decrypts an [MessageContent.Encrypted] message into plaintext [MessageContent.Text].
  *
- * Runs off the main thread ([dispatcher]) because Double Ratchet decryption is CPU-bound.
+ * Runs off the main thread ([dispatcher]): opening a message is ECDH + HKDF + AES-GCM.
  * Returns [MessageError.DecryptionFailed] when the ciphertext is corrupt, was sealed for another
  * device, or this device has no identity key yet, and [MessageError.KeyUntrusted] when the sender's
  * device key is not the one the conversation is pinned to.
