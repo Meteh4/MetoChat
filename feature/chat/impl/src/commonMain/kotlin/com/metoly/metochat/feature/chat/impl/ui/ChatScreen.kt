@@ -18,8 +18,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -55,8 +55,8 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import co.touchlab.kermit.Logger
-import com.metoly.metochat.core.designsystem.component.MetoGlassFab
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
+import com.metoly.metochat.core.designsystem.component.MetoGlassFab
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -130,9 +130,9 @@ import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchResults
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageCallbacks
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageList
-import com.metoly.metochat.feature.chat.impl.ui.component.MessageSelectionTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListPlaceholder
+import com.metoly.metochat.feature.chat.impl.ui.component.MessageSelectionTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.SeenBySheet
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
@@ -158,6 +158,7 @@ import com.metoly.metochat.feature.chat.impl.ui.sticker.editor.StickerEditorScre
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.openFileWithDefaultApplication
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getPluralString
@@ -166,7 +167,6 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
-import kotlin.time.Duration.Companion.milliseconds
 
 /** Shows the scroll-to-bottom button once the newest rows are this far out of view. */
 private const val SCROLL_TO_BOTTOM_THRESHOLD = 3
@@ -1058,6 +1058,8 @@ private suspend fun ChatEffect.message(): String = when (this) {
     is ChatEffect.RestoreComposerDraft, ChatEffect.ChatDeleted, is ChatEffect.ConversationMuteChanged,
     is ChatEffect.StickerSaved, is ChatEffect.StickerAddedToPack, is ChatEffect.StickersImported,
     ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked, is ChatEffect.RequestForward,
+    // The E2EE effects are toasted by the screen (see the handler above), not reported as text.
+    is ChatEffect.ShowDecryptionError, is ChatEffect.KeyUntrusted,
     -> ""
 }
 
