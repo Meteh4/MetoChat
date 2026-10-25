@@ -4,6 +4,7 @@ package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.getOrNull
+import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
@@ -55,6 +56,7 @@ class OfflineFirstMessageRepositoryLinkPreviewTest {
         OfflineFirstMessageRepository(
             remote = remote,
             media = media,
+            crypto = CryptoPlatform,
             preparer = MessagePreparer(
                 files = files,
                 imageCompressor = PassThroughImageCompressor,

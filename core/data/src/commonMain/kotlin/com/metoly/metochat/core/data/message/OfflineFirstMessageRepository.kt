@@ -148,6 +148,12 @@ internal class OfflineFirstMessageRepository(
         /** Fair (FIFO) lock: one `send_message` at a time keeps the user's order on the server. */
         val sendMutex = Mutex()
 
+        /**
+         * The sealed copy of each outgoing message (ADR 0048), so a network retry re-sends the same
+         * ciphertext instead of advancing the ratchet again for a message the peer already has.
+         */
+        val sealed = MutableStateFlow<Map<ClientMessageId, MessageContent.Encrypted>>(emptyMap())
+
         val deliveries = MutableStateFlow<Map<ClientMessageId, Delivery>>(emptyMap())
         val jobs = MutableStateFlow<Map<ClientMessageId, Job>>(emptyMap())
 
@@ -260,14 +266,9 @@ internal class OfflineFirstMessageRepository(
             ?.linkPreview
             ?.let(MessageLinks::sanitizePreview)
 
-        // E2EE: encrypt content before showing optimistically (ADR 0048).
-        // New conversations are E2EE-only; legacy conversations keep plaintext.
-        val isE2ee = isE2eeConversation(conversationId)
-        val outgoingContent: MessageContent = if (isE2ee) {
-            encryptContentForSending(conversationId, userId, draft)
-        } else {
-            plan?.content ?: preparer.previewContent(draft)
-        }
+        // Shown optimistically as composed; an E2EE conversation is sealed at commit time
+        // (ADR 0048), where the peer key can be read — and never sent in the clear.
+        val outgoingContent: MessageContent = plan?.content ?: preparer.previewContent(draft)
         val message = OutgoingMessage(
             clientId = clientId,
             conversationId = conversationId,
@@ -284,34 +285,31 @@ internal class OfflineFirstMessageRepository(
         deliver(store, clientId)
     }
 
-    /** Encrypts [draft] content for E2EE sending; falls back to plaintext on crypto failure. */
-    private fun encryptContentForSending(
-        conversationId: ConversationId,
-        userId: String,
-        draft: MessageDraft,
-    ): MessageContent {
-        val text = (draft as? MessageDraft.Text)?.text ?: return draft.content
-        val remotePublicKey = peerPublicKey(conversationId, userId) ?: return draft.content
-        val plaintext = text.encodeToByteArray()
+    /**
+     * Seals the text of [draft] for [conversationId] (ADR 0048). `null` when this content kind is
+     * not sealed yet (only text is), when no session exists, or when encryption fails — the caller
+     * then fails the message instead of sending it in the clear.
+     */
+    private suspend fun sealDraft(conversationId: ConversationId, draft: MessageDraft?): MessageContent.Encrypted? {
+        val text = (draft as? MessageDraft.Text)?.text ?: return null
+        val remotePublicKey = peerPublicKey(conversationId) ?: return null
         return runCatching {
-            val encrypted = crypto.encryptSession(remotePublicKey, plaintext)
+            val encrypted = crypto.encryptSession(remotePublicKey, text.encodeToByteArray())
             MessageContent.Encrypted(
                 ciphertext = encrypted.ciphertext,
                 nonce = encrypted.nonce,
                 senderKeyId = encrypted.senderKeyId,
             )
-        }.getOrDefault(draft.content)
+        }.getOrNull()
     }
 
     /** Returns the peer's device public key (Base64) for [conversationId], or null if not E2EE yet. */
-    private fun peerPublicKey(conversationId: ConversationId, userId: String): String? {
-        val metadataKey = "e2ee_peer_key:${conversationId.value}"
-        return metadata.get(metadataKey)
-    }
+    private suspend fun peerPublicKey(conversationId: ConversationId): String? =
+        metadata.get(E2EE_PEER_KEY_PREFIX + conversationId.value)
 
     /** True when [conversationId] is an E2EE conversation (peer key already exchanged). */
-    private fun isE2eeConversation(conversationId: ConversationId): Boolean =
-        peerPublicKey(conversationId, owner.userId.value.orEmpty()) != null
+    private suspend fun isE2eeConversation(conversationId: ConversationId): Boolean =
+        peerPublicKey(conversationId) != null
 
     override fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId) {
         val store = existingStore(conversationId) ?: return
@@ -792,16 +790,15 @@ internal class OfflineFirstMessageRepository(
                 persist(store, clientId)
                 val replyToId = store.deliveries.value[clientId]?.replyTo?.messageId?.value
                 val poll = plan.poll
-                if (poll != null) {
-                    remote.createPoll(store.conversationId.value, clientId.value, poll.copy(replyToId = replyToId))
-                } else if (isE2eeConversation(store.conversationId)) {
-                    val encrypted = store.outgoing.value.firstOrNull { it.clientId == clientId }?.content
-                        as? MessageContent.Encrypted
-                    // An E2EE conversation never carries plaintext: when encryption did not happen
-                    // (no session, crypto failure, or a kind E2EE does not cover yet) the message
-                    // fails visibly instead of leaking its content to the server.
-                    if (encrypted == null) {
-                        log.w { "E2EE conversation: content is not encrypted, refusing to send" }
+                if (isE2eeConversation(store.conversationId)) {
+                    // An E2EE conversation never carries plaintext: only sealed content is sent,
+                    // and a kind that cannot be sealed yet (polls, media) fails visibly rather
+                    // than leaking its content to the server.
+                    val sealedContent = store.sealed.value[clientId]
+                        ?: sealDraft(store.conversationId, store.deliveries.value[clientId]?.draft)
+                            ?.also { copy -> store.sealed.update { it + (clientId to copy) } }
+                    if (poll != null || sealedContent == null) {
+                        log.w { "E2EE conversation: content could not be sealed, refusing to send" }
                         fail(store, clientId, MessageError.EncryptionFailed)
                         return
                     }
@@ -809,11 +806,13 @@ internal class OfflineFirstMessageRepository(
                         store.conversationId.value,
                         clientId.value,
                         SendEncryptedMessageRequestDto(
-                            ciphertext = encrypted.ciphertext,
-                            nonce = encrypted.nonce,
-                            senderKeyId = encrypted.senderKeyId,
+                            ciphertext = sealedContent.ciphertext,
+                            nonce = sealedContent.nonce,
+                            senderKeyId = sealedContent.senderKeyId,
                         ),
                     )
+                } else if (poll != null) {
+                    remote.createPoll(store.conversationId.value, clientId.value, poll.copy(replyToId = replyToId))
                 } else {
                     remote.sendMessage(store.conversationId.value, clientId.value, plan.request.copy(replyToId = replyToId))
                 }
@@ -836,6 +835,7 @@ internal class OfflineFirstMessageRepository(
             store.pager.insert(listOf(mergedLocal.toEntity()))
             store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
             store.deliveries.update { it - clientId }
+            store.sealed.update { it - clientId }
             outbox.remove(store.userId, clientId)
             scheduleMessageUnfurlIfNeeded(
                 message = storedDomain,
@@ -1004,6 +1004,12 @@ internal class OfflineFirstMessageRepository(
 
         /** Metadata key prefix of the signed-in user's recent reactions. */
         const val RECENT_REACTIONS_PREFIX: String = "recent_reactions:"
+
+        /**
+         * Metadata key prefix of a conversation's E2EE peer device key (ADR 0048). Its presence is
+         * what makes a conversation E2EE; conversations without it keep the legacy plaintext path.
+         */
+        const val E2EE_PEER_KEY_PREFIX: String = "e2ee_peer_key:"
 
         /** Changes read per `get_message_changes` call. */
         const val CHANGES_PAGE_SIZE: Int = 200

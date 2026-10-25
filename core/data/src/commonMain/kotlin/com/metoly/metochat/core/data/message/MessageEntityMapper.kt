@@ -26,24 +26,28 @@ import kotlinx.serialization.serializer
 
 private val log = Logger.withTag("MessageEntityMapper")
 
-internal fun Message.toEntity(): MessageEntity = MessageEntity(
-    id = id.value,
-    conversationId = conversationId.value,
-    senderId = senderId.value,
-    clientId = clientId.value,
-    sentAtMicros = sentAt.toEpochMicros(),
-    contentJson = LocalJson.encodeToString(serializer<MessageContent>(), content),
-    replyJson = replyTo?.let { LocalJson.encodeToString(ReplyPreview.serializer(), it) },
-    editedAtMicros = editedAt?.toEpochMicros(),
-    reactionsJson = reactions.takeIf { it.isNotEmpty() }?.let { LocalJson.encodeToString(ReactionsSerializer, it) },
-    isStarred = isStarred,
-    mentionsJson = mentions.takeIf { it.isNotEmpty() }?.let { LocalJson.encodeToString(MentionsSerializer, it) },
-    linkPreviewJson = linkPreview?.let { LocalJson.encodeToString(LinkPreview.serializer(), it) },
-    ciphertext = if (content is MessageContent.Encrypted) content.ciphertext else null,
-    nonce = if (content is MessageContent.Encrypted) content.nonce else null,
-    senderKeyId = if (content is MessageContent.Encrypted) content.senderKeyId else null,
-    isEncrypted = content is MessageContent.Encrypted,
-)
+internal fun Message.toEntity(): MessageEntity {
+    // `content` is a public property of another module, so it cannot be smart cast; cast once.
+    val encrypted = content as? MessageContent.Encrypted
+    return MessageEntity(
+        id = id.value,
+        conversationId = conversationId.value,
+        senderId = senderId.value,
+        clientId = clientId.value,
+        sentAtMicros = sentAt.toEpochMicros(),
+        contentJson = LocalJson.encodeToString(serializer<MessageContent>(), content),
+        replyJson = replyTo?.let { LocalJson.encodeToString(ReplyPreview.serializer(), it) },
+        editedAtMicros = editedAt?.toEpochMicros(),
+        reactionsJson = reactions.takeIf { it.isNotEmpty() }?.let { LocalJson.encodeToString(ReactionsSerializer, it) },
+        isStarred = isStarred,
+        mentionsJson = mentions.takeIf { it.isNotEmpty() }?.let { LocalJson.encodeToString(MentionsSerializer, it) },
+        linkPreviewJson = linkPreview?.let { LocalJson.encodeToString(LinkPreview.serializer(), it) },
+        ciphertext = encrypted?.ciphertext,
+        nonce = encrypted?.nonce,
+        senderKeyId = encrypted?.senderKeyId,
+        isEncrypted = encrypted != null,
+    )
+}
 
 private val ReactionsSerializer = ListSerializer(MessageReaction.serializer())
 private val MentionsSerializer = ListSerializer(UserId.serializer())
