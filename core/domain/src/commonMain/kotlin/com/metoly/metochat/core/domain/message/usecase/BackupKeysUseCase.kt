@@ -2,11 +2,13 @@
 
 package com.metoly.metochat.core.domain.message.usecase
 
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.crypto.CryptoError
+import com.metoly.metochat.core.crypto.CryptoException
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.KeyBackup
 import com.metoly.metochat.core.crypto.KeyBackupError
 import com.metoly.metochat.core.domain.message.repository.KeyBackupRepository
-import com.metoly.metochat.core.model.message.MessageError
 import kotlin.time.Instant
 
 /**
@@ -21,10 +23,14 @@ public class BackupKeysUseCase(
 ) {
 
     /**
-     * Backs up the current device keys under [backupPassword]. Returns the created [KeyBackup].
-     * Fails with [KeyBackupError.BackupFailed] when encryption or storage fails.
+     * Backs up the current device keys under [backupPassword]. Fails with
+     * [KeyBackupError.BackupFailed] when encryption or storage fails.
      */
-    public suspend fun invoke(backupPassword: String): KeyBackup {
+    public suspend fun invoke(backupPassword: String): AppResult<KeyBackup, KeyBackupError> {
+        if (backupPassword.length < MIN_PASSWORD_LENGTH) {
+            return AppResult.Failure(KeyBackupError.BackupFailed)
+        }
+
         val identityKey = crypto.generateIdentityKeyPair()
         val preKey = crypto.generatePreKey(signed = true)
 
@@ -43,9 +49,14 @@ public class BackupKeysUseCase(
                 remotePublicKey = "backup:$backupPassword",
                 plaintext = bundle.encodeToByteArray(),
             )
-        }.getOrDefault(
-            throw KeyBackupError.BackupFailed
-        )
+        }.getOrElse { error ->
+            return AppResult.Failure(
+                when ((error as? CryptoException)?.error) {
+                    CryptoError.EncryptionFailed -> KeyBackupError.BackupFailed
+                    else -> KeyBackupError.Unexpected(error)
+                },
+            )
+        }
 
         val backup = KeyBackup(
             encryptedKeyBundle = encrypted.ciphertext,
@@ -53,7 +64,13 @@ public class BackupKeysUseCase(
             createdAt = Instant.now().toString(),
         )
 
-        repository.saveBackup(backup)
-        return backup
+        return runCatching {
+            repository.saveBackup(backup)
+            AppResult.Success(backup)
+        }.getOrElse { error -> AppResult.Failure(KeyBackupError.Unexpected(error)) }
+    }
+
+    private companion object {
+        const val MIN_PASSWORD_LENGTH = 8
     }
 }

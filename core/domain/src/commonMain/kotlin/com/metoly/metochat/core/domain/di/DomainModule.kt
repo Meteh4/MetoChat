@@ -73,8 +73,9 @@ import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversatio
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
-import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
+import com.metoly.metochat.core.domain.message.repository.KeyBackupRepository
 import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
+import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
@@ -238,7 +239,9 @@ public val domainModule: Module = module {
     factoryOf(::ReadComposerDraftUseCase)
     factoryOf(::SaveComposerDraftUseCase)
     factoryOf(::ClearComposerDraftUseCase)
-    factoryOf(::DecryptMessageUseCase)
+    // Spelled out: `factoryOf` resolves every constructor parameter, which would try to look up
+    // the CoroutineDispatcher that has a default in common code.
+    factory { DecryptMessageUseCase(crypto = get(), repository = get()) }
     factoryOf(::DeviceTrustUseCase)
     factoryOf(::BackupKeysUseCase)
     factoryOf(::RestoreKeysUseCase)

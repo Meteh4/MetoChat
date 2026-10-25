@@ -795,8 +795,16 @@ internal class OfflineFirstMessageRepository(
                 if (poll != null) {
                     remote.createPoll(store.conversationId.value, clientId.value, poll.copy(replyToId = replyToId))
                 } else if (isE2eeConversation(store.conversationId)) {
-                    val encrypted = (store.outgoing.value.firstOrNull { it.clientId == clientId }?.content
-                        as? MessageContent.Encrypted) ?: return
+                    val encrypted = store.outgoing.value.firstOrNull { it.clientId == clientId }?.content
+                        as? MessageContent.Encrypted
+                    // An E2EE conversation never carries plaintext: when encryption did not happen
+                    // (no session, crypto failure, or a kind E2EE does not cover yet) the message
+                    // fails visibly instead of leaking its content to the server.
+                    if (encrypted == null) {
+                        log.w { "E2EE conversation: content is not encrypted, refusing to send" }
+                        fail(store, clientId, MessageError.EncryptionFailed)
+                        return
+                    }
                     remote.sendEncryptedMessage(
                         store.conversationId.value,
                         clientId.value,

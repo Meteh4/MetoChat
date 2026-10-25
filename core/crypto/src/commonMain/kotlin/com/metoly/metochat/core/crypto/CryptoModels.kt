@@ -58,6 +58,12 @@ public data class DeviceFingerprint(
 )
 
 /**
+ * Thrown by [CryptoPlatform] implementations; the only way to surface a [CryptoError], since the
+ * sealed interface itself cannot be thrown. Callers map [error] back to a domain error.
+ */
+public class CryptoException(public val error: CryptoError) : IllegalStateException("crypto error: $error")
+
+/**
  * Errors raised by [CryptoPlatform]. Mapped to domain `E2EE*` error codes in core:domain.
  */
 public sealed interface CryptoError {

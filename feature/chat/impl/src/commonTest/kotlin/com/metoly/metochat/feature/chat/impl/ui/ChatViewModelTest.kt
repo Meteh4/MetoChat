@@ -28,6 +28,8 @@ import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.DeviceTrustUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
@@ -62,6 +64,7 @@ import com.metoly.metochat.core.domain.sticker.RequestStickerBackupUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationParticipant
@@ -268,6 +271,8 @@ class ChatViewModelTest {
                 sendMessage = SendMessageUseCase(messages),
                 retryMessage = RetryMessageUseCase(messages),
                 discardMessage = DiscardMessageUseCase(messages),
+                decryptMessage = DecryptMessageUseCase(CryptoPlatform, messages),
+                deviceTrust = DeviceTrustUseCase(CryptoPlatform),
                 setTyping = SetTypingUseCase(typing),
                 markConversationRead = MarkConversationReadUseCase(conversations),
                 observeConnectivity = ObserveConnectivityUseCase(connectivity),

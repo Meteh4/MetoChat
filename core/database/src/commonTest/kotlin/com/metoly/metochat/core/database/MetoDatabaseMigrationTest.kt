@@ -103,6 +103,39 @@ class MetoDatabaseMigrationTest {
     }
 
     @Test
+    fun upgradingFromVersion18AddsNullableE2eeColumnsAndKeepsStoredMessages() = runTest {
+        val driver = BundledSQLiteDriver()
+        val connection = driver.open(":memory:")
+        try {
+            connection.execSQL(
+                "CREATE TABLE `messages` (`id` TEXT NOT NULL PRIMARY KEY, `content_json` TEXT NOT NULL)",
+            )
+            connection.execSQL(
+                "INSERT INTO `messages` (`id`, `content_json`) VALUES ('msg-1', '{\"type\":\"text\"}')",
+            )
+
+            MetoDatabaseMigrations.MIGRATION_18_19.migrate(connection)
+
+            assertEquals(18, MetoDatabaseMigrations.MIGRATION_18_19.startVersion)
+            assertEquals(MetoDatabase.VERSION, MetoDatabaseMigrations.MIGRATION_18_19.endVersion)
+            assertEquals(
+                expected = "{\"type\":\"text\"}",
+                actual = connection.textValue("SELECT `content_json` FROM `messages` WHERE `id` = 'msg-1'"),
+            )
+            assertEquals(
+                expected = 1,
+                actual = connection.intValue(
+                    "SELECT CASE WHEN `is_encrypted` = 0 AND `ciphertext` IS NULL " +
+                        "AND `nonce` IS NULL AND `sender_key_id` IS NULL THEN 1 ELSE 0 END " +
+                        "FROM `messages` WHERE `id` = 'msg-1'",
+                ),
+            )
+        } finally {
+            connection.close()
+        }
+    }
+
+    @Test
     fun upgradingFromVersion17PreservesStoredMessagesAndOutboxRowsAndAddsNullableLinkPreviewColumn() = runTest {
         val driver = BundledSQLiteDriver()
         val connection = driver.open(":memory:")
@@ -123,7 +156,7 @@ class MetoDatabaseMigrationTest {
             MetoDatabaseMigrations.MIGRATION_17_18.migrate(connection)
 
             assertEquals(17, MetoDatabaseMigrations.MIGRATION_17_18.startVersion)
-            assertEquals(MetoDatabase.VERSION, MetoDatabaseMigrations.MIGRATION_17_18.endVersion)
+            assertEquals(18, MetoDatabaseMigrations.MIGRATION_17_18.endVersion)
             assertEquals(
                 expected = "{\"type\":\"text\"}",
                 actual = connection.textValue("SELECT `content_json` FROM `messages` WHERE `id` = 'msg-1'"),

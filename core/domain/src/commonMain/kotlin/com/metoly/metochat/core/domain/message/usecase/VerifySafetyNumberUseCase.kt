@@ -5,7 +5,6 @@ package com.metoly.metochat.core.domain.message.usecase
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.DeviceFingerprint
 import com.metoly.metochat.core.crypto.TrustDecision
-import com.metoly.metochat.core.model.message.MessageError
 
 /**
  * Verifies a remote device's safety number / fingerprint during manual device verification.
@@ -23,7 +22,9 @@ public class VerifySafetyNumberUseCase(private val crypto: CryptoPlatform) {
         enteredSafetyNumber: String,
     ): TrustDecision {
         val expected = crypto.fingerprintOf(deviceFingerprint.fingerprint)
-        return if (expected == enteredSafetyNumber.trim()) {
+        // The dialog shows the number in groups of four; users type the spaces (or none).
+        val entered = enteredSafetyNumber.filter { char -> char.isLetterOrDigit() }
+        return if (expected == entered) {
             TrustDecision.Trusted
         } else {
             TrustDecision.Untrusted

@@ -42,6 +42,8 @@ public fun Message.toReplyPreview(maxTextLength: Int = ReplyPreviewDefaults.MAX_
         is MessageContent.Location -> content.label
         is MessageContent.Audio, is MessageContent.Sticker, is MessageContent.Poll, is MessageContent.System,
         MessageContent.Unsupported, MessageContent.Deleted,
+        // A quote shows nothing of a row this device has not decrypted (ADR 0048).
+        is MessageContent.Encrypted,
         -> null
     }
     return ReplyPreview(

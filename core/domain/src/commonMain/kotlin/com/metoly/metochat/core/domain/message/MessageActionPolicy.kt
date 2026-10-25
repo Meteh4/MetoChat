@@ -127,6 +127,8 @@ public object MessageActionPolicy {
         is MessageContent.Audio, is MessageContent.Sticker, is MessageContent.Poll, is MessageContent.System,
         MessageContent.Unsupported, MessageContent.Deleted,
         -> null
+        // An undecrypted row has no text this device can read (ADR 0048).
+        is MessageContent.Encrypted -> null
     }
 
     /** The current text or caption, the starting point of an edit. */
@@ -142,6 +144,7 @@ public object MessageActionPolicy {
             -> true
             is MessageContent.Audio, is MessageContent.Location, is MessageContent.Sticker, is MessageContent.Poll,
             is MessageContent.System, MessageContent.Unsupported, MessageContent.Deleted,
+            is MessageContent.Encrypted,
             -> false
         }
 }

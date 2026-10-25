@@ -47,6 +47,9 @@ internal suspend fun forwardDraftOf(
     MessageContent.Unsupported,
     -> AppResult.Success(null)
 
+    // Only decrypted content can be forwarded: the forward RPC copies the plaintext body.
+    is MessageContent.Encrypted -> AppResult.Failure(MessageError.EncryptionFailed)
+
     is MessageContent.Sticker -> when (val art = content.art) {
         // A bundled sticker is an id, so the server copies it like text.
         is StickerArt.Bundled -> AppResult.Success(null)

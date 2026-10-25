@@ -103,6 +103,8 @@ internal fun MessageContent.toBodyUi(
     is MessageContent.System -> MessageBodyUi.System(event)
     MessageContent.Unsupported -> MessageBodyUi.Unsupported
     MessageContent.Deleted -> MessageBodyUi.Deleted
+    // Still encrypted: decryption failed or has not run yet, so there is nothing to render.
+    is MessageContent.Encrypted -> MessageBodyUi.Unsupported
 }
 
 /**

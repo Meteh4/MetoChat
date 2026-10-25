@@ -19,6 +19,7 @@ import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import com.metoly.metochat.core.network.message.dto.PollDto
 import com.metoly.metochat.core.network.message.dto.PollOptionDto
 import com.metoly.metochat.core.network.message.dto.ReactionDto
+import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
@@ -85,6 +86,34 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
             },
         ),
     ).also { stored += it }
+
+    override suspend fun sendEncryptedMessage(
+        conversationId: String,
+        clientId: String,
+        request: SendEncryptedMessageRequestDto,
+    ): MessageDto {
+        sendGate?.await()
+        sendError?.let { throw it }
+        sentClientIds += clientId
+        stored.firstOrNull { it.clientId == clientId }?.let { return it }
+        return MessageDto(
+            id = uuid(stored.size + 1),
+            conversationId = conversationId,
+            senderId = ME,
+            clientId = clientId,
+            ciphertext = request.ciphertext,
+            nonce = request.nonce,
+            senderKeyId = request.senderKeyId,
+            isEncrypted = true,
+            createdAt = Instant.fromEpochSeconds(clock++),
+        ).also { stored += it }
+    }
+
+    override suspend fun fetchEncryptedMessages(
+        conversationId: String,
+        before: MessageCursorDto?,
+        limit: Int,
+    ): List<MessageDto> = fetchMessages(conversationId, before, limit).filter { it.isEncrypted }
 
     override suspend fun fetchMessages(conversationId: String, before: MessageCursorDto?, limit: Int): List<MessageDto> {
         fetchCount++

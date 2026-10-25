@@ -11,6 +11,8 @@ kotlin {
         commonMain.dependencies {
             api(projects.core.common)
             api(projects.core.model)
+            // E2EE boundary (ADR 0048); public use cases take CryptoPlatform.
+            api(projects.core.crypto)
             implementation(libs.koin.core)
         }
         commonTest.dependencies {

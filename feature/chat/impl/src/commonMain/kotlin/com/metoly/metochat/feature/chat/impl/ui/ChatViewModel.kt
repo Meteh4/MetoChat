@@ -484,23 +484,48 @@ internal class ChatViewModel(
         .flowOn(mappingDispatcher)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), MessagesState())
 
-    /** Decrypts every [MessageContent.Encrypted] message off the main thread; failed decryptions keep ciphertext and emit an effect. */
+    /**
+     * Plaintext of the messages decrypted on this screen, keyed by message id and ciphertext.
+     *
+     * The cache is not an optimisation: a Double Ratchet message key is deleted once used
+     * (ADR 0048), so decrypting the same row twice would fail the second time. Every emission of
+     * the timeline re-runs this mapping, and only a new ciphertext (an edit or a resend) is worth
+     * another attempt.
+     */
+    private val decryptedContents = mutableMapOf<String, Pair<String, MessageContent>>()
+
+    /** Messages whose decryption already failed, so the failure is reported once, not per emission. */
+    private val reportedDecryptionFailures = mutableSetOf<String>()
+
+    /** Decrypts every [MessageContent.Encrypted] message off the main thread; failures keep ciphertext. */
     private suspend fun decryptTimeline(timeline: MessageTimeline): MessageTimeline {
+        var changed = false
         val decryptedMessages = timeline.messages.map { message ->
-            when (val content = message.content) {
-                is MessageContent.Encrypted -> {
-                    when (val result = useCases.decryptMessage(message.id)) {
-                        is AppResult.Success -> message.copy(content = result.data)
-                        is AppResult.Failure -> {
-                            _effects.trySend(ChatEffect.ShowDecryptionError(message.id.value, result.error))
-                            message
-                        }
-                    }
+            val content = message.content
+            if (content !is MessageContent.Encrypted) return@map message
+
+            val cached = decryptedContents[message.id.value]
+            if (cached != null && cached.first == content.ciphertext) {
+                return@map message.copy(content = cached.second)
+            }
+
+            when (val result = useCases.decryptMessage(message.id)) {
+                is AppResult.Success -> {
+                    changed = true
+                    decryptedContents[message.id.value] = content.ciphertext to result.data
+                    message.copy(content = result.data)
                 }
-                else -> message
+                is AppResult.Failure -> {
+                    if (reportedDecryptionFailures.add(message.id.value)) {
+                        _effects.trySend(ChatEffect.ShowDecryptionError(message.id.value, result.error))
+                    }
+                    // A failed row stays encrypted; it is retried when its ciphertext changes.
+                    if (cached != null) decryptedContents.remove(message.id.value)
+                    message
+                }
             }
         }
-        timeline.copy(messages = decryptedMessages.toImmutableList())
+        return if (changed) timeline.copy(messages = decryptedMessages.toImmutableList()) else timeline
     }
 
     private val peerId: Flow<UserId?> = conversation

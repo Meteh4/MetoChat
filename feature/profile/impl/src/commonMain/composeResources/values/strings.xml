@@ -328,15 +328,15 @@
         <item quantity="other">%1$d accounts</item>
     </plurals>
     <!-- E2EE key backup (ADR 0048) -->
-    <string name="profile_e2ee_backup_title">E2EE anahtar yedeği</string>
-    <string name="profile_e2ee_backup_subtitle">Cihaz anahtarınızı yedekleyin, böylece yeni bir cihaza geçtiğinizde şifreli mesajlarınıza erişebilirsiniz.</string>
-    <string name="profile_e2ee_recovery_phrase_title">Kurtarma cümlesi</string>
-    <string name="profile_e2ee_backup_password_title">Yedekleme şifresi</string>
-    <string name="profile_e2ee_backup_password_label">Şifre</string>
-    <string name="profile_e2ee_backup_password_placeholder">En az 8 karakter</string>
-    <string name="profile_e2ee_confirm_password_label">Şifreyi onayla</string>
-    <string name="profile_e2ee_confirm_password_placeholder">Şifreyi tekrar girin</string>
-    <string name="profile_e2ee_passwords_dont_match">Şifreler eşleşmiyor</string>
-    <string name="profile_e2ee_create_backup">Yedeği oluştur</string>
-    <string name="profile_e2ee_backup_warning">Yedekleme şifrenizi kaybolursa şifreli mesajlarınıza erişemeyeceksiniz. MetoChat şifrenizi saklamaz.</string>
+    <string name="profile_e2ee_backup_title">E2EE key backup</string>
+    <string name="profile_e2ee_backup_subtitle">Back up your device key so you can read your encrypted messages on a new device.</string>
+    <string name="profile_e2ee_recovery_phrase_title">Recovery phrase</string>
+    <string name="profile_e2ee_backup_password_title">Backup password</string>
+    <string name="profile_e2ee_backup_password_label">Password</string>
+    <string name="profile_e2ee_backup_password_placeholder">At least 8 characters</string>
+    <string name="profile_e2ee_confirm_password_label">Confirm password</string>
+    <string name="profile_e2ee_confirm_password_placeholder">Enter the password again</string>
+    <string name="profile_e2ee_passwords_dont_match">Passwords do not match</string>
+    <string name="profile_e2ee_create_backup">Create backup</string>
+    <string name="profile_e2ee_backup_warning">If you lose the backup password you lose access to your encrypted messages. MetoChat does not store your password.</string>
 </resources>

@@ -52,10 +52,7 @@ public data class MessageDto(
     @SerialName("link_preview") val linkPreview: LinkPreviewDto? = null,
 )
 
-    /** E2EE ciphertext message kind (ADR 0048). */
-    public const val ENCRYPTED: String = "encrypted"
-
-    /** Server-unfurled Open Graph / HTML preview stored in `messages.link_preview` (ADR 0045). */
+/** Server-unfurled Open Graph / HTML preview stored in `messages.link_preview` (ADR 0045). */
 @Serializable
 public data class LinkPreviewDto(
     @SerialName("url") val url: String,

@@ -281,7 +281,7 @@ internal fun ChatDestination(
                 toastState.show(getString(Res.string.chat_error_decryption_failed), MetoToastKind.Error)
             }
             is ChatEffect.KeyUntrusted -> scope.launch {
-                toastState.show(getString(Res.string.chat_error_key_untrusted), MetoToastKind.Warning)
+                toastState.show(getString(Res.string.chat_error_key_untrusted), MetoToastKind.Info)
             }
             // Every other effect reports a failure.
             else -> scope.launch {

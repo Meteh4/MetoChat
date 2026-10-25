@@ -40,14 +40,15 @@ public class CryptoInteropTest {
 
     @Test
     public fun encryptSession_placeholder_throwsEncryptionFailed() {
-        assertFailsWith<CryptoError.EncryptionFailed> {
+        val error = assertFailsWith<CryptoException> {
             CryptoPlatform.encryptSession("base64publickey", "plaintext".encodeToByteArray())
         }
+        assertEquals(CryptoError.EncryptionFailed, error.error)
     }
 
     @Test
     public fun decryptSession_placeholder_throwsDecryptionFailed() {
-        assertFailsWith<CryptoError.DecryptionFailed> {
+        val error = assertFailsWith<CryptoException> {
             CryptoPlatform.decryptSession(
                 EncryptedMessage(
                     ciphertext = "ciphertext",
@@ -56,6 +57,7 @@ public class CryptoInteropTest {
                 ),
             )
         }
+        assertEquals(CryptoError.DecryptionFailed, error.error)
     }
 
     @Test
@@ -84,10 +86,11 @@ public class CryptoInteropTest {
     @Test
     public fun roundTrip_interopVectorPlaceholder() {
         val plaintext = "MetoChat E2EE interop test vector 2026-10-25".encodeToByteArray()
-        assertFailsWith<CryptoError.EncryptionFailed> {
+        val error = assertFailsWith<CryptoException> {
             val encrypted = CryptoPlatform.encryptSession("remoteKey", plaintext)
             val decrypted = CryptoPlatform.decryptSession(encrypted)
-            assertEquals(plaintext.contentToString(), String(decrypted))
+            assertEquals(plaintext.decodeToString(), decrypted.decodeToString())
         }
+        assertEquals(CryptoError.EncryptionFailed, error.error)
     }
 }
