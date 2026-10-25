@@ -289,6 +289,7 @@ public val dataModule: Module = module {
         OfflineFirstMessageRepository(
             remote = get(),
             media = get(),
+            crypto = get(),
             preparer = get(),
             files = get(),
             messages = get(),

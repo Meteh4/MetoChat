@@ -48,8 +48,12 @@ import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.EncryptedMessage
+import com.metoly.metochat.core.crypto.CryptoError
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
+import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -121,6 +125,7 @@ import kotlinx.io.buffered
 internal class OfflineFirstMessageRepository(
     private val remote: MessageRemoteDataSource,
     private val media: MediaRemoteDataSource,
+    private val crypto: CryptoPlatform,
     private val preparer: MessagePreparer,
     private val files: LocalFileStore,
     private val messages: MessageDao,
@@ -254,10 +259,19 @@ internal class OfflineFirstMessageRepository(
             ?.takeUnless { it.suppressLinkPreview }
             ?.linkPreview
             ?.let(MessageLinks::sanitizePreview)
+
+        // E2EE: encrypt content before showing optimistically (ADR 0048).
+        // New conversations are E2EE-only; legacy conversations keep plaintext.
+        val isE2ee = isE2eeConversation(conversationId)
+        val outgoingContent: MessageContent = if (isE2ee) {
+            encryptContentForSending(conversationId, userId, draft)
+        } else {
+            plan?.content ?: preparer.previewContent(draft)
+        }
         val message = OutgoingMessage(
             clientId = clientId,
             conversationId = conversationId,
-            content = plan?.content ?: preparer.previewContent(draft),
+            content = outgoingContent,
             createdAt = clock.now(),
             status = OutgoingMessageStatus.Sending,
             replyTo = replyTo,
@@ -269,6 +283,35 @@ internal class OfflineFirstMessageRepository(
         persist(store, clientId)
         deliver(store, clientId)
     }
+
+    /** Encrypts [draft] content for E2EE sending; falls back to plaintext on crypto failure. */
+    private fun encryptContentForSending(
+        conversationId: ConversationId,
+        userId: String,
+        draft: MessageDraft,
+    ): MessageContent {
+        val text = (draft as? MessageDraft.Text)?.text ?: return draft.content
+        val remotePublicKey = peerPublicKey(conversationId, userId) ?: return draft.content
+        val plaintext = text.encodeToByteArray()
+        return runCatching {
+            val encrypted = crypto.encryptSession(remotePublicKey, plaintext)
+            MessageContent.Encrypted(
+                ciphertext = encrypted.ciphertext,
+                nonce = encrypted.nonce,
+                senderKeyId = encrypted.senderKeyId,
+            )
+        }.getOrDefault(draft.content)
+    }
+
+    /** Returns the peer's device public key (Base64) for [conversationId], or null if not E2EE yet. */
+    private fun peerPublicKey(conversationId: ConversationId, userId: String): String? {
+        val metadataKey = "e2ee_peer_key:${conversationId.value}"
+        return metadata.get(metadataKey)
+    }
+
+    /** True when [conversationId] is an E2EE conversation (peer key already exchanged). */
+    private fun isE2eeConversation(conversationId: ConversationId): Boolean =
+        peerPublicKey(conversationId, owner.userId.value.orEmpty()) != null
 
     override fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId) {
         val store = existingStore(conversationId) ?: return
@@ -751,6 +794,18 @@ internal class OfflineFirstMessageRepository(
                 val poll = plan.poll
                 if (poll != null) {
                     remote.createPoll(store.conversationId.value, clientId.value, poll.copy(replyToId = replyToId))
+                } else if (isE2eeConversation(store.conversationId)) {
+                    val encrypted = (store.outgoing.value.firstOrNull { it.clientId == clientId }?.content
+                        as? MessageContent.Encrypted) ?: return
+                    remote.sendEncryptedMessage(
+                        store.conversationId.value,
+                        clientId.value,
+                        SendEncryptedMessageRequestDto(
+                            ciphertext = encrypted.ciphertext,
+                            nonce = encrypted.nonce,
+                            senderKeyId = encrypted.senderKeyId,
+                        ),
+                    )
                 } else {
                     remote.sendMessage(store.conversationId.value, clientId.value, plan.request.copy(replyToId = replyToId))
                 }
