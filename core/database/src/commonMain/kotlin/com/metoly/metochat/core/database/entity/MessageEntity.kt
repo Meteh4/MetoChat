@@ -53,4 +53,16 @@ public data class MessageEntity(
     val mentionsJson: String? = null,
     @ColumnInfo(name = "link_preview_json")
     val linkPreviewJson: String? = null,
+    /** E2EE ciphertext (ADR 0048). Set only for E2EE conversations. */
+    @ColumnInfo(name = "ciphertext")
+    val ciphertext: String? = null,
+    /** Symmetric nonce used to seal the ciphertext. Set only for E2EE conversations. */
+    @ColumnInfo(name = "nonce")
+    val nonce: String? = null,
+    /** Sender device key used to establish the session. Set only for E2EE conversations. */
+    @ColumnInfo(name = "sender_key_id")
+    val senderKeyId: String? = null,
+    /** True when this row carries E2EE ciphertext instead of legacy plaintext body. */
+    @ColumnInfo(name = "is_encrypted", defaultValue = "0")
+    val isEncrypted: Boolean = false,
 )
