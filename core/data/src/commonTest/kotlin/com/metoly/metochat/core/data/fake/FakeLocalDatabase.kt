@@ -57,6 +57,9 @@ internal class FakeMessageDao : MessageDao {
 
     override suspend fun get(id: String): MessageEntity? = rows.value[id]
 
+    override suspend fun count(conversationId: String): Int =
+        rows.value.values.count { it.conversationId == conversationId }
+
     override suspend fun storedIds(ids: List<String>): List<String> = ids.filter { it in rows.value }
 
     override suspend fun deleteSentUpTo(conversationId: String, sentAtMicros: Long) {

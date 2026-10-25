@@ -14,6 +14,8 @@ buildkonfig = "0.23.0"
 coil = "3.6.3"
 composeMediaPlayer = "0.11.4"
 composeMultiplatform = "1.12.2"
+# Platform cryptography for E2EE (ADR 0048): JDK/Conscrypt on Android, CryptoKit on iOS.
+cryptography = "0.6.0"
 filekit = "0.16.0"
 firebase-messaging = "26.0.0"
 # Transcoding videos before they are sent (ADR 0028); the version ComposeMediaPlayer's Android player pulls in.
@@ -91,6 +93,10 @@ androidx-lifecycle-runtimeCompose = { module = "org.jetbrains.androidx.lifecycle
 androidx-lifecycle-viewmodelNavigation3 = { module = "org.jetbrains.androidx.lifecycle:lifecycle-viewmodel-navigation3", version.ref = "androidx-lifecycle" }
 androidx-navigation3-ui = { module = "org.jetbrains.androidx.navigation3:navigation3-ui", version.ref = "navigation3" }
 androidx-navigationevent-compose = { module = "org.jetbrains.androidx.navigationevent:navigationevent-compose", version.ref = "navigationevent" }
+
+# Cryptography (E2EE, ADR 0048)
+cryptography-core = { module = "dev.whyoleg.cryptography:cryptography-core", version.ref = "cryptography" }
+cryptography-provider-optimal = { module = "dev.whyoleg.cryptography:cryptography-provider-optimal", version.ref = "cryptography" }
 
 # KotlinX
 kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }

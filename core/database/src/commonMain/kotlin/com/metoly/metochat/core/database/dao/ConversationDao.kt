@@ -45,6 +45,10 @@ public interface ConversationDao {
     @Query("SELECT * FROM conversations WHERE id = :id")
     public fun observe(id: String): Flow<ConversationEntity?>
 
+    /** The stored row of [id]; `null` when the conversation has not been synced yet. */
+    @Query("SELECT * FROM conversations WHERE id = :id")
+    public suspend fun get(id: String): ConversationEntity?
+
     @Query("SELECT id, last_activity_micros AS micros FROM conversations WHERE kind = :kind")
     public suspend fun sortKeys(kind: String): List<TimeKeyRow>
 

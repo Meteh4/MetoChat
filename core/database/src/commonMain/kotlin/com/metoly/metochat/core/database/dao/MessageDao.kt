@@ -34,6 +34,10 @@ public interface MessageDao {
     @Query("SELECT * FROM messages WHERE id = :id")
     public suspend fun get(id: String): MessageEntity?
 
+    /** How many messages of [conversationId] are stored; a chat with none has no history to break. */
+    @Query("SELECT COUNT(*) FROM messages WHERE conversation_id = :conversationId")
+    public suspend fun count(conversationId: String): Int
+
     /** Which of [ids] are stored. */
     @Query("SELECT id FROM messages WHERE id IN (:ids)")
     public suspend fun storedIds(ids: List<String>): List<String>

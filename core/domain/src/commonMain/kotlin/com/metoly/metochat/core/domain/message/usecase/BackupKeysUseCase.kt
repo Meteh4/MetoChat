@@ -9,13 +9,17 @@ import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.KeyBackup
 import com.metoly.metochat.core.crypto.KeyBackupError
 import com.metoly.metochat.core.domain.message.repository.KeyBackupRepository
-import kotlin.time.Clock
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
- * Creates an encrypted backup of the device identity key + prekeys under a user-chosen password,
- * and stores it on the signed-in user's Supabase account.
+ * Seals this device's E2EE key bundle under a user-chosen password and stores it on the signed-in
+ * account (ADR 0048 §2.9).
  *
- * Loss of the backup password = loss of all E2EE history. The user must be told this explicitly.
+ * What is backed up is the **current** identity — the key that the messages already stored on the
+ * server were sealed for. A wrong or forgotten password cannot be recovered: the bundle is
+ * encrypted on the device with PBKDF2-SHA256(600 000) + AES-256-GCM and the server only ever sees
+ * ciphertext. The user must be told this explicitly before they pick a password.
  */
 public class BackupKeysUseCase(
     private val crypto: CryptoPlatform,
@@ -24,45 +28,27 @@ public class BackupKeysUseCase(
 
     /**
      * Backs up the current device keys under [backupPassword]. Fails with
-     * [KeyBackupError.BackupFailed] when encryption or storage fails.
+     * [KeyBackupError.BackupFailed] when the password is too short or sealing fails.
      */
     public suspend operator fun invoke(backupPassword: String): AppResult<KeyBackup, KeyBackupError> {
         if (backupPassword.length < MIN_PASSWORD_LENGTH) {
             return AppResult.Failure(KeyBackupError.BackupFailed)
         }
 
-        val identityKey = crypto.generateIdentityKeyPair()
-        val preKey = crypto.generatePreKey(signed = true)
-
-        val bundle = buildString {
-            append("identityPrivateKey=")
-            append(identityKey.privateKey)
-            append("|preKey=")
-            append(preKey.publicKey)
-            append("|preKeyPrivate=")
-            append(preKey.privateKey)
-        }
-
-        // Encrypt the bundle under a key derived from the user's backup password.
-        val encrypted = runCatching {
-            crypto.encryptSession(
-                remotePublicKey = "backup:$backupPassword",
-                plaintext = bundle.encodeToByteArray(),
-            )
-        }.getOrElse { error ->
+        // PBKDF2 with 600 000 rounds is deliberately slow: it must not run on the caller's (main)
+        // dispatcher.
+        val backup = try {
+            withContext(Dispatchers.Default) {
+                crypto.sealBackup(backupPassword, crypto.exportKeyBundle())
+            }
+        } catch (error: CryptoException) {
             return AppResult.Failure(
-                when ((error as? CryptoException)?.error) {
-                    CryptoError.EncryptionFailed -> KeyBackupError.BackupFailed
+                when (error.error) {
+                    CryptoError.EncryptionFailed, CryptoError.KeyNotFound -> KeyBackupError.BackupFailed
                     else -> KeyBackupError.Unexpected(error)
                 },
             )
         }
-
-        val backup = KeyBackup(
-            encryptedKeyBundle = encrypted.ciphertext,
-            salt = encrypted.nonce,
-            createdAt = Clock.System.now().toString(),
-        )
 
         return runCatching {
             repository.saveBackup(backup)

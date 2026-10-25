@@ -49,8 +49,7 @@ import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.crypto.CryptoPlatform
-import com.metoly.metochat.core.crypto.EncryptedMessage
-import com.metoly.metochat.core.crypto.CryptoError
+import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
@@ -126,6 +125,7 @@ internal class OfflineFirstMessageRepository(
     private val remote: MessageRemoteDataSource,
     private val media: MediaRemoteDataSource,
     private val crypto: CryptoPlatform,
+    private val e2ee: E2eeKeyManager,
     private val preparer: MessagePreparer,
     private val files: LocalFileStore,
     private val messages: MessageDao,
@@ -286,13 +286,13 @@ internal class OfflineFirstMessageRepository(
     }
 
     /**
-     * Seals the text of [draft] for [conversationId] (ADR 0048). `null` when this content kind is
-     * not sealed yet (only text is), when no session exists, or when encryption fails — the caller
-     * then fails the message instead of sending it in the clear.
+     * Seals the text of [draft] for the peer key the conversation is pinned to (ADR 0048).
+     * `null` when this content kind is not sealed yet (only text is), when there is no peer key, or
+     * when sealing fails — the caller then fails the message instead of sending it in the clear.
      */
-    private suspend fun sealDraft(conversationId: ConversationId, draft: MessageDraft?): MessageContent.Encrypted? {
+    private suspend fun sealDraft(draft: MessageDraft?, peerKey: String?): MessageContent.Encrypted? {
         val text = (draft as? MessageDraft.Text)?.text ?: return null
-        val remotePublicKey = peerPublicKey(conversationId) ?: return null
+        val remotePublicKey = peerKey ?: return null
         return runCatching {
             val encrypted = crypto.encryptSession(remotePublicKey, text.encodeToByteArray())
             MessageContent.Encrypted(
@@ -303,13 +303,14 @@ internal class OfflineFirstMessageRepository(
         }.getOrNull()
     }
 
-    /** Returns the peer's device public key (Base64) for [conversationId], or null if not E2EE yet. */
-    private suspend fun peerPublicKey(conversationId: ConversationId): String? =
-        metadata.get(E2EE_PEER_KEY_PREFIX + conversationId.value)
-
-    /** True when [conversationId] is an E2EE conversation (peer key already exchanged). */
-    private suspend fun isE2eeConversation(conversationId: ConversationId): Boolean =
-        peerPublicKey(conversationId) != null
+    /**
+     * The peer keys [conversationId] is pinned to (ADR 0048). Empty for a plaintext conversation.
+     *
+     * A ciphertext in the conversation is proof that it is encrypted, so this also pins the peer
+     * key when the conversation was created by the other side.
+     */
+    override suspend fun e2eePeerKeys(conversationId: ConversationId): List<String> =
+        e2ee.peerKeys(conversationId)
 
     override fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId) {
         val store = existingStore(conversationId) ?: return
@@ -790,12 +791,16 @@ internal class OfflineFirstMessageRepository(
                 persist(store, clientId)
                 val replyToId = store.deliveries.value[clientId]?.replyTo?.messageId?.value
                 val poll = plan.poll
-                if (isE2eeConversation(store.conversationId)) {
+                // Resolved inside the retry: a conversation created as E2EE pins its peer key
+                // here, and a network failure has to wait for the connection instead of sending
+                // the text in the clear.
+                val e2eeState = e2ee.stateFor(store.conversationId)
+                if (e2eeState.isE2ee) {
                     // An E2EE conversation never carries plaintext: only sealed content is sent,
                     // and a kind that cannot be sealed yet (polls, media) fails visibly rather
                     // than leaking its content to the server.
                     val sealedContent = store.sealed.value[clientId]
-                        ?: sealDraft(store.conversationId, store.deliveries.value[clientId]?.draft)
+                        ?: sealDraft(store.deliveries.value[clientId]?.draft, e2eeState.peerKey)
                             ?.also { copy -> store.sealed.update { it + (clientId to copy) } }
                     if (poll != null || sealedContent == null) {
                         log.w { "E2EE conversation: content could not be sealed, refusing to send" }
@@ -1004,12 +1009,6 @@ internal class OfflineFirstMessageRepository(
 
         /** Metadata key prefix of the signed-in user's recent reactions. */
         const val RECENT_REACTIONS_PREFIX: String = "recent_reactions:"
-
-        /**
-         * Metadata key prefix of a conversation's E2EE peer device key (ADR 0048). Its presence is
-         * what makes a conversation E2EE; conversations without it keep the legacy plaintext path.
-         */
-        const val E2EE_PEER_KEY_PREFIX: String = "e2ee_peer_key:"
 
         /** Changes read per `get_message_changes` call. */
         const val CHANGES_PAGE_SIZE: Int = 200

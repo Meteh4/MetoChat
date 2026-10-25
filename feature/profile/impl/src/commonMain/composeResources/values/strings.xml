@@ -338,5 +338,6 @@
     <string name="profile_e2ee_confirm_password_placeholder">Enter the password again</string>
     <string name="profile_e2ee_passwords_dont_match">Passwords do not match</string>
     <string name="profile_e2ee_create_backup">Create backup</string>
+    <string name="profile_e2ee_backup_created_toast">Key backup saved</string>
     <string name="profile_e2ee_backup_warning">If you lose the backup password you lose access to your encrypted messages. MetoChat does not store your password.</string>
 </resources>

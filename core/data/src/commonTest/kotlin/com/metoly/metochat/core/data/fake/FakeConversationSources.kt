@@ -27,6 +27,8 @@ internal class FakeConversationDao : ConversationDao {
 
     val rows = MutableStateFlow<Map<String, ConversationEntity>>(emptyMap())
 
+    override suspend fun get(id: String): ConversationEntity? = rows.value[id]
+
     /** Seeds one stored conversation, with only what a list reads filled in. */
     fun store(
         id: String,

@@ -73,7 +73,6 @@ import com.metoly.metochat.core.domain.notification.usecase.SetActiveConversatio
 import com.metoly.metochat.core.domain.notification.usecase.SetConversationMutedUseCase
 import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
-import com.metoly.metochat.core.domain.message.repository.KeyBackupRepository
 import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
 import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
@@ -246,11 +245,6 @@ public val domainModule: Module = module {
     factoryOf(::BackupKeysUseCase)
     factoryOf(::RestoreKeysUseCase)
     factoryOf(::VerifySafetyNumberUseCase)
-
-    // KeyBackupRepository data implementation is wired in core:data; placeholder until then.
-    single<KeyBackupRepository> {
-        error("KeyBackupRepository data implementation not yet wired")
-    }
 
     factoryOf(::DownloadMediaUseCase)
     factoryOf(::GetPlayableUrlUseCase)

@@ -6,7 +6,11 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.fake.FakeComposerDraftDao
 import com.metoly.metochat.core.data.fake.FakeConversationDao
 import com.metoly.metochat.core.data.fake.FakeConversationRemote
+import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
@@ -44,6 +48,16 @@ class OfflineFirstConversationRepositoryTest {
     private val isOnline = FakeNetworkMonitor(isOnline = true)
     private val pendingReads = FakePendingReadDao()
 
+    private fun e2eeManager() = E2eeKeyManager(
+        crypto = CryptoPlatform(),
+        deviceKeys = FakeDeviceKeyRemoteDataSource(),
+        conversationOf = conversations::get,
+        metadata = FakeMetadataDao(),
+        owner = FakeLocalDataOwner(USER_ID),
+        // The repository's own background loops live as long as the app, not as long as a test.
+        applicationScope = CoroutineScope(Dispatchers.Unconfined),
+    )
+
     /** A clock that stands still, so the optimistic instants are predictable. */
     private val clock = object : Clock {
         override fun now(): Instant = Instant.parse("2026-10-28T10:00:00Z")
@@ -51,6 +65,7 @@ class OfflineFirstConversationRepositoryTest {
 
     private fun TestScope.repository(): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
         remote = remote,
+        e2ee = e2eeManager(),
         groupRemote = NoGroupRemote(),
         conversations = conversations,
         messages = FakeMessageDao(),

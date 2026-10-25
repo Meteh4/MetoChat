@@ -68,6 +68,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalCoroutinesApi::class)
 internal class OfflineFirstConversationRepository(
     private val remote: ConversationRemoteDataSource,
+    private val e2ee: E2eeKeyManager,
     private val groupRemote: GroupRemoteDataSource,
     private val conversations: ConversationDao,
     private val messages: MessageDao,
@@ -300,12 +301,36 @@ internal class OfflineFirstConversationRepository(
 
     override suspend fun createDirectConversation(friendId: UserId): AppResult<ConversationId, ConversationError> =
         suspendRunCatching { remote.createDirectConversation(friendId.value) }.fold(
-            onSuccess = { AppResult.Success(ConversationId(it)) },
+            onSuccess = { id ->
+                val conversationId = ConversationId(id)
+                // A new chat is end-to-end encrypted (ADR 0048): designate it and pin the peer's
+                // device key now. When that fails (offline, or the peer has not published a key
+                // yet) the designation stays behind and the next send tries again — the chat never
+                // falls back to plaintext. A conversation that already has history is not
+                // converted, which keeps legacy chats exactly as they were.
+                startEncryption(conversationId)
+                AppResult.Success(conversationId)
+            },
             onFailure = { error ->
                 log.w(error) { "Creating a direct conversation failed" }
                 AppResult.Failure(error.toConversationError())
             },
         )
+
+    /**
+     * Marks a freshly created chat as E2EE and pins the peer key when the network allows it.
+     *
+     * Runs in the application scope so the chat opens immediately; the pin is retried on the next
+     * send and whenever a ciphertext arrives in the conversation.
+     */
+    private fun startEncryption(conversationId: ConversationId) {
+        applicationScope.launch {
+            suspendRunCatching { e2ee.designate(conversationId, friendId.value) }
+                .onFailure { error -> log.w(error) { "Marking $conversationId as E2EE failed" } }
+            suspendRunCatching { e2ee.activate(conversationId, allowWithHistory = false) }
+                .onFailure { error -> log.w(error) { "Pinning the peer key of $conversationId failed" } }
+        }
+    }
 
     override suspend fun markAsRead(conversationId: ConversationId, lastMessageId: MessageId): EmptyResult<ConversationError> {
         if (owner.userId.value == null) return AppResult.Failure(ConversationError.SessionExpired)

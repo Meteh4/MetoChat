@@ -6,6 +6,8 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.getOrNull
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.common.retryDelay
+import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
@@ -75,6 +77,8 @@ class OfflineFirstMessageRepositoryTest {
     private val pagingStates = FakePagingStateDao()
     private val metadata = FakeMetadataDao()
     private val owner = FakeLocalDataOwner(ME)
+    private val cryptoPlatform = CryptoPlatform()
+    private val deviceKeys = FakeDeviceKeyRemoteDataSource()
     private val network = FakeNetworkMonitor()
     private val results = mutableListOf<AppResult<MessageTimeline, MessageError>>()
 
@@ -85,6 +89,20 @@ class OfflineFirstMessageRepositoryTest {
 
     /** A rejection that is not a network failure, so it is not retried. */
     private val rejected = IllegalStateException("Rejected by the server")
+
+    /**
+     * The E2EE manager of the test: a real [CryptoPlatform] over a device key store that is thrown
+     * away with the test, and a key directory that is never asked (these tests use plaintext
+     * conversations, which the manager leaves alone).
+     */
+    private fun e2eeManager(scope: CoroutineScope) = E2eeKeyManager(
+        crypto = cryptoPlatform,
+        deviceKeys = deviceKeys,
+        conversationOf = { null },
+        metadata = metadata,
+        owner = owner,
+        applicationScope = scope,
+    )
 
     /** [scope] is the "application": canceling it is like the app being killed. */
     private fun TestScope.repository(
@@ -97,7 +115,8 @@ class OfflineFirstMessageRepositoryTest {
         return OfflineFirstMessageRepository(
             remote = remote,
             media = media,
-            crypto = CryptoPlatform,
+            crypto = cryptoPlatform,
+            e2ee = e2eeManager(scope),
             preparer = MessagePreparer(
                 files = files,
                 imageCompressor = imageCompressor,

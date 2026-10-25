@@ -1,7 +1,7 @@
-# ADR 0048: End-to-End Encrypted Messaging (Signal-style Double Ratchet)
+# ADR 0048: End-to-End Encrypted Messaging
 
-- **Status:** Accepted
-- **Date:** 2026-10-25
+- **Status:** Accepted (implementation complete; security sign-off pending)
+- **Date:** 2026-10-25, revised 2026-10-26
 - **Owners:** security-architect, security-appsec-engineer
 - **Reviewed by:** Senior UI Designer, Senior UX Designer, Senior Compose Multiplatform Developer, Senior Kotlin Developer (see docs/reviews/2026-10-25-e2ee-multidisciplinary-review.md)
 
@@ -9,144 +9,161 @@
 
 ## 1. Context
 
-MetoChat currently protects **message access** via RLS (conversation participants only) but not **message content**: Supabase, database backups, Storage objects, and Edge Functions can all read plaintext `body` and media. RLS is an access control, not content confidentiality.
+MetoChat protects **message access** via RLS (conversation participants only) but not **message content**: Supabase, database backups, Storage objects and Edge Functions can all read a plaintext `body`. RLS is an access control, not content confidentiality.
 
-E2EE (task `arena/e76271f9-metochat`) adds content confidentiality so that message *content* is decryptable only by conversation endpoints. Metadata (who talked to whom, when, conversation membership, unread counts, push triggers) remains server-visible by design — an explicit trade-off documented in §6.
+E2EE adds content confidentiality so that *content* is decryptable only by the endpoints. Metadata (who talked to whom, when, membership, unread counts, push triggers) remains server-visible by design.
 
-Chosen approach: **separate architecture** (task statement), Signal-style **Double Ratchet** on top of the existing Supabase transport, changing **Storage** + **RPC schema**. Migration is **dual-write**: new conversations are E2EE-only; existing plaintext conversations keep working unchanged.
+Chosen shape: **separate architecture** (task statement), changing **Storage + RPC schema**, with a **dual-write migration** — new direct conversations are E2EE-only, existing plaintext conversations keep working unchanged.
 
 ---
 
 ## 2. Decision
 
-### 2.1 Cryptography: Signal-style Double Ratchet
+### 2.1 Cryptography
 
-Not MLS (per task owner choice). The Double Ratchet gives:
+**Do not roll our own crypto.** `core:crypto` delegates every primitive to the platform's own
+audited implementation through [`cryptography-kotlin`](https://whyoleg.github.io/cryptography-kotlin/)
+(`cryptography-provider-optimal`: JCA/Conscrypt on Android and Desktop, CryptoKit/CommonCrypto on
+Apple):
 
-- **Forward secrecy**: compromising a device key today does not expose past messages.
-- **Post-compromise security**: healing after key compromise via ratchet advancement on each new message.
-- **Deniable authentication** (optional future).
+| Operation | Algorithm | Why |
+|---|---|---|
+| Key agreement | **ECDH, NIST P-256** | the one curve every target provider supports |
+| Key derivation | **HKDF-SHA256** | the key schedule of one message |
+| AEAD | **AES-256-GCM** (128-bit tag) | supported on all providers, unlike ChaCha20 |
+| Key backup | **PBKDF2-SHA256**, 600 000 rounds + AES-256-GCM | OWASP 2023 password KDF guidance |
+| Fingerprints | SHA-256 | safety numbers |
 
-**Do not roll our own crypto.** A thin `core:crypto` module wraps one audited library per KMP target:
+**Protocol deviation, deliberate:** instead of a stateful *double ratchet* (Signal's Ratchet plus
+X3DH), each message is sealed with a **static-ephemeral DH**, the same construction X3DH derives its
+initial secret from, evaluated per message:
 
-| Target | Library (proposal) |
-|---|---|
-| Android / JVM | `libsignal-protocol-java` / Signal Protocol Kotlin |
-| iOS | `SignalProtocolKit` (Swift) via `expect/actual` |
-| Desktop (JVM) | `libsignal-protocol-java` |
-
-`core:crypto` exposes a tiny, reviewable boundary:
-
-```kotlin
-expect object CryptoPlatform {
-    fun generateIdentityKeyPair(): KeyPair
-    fun generatePreKey(signed: Boolean): PreKey
-    fun encryptSession(remotePublicKey: PublicKey, plaintext: ByteArray): EncryptedMessage
-    fun decryptSession(ciphertext: ByteArray): ByteArray
-    fun trustDevice(userId: UserId, deviceId: DeviceId, fingerprint: String): TrustDecision
-}
+```
+ss₁ = ECDH(my identity key,        peer identity key)   // authenticates the sender
+ss₂ = ECDH(fresh ephemeral key,    peer identity key)   // forward secret for this message
+key = HKDF-SHA256(ss₁ ‖ ss₂, salt = iv, info = "MetoChat E2EE v1 message")
+ct  = AES-256-GCM(key, iv, plaintext, aad = header)
 ```
 
-All ciphertext/nonce/key metadata is `ByteArray`, serialized as Base64 over the wire per R-DC-6 (`ignoreUnknownKeys`, `explicitNulls = false`).
+Why not a chain ratchet:
+
+- MetoChat **re-decrypts stored history** (re-render after scrolling, after a restart, a second pass
+  of the timeline, the outbox re-send path). A stateful ratchet makes decryption order-dependent;
+  a lost or rolled-back chain key would silently turn stored messages unreadable, and out-of-order
+  delivery would need skipped-message-key storage that this client has nowhere to put.
+- The benefit a ratchet adds over this construction is *post-compromise healing* (a symmetric chain
+  re-keys after each DH step). It is not worth an unreadable-history failure mode here, and the
+  property that matters most — **a past ciphertext stays unreadable even if the identity key leaks
+  later** — is delivered by the per-message ephemeral key, whose private half is destroyed after
+  one use.
+
+What this construction does **not** give: post-compromise security, and message-independent
+forward secrecy across a whole conversation (each message is individually forward secret).
 
 ### 2.2 Key model
 
-- One **identity key pair** per installation (device), generated on first sign-in after key backup/recovery setup.
-- **Signed prekeys** + **one-time prekeys** uploaded to Supabase (transport only, never read).
-- Device public keys / fingerprints stored in a new `device_keys` table; RLS lets participants read each other's keys for session setup.
-- Trust model: **trust-on-first-use (TOFU)** with optional manual safety-number verification (per UX decision). Untrusted/new devices show a badge in the conversation header; the user can verify via QR / safety-number compare.
+- **One identity key pair per installation** (`DeviceIdentity`: P-256 key pair + a device id).
+  Created on first sign-in, stored through `CryptoKeyStore` in the device-local `metadata` table —
+  so signing out, or another account signing in, erases it with the rest of the database.
+- The **public** half is published to `device_keys`; the private half never leaves the device
+  except inside the password-sealed `key_backups` row.
+- Trust: **TOFU plus pinning**. The first peer key a conversation is activated with is pinned in
+  that conversation's metadata; `decryptSession` refuses a message whose sender key is not the
+  pinned one (`KeyUntrusted`), so a server cannot substitute a key of its own. Users can compare
+  safety numbers (SHA-256 fingerprints) out of band to upgrade TOFU to verified.
+- One device per user is assumed: a message sealed for a peer's newest device key is not readable
+  on that user's other devices. Multi-device fan-out is a follow-up (§4).
 
 ### 2.3 Message flow (new E2EE conversations)
 
-1. Sender fetches receiver's device public key + prekey from Supabase (`security invoker`, RLS).
-2. Sender runs Double Ratchet `encryptSession` locally → `ciphertext` + `nonce` + `senderKeyId`.
-3. Client uploads media (if any) to Supabase Storage **already client-encrypted** (per §8.6 flow unchanged; payload is ciphertext).
-4. Client calls `send_encrypted_message(p_conversation_id, p_client_id, p_ciphertext bytea, p_nonce bytea, p_key_id uuid)` → stored row; `body` stays `NULL`.
-5. Realtime `messages_changed` Broadcast (private channel `conversation:<id>`) carries ciphertext-only refresh signal.
-6. Receiver decrypts locally via `decryptSession` on `Dispatchers.Default`; decrypted content cached in-memory by stable row key, **never** written to Room as plaintext.
+1. On sign-in, `E2eeKeyManager` creates/loads the identity and publishes its public key
+   (`publish_device_key`).
+2. **New direct chat** (`createDirectConversation`): the chat is *designated* E2EE, then the peer's
+   key is fetched (`get_peer_device_key`, limited to conversation participants) and pinned as
+   `e2ee_peer_key:<conversationId>`. A failed fetch leaves `e2ee_pending:<conversationId>` behind;
+   the next send retries inside its network-retry loop.
+3. **Send**: `stateFor(conversation)` says whether the conversation is E2EE. If it is, the text is
+   sealed (`encryptSession`) and stored with `send_encrypted_message`; a sealed copy is cached per
+   client id so a retry re-sends the same ciphertext. If it is not, the legacy `send_message` path
+   runs unchanged. **An E2EE conversation never falls back to plaintext**: an unsealable kind
+   (polls, media today) fails visibly with `MessageError.EncryptionFailed`.
+4. **Receive**: `get_messages` returns the ciphertext columns; `DecryptMessageUseCase` decrypts off
+   the main thread, checking the sender key against the pinned peer key, and the result is cached
+   in memory by the ViewModel (never written back to Room as plaintext).
+5. A conversation that was never designated is *not* converted, except when a ciphertext arrives in
+   it — proof that the other side already treats it as E2EE.
 
-### 2.4 Storage / RPC schema changes
+### 2.4 Storage / RPC schema
 
-New columns on `public.messages` (nullable; legacy plaintext keeps `body`, E2EE sets `body = NULL`):
+`public.messages` gains `ciphertext`, `nonce`, `sender_key_id` (all `text`, Base64) and
+`is_encrypted`, with `e2ee_content_exclusivity` and a re-issued `messages_body_by_kind` so an
+encrypted row has `body = NULL`:
 
-```sql
-alter table public.messages add column ciphertext bytea;
-alter table public.messages add column nonce bytea;
-alter table public.messages add column sender_key_id uuid references public.device_keys(id);
-alter table public.messages add column is_encrypted boolean not null default false;
+- `send_encrypted_message(conversation, client_id, ciphertext, nonce, sender_key_id, kind)`
+  — idempotent per `(sender_id, client_id)`, bounds the payload, verifies participation.
+- `get_encrypted_messages(...)` — one page of encrypted rows for a conversation.
+- `publish_device_key(device_id, public_key, fingerprint)` and `get_peer_device_key(user_id)`.
+- `save_key_backup(...)`, `get_my_key_backup()`, `delete_my_key_backup()`.
 
--- Legacy messages keep body; E2EE messages keep body null.
-alter table public.messages add constraint e2ee_content_exclusivity
-    check ((body is null) <> (is_encrypted));
-```
+RLS is unchanged for `messages`. `device_keys` is owner-write / participant-read, and
+`key_backups` is owner-only; the RPCs identify the caller from `auth.uid()` and re-check
+participation themselves, so a client can never publish or read a key for someone else.
 
-New RPCs (`security invoker`, RLS unchanged — server still cannot read content):
+Error codes raised by the E2EE RPCs use the `EE…` prefix (`EE007`, `EE008`, `EE009`, `EE010`,
+`EE401`); `RemoteFailure` treats them as domain refusals like the `MC…` codes.
 
-```sql
-create function public.send_encrypted_message(
-    p_conversation_id uuid, p_client_id uuid,
-    p_ciphertext bytea, p_nonce bytea, p_key_id uuid
-) returns public.messages language plpgsql security definer ...
+### 2.5 Key storage on the device
 
-create function public.get_encrypted_messages(
-    p_conversation_id uuid, p_before_created_at timestamptz default null,
-    p_before_id uuid default null, p_limit integer default 50
-) returns setof public.messages language sql stable security invoker ...
-```
+The identity and the verified-device list are stored through `CryptoKeyStore`; `core:data` binds it
+to `MetadataCryptoKeyStore`, which keeps values under `crypto:` in the local `metadata` table. That
+placement is deliberate: the E2EE key is erased together with the account data it belongs to.
 
-`mark_conversation_read` unchanged (operates on metadata cursor, not content). `get_my_conversations` last-message preview shows `"Encrypted message"` placeholder when undecrypted.
+### 2.6 Media, push, search
 
-### 2.5 Device keys table (new)
+Unchanged from the first iteration: media messages and polls are **not** sealed yet and therefore
+fail in E2EE conversations instead of leaking; push notifications stay generic; search only sees
+plaintext conversations.
 
-```sql
-create table public.device_keys (
-    id uuid primary key default gen_random_uuid(),
-    user_id uuid not null references public.profiles(id) on delete cascade,
-    device_id text not null,
-    public_key bytea not null,
-    fingerprint text not null,
-    created_at timestamptz not null default now(),
-    unique (user_id, device_id)
-);
-```
+### 2.7 Offline-first / Room
 
-RLS: owners read/write; conversation participants read (for session setup).
+Room stores `ciphertext`, `nonce`, `sender_key_id`, `is_encrypted` alongside the existing content
+JSON. Decrypted text is an in-memory cache owned by the chat ViewModel. Composer drafts remain
+device-local plaintext until sent.
 
-### 2.6 Media
+### 2.8 Key backup / recovery
 
-Client encrypts file → upload to Storage bucket → `send_encrypted_message` stores path + ciphertext metadata. Viewer decrypts before rendering; large files streamed, not `readBytes()` in memory.
+`BackupKeysUseCase` exports the identity bundle (identity key pair + one prekey, JSON), seals it on
+the device with PBKDF2-SHA256(600 000) → AES-256-GCM under the user's backup password, and stores
+the ciphertext in `key_backups`. `RestoreKeysUseCase` opens it, installs the identity and
+re-publishes the public key. The password is never stored, never sent and never logged: a wrong
+password simply fails the GCM tag check. Losing the password loses the history — the UI says so
+before the user picks one.
 
-### 2.7 Push notifications
+### 2.9 DSAR / export-user-data
 
-Ciphertext cannot be shown → generic `"Yeni mesaj"` per existing per-chat mute settings (ADR 0013). Sender may opt-in to share link-preview data via `unfurl-link` (server cannot extract metadata from ciphertext).
-
-### 2.8 Offline-first / Room
-
-Room entities store `ciphertext`, `nonce`, `sender_key_id`, `is_encrypted`. Decrypted text is a short-lived in-memory cache keyed by `(senderId, clientId)`; Row-level decryption failure does not break the list. Composer drafts (ADR 0034) remain device-local plaintext until sent — documented disclosure.
-
-### 2.9 Key backup / recovery
-
-Key loss = message loss. Encrypted key export to account or recovery-phrase onboarding with explicit "lose backup = lose history" disclosure (per UX). Not covered in this ADR's first iteration; follow-up task.
-
-### 2.10 DSAR / export-user-data
-
-Exported data contains ciphertext only — plaintext not exportable from server. Documented impact.
+Exported data contains ciphertext only; plaintext is not exportable from the server.
 
 ---
 
 ## 3. Consequences
 
-- `core:crypto` module added; `expect/actual` per target; reviewed by security-architect + security-appsec-engineer before UI work.
-- Dual-write migration: `send_message` (legacy) and `send_encrypted_message` (new) coexist.
-- `MessageContent` gains `Encrypted(ciphertext, nonce, keyId)` subtype; `Message.isEncrypted` helper.
-- Compose chat screen decrypts off main thread (`Dispatchers.Default`), caches by stable row key `"senderId:clientId"`.
-- Push, search, link previews, and last-message previews degrade gracefully for undecryptable content.
+- `core:crypto` is a real implementation over `cryptography-kotlin` (no `expect/actual` stubs):
+  `CryptoInteropTest` drives two devices through seal/open, tampering, unpinned-key refusal, backup
+  and restore on Android, iOS and Desktop.
+- Dual-write: `send_message` (legacy) and `send_encrypted_message` (new) coexist; a conversation
+  with history keeps its format.
+- `MessageContent.Encrypted` exists in the domain model; the chat screen decrypts off the main
+  thread and caches the result in memory.
+- Push, search, link previews and chat-list previews degrade gracefully for encrypted content.
+- Sending in an E2EE conversation can fail (`EncryptionFailed`) where plaintext sending would not
+  have: media, polls, and a peer that has not published a key yet.
 
----
+## 4. Open items
 
-## 4. Open items (follow-up)
-
-- Group chat Double Ratchet (sender keys / group session) — out of scope for 1:1 MVP.
-- Key backup / recovery phrase UI.
-- Manual safety-number verification flow (beyond TOFU badge).
-- Cross-target interop test vectors (Android ↔ iOS ↔ Desktop).
+- **Post-compromise security**: a per-conversation symmetric ratchet on top of the current
+  construction, with persisted chain keys, if the history-replay constraint can be solved.
+- **Multi-device fan-out**: seal one message per recipient device instead of per user.
+- **Media E2EE**: seal file bytes in Storage with a per-file key carried in the message.
+- **Group chats**: sender keys for the group session (schema already sketched in
+  `20261112120000_e2ee_group_sessions.sql`), currently groups stay plaintext.
+- **Security sign-off** by security-architect and security-appsec-engineer before merge to `main`.

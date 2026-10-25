@@ -19,8 +19,9 @@ import kotlinx.coroutines.withContext
  * Decrypts an [MessageContent.Encrypted] message into plaintext [MessageContent.Text].
  *
  * Runs off the main thread ([dispatcher]) because Double Ratchet decryption is CPU-bound.
- * Returns [MessageError.DecryptionFailed] when the ciphertext is corrupt or the session is
- * missing, and [MessageError.KeyUntrusted] when the sender's device key is not trusted.
+ * Returns [MessageError.DecryptionFailed] when the ciphertext is corrupt, was sealed for another
+ * device, or this device has no identity key yet, and [MessageError.KeyUntrusted] when the sender's
+ * device key is not the one the conversation is pinned to.
  */
 public class DecryptMessageUseCase(
     private val crypto: CryptoPlatform,
@@ -41,6 +42,10 @@ public class DecryptMessageUseCase(
             return AppResult.Success(content)
         }
 
+        // The keys this conversation is pinned to: a message sealed by any other key is refused
+        // with KeyUntrusted instead of being displayed as the peer's text (ADR 0048).
+        val peerKeys = runCatching { repository.e2eePeerKeys(stored.conversationId) }.getOrDefault(emptyList())
+
         val plaintext = withContext(dispatcher) {
             runCatching {
                 crypto.decryptSession(
@@ -49,6 +54,7 @@ public class DecryptMessageUseCase(
                         nonce = content.nonce,
                         senderKeyId = content.senderKeyId,
                     ),
+                    expectedSenderKeys = peerKeys,
                 )
             }
         }

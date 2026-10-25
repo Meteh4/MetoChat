@@ -167,6 +167,9 @@ class ChatViewModelTest {
         const val DRAFT_PAUSE_MILLIS = 1_000L
     }
 
+    /** A device with no identity yet: decryption fails, which is what the E2EE tests expect. */
+    private val cryptoPlatform = CryptoPlatform()
+
     private val dispatcher = StandardTestDispatcher()
     private val conversationId = ConversationId("conversation")
     private val jane = UserProfile(id = UserId("jane"), username = "jane", displayName = "Jane Doe")
@@ -271,8 +274,8 @@ class ChatViewModelTest {
                 sendMessage = SendMessageUseCase(messages),
                 retryMessage = RetryMessageUseCase(messages),
                 discardMessage = DiscardMessageUseCase(messages),
-                decryptMessage = DecryptMessageUseCase(CryptoPlatform, messages),
-                deviceTrust = DeviceTrustUseCase(CryptoPlatform),
+                decryptMessage = DecryptMessageUseCase(cryptoPlatform, messages),
+                deviceTrust = DeviceTrustUseCase(cryptoPlatform),
                 setTyping = SetTypingUseCase(typing),
                 markConversationRead = MarkConversationReadUseCase(conversations),
                 observeConnectivity = ObserveConnectivityUseCase(connectivity),

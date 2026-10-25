@@ -116,6 +116,9 @@ import kotlinx.datetime.TimeZone
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatLinkPreviewViewModelTest {
 
+    /** A device with no identity yet: decryption fails, which is what the E2EE tests expect. */
+    private val cryptoPlatform = CryptoPlatform()
+
     private val dispatcher = StandardTestDispatcher()
     private val conversationId = ConversationId("conversation")
     private val jane = UserProfile(id = UserId("jane"), username = "jane", displayName = "Jane Doe")
@@ -162,8 +165,8 @@ class ChatLinkPreviewViewModelTest {
                 sendMessage = SendMessageUseCase(messages),
                 retryMessage = RetryMessageUseCase(messages),
                 discardMessage = DiscardMessageUseCase(messages),
-                decryptMessage = DecryptMessageUseCase(CryptoPlatform, messages),
-                deviceTrust = DeviceTrustUseCase(CryptoPlatform),
+                decryptMessage = DecryptMessageUseCase(cryptoPlatform, messages),
+                deviceTrust = DeviceTrustUseCase(cryptoPlatform),
                 setTyping = SetTypingUseCase(FakeTypingRepository()),
                 markConversationRead = MarkConversationReadUseCase(conversations),
                 observeConnectivity = ObserveConnectivityUseCase(connectivity),

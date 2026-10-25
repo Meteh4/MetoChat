@@ -26,6 +26,29 @@ public data class PreKey(
 )
 
 /**
+ * This device's E2EE identity: the key pair every message of this device is sealed with, plus the
+ * id it is published under (ADR 0048 §2.2).
+ *
+ * [privateKey] never leaves the device — it is stored through [CryptoKeyStore] and only ever
+ * travels inside the password-protected [KeyBackup]. [publicKey] is published to `device_keys` so
+ * peers can seal messages for this device, and [keyId] — its fingerprint — is what a message row
+ * carries as `sender_key_id`.
+ */
+@Serializable
+public data class DeviceIdentity(
+    /** Stable random id of this installation; `device_keys.device_id`. */
+    val deviceId: String,
+    /** Base64 (URL-safe, unpadded) P-256 public key, uncompressed. */
+    val publicKey: String,
+    /** Base64 (URL-safe, unpadded) private scalar. Device-local only. */
+    val privateKey: String,
+    /** Fingerprint of [publicKey]; 32 upper-case hex characters. */
+    val keyId: String,
+    /** When the identity was created. */
+    val createdAt: String,
+)
+
+/**
  * Result of [CryptoPlatform.encryptSession]: ciphertext plus the nonce / key metadata
  * needed by the receiver to decrypt. All fields travel to Supabase as Base64.
  */
