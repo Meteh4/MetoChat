@@ -82,7 +82,10 @@ private fun visibleViewController(controller: UIViewController): UIViewControlle
     when (controller) {
         is UINavigationController -> controller.visibleViewController?.let { return visibleViewController(it) }
         is UITabBarController -> controller.selectedViewController?.let { return visibleViewController(it) }
-        is UISplitViewController -> controller.viewControllers.lastOrNull()?.let { return visibleViewController(it) }
+        is UISplitViewController -> {
+            val visible = controller.viewControllers.lastOrNull() as? UIViewController
+            visible?.let { return visibleViewController(it) }
+        }
     }
     return controller
 }
