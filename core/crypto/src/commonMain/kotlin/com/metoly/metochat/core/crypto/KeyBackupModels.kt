@@ -43,5 +43,5 @@ public sealed interface KeyBackupError {
     public data object RestoreFailed : KeyBackupError
     public data object WrongPassword : KeyBackupError
     public data object NoBackupFound : KeyBackupError
-    public data object Unexpected(val throwable: Throwable) : KeyBackupError
+    public data class Unexpected(val throwable: Throwable) : KeyBackupError
 }

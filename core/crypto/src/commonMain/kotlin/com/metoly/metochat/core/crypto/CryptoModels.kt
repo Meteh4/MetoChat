@@ -72,5 +72,5 @@ public sealed interface CryptoError {
     public data object DecryptionFailed : CryptoError
     public data object EncryptionFailed : CryptoError
     public data object SessionMissing : CryptoError
-    public data object Unexpected(val throwable: Throwable) : CryptoError
+    public data class Unexpected(val throwable: Throwable) : CryptoError
 }
