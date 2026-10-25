@@ -313,4 +313,26 @@
     <string name="retention_confirm_cancel">Cancel</string>
     <string name="retention_success_toast">Retention cleanup completed.</string>
     <string name="retention_failed_toast">Retention cleanup could not run. Please try again.</string>
+
+    <!-- Blocked accounts management sheet (ADR 0029 §3, second amendment). -->
+    <string name="profile_blocked_row_title">Blocked accounts</string>
+    <string name="profile_blocked_row_description">Review the people you blocked and let them back in.</string>
+    <string name="profile_blocked_title">Blocked accounts</string>
+    <string name="profile_blocked_subtitle">People you blocked can\'t message you, add you as a friend, or see when you\'re online.</string>
+    <string name="profile_blocked_notice">They aren\'t told when you unblock them. Messages they sent while blocked won\'t be delivered later.</string>
+    <string name="profile_blocked_empty_title">No blocked accounts</string>
+    <string name="profile_blocked_empty_body">Accounts you block will appear here, and you can unblock them at any time.</string>
+    <string name="profile_blocked_error_body">Couldn\'t load your blocked accounts.</string>
+    <string name="profile_blocked_retry">Try again</string>
+    <string name="profile_blocked_action_unblock">Unblock</string>
+    <string name="profile_blocked_action_unblock_cd">Unblock %1$s</string>
+    <string name="profile_blocked_confirm_title">Unblock %1$s?</string>
+    <string name="profile_blocked_confirm_body">They\'ll be able to message you and see when you\'re online again. They won\'t be told that you unblocked them.</string>
+    <string name="profile_blocked_toast_unblocked">%1$s can message you again</string>
+    <string name="profile_blocked_toast_restored">%1$s is blocked again</string>
+    <string name="profile_blocked_toast_undo">Undo</string>
+    <plurals name="profile_blocked_count">
+        <item quantity="one">%1$d account</item>
+        <item quantity="other">%1$d accounts</item>
+    </plurals>
 </resources>

@@ -132,6 +132,10 @@ internal sealed interface ProfileSheet {
     @Serializable
     data object Retention : ProfileSheet
 
+    /** The accounts the user blocked, where one can be unblocked (ADR 0029 §3). */
+    @Serializable
+    data object BlockedUsers : ProfileSheet
+
     /**
      * Glass sheet for requesting, inspecting, and downloading a DSAR personal data archive (ADR 0037).
      */
@@ -246,6 +250,10 @@ internal sealed interface ProfileAction {
 
     @Serializable
     data object OpenPresencePrivacyClicked : ProfileAction
+
+    /** Opens the blocked-accounts management sheet (ADR 0029 §3). */
+    @Serializable
+    data object OpenBlockedUsersClicked : ProfileAction
 
     /** Restores an open sheet from saved UI state after OS process death. */
     @Serializable
@@ -482,6 +490,7 @@ internal fun ProfileSheet.sanitizedAfterProcessDeath(): ProfileSheet = when (thi
     ProfileSheet.Theme,
     ProfileSheet.PresencePrivacy,
     ProfileSheet.Retention,
+    ProfileSheet.BlockedUsers,
     -> this
 }
 

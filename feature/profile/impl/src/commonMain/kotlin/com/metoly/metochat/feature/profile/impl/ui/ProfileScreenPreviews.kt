@@ -19,6 +19,7 @@ import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
 import com.metoly.metochat.core.model.user.DataExportJob
 import com.metoly.metochat.core.model.user.DataExportStatus
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.feature.profile.impl.ui.blocked.BlockedUsersViewModel
 import kotlin.time.Instant
 
 private fun previewState(state: ProfileUiState = ProfileUiState()) = state.copy(
@@ -44,6 +45,7 @@ private fun ProfilePreview(state: ProfileUiState, darkTheme: Boolean) {
             onOpenStorage = {},
             onOpenDevices = {},
             retentionViewModel = koinViewModel<RetentionViewModel>(),
+            blockedUsersViewModel = koinViewModel<BlockedUsersViewModel>(),
         )
     }
 }

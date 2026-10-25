@@ -2,12 +2,14 @@
 
 package com.metoly.metochat.core.network.friend
 
+import com.metoly.metochat.core.network.friend.dto.BlockedUserDto
 import com.metoly.metochat.core.network.friend.dto.FriendCursorDto
 import com.metoly.metochat.core.network.friend.dto.FriendDto
 import com.metoly.metochat.core.network.friend.dto.FriendRequestCursorDto
 import com.metoly.metochat.core.network.friend.dto.FriendRequestDto
 import com.metoly.metochat.core.network.friend.dto.FriendshipStatusDto
 import com.metoly.metochat.core.network.friend.dto.UserRelationshipDto
+import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 
 /** Friendship RPCs and change notifications. Methods throw Supabase/Ktor exceptions; `core:data` maps them. */
@@ -26,6 +28,17 @@ public interface FriendRemoteDataSource {
         limit: Int,
         query: String? = null,
     ): List<FriendDto>
+
+    /**
+     * One page of the accounts the signed-in user has blocked, newest first (ADR 0029 §3).
+     * [beforeCreatedAt] / [beforeUserId] are the keyset cursor of the last row of the previous
+     * page; `null` asks for the first page. The server clamps [limit] to 1–100.
+     */
+    public suspend fun fetchBlockedUsers(
+        beforeCreatedAt: Instant?,
+        beforeUserId: String?,
+        limit: Int,
+    ): List<BlockedUserDto>
 
     public suspend fun sendFriendRequest(addresseeId: String): FriendshipStatusDto
 

@@ -91,6 +91,18 @@ drops the honest **cause**: a generic "couldn't be sent" feedback for the sender
 log. The cost is accepted: the sender may retry a send that cannot succeed until the block is
 lifted — the same ambiguity messengers with a single gray tick have, without their silent lie.
 
+**Second amendment (2026-10-25): the blocker gets a place to change their mind.** The amendment
+removed the sender's hint but left the blocker with no way to review their own blocks: the only
+Unblock button lived on one person's contact info screen, which is hard to reach when the chat is
+gone. The Profile tab's Security group now opens a **Blocked accounts** glass sheet that lists the
+signed-in user's active outgoing blocks, newest first, in keyset pages of 50
+(`get_blocked_users(...)`, `20261109120000_blocked_users_list.sql`). Only the blocker can read
+those rows — `user_blocks` RLS is unchanged and the RPC is `security invoker`. Each row has an
+Unblock action behind a short confirmation, and the success toast offers an Undo that re-blocks;
+the other person is never notified in either direction. Messages sent while blocked are still not
+delivered later, and the sheet says so. See the
+[senior review](../reviews/2026-10-25-blocked-accounts-sheet.md).
+
 ### 4. Reports are written, never read, by clients
 
 `user_reports` has no client policies; `report_user` (security definer) inserts a reason from a
@@ -167,6 +179,11 @@ sheet as on the screen, opens their contact info (`GroupsEffect.OpenContact`).
   `ContactsErrorMessages`, and the already-generic groups/conversations mappers — resolves `Blocked`
   to the very same resource as `Unknown`; all of them are asserted in `commonTest`. No new string is
   introduced: a dedicated "blocked" string would itself be a differential oracle.
+- **Second amendment 2026-10-25 adds one read RPC, no new table:** `get_blocked_users` joins
+  `user_blocks` to `profiles` under the existing RLS, ordered by `(created_at, blocked_id)` with a
+  matching partial index; `PUBLIC`/`anon` EXECUTE is revoked and only `authenticated` may call it.
+  The list is a management view read on demand (like device sessions), not an offline-first feed —
+  neither reviewing nor lifting a block works without a connection. No Room schema change.
 - **Residual risk (security-architect):** a modified client can still read `MC017` and the
   `user_blocked` message from the raw PostgREST response, and a blocked sender's messages fail
   deterministically. Client wording cannot hide a server error code. Closing that channel (a

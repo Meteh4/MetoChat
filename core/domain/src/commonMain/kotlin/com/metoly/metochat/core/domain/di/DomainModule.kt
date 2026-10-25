@@ -26,6 +26,7 @@ import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversations
 import com.metoly.metochat.core.domain.conversation.usecase.SetConversationArchivedUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.SetConversationPinnedUseCase
 import com.metoly.metochat.core.domain.friend.usecase.BlockUserUseCase
+import com.metoly.metochat.core.domain.friend.usecase.LoadBlockedUsersPageUseCase
 import com.metoly.metochat.core.domain.friend.usecase.LoadMoreFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.LoadMoreIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.ObserveFriendsUseCase
@@ -36,6 +37,7 @@ import com.metoly.metochat.core.domain.friend.usecase.ReportUserUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SearchFriendsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
+import com.metoly.metochat.core.domain.friend.usecase.SetBlockedUserUseCase
 import com.metoly.metochat.core.domain.group.usecase.AddGroupMembersUseCase
 import com.metoly.metochat.core.domain.group.usecase.CreateGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LeaveGroupUseCase
@@ -177,6 +179,8 @@ public val domainModule: Module = module {
     factoryOf(::ObserveUserRelationshipUseCase)
     factoryOf(::RemoveFriendUseCase)
     factoryOf(::BlockUserUseCase)
+    factoryOf(::LoadBlockedUsersPageUseCase)
+    factoryOf(::SetBlockedUserUseCase)
     factoryOf(::ReportUserUseCase)
     factoryOf(::RespondToFriendRequestUseCase)
     factoryOf(::ObserveGroupsUseCase)

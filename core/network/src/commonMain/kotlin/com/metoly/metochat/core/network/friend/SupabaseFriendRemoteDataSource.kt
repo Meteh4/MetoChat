@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.network.friend
 
+import com.metoly.metochat.core.network.friend.dto.BlockedUserDto
 import com.metoly.metochat.core.network.friend.dto.FriendCursorDto
 import com.metoly.metochat.core.network.friend.dto.FriendDto
 import com.metoly.metochat.core.network.friend.dto.FriendRequestCursorDto
@@ -13,6 +14,7 @@ import com.metoly.metochat.core.network.realtime.TableFilter
 import com.metoly.metochat.core.network.realtime.tableChangeSignals
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.postgrest.postgrest
+import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -50,6 +52,22 @@ internal class SupabaseFriendRemoteDataSource(
                 },
             )
             .decodeList<FriendDto>()
+
+    override suspend fun fetchBlockedUsers(
+        beforeCreatedAt: Instant?,
+        beforeUserId: String?,
+        limit: Int,
+    ): List<BlockedUserDto> =
+        supabase.postgrest
+            .rpc(
+                "get_blocked_users",
+                buildJsonObject {
+                    put("p_before_created_at", beforeCreatedAt?.toString())
+                    put("p_before_id", beforeUserId)
+                    put("p_limit", limit)
+                },
+            )
+            .decodeList<BlockedUserDto>()
 
     override suspend fun sendFriendRequest(addresseeId: String): FriendshipStatusDto =
         supabase.postgrest

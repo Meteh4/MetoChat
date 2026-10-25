@@ -29,6 +29,8 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_action_delete_
 import com.metoly.metochat.feature.profile.impl.resources.profile_action_sign_out
 import com.metoly.metochat.feature.profile.impl.resources.profile_action_sign_out_anyway
 import com.metoly.metochat.feature.profile.impl.resources.profile_avatar_edit
+import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_row_description
+import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_row_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_confirm_body
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_confirm_send_code
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_confirm_title
@@ -187,6 +189,14 @@ internal fun ProfileSettingsGroup(
             icon = state.presenceVisibility.iconResource(),
             tint = MetoSettingColors.Privacy,
             supportingText = stringResource(state.presenceVisibility.labelResource()),
+            enabled = !state.isSigningOut && !state.isDeletingAccount,
+        )
+        MetoDisclosureRow(
+            title = stringResource(Res.string.profile_blocked_row_title),
+            onClick = { onAction(ProfileAction.OpenBlockedUsersClicked) },
+            icon = MetoIcons.Block,
+            tint = MetoSettingColors.Privacy,
+            supportingText = stringResource(Res.string.profile_blocked_row_description),
             enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
         Spacer(Modifier.height(MetoSpacing.sm))
