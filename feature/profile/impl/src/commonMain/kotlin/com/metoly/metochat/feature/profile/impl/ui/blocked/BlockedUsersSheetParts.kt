@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,7 +50,7 @@ private const val CONTENT_TYPE_STATE = "blocked_state"
 private val ProgressSize = 20.dp
 
 @Composable
-private fun BlockedUsersList(
+internal fun BlockedUsersList(
     state: BlockedUsersUiState,
     loadMoreStatus: LoadMoreStatus,
     onAction: (BlockedUsersAction) -> Unit,
