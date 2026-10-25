@@ -122,6 +122,11 @@ internal fun MessageDto.toContent(): MessageContent {
             }
         }
         MessageKindDto.SYSTEM -> body?.toGroupMembershipEvent()?.let { MessageContent.System(it) }
+        MessageKindDto.ENCRYPTED -> MessageContent.Encrypted(
+            ciphertext = ciphertext.orEmpty(),
+            nonce = nonce.orEmpty(),
+            senderKeyId = senderKeyId.orEmpty(),
+        )
         else -> null
     } ?: MessageContent.Unsupported
 }

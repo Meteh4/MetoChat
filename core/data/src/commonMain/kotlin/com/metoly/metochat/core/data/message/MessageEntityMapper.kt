@@ -39,6 +39,10 @@ internal fun Message.toEntity(): MessageEntity = MessageEntity(
     isStarred = isStarred,
     mentionsJson = mentions.takeIf { it.isNotEmpty() }?.let { LocalJson.encodeToString(MentionsSerializer, it) },
     linkPreviewJson = linkPreview?.let { LocalJson.encodeToString(LinkPreview.serializer(), it) },
+    ciphertext = if (content is MessageContent.Encrypted) content.ciphertext else null,
+    nonce = if (content is MessageContent.Encrypted) content.nonce else null,
+    senderKeyId = if (content is MessageContent.Encrypted) content.senderKeyId else null,
+    isEncrypted = content is MessageContent.Encrypted,
 )
 
 private val ReactionsSerializer = ListSerializer(MessageReaction.serializer())
