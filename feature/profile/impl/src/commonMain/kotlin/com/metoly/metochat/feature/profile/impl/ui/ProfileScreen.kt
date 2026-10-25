@@ -183,7 +183,6 @@ internal fun ProfileDestination(
             canPromptForNotifications = !hasAnsweredThePrompt,
             onOpenStorage = onOpenStorage,
             onOpenDevices = onOpenDevices,
-            retentionViewModel = koinViewModel<RetentionViewModel>(),
             blockedUsersViewModel = koinViewModel<BlockedUsersViewModel>(),
         )
     }
@@ -206,7 +205,6 @@ internal fun ProfileScreen(
     canPromptForNotifications: Boolean,
     onOpenStorage: () -> Unit,
     onOpenDevices: () -> Unit,
-    retentionViewModel: RetentionViewModel,
     blockedUsersViewModel: BlockedUsersViewModel,
     modifier: Modifier = Modifier,
 ) {
@@ -248,7 +246,6 @@ internal fun ProfileScreen(
                 onRequestNotificationPermission = onRequestNotificationPermission,
                 onOpenNotificationSettings = onOpenNotificationSettings,
                 canPromptForNotifications = canPromptForNotifications,
-                retentionViewModel = retentionViewModel,
                 blockedUsersViewModel = blockedUsersViewModel,
             )
     if (state.isSignOutConfirmationVisible) {
@@ -325,7 +322,6 @@ private fun ProfileSheets(
     onRequestNotificationPermission: () -> Unit,
     onOpenNotificationSettings: (() -> Unit)?,
     canPromptForNotifications: Boolean,
-    retentionViewModel: RetentionViewModel,
     blockedUsersViewModel: BlockedUsersViewModel,
 ) {
     when (val sheet = state.sheet) {
@@ -364,9 +360,8 @@ private fun ProfileSheets(
             latestJob = state.latestDataExportJob,
             onAction = onAction,
         )
-        ProfileSheet.Retention -> RetentionScreen(
-            state = retentionViewModel.uiState.collectAsStateWithLifecycle().value,
-            onAction = retentionViewModel::onAction,
+        ProfileSheet.Retention -> ProfileRetentionSheet(
+            onDismiss = { onAction(ProfileAction.SheetDismissed) },
         )
         ProfileSheet.BlockedUsers -> ProfileBlockedUsersSheet(
             viewModel = blockedUsersViewModel,

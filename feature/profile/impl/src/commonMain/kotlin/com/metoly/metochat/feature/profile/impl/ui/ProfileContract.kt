@@ -128,7 +128,7 @@ internal sealed interface ProfileSheet {
         val isDeleting: Boolean = false,
     ) : ProfileSheet
 
-    /** Data retention: tombstone TTL, hidden-message TTL, Storage orphan cleanup. */
+    /** Informational policy sheet; server-wide retention is not a per-account setting. */
     @Serializable
     data object Retention : ProfileSheet
 

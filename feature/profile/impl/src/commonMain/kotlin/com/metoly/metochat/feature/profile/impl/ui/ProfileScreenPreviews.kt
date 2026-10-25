@@ -44,7 +44,6 @@ private fun ProfilePreview(state: ProfileUiState, darkTheme: Boolean) {
             canPromptForNotifications = true,
             onOpenStorage = {},
             onOpenDevices = {},
-            retentionViewModel = koinViewModel<RetentionViewModel>(),
             blockedUsersViewModel = koinViewModel<BlockedUsersViewModel>(),
         )
     }

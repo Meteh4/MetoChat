@@ -225,8 +225,8 @@ internal fun ProfileSettingsGroup(
         MetoDisclosureRow(
             title = stringResource(Res.string.retention_row_title),
             onClick = onOpenRetention,
-            icon = MetoIcons.Delete,
-            tint = MaterialTheme.colorScheme.error,
+            icon = MetoIcons.Storage,
+            tint = MetoSettingColors.Storage,
             supportingText = stringResource(Res.string.retention_row_subtitle),
         )
     }
