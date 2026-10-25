@@ -74,11 +74,14 @@ import com.metoly.metochat.core.domain.notification.usecase.SetConversationMuted
 import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
+import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
 import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeviceTrustUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.RestoreKeysUseCase
+import com.metoly.metochat.core.domain.message.usecase.VerifySafetyNumberUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.ForwardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
@@ -237,6 +240,14 @@ public val domainModule: Module = module {
     factoryOf(::ClearComposerDraftUseCase)
     factoryOf(::DecryptMessageUseCase)
     factoryOf(::DeviceTrustUseCase)
+    factoryOf(::BackupKeysUseCase)
+    factoryOf(::RestoreKeysUseCase)
+    factoryOf(::VerifySafetyNumberUseCase)
+
+    // KeyBackupRepository data implementation is wired in core:data; placeholder until then.
+    single<KeyBackupRepository> {
+        error("KeyBackupRepository data implementation not yet wired")
+    }
 
     factoryOf(::DownloadMediaUseCase)
     factoryOf(::GetPlayableUrlUseCase)
