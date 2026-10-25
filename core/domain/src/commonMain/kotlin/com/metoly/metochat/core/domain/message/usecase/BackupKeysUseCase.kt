@@ -9,7 +9,7 @@ import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.KeyBackup
 import com.metoly.metochat.core.crypto.KeyBackupError
 import com.metoly.metochat.core.domain.message.repository.KeyBackupRepository
-import kotlin.time.Instant
+import kotlin.time.Clock
 
 /**
  * Creates an encrypted backup of the device identity key + prekeys under a user-chosen password,
@@ -61,7 +61,7 @@ public class BackupKeysUseCase(
         val backup = KeyBackup(
             encryptedKeyBundle = encrypted.ciphertext,
             salt = encrypted.nonce,
-            createdAt = Instant.now().toString(),
+            createdAt = Clock.System.now().toString(),
         )
 
         return runCatching {
