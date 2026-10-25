@@ -3,8 +3,10 @@
 package com.metoly.metochat
 
 import androidx.navigation3.runtime.NavKey
+import com.metoly.metochat.core.domain.invite.UserInviteLink
 import com.metoly.metochat.feature.chat.api.ChatRoute
 import com.metoly.metochat.feature.contacts.api.AddFriendRoute
+import com.metoly.metochat.feature.contacts.api.UserInviteRoute
 import com.metoly.metochat.feature.home.api.HomeRoute
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -14,14 +16,16 @@ import kotlinx.coroutines.flow.asStateFlow
  * Turns the URLs the OS hands to the app into a **synthetic back stack** of the signed-in graph
  * (R-NAV-13) and keeps it until a graph can show it.
  *
- * A notification tap is the main caller: it arrives while the app is closed, while the session is
- * still being restored or while the user is somewhere else entirely, so the stack cannot be pushed
- * immediately. [pending] holds it until the shell has a back stack of the main graph, which then
- * applies it in one go. The user lands in the chat with the app's own stack behind it, and Back
- * leaves the chat instead of closing the app.
+ * A notification tap, a QR code scanned by the system camera or a link pasted from a chat arrives
+ * while the app is closed, while the session is still being restored or while the user is somewhere
+ * else entirely, so the stack cannot be pushed immediately. [pending] holds it until the shell has
+ * a back stack of the main graph, which then applies it in one go. The user lands on the target
+ * with the app's own stack behind it, and Back leaves the target instead of closing the app.
  *
  * URLs that are not navigation deep links (the auth callbacks, for instance) are ignored here, so
- * the caller can forward every URL to both handlers.
+ * the caller can forward every URL to both handlers. A malformed `metochat://user/...` URL *is* a
+ * navigation link: it opens the invite sheet with an empty handle, which explains the bad link
+ * instead of silently handing it to the auth callback handler.
  */
 internal class DeepLinkRoutes {
 
@@ -43,8 +47,19 @@ internal class DeepLinkRoutes {
     }
 
     private fun stackOf(url: String): List<NavKey>? {
-        val path = url.substringAfter("$SCHEME://", missingDelimiterValue = "").ifEmpty { return null }
-        val target = path.substringBefore('?')
+        val prefix = "$SCHEME://"
+        if (url.length <= prefix.length || !url.substring(0, prefix.length).equals(prefix, ignoreCase = true)) {
+            return null
+        }
+        // Check before extracting the path: an oversized user URL is consumed as Invalid without
+        // allocating a second copy of the hostile payload or forwarding it to the auth handler.
+        if (UserInviteLink.isUserLink(url)) {
+            return listOf(HomeRoute, UserInviteRoute(UserInviteLink.parse(url).orEmpty()))
+        }
+        val target = url.substring(prefix.length)
+            .substringBefore('?')
+            .substringBefore('#')
+            .trim('/')
         return when {
             target == FRIEND_REQUESTS -> listOf(HomeRoute, AddFriendRoute)
             target.startsWith("$CHAT_HOST/") -> {
@@ -57,7 +72,7 @@ internal class DeepLinkRoutes {
 
     private companion object {
         /** Must match the scheme in `AndroidManifest.xml` and `Info.plist` (and `AuthDeepLink`). */
-        const val SCHEME: String = "metochat"
+        const val SCHEME: String = UserInviteLink.SCHEME
 
         const val CHAT_HOST: String = "chat"
 

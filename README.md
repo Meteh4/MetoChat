@@ -121,9 +121,14 @@ docs/adr                           Architecture decision records
 
 ## Deep links
 
-The app handles three URLs of the `metochat` scheme:
+The app handles these URLs of the `metochat` scheme:
 - `metochat://auth-callback` — OAuth and email callbacks (Android: intent filter on `MainActivity`
   (`singleTask`); iOS: `CFBundleURLTypes` in `Info.plist` + `onOpenURL`; Desktop: a temporary
   localhost callback server, no URL scheme needed)
 - `metochat://chat/<conversation_id>` and `metochat://friend-requests` — notification taps, turned
   into a back stack by `DeepLinkRoutes` ([ADR 0013](./docs/adr/0013-notifications.md), R-NAV-13)
+- `metochat://user/<handle>` — friend invites shared as links or QR codes. On Android/iOS, a valid
+  invite opens a profile confirmation before any request is sent; malformed invites open an
+  explanatory state instead of reaching auth. Desktop does not register a custom URL scheme and
+  accepts the same value through Add friend's paste field instead
+  ([ADR 0047](./docs/adr/0047-qr-user-invites.md), R-NAV-13)

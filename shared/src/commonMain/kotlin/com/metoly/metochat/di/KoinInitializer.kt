@@ -40,7 +40,7 @@ internal val appModule: Module = module {
     single { IncomingShareInbox() }
 }
 
-/** Starts Koin once (Android/desktop). iOS uses `initKoin(nativeSignIn:)` from iosMain. Repeated calls are ignored. */
+/** Starts Koin once (Android/desktop). iOS uses the bridge-taking `initKoin` from iosMain. Repeated calls are ignored. */
 fun initKoin() {
     initKoin {}
 }

@@ -9,6 +9,9 @@ import com.metoly.metochat.core.domain.friend.usecase.LoadMoreIncomingFriendRequ
 import com.metoly.metochat.core.domain.friend.usecase.ObserveIncomingFriendRequestsUseCase
 import com.metoly.metochat.core.domain.friend.usecase.RespondToFriendRequestUseCase
 import com.metoly.metochat.core.domain.friend.usecase.SendFriendRequestUseCase
+import com.metoly.metochat.core.domain.invite.UserInviteLink
+import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
+import com.metoly.metochat.core.domain.qrcode.QrCodeScannerCallback
 import com.metoly.metochat.core.domain.user.usecase.ObserveCurrentUserProfileUseCase
 import com.metoly.metochat.core.domain.user.usecase.SearchUserByUsernameUseCase
 import com.metoly.metochat.core.domain.validation.UsernameValidator
@@ -18,6 +21,7 @@ import com.metoly.metochat.core.model.friend.FriendRequestId
 import com.metoly.metochat.core.model.friend.FriendRequestOutcome
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.model.validation.UsernameValidationError
 import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.feature.contacts.impl.ui.model.toContactUi
 import kotlinx.collections.immutable.toImmutableList
@@ -35,8 +39,8 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 /**
- * Finds users by nickname, sends friend requests and answers incoming ones; it also knows the
- * signed-in user's own username, which the sheet offers to copy for friends to find them by.
+ * Finds users by username or invite link, validates QR scans, sends friend requests and answers
+ * incoming ones; it also knows the signed-in user's own username for the share section.
  *
  * Incoming requests are a realtime stream, stored on the device and read page by page. Answered
  * requests are hidden right away (optimistically) instead of waiting for the realtime refresh, and
@@ -49,6 +53,7 @@ internal class AddFriendViewModel(
     private val sendFriendRequest: SendFriendRequestUseCase,
     private val respondToFriendRequest: RespondToFriendRequestUseCase,
     observeCurrentUserProfile: ObserveCurrentUserProfileUseCase,
+    private val qrCodeScanner: QrCodeScanner,
 ) : ViewModel() {
 
     private val _effects = Channel<AddFriendEffect>(Channel.BUFFERED)
@@ -58,6 +63,7 @@ internal class AddFriendViewModel(
     private val respondingRequestIds = MutableStateFlow<Set<String>>(emptySet())
     private val answeredRequestIds = MutableStateFlow<Set<String>>(emptySet())
     private var searchJob: Job? = null
+    private var scanActive: Boolean = false
 
     private val loadMoreRequests = LoadMoreController(
         scope = viewModelScope,
@@ -108,7 +114,12 @@ internal class AddFriendViewModel(
 
     val state: StateFlow<AddFriendUiState> =
         combine(search, incomingRequestsState, observeCurrentUserProfile()) { search, incoming, me ->
-            AddFriendUiState(search = search, incomingRequests = incoming, me = me?.toContactUi())
+            AddFriendUiState(
+                search = search,
+                incomingRequests = incoming,
+                me = me?.toContactUi(),
+                canScanQrCode = qrCodeScanner.isAvailable,
+            )
         }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), AddFriendUiState())
 
     fun onAction(action: AddFriendAction) {
@@ -123,22 +134,81 @@ internal class AddFriendViewModel(
             is AddFriendAction.RespondClicked -> respond(action.requestId, action.accept)
             AddFriendAction.LoadMoreRequests -> loadMoreRequests.loadMore()
             AddFriendAction.RetryLoadMoreRequests -> loadMoreRequests.retry()
+            is AddFriendAction.ScanQrCodeClicked -> scanQrCode(action)
         }
     }
 
+    /**
+     * The camera answer is untrusted text: a code is only used after [UserInviteLink] validated
+     * its scheme, host and handle. Cancellation stays quiet; permission denial gets a Settings
+     * path, and the invite-link field remains the permission-free fallback (R-PERM-2/4).
+     */
+    private fun scanQrCode(action: AddFriendAction.ScanQrCodeClicked) {
+        if (!qrCodeScanner.isAvailable) {
+            emit(AddFriendEffect.ScanUnavailable)
+            return
+        }
+        // One camera session per tap: a second tap while the scanner opens does nothing (R-FB-6).
+        if (scanActive) return
+        scanActive = true
+        qrCodeScanner.startScan(
+            accentArgb = action.accentArgb,
+            title = action.title,
+            subtitle = action.subtitle,
+            cancelLabel = action.cancelLabel,
+            callback = object : QrCodeScannerCallback {
+                override fun onCode(value: String) {
+                    scanActive = false
+                    // Unlike the text field, a QR must carry our full link contract. Accepting an
+                    // arbitrary bare word would make an unrelated code look like a MetoChat invite.
+                    val handle = value.takeIf(UserInviteLink::isUserLink)?.let(UserInviteLink::parse)
+                    val effect = handle?.let { AddFriendEffect.OpenInvite(it) } ?: AddFriendEffect.InvalidQrCode
+                    emit(effect)
+                }
+
+                override fun onCancelled() {
+                    scanActive = false
+                }
+
+                override fun onPermissionDenied() {
+                    scanActive = false
+                    emit(AddFriendEffect.ScanPermissionDenied)
+                }
+
+                override fun onUnavailable() {
+                    scanActive = false
+                    emit(AddFriendEffect.ScanUnavailable)
+                }
+            },
+        )
+    }
+
+    /** Platform callbacks arrive on the main thread; the buffered channel keeps every effect. */
+    private fun emit(effect: AddFriendEffect) {
+        viewModelScope.launch { _effects.send(effect) }
+    }
+
     private fun search(nickname: String) {
-        val validationError = UsernameValidator.validate(nickname)
-        if (validationError != null) {
+        // The field accepts a bare @handle and the exact link another device/QR shares.
+        val handle = UserInviteLink.parse(nickname)
+        if (handle == null) {
             searchJob?.cancel()
             searchJob = null
-            search.update { it.copy(nicknameError = validationError, isSearching = false, foundUser = null) }
+            val validationError = UsernameValidator.validate(nickname)
+            search.update {
+                it.copy(
+                    nicknameError = validationError ?: UsernameValidationError.Invalid,
+                    isSearching = false,
+                    foundUser = null,
+                )
+            }
             return
         }
         // A new search replaces the running one and makes its old result unavailable immediately.
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             search.update { it.copy(nicknameError = null, isSearching = true, foundUser = null) }
-            when (val result = searchUserByUsername(nickname)) {
+            when (val result = searchUserByUsername(handle)) {
                 is AppResult.Success -> search.update {
                     it.copy(isSearching = false, foundUser = FoundUserUi(user = result.data.toContactUi()))
                 }

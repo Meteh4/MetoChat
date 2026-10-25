@@ -28,7 +28,7 @@
 	<key>MetoNativeAppleSignIn</key>
 	<string>$(METO_NATIVE_APPLE_SIGN_IN)</string>
 	<key>NSCameraUsageDescription</key>
-	<string>MetoChat uses the camera to take photos you send in chats.</string>
+	<string>MetoChat uses the camera to take photos you send in chats and to scan a friend's QR code when you choose Scan.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>MetoChat uses your location only when you choose to share it in a chat.</string>
 	<key>NSMicrophoneUsageDescription</key>

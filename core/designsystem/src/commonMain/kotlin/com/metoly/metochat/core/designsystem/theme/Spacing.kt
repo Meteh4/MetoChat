@@ -78,6 +78,9 @@ public object MetoSpacing {
     /** Max content width for forms on tablets / desktop. */
     public val formMaxWidth: Dp = 480.dp
 
+    /** Side of the invite QR code on the "My code" sheet (ADR 0047). */
+    public val qrCodeSize: Dp = 280.dp
+
     /** Minimum height of primary actions (accessibility: >= 48dp touch target). */
     public val buttonHeight: Dp = 52.dp
 }

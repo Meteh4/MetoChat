@@ -39,6 +39,7 @@ private fun AddFriendPreview(darkTheme: Boolean) {
                 nicknameState = rememberTextFieldState(initialText = "@janedoe"),
                 toastState = rememberMetoToastState(),
                 onAction = {},
+                onMyQrCodeClick = {},
             )
         }
     }
@@ -46,6 +47,7 @@ private fun AddFriendPreview(darkTheme: Boolean) {
 
 private val addFriendPreviewState = AddFriendUiState(
     me = ContactUi(id = "me", nickname = "@metoly", fullName = "Meto", avatarUrl = null),
+    canScanQrCode = true,
     search = UserSearchUiState(
         foundUser = FoundUserUi(
             user = ContactUi(id = "jane", nickname = "@janedoe", fullName = "Jane Doe", avatarUrl = null),

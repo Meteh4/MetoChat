@@ -20,6 +20,7 @@ import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.media.recording.AndroidVoiceRecorder
 import com.metoly.metochat.core.data.notification.AndroidPushMessaging
 import com.metoly.metochat.core.data.notification.UnsupportedDesktopNotificationService
+import com.metoly.metochat.core.data.qrcode.AndroidQrCodeScanner
 import com.metoly.metochat.core.data.settings.AndroidDevicePreferencesDataSource
 import com.metoly.metochat.core.data.settings.DevicePreferencesDataSource
 import com.metoly.metochat.core.data.sticker.AndroidStickerBackgroundRemover
@@ -29,6 +30,7 @@ import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.media.video.VideoToolkit
 import com.metoly.metochat.core.domain.notification.DesktopNotificationService
 import com.metoly.metochat.core.domain.notification.PushMessaging
+import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import com.metoly.metochat.core.network.OAuthClientIds
 import kotlinx.coroutines.CoroutineDispatcher
@@ -69,4 +71,6 @@ internal actual val platformDataModule: Module = module {
     // Push is the OS channel here; the desktop notification area is never used (ADR 0042).
     single<DesktopNotificationService> { UnsupportedDesktopNotificationService }
     single<DeviceIdentity> { AndroidDeviceIdentity(context = androidContext(), preferences = get()) }
+    // QR invites: Play services shows the scanner UI, so no CAMERA permission is declared.
+    single<QrCodeScanner> { AndroidQrCodeScanner(androidContext()) }
 }

@@ -28,6 +28,8 @@ kotlin {
         }
         androidMain.dependencies {
             implementation(libs.mlkit.segmentation.selfie)
+            // QR invites: Play services' scanner UI needs no CAMERA permission (ADR 0047).
+            implementation(libs.play.services.code.scanner)
             implementation(libs.koin.android)
             // LocationManagerCompat (one-shot location on every API level).
             implementation(libs.androidx.core.ktx)

@@ -16,6 +16,7 @@ import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.validation.UsernameValidationError
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.contacts.impl.fake.FakeFriendRepository
+import com.metoly.metochat.feature.contacts.impl.fake.FakeQrCodeScanner
 import com.metoly.metochat.feature.contacts.impl.fake.FakeSessionRepository
 import com.metoly.metochat.feature.contacts.impl.fake.FakeUserRepository
 import com.metoly.metochat.feature.contacts.impl.fake.friendRequest
@@ -45,17 +46,27 @@ class AddFriendViewModelTest {
     private val jane = profile("jane-id", username = "jane")
     private val bob = profile("bob-id", username = "bob")
     private lateinit var friends: FakeFriendRepository
+    private lateinit var qrScanner: FakeQrCodeScanner
 
     @BeforeTest
     fun setUp() {
         Dispatchers.setMain(dispatcher)
         friends = FakeFriendRepository()
+        qrScanner = FakeQrCodeScanner()
     }
 
     @AfterTest
     fun tearDown() {
         Dispatchers.resetMain()
     }
+
+    private fun scanAction(accentArgb: Long = 0): AddFriendAction.ScanQrCodeClicked =
+        AddFriendAction.ScanQrCodeClicked(
+            accentArgb = accentArgb,
+            title = "Scan a friend's QR code",
+            subtitle = "Point the camera at their code",
+            cancelLabel = "Cancel",
+        )
 
     /** Creates the ViewModel and keeps its state and effects collected, like the screen does. */
     private fun TestScope.createViewModel(): Pair<AddFriendViewModel, List<AddFriendEffect>> {
@@ -69,6 +80,7 @@ class AddFriendViewModelTest {
             sendFriendRequest = SendFriendRequestUseCase(friends),
             respondToFriendRequest = RespondToFriendRequestUseCase(friends),
             observeCurrentUserProfile = ObserveCurrentUserProfileUseCase(FakeUserRepository()),
+            qrCodeScanner = qrScanner,
         )
         val effects = mutableListOf<AddFriendEffect>()
         backgroundScope.launch { viewModel.state.collect {} }
@@ -225,5 +237,89 @@ class AddFriendViewModelTest {
 
         assertEquals(2, friends.requestPageLoads)
         assertEquals(LoadMoreStatus.Idle, viewModel.state.value.incomingRequests.loadMoreStatus)
+    }
+
+    @Test
+    fun pastedInviteLinkSearchesForItsHandle() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(AddFriendAction.SearchClicked("metochat://user/@Jane"))
+        advanceUntilIdle()
+
+        assertEquals("@jane", viewModel.state.value.search.foundUser?.user?.nickname)
+        assertTrue(effects.isEmpty())
+    }
+
+    @Test
+    fun validScannedInviteOpensTheConfirmation() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(scanAction(0xFF123456))
+        assertEquals(1, qrScanner.starts)
+        assertEquals(0xFF123456, qrScanner.accentArgb)
+        qrScanner.code("metochat://user/@Jane")
+        advanceUntilIdle()
+
+        assertEquals(listOf<AddFriendEffect>(AddFriendEffect.OpenInvite("jane")), effects)
+    }
+
+    @Test
+    fun malformedScannedCodeIsRejectedBeforeNavigation() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(scanAction(0))
+        qrScanner.code("https://example.com/not-an-invite")
+        advanceUntilIdle()
+
+        assertEquals(listOf<AddFriendEffect>(AddFriendEffect.InvalidQrCode), effects)
+    }
+
+    @Test
+    fun bareHandleQrIsRejectedBecauseOnlyTheTextFieldAcceptsIt() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(scanAction(0))
+        qrScanner.code("jane")
+        advanceUntilIdle()
+
+        assertEquals(listOf<AddFriendEffect>(AddFriendEffect.InvalidQrCode), effects)
+    }
+
+    @Test
+    fun scannerIsStartedOnlyOnceUntilItsCallbackFinishes() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+
+        viewModel.onAction(scanAction(1))
+        viewModel.onAction(scanAction(2))
+        assertEquals(1, qrScanner.starts)
+
+        qrScanner.cancel()
+        viewModel.onAction(scanAction(3))
+        assertEquals(2, qrScanner.starts)
+    }
+
+    @Test
+    fun deniedCameraOffersTheSettingsPath() = runTest(dispatcher) {
+        val (viewModel, effects) = createViewModel()
+
+        viewModel.onAction(scanAction(0))
+        qrScanner.denyPermission()
+        advanceUntilIdle()
+
+        assertEquals(listOf<AddFriendEffect>(AddFriendEffect.ScanPermissionDenied), effects)
+    }
+
+    @Test
+    fun unavailableScannerIsHiddenAndNeverStarted() = runTest(dispatcher) {
+        qrScanner.isAvailable = false
+        val (viewModel, effects) = createViewModel()
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.canScanQrCode)
+
+        viewModel.onAction(scanAction(0))
+        advanceUntilIdle()
+
+        assertEquals(0, qrScanner.starts)
+        assertEquals(listOf<AddFriendEffect>(AddFriendEffect.ScanUnavailable), effects)
     }
 }

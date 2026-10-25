@@ -38,7 +38,7 @@ import androidx.compose.ui.text.style.TextAlign
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
-import com.metoly.metochat.core.domain.validation.UsernameValidator
+import com.metoly.metochat.core.domain.invite.UserInviteLink
 import com.metoly.metochat.core.model.validation.UsernameValidationError
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
@@ -58,9 +58,9 @@ import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
-/** "@" plus the longest valid username. */
+/** A bare handle or a complete invite link; the parser applies the stricter username limit. */
 private val NicknameInputTransformation: InputTransformation =
-    InputTransformation.maxLength(UsernameValidator.MAX_LENGTH + 1)
+    InputTransformation.maxLength(UserInviteLink.MAX_LENGTH)
 
 /**
  * The signed-in user as a tile titled with their username — the thing friends find them by — that

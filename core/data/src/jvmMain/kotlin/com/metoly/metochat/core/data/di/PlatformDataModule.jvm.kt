@@ -18,6 +18,7 @@ import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.media.recording.JvmVoiceRecorder
 import com.metoly.metochat.core.data.notification.AwtDesktopNotificationService
 import com.metoly.metochat.core.data.notification.UnsupportedPushMessaging
+import com.metoly.metochat.core.data.qrcode.UnsupportedQrCodeScanner
 import com.metoly.metochat.core.data.settings.DevicePreferencesDataSource
 import com.metoly.metochat.core.data.settings.JvmDevicePreferencesDataSource
 import com.metoly.metochat.core.data.sticker.JvmStickerBackgroundRemover
@@ -28,6 +29,7 @@ import com.metoly.metochat.core.domain.media.video.NoVideoToolkit
 import com.metoly.metochat.core.domain.media.video.VideoToolkit
 import com.metoly.metochat.core.domain.notification.DesktopNotificationService
 import com.metoly.metochat.core.domain.notification.PushMessaging
+import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -59,4 +61,6 @@ internal actual val platformDataModule: Module = module {
     // Native desktop notifications + system tray presence (JDK SystemTray/TrayIcon, no extra dep).
     single<DesktopNotificationService> { AwtDesktopNotificationService() }
     single<DeviceIdentity> { JvmDeviceIdentity(preferences = get()) }
+    // No camera scanner on Desktop: the invite-link field and "Copy link" cover it (ADR 0047).
+    single<QrCodeScanner> { UnsupportedQrCodeScanner }
 }

@@ -12,6 +12,7 @@ import org.koin.core.module.Module
  * [com.metoly.metochat.core.data.media.VideoTranscoder],
  * [com.metoly.metochat.core.domain.media.recording.VoiceRecorder]), the
  * [com.metoly.metochat.core.data.location.DeviceLocationProvider], the
+ * [com.metoly.metochat.core.domain.qrcode.QrCodeScanner], the
  * [com.metoly.metochat.core.data.settings.DevicePreferencesDataSource], the
  * [com.metoly.metochat.core.data.connectivity.NetworkMonitor] and the [IO_DISPATCHER].
  */

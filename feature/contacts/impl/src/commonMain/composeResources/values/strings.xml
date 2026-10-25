@@ -3,13 +3,23 @@
 <resources>
     <!-- Add friend -->
     <string name="add_friend_title">Add friend</string>
-    <string name="add_friend_subtitle">Find people by username and manage incoming friend requests.</string>
+    <string name="add_friend_subtitle">Find someone by username, invite link or QR code.</string>
     <string name="add_friend_me_section_title">Your username</string>
-    <string name="add_friend_me_hint">Tap to copy and share</string>
+    <string name="add_friend_me_hint">Tap to copy username</string>
     <string name="add_friend_username_copied">Username copied</string>
+    <string name="add_friend_qr_section_title">Share or scan</string>
+    <string name="add_friend_action_my_code">My code</string>
+    <string name="add_friend_action_scan_code">Scan code</string>
+    <string name="add_friend_scanner_title">Scan a friend's QR code</string>
+    <string name="add_friend_scanner_subtitle">Point the camera at their code</string>
+    <string name="add_friend_scanner_cancel">Cancel</string>
+    <string name="add_friend_action_open_settings">Open settings</string>
+    <string name="add_friend_hint_not_an_invite_code">That QR code isn't a MetoChat friend invite.</string>
+    <string name="add_friend_hint_scan_unavailable">The scanner isn't available. Paste an invite link below instead.</string>
+    <string name="add_friend_hint_camera_denied">Camera access is off. Paste an invite link or allow access in Settings.</string>
     <string name="add_friend_search_section_title">Find someone</string>
-    <string name="add_friend_field_nickname">Username</string>
-    <string name="add_friend_search_hint">Enter the exact username. The @ prefix is optional.</string>
+    <string name="add_friend_field_nickname">Username or invite link</string>
+    <string name="add_friend_search_hint">Enter @username or paste a metochat://user link.</string>
     <string name="add_friend_action_clear">Clear</string>
     <string name="add_friend_action_search">Search</string>
     <string name="add_friend_action_send_request">Send friend request</string>
@@ -20,11 +30,40 @@
     <string name="add_friend_action_load_more">Load more requests</string>
     <string name="add_friend_action_accept">Accept</string>
     <string name="add_friend_action_reject">Reject</string>
-    <string name="add_friend_error_nickname_blank">Enter a username</string>
-    <string name="add_friend_error_nickname_invalid">Usernames are 3–20 letters, digits or underscores</string>
+    <string name="add_friend_error_nickname_blank">Enter a username or invite link</string>
+    <string name="add_friend_error_nickname_invalid">Enter a valid username or MetoChat invite link</string>
     <string name="add_friend_message_request_sent">Friend request sent to %1$s</string>
     <string name="add_friend_message_now_friends">You and %1$s are now friends</string>
     <string name="add_friend_message_request_rejected">Request rejected</string>
+
+    <!-- My invite QR code -->
+    <string name="my_qr_title">My QR code</string>
+    <string name="my_qr_subtitle">A friend can scan this code to find you. It only contains your public username.</string>
+    <string name="my_qr_loading">Preparing your code</string>
+    <string name="my_qr_code_description">QR code for %1$s</string>
+    <string name="my_qr_action_copy_link">Copy invite link</string>
+    <string name="my_qr_action_share">Share invite link</string>
+    <string name="my_qr_copied">Invite link copied</string>
+    <string name="my_qr_unavailable_title">Your code isn't ready</string>
+    <string name="my_qr_unavailable_body">Finish setting up a username, then try again.</string>
+
+    <!-- A scanned, tapped or pasted user invite -->
+    <string name="invite_title">Friend invite</string>
+    <string name="invite_subtitle">Check the account before you send a friend request.</string>
+    <string name="invite_loading">Opening invite</string>
+    <string name="invite_action_send_request">Send friend request</string>
+    <string name="invite_request_sent">Request sent</string>
+    <string name="invite_already_friends">Already friends</string>
+    <string name="invite_action_retry">Try again</string>
+    <string name="invite_action_open_add_friend">Open Add friend</string>
+    <string name="invite_action_view_my_code">View my code</string>
+    <string name="invite_invalid_title">Invalid invite link</string>
+    <string name="invite_invalid_body">Ask your friend for a new code, or enter their username in Add friend.</string>
+    <string name="invite_not_found_title">Account not found</string>
+    <string name="invite_not_found_body">No account uses %1$s. The username may have changed.</string>
+    <string name="invite_is_me_title">This is your code</string>
+    <string name="invite_is_me_body">Share it with a friend so they can find you.</string>
+    <string name="invite_failed_title">Couldn't open invite</string>
 
     <!-- Create chat -->
     <string name="create_chat_title">New chat</string>
