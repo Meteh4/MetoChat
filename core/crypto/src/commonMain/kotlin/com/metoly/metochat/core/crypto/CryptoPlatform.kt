@@ -365,6 +365,93 @@ public class CryptoPlatform(
         }
     }
 
+    /**
+     * A fresh key for one media file (ADR 0048 §2.6), ready to travel inside a sealed message.
+     *
+     * The key never reaches the server: it is part of the [MessageContent] envelope that
+     * `encryptSession` seals, so uploading a photo as ciphertext does not tell Storage anything
+     * about how to read it.
+     */
+    public fun newFileKey(chunkSizeBytes: Int = FILE_CHUNK_SIZE): FileKey {
+        require(chunkSizeBytes in MIN_FILE_CHUNK..MAX_FILE_CHUNK) { "chunk size out of range" }
+        return FileKey(
+            key = Bytes.encode(CryptoPrimitives.randomBytes(KEY_SIZE)),
+            noncePrefix = Bytes.encode(CryptoPrimitives.randomBytes(NONCE_PREFIX_SIZE)),
+            chunkSizeBytes = chunkSizeBytes,
+        )
+    }
+
+    /**
+     * Seals one chunk of a file: AES-256-GCM under [fileKey], with the chunk's index bound both in
+     * the nonce and as associated data — so a server that reorders, drops or duplicates chunks
+     * cannot make the file open as anything but a failure.
+     */
+    public fun sealFileChunk(fileKey: FileKey, index: Int, plaintext: ByteArray): ByteArray {
+        require(index >= 0) { "chunk index must not be negative" }
+        require(plaintext.size <= fileKey.chunkSizeBytes) { "chunk is larger than the chunk size" }
+        val key = Bytes.decodeOrNull(fileKey.key) ?: throw CryptoException(CryptoError.EncryptionFailed)
+        val nonce = fileNonce(fileKey, index) ?: throw CryptoException(CryptoError.EncryptionFailed)
+        return try {
+            CryptoPrimitives.seal(key, nonce, plaintext, fileChunkAd(index))
+        } catch (error: Exception) {
+            throw CryptoException(CryptoError.EncryptionFailed)
+        }
+    }
+
+    /** Opens one chunk sealed by [sealFileChunk]; a reordered, truncated or tampered chunk fails. */
+    public fun openFileChunk(fileKey: FileKey, index: Int, ciphertext: ByteArray): ByteArray {
+        require(index >= 0) { "chunk index must not be negative" }
+        val key = Bytes.decodeOrNull(fileKey.key) ?: throw CryptoException(CryptoError.DecryptionFailed)
+        val nonce = fileNonce(fileKey, index) ?: throw CryptoException(CryptoError.DecryptionFailed)
+        return try {
+            CryptoPrimitives.open(key, nonce, ciphertext, fileChunkAd(index))
+        } catch (error: Exception) {
+            throw CryptoException(CryptoError.DecryptionFailed)
+        }
+    }
+
+    /**
+     * The size of a file sealed with [fileKey]: the plaintext size plus one 16-byte GCM tag per
+     * chunk. Callers need it to upload (Storage is told the ciphertext size) and to download (the
+     * chunk boundaries of the last chunk are derived from it).
+     */
+    public fun sealedFileSize(plainSizeBytes: Long, fileKey: FileKey): Long {
+        val chunk = fileKey.chunkSizeBytes.toLong()
+        val chunks = if (plainSizeBytes <= 0L) 1L else (plainSizeBytes + chunk - 1L) / chunk
+        return plainSizeBytes + chunks * FILE_TAG_SIZE
+    }
+
+    /** How many chunks a file of [plainSizeBytes] has; `1` for an empty file. */
+    public fun fileChunkCount(plainSizeBytes: Long, fileKey: FileKey): Int {
+        val chunk = fileKey.chunkSizeBytes.toLong()
+        return if (plainSizeBytes <= 0L) 1 else ((plainSizeBytes + chunk - 1L) / chunk).toInt()
+    }
+
+    /** The 12-byte nonce of chunk [index]: an 8-byte random prefix and a 4-byte counter. */
+    private fun fileNonce(fileKey: FileKey, index: Int): ByteArray? {
+        val prefix = Bytes.decodeOrNull(fileKey.noncePrefix) ?: return null
+        if (prefix.size != NONCE_PREFIX_SIZE) return null
+        return Bytes.concat(
+            prefix,
+            byteArrayOf(
+                (index ushr 24).toByte(),
+                (index ushr 16).toByte(),
+                (index ushr 8).toByte(),
+                index.toByte(),
+            ),
+        )
+    }
+
+    private fun fileChunkAd(index: Int): ByteArray = Bytes.concat(
+        FILE_INFO.encodeToByteArray(),
+        byteArrayOf(
+            (index ushr 24).toByte(),
+            (index ushr 16).toByte(),
+            (index ushr 8).toByte(),
+            index.toByte(),
+        ),
+    )
+
     private fun createIdentity(): DeviceIdentity {
         val pair = CryptoPrimitives.generateKeyPair()
         val publicKey = Bytes.encode(pair.publicKey)
@@ -434,6 +521,13 @@ public class CryptoPlatform(
         const val PBKDF2_ITERATIONS = 600_000
 
         const val SAFETY_NUMBER_LENGTH = 32
+
+        const val FILE_INFO = "MetoChat E2EE v1 file"
+        const val FILE_CHUNK_SIZE = 4 * 1024 * 1024
+        const val MIN_FILE_CHUNK = 64 * 1024
+        const val MAX_FILE_CHUNK = 16 * 1024 * 1024
+        const val NONCE_PREFIX_SIZE = 8
+        const val FILE_TAG_SIZE = 16L
 
         val TRUSTED_LIST = ListSerializer(serializer<String>())
     }

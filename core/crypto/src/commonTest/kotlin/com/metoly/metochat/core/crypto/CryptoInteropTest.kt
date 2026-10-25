@@ -233,6 +233,56 @@ public class CryptoInteropTest {
         assertNotEquals(first.fingerprintOf(keyA), first.fingerprintOf(keyB))
     }
 
+    @Test
+    public fun fileChunksRoundTripAndTheSizeMatchesWhatIsUploaded() {
+        val platform = CryptoPlatform()
+        val fileKey = platform.newFileKey(chunkSizeBytes = 1024)
+        val plaintext = ByteArray(2_500) { index -> (index % 251).toByte() }
+
+        val chunks = plaintext.asList()
+            .chunked(fileKey.chunkSizeBytes)
+            .mapIndexed { index, bytes -> index to platform.sealFileChunk(fileKey, index, bytes.toByteArray()) }
+
+        // The size the upload declares is the size the receiver can walk: no extra framing.
+        assertEquals(plaintext.size + 3L * 16L, platform.sealedFileSize(plaintext.size.toLong(), fileKey))
+        assertEquals(3, platform.fileChunkCount(plaintext.size.toLong(), fileKey))
+        assertEquals(platform.sealedFileSize(plaintext.size.toLong(), fileKey), chunks.sumOf { it.second.size.toLong() })
+
+        val opened = chunks
+            .sortedBy { it.first }
+            .flatMap { (index, ciphertext) -> platform.openFileChunk(fileKey, index, ciphertext).asList() }
+            .toByteArray()
+        assertContentEquals(plaintext, opened)
+    }
+
+    @Test
+    public fun aReorderedOrTamperedFileChunkDoesNotOpen() {
+        val platform = CryptoPlatform()
+        val fileKey = platform.newFileKey(chunkSizeBytes = 512)
+        val first = platform.sealFileChunk(fileKey, 0, ByteArray(512) { 1 })
+        val second = platform.sealFileChunk(fileKey, 1, ByteArray(512) { 2 })
+
+        // Swapping two chunks fails: the index is bound in both nonce and associated data.
+        assertEquals(
+            CryptoError.DecryptionFailed,
+            assertFailsWith<CryptoException> { platform.openFileChunk(fileKey, 0, second) }.error,
+        )
+
+        val damaged = second.copyOf()
+        damaged[0] = (damaged[0].toInt() xor 0xFF).toByte()
+        assertEquals(
+            CryptoError.DecryptionFailed,
+            assertFailsWith<CryptoException> { platform.openFileChunk(fileKey, 1, damaged) }.error,
+        )
+
+        // A chunk of another file does not open either: the key is per file.
+        val otherKey = platform.newFileKey(chunkSizeBytes = 512)
+        assertEquals(
+            CryptoError.DecryptionFailed,
+            assertFailsWith<CryptoException> { platform.openFileChunk(otherKey, 0, first) }.error,
+        )
+    }
+
     private companion object {
         // --- Known-answer vectors from tools/e2ee-vectors/reference.py --------------------------
         // The scalar is a fixed test value; no device ever uses it.
