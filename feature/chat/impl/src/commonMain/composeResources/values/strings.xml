@@ -628,4 +628,11 @@
     <string name="chat_e2ee_encrypted">Encrypted</string>
     <string name="chat_e2ee_verified">Verified</string>
     <string name="chat_e2ee_unverified">Unverified device</string>
+    <!-- E2EE safety number verification (ADR 0048) -->
+    <string name="chat_e2ee_verify_title">Güvenlik numarasını doğrula</string>
+    <string name="chat_e2ee_verify_enter_number">Güvenlik numarasını girin</string>
+    <string name="chat_e2ee_verify_number_placeholder">XXXX XXXX XXXX XXXX</string>
+    <string name="chat_e2ee_verify_confirm">Doğrula</string>
+    <string name="chat_e2ee_verify_skip">Geç</string>
+    <string name="chat_e2ee_verify_close">Kapat</string>
 </resources>
