@@ -12,7 +12,11 @@ public sealed interface ConversationError {
     @Serializable
     public data object NotFriends : ConversationError
 
-    /** No chat can be started: one of the two users has blocked the other (ADR 0029). */
+    /**
+     * No chat can be started: one of the two users has blocked the other (ADR 0029 §3).
+     * Diagnostics only — the UI reports this with the same generic failure text as [Unknown],
+     * while `core:data` records `Blocked` in a Kermit log. Never render the reason to the user.
+     */
     @Serializable
     public data object Blocked : ConversationError
 

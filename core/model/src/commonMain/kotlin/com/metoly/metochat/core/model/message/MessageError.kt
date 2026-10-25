@@ -61,7 +61,12 @@ public sealed interface MessageError {
     @Serializable
     public data object MessageNotFound : MessageError
 
-    /** The message was refused: one of the two users has blocked the other (ADR 0029). */
+    /**
+     * The message was refused: one of the two users has blocked the other (ADR 0029 §3).
+     * Diagnostics only — a block is private, so the UI reports this with the same generic failure
+     * text as [Unknown] and `core:data` records `Blocked` in a Kermit log. Never render a
+     * block-specific string from this value.
+     */
     @Serializable
     public data object Blocked : MessageError
 

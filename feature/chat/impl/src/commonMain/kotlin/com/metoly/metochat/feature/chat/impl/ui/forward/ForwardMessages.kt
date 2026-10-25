@@ -4,7 +4,6 @@ package com.metoly.metochat.feature.chat.impl.ui.forward
 
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.feature.chat.impl.resources.Res
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_blocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
@@ -27,7 +26,8 @@ private suspend fun ConversationError.message(): String = getString(
     when (this) {
         ConversationError.SessionExpired -> Res.string.chat_error_session_expired
         ConversationError.Network -> Res.string.chat_error_network
-        ConversationError.Blocked -> Res.string.chat_error_blocked
-        ConversationError.NotFriends, ConversationError.Unknown -> Res.string.chat_error_unknown
+        // A block is private (ADR 0029 §3): it reads exactly like an unexplained failure.
+        ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown ->
+            Res.string.chat_error_unknown
     },
 )

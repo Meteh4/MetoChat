@@ -3,6 +3,8 @@
 
 - **Status:** Accepted
 - **Date:** 2026-10-16
+- **Amended:** 2026-10-25 — decision 3 no longer shows the sender the reason for a refusal
+  ([senior review](../reviews/2026-10-25-blocked-refusal-privacy-review.md))
 
 ## Context
 
@@ -59,10 +61,30 @@ redefined by several migrations). Pending requests between the two are declined 
 made; an accepted friendship stays, so unblocking brings the two back to where they were. Group
 messages are not affected.
 
-A refused message surfaces as `MessageError.Blocked` on the sender's bubble ("You can't message
-this user right now") — honest rather than the single gray tick some messengers show, at the cost
-of hinting at the block. Meanwhile, the chat of a user who blocked the peer replaces its composer with the
-blocked bar and its "Unblock" button.
+A refused message is still a failure the sender can see and retry, but **the reason is private**.
+`MessageError.Blocked` stays in the domain model (the outbox needs a typed failure and support needs
+the reason), yet every UI surface renders it with exactly the words of an unexplained failure: the
+bubble keeps its ordinary *"Not sent. Tap for options."* note and the error toast says *"Something
+went wrong. Please try again."* — the sender cannot tell a block from a broken send. `core:data`
+records `Blocked (MC017)` in an English Kermit line without personal data at the one point every
+refusal passes through (the error mappers), so the diagnostic trail survives. The
+`chat_error_blocked` and `contacts_error_blocked` strings are gone. Meanwhile, the chat of a user
+who blocked the peer still replaces its composer with the blocked bar and its "Unblock" button: the
+blocker, who owns the decision, is told everything.
+
+**Amendment (2026-10-25): the honest hint was a leak.** The first version deliberately showed
+*"You can't message this user right now"* — "honest rather than the single gray tick some messengers
+show, at the cost of hinting at the block". A privacy and security review
+(`engineering-privacy-engineer`, `security-architect`; evaluated as a team by a Senior UI designer,
+Senior UX designer, Senior Compose Multiplatform developer and Senior Kotlin developer —
+[senior review](../reviews/2026-10-25-blocked-refusal-privacy-review.md)) rejected that trade-off:
+`MC017` fires while **either** side has blocked the other, so the hint revealed the *blocker's*
+private action to the person they blocked. That contradicted this decision's own promise that only
+the blocker can read the row and "the blocked user is never told"; the block dialog's *"They won't
+be told"* was true of the row but not of the refusal. The amendment keeps the honest **failure** and
+drops the honest **cause**: a generic "couldn't be sent" feedback for the sender, `Blocked` in the
+log. The cost is accepted: the sender may retry a send that cannot succeed until the block is
+lifted — the same ambiguity messengers with a single gray tick have, without their silent lie.
 
 ### 4. Reports are written, never read, by clients
 
@@ -104,8 +126,10 @@ sheet as on the screen, opens their contact info (`GroupsEffect.OpenContact`).
 - **A screen in `feature:contacts`** — rejected: it would duplicate the chat's dialogs, media and
   navigation, or need them moved; the chat is where the screen opens from and leads to.
 - **Hiding a block entirely (messages accepted but never delivered)** — rejected: the message
-  pipeline, unread counts and push would all have to know; the honest refusal is simpler and the
-  dialog tells the user the other side is not told of the block itself.
+  pipeline, unread counts and push would all have to know. The refusal stays visible as a **failure**
+  (the message is not sent and can be retried); only its **cause** is hidden now (Amendment
+  2026-10-25), which needs no pipeline change and keeps the block dialog's "They won't be told"
+  true in every surface the other user can see.
 - **Deleting block rows** — rejected: Realtime DELETE events cannot be filtered by RLS.
 - **Last seen** — not added: presence is online or not; a last-seen time is a privacy setting
   and a server feature of its own.
@@ -127,3 +151,17 @@ sheet as on the screen, opens their contact info (`GroupsEffect.OpenContact`).
   the tappable header pill (the contact info for a direct chat, the group info for a group).
   `feature:groups` gains `GroupInfoRoute`, `GroupInfoScreen`, the pinned `GroupsViewModel`, the
   shared `rememberGroupPhotoPicker`, and member rows that open a contact's info.
+- **Amendment 2026-10-25 needs no migration:** `MC017` still refuses the write; only its
+  presentation changed. The typed `Blocked` errors stay in `core:model` with KDoc that forbids a
+  block-specific string; `core:data` logs `Blocked (MC017)` through Kermit at the single choke point
+  where the SQLSTATE becomes a domain error (`MessageErrorMapper`, `ConversationErrorMapper`,
+  `FriendErrorMapper`); and every user-facing `Blocked` branch — `MessageErrorText`, `ChatScreen`,
+  `ContactInfoMessages`, `ForwardMessages`, `ContactsErrorMessages`, plus the already-generic
+  groups/conversations mappers — resolves to the very same resource as `Unknown`. No new string is
+  introduced: a dedicated "blocked" string would itself be a differential oracle.
+- **Residual risk (security-architect):** a modified client can still read `MC017` and the
+  `user_blocked` message from the raw PostgREST response, and a blocked sender's messages fail
+  deterministically. Client wording cannot hide a server error code. Closing that channel (a
+  generic SQLSTATE/message, or the accept-and-discard pipeline) is a server-side decision for a
+  later ADR; see the risk register in the
+  [senior review](../reviews/2026-10-25-blocked-refusal-privacy-review.md).

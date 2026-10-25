@@ -11,7 +11,6 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_friend
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_reported
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_request_sent
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_blocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
@@ -39,14 +38,14 @@ internal suspend fun ContactInfoEffect.message(): String = when (this) {
     -> ""
 }
 
+// A block is private (ADR 0029 §3): every surface reports it exactly like an unexplained failure.
 private suspend fun FriendError.message(): String = getString(
     when (this) {
         FriendError.UserNotFound -> Res.string.chat_contact_error_user_not_found
-        FriendError.CannotAddYourself, FriendError.Unknown -> Res.string.chat_error_unknown
+        FriendError.CannotAddYourself, FriendError.Blocked, FriendError.Unknown -> Res.string.chat_error_unknown
         FriendError.AlreadyFriends -> Res.string.chat_contact_error_already_friends
         FriendError.RequestAlreadySent -> Res.string.chat_contact_toast_request_sent
         FriendError.RequestNotFound -> Res.string.chat_contact_error_request_not_found
-        FriendError.Blocked -> Res.string.chat_error_blocked
         FriendError.SessionExpired -> Res.string.chat_error_session_expired
         FriendError.Network -> Res.string.chat_error_network
     },
@@ -55,9 +54,8 @@ private suspend fun FriendError.message(): String = getString(
 private suspend fun ConversationError.message(): String = getString(
     when (this) {
         ConversationError.NotFriends -> Res.string.chat_contact_error_not_friends
-        ConversationError.Blocked -> Res.string.chat_error_blocked
         ConversationError.SessionExpired -> Res.string.chat_error_session_expired
         ConversationError.Network -> Res.string.chat_error_network
-        ConversationError.Unknown -> Res.string.chat_error_unknown
+        ConversationError.Blocked, ConversationError.Unknown -> Res.string.chat_error_unknown
     },
 )

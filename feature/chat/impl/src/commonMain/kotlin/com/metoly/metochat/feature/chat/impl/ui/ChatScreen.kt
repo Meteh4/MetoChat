@@ -89,7 +89,6 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bot
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_blocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_no_app_for_file
@@ -1028,8 +1027,9 @@ private suspend fun ChatEffect.message(): String = when (this) {
     is ChatEffect.ShowConversationError -> when (error) {
         ConversationError.SessionExpired -> getString(Res.string.chat_error_session_expired)
         ConversationError.Network -> getString(Res.string.chat_error_network)
-        ConversationError.Blocked -> getString(Res.string.chat_error_blocked)
-        ConversationError.NotFriends, ConversationError.Unknown -> getString(Res.string.chat_error_unknown)
+        // A block is private (ADR 0029 §3): it reads exactly like an unexplained failure.
+        ConversationError.NotFriends, ConversationError.Blocked, ConversationError.Unknown ->
+            getString(Res.string.chat_error_unknown)
     }
     is ChatEffect.ShowRecordingError -> when (error) {
         RecordingError.PermissionDenied -> getString(Res.string.chat_error_recording_permission)

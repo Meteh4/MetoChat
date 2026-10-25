@@ -7,7 +7,6 @@ import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_action_not_allowed
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_blank
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_blocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_conversation_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_file_too_large
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_file_unreadable
@@ -21,25 +20,43 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_too_many_files
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_unsupported_file
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_video_too_large_as_picked
+import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
+
+/**
+ * The words behind a [MessageError], as a pure resource choice so the wording can be tested
+ * without a resource reader.
+ *
+ * ADR 0029 §3: a block is a private fact. [MessageError.Blocked] deliberately shares the generic
+ * `chat_error_unknown` with [MessageError.Unknown] — the sender sees the ordinary "Not sent" bubble
+ * note and the same words as any other unexplained failure, while `core:data` records `Blocked` in
+ * a Kermit log. A dedicated string for the block (however generic its wording) would be a
+ * differential oracle, so there is none.
+ */
+internal fun MessageError.textResource(): StringResource = when (this) {
+    MessageError.Blank -> Res.string.chat_error_blank
+    is MessageError.TooLong -> Res.string.chat_error_too_long
+    is MessageError.TooManyFiles -> Res.string.chat_error_too_many_files
+    is MessageError.FileTooLarge -> Res.string.chat_error_file_too_large
+    is MessageError.VideoTooLargeAsPicked -> Res.string.chat_error_video_too_large_as_picked
+    MessageError.UnsupportedFile -> Res.string.chat_error_unsupported_file
+    MessageError.FileUnreadable -> Res.string.chat_error_file_unreadable
+    MessageError.InvalidLocation -> Res.string.chat_error_invalid_location
+    MessageError.InvalidPoll -> Res.string.chat_error_invalid_poll
+    MessageError.ConversationNotFound -> Res.string.chat_error_conversation_not_found
+    MessageError.SessionExpired -> Res.string.chat_error_session_expired
+    MessageError.Network -> Res.string.chat_error_network
+    MessageError.ActionNotAllowed -> Res.string.chat_error_action_not_allowed
+    MessageError.MessageNotFound -> Res.string.chat_error_message_not_found
+    MessageError.Blocked, MessageError.Unknown -> Res.string.chat_error_unknown
+}
 
 /** User-facing text of a [MessageError]; shared by the chat screen and the location picker. */
 internal suspend fun messageErrorText(error: MessageError): String = when (error) {
-    MessageError.Blank -> getString(Res.string.chat_error_blank)
-    is MessageError.TooLong -> getString(Res.string.chat_error_too_long, error.maxLength)
-    is MessageError.TooManyFiles -> getString(Res.string.chat_error_too_many_files, error.maxCount)
-    is MessageError.FileTooLarge -> getString(Res.string.chat_error_file_too_large, MediaFormatter.fileSize(error.maxBytes))
+    is MessageError.TooLong -> getString(error.textResource(), error.maxLength)
+    is MessageError.TooManyFiles -> getString(error.textResource(), error.maxCount)
+    is MessageError.FileTooLarge -> getString(error.textResource(), MediaFormatter.fileSize(error.maxBytes))
     is MessageError.VideoTooLargeAsPicked ->
-        getString(Res.string.chat_error_video_too_large_as_picked, MediaFormatter.fileSize(error.maxBytes))
-    MessageError.UnsupportedFile -> getString(Res.string.chat_error_unsupported_file)
-    MessageError.FileUnreadable -> getString(Res.string.chat_error_file_unreadable)
-    MessageError.InvalidLocation -> getString(Res.string.chat_error_invalid_location)
-    MessageError.InvalidPoll -> getString(Res.string.chat_error_invalid_poll)
-    MessageError.ConversationNotFound -> getString(Res.string.chat_error_conversation_not_found)
-    MessageError.SessionExpired -> getString(Res.string.chat_error_session_expired)
-    MessageError.Network -> getString(Res.string.chat_error_network)
-    MessageError.ActionNotAllowed -> getString(Res.string.chat_error_action_not_allowed)
-    MessageError.MessageNotFound -> getString(Res.string.chat_error_message_not_found)
-    MessageError.Blocked -> getString(Res.string.chat_error_blocked)
-    MessageError.Unknown -> getString(Res.string.chat_error_unknown)
+        getString(error.textResource(), MediaFormatter.fileSize(error.maxBytes))
+    else -> getString(error.textResource())
 }

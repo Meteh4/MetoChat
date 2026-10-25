@@ -145,7 +145,6 @@
     <string name="chat_attach_close">Close attachments</string>
     <string name="chat_error_action_not_allowed">This can't be done anymore.</string>
     <string name="chat_error_message_not_found">This message no longer exists.</string>
-    <string name="chat_error_blocked">You can't message this user right now.</string>
     <string name="media_viewer_back">Back</string>
     <string name="media_viewer_more">More options</string>
     <string name="media_viewer_you">You</string>
