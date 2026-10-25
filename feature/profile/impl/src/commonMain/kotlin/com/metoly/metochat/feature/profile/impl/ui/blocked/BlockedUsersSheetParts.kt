@@ -4,15 +4,14 @@ package com.metoly.metochat.feature.profile.impl.ui.blocked
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -23,6 +22,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoEmptyState
+import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -33,12 +33,12 @@ import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.user.UserTile
 import com.metoly.metochat.core.ui.user.UserTilePlaceholder
 import com.metoly.metochat.feature.profile.impl.resources.Res
-import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_action_unblock
 import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_action_unblock_cd
 import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_empty_body
 import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_empty_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_error_body
 import com.metoly.metochat.feature.profile.impl.resources.profile_blocked_retry
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private const val PLACEHOLDER_COUNT = 3
@@ -169,21 +169,15 @@ private fun BlockedUserRow(
                     )
                 } else {
                     val description = stringResource(Res.string.profile_blocked_action_unblock_cd, user.name)
-                    TextButton(
+                    MetoGlassIconButton(
                         onClick = { onAction(BlockedUsersAction.UnblockClicked(user)) },
                         enabled = enabled,
-                        colors = ButtonDefaults.textButtonColors(
-                            contentColor = MaterialTheme.colorScheme.primary,
-                        ),
-                        contentPadding = PaddingValues(horizontal = MetoSpacing.sm),
-                        modifier = Modifier
-                            .size(width = 88.dp, height = MetoSpacing.touchTarget)
-                            .semantics { contentDescription = description },
+                        modifier = Modifier.semantics { contentDescription = description },
                     ) {
-                        Text(
-                            text = stringResource(Res.string.profile_blocked_action_unblock),
-                            style = MaterialTheme.typography.labelLarge,
-                            maxLines = 1,
+                        Icon(
+                            painter = painterResource(MetoIcons.LockOpen),
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
                         )
                     }
                 }

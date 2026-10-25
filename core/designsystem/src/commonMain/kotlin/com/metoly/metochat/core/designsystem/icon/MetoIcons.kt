@@ -136,6 +136,7 @@ public object MetoIcons {
     public val Link: DrawableResource get() = Res.drawable.ic_link
     public val LocationOn: DrawableResource get() = Res.drawable.ic_location_on
     public val Lock: DrawableResource get() = Res.drawable.ic_lock
+    public val LockOpen: DrawableResource get() = Res.drawable.ic_lock_open
     public val Logout: DrawableResource get() = Res.drawable.ic_logout
     public val Mail: DrawableResource get() = Res.drawable.ic_mail
     public val Mic: DrawableResource get() = Res.drawable.ic_mic
