@@ -23,6 +23,17 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.crypto.RecoveryPhrase
 import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
 import com.metoly.metochat.feature.profile.impl.resources.Res
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_password_label
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_password_placeholder
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_password_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_subtitle
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_warning
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_confirm_password_label
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_confirm_password_placeholder
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_create_backup
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_passwords_dont_match
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_recovery_phrase_title
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.stringResource
 

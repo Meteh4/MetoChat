@@ -24,7 +24,7 @@ public class RestoreKeysUseCase(
 ) {
 
     /** Restores keys from the latest backup under [backupPassword]. */
-    public suspend fun invoke(backupPassword: String): EmptyResult<KeyBackupError> {
+    public suspend operator fun invoke(backupPassword: String): EmptyResult<KeyBackupError> {
         val backup = repository.loadLatestBackup()
             ?: return AppResult.Failure(KeyBackupError.NoBackupFound)
 

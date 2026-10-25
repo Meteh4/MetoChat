@@ -22,6 +22,11 @@ import com.metoly.metochat.core.crypto.DeviceFingerprint
 import com.metoly.metochat.core.crypto.TrustDecision
 import com.metoly.metochat.core.domain.message.usecase.VerifySafetyNumberUseCase
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_confirm
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_enter_number
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_number_placeholder
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_skip
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_title
 import org.jetbrains.compose.resources.stringResource
 
 /**

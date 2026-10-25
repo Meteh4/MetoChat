@@ -26,7 +26,7 @@ public class BackupKeysUseCase(
      * Backs up the current device keys under [backupPassword]. Fails with
      * [KeyBackupError.BackupFailed] when encryption or storage fails.
      */
-    public suspend fun invoke(backupPassword: String): AppResult<KeyBackup, KeyBackupError> {
+    public suspend operator fun invoke(backupPassword: String): AppResult<KeyBackup, KeyBackupError> {
         if (backupPassword.length < MIN_PASSWORD_LENGTH) {
             return AppResult.Failure(KeyBackupError.BackupFailed)
         }

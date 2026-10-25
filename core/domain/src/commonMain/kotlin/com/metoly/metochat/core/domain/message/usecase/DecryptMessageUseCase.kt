@@ -32,7 +32,7 @@ public class DecryptMessageUseCase(
      * Decrypts [messageId] when it carries E2EE ciphertext; returns the stored content unchanged
      * when it is not encrypted.
      */
-    public suspend fun invoke(messageId: MessageId): AppResult<MessageContent, MessageError> {
+    public suspend operator fun invoke(messageId: MessageId): AppResult<MessageContent, MessageError> {
         val stored = repository.storedMessage(messageId)
             ?: return AppResult.Failure(MessageError.MessageNotFound)
 
