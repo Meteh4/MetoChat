@@ -77,6 +77,7 @@ import com.metoly.metochat.core.designsystem.resources.ic_radio_unchecked
 import com.metoly.metochat.core.designsystem.resources.ic_redo
 import com.metoly.metochat.core.designsystem.resources.ic_remove
 import com.metoly.metochat.core.designsystem.resources.ic_forward
+import com.metoly.metochat.core.designsystem.resources.ic_lock_open
 import com.metoly.metochat.core.designsystem.resources.ic_reply
 import com.metoly.metochat.core.designsystem.resources.ic_rotate_right
 import com.metoly.metochat.core.designsystem.resources.ic_schedule
