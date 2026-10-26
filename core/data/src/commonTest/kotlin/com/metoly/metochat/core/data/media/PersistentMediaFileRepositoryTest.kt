@@ -187,7 +187,8 @@ class PersistentMediaFileRepositoryTest {
             path = VOICE,
             fileName = "voice.m4a",
             kind = MediaFileKind.Audio,
-            sizeBytes = crypto.sealedFileSize(plaintext.size.toLong(), key),
+            // The plain file's size, as the sealed message declares it.
+            sizeBytes = plaintext.size.toLong(),
             key = key,
         )
 
@@ -208,6 +209,34 @@ class PersistentMediaFileRepositoryTest {
         remote.objects[VOICE] = sealForStorage(key, "hidden".encodeToByteArray())
 
         val result = store.ensureDownloaded(VOICE, "voice.m4a", MediaFileKind.Audio, key = otherKey)
+
+        assertTrue(result is AppResult.Failure)
+        assertNull(store.localFileFor(VOICE))
+        assertTrue(files.files.keys.none { it.endsWith(".sealed") || it.endsWith(".part") })
+    }
+
+    /**
+     * A sealed object whose tail was cut on a chunk boundary: every chunk that is left authenticates,
+     * so only the declared plaintext size can tell that the file is not the one that was sent
+     * (review 2026-10-26, F-6).
+     */
+    @Test
+    fun aSealedFileTruncatedOnAChunkBoundaryIsRefused() = runTest {
+        val store = store()
+        val key = crypto.newFileKey(chunkSizeBytes = 4)
+        val plaintext = "0123456789abcdef".encodeToByteArray() // four chunks of four bytes
+        val sealed = sealForStorage(key, plaintext)
+        val sealedChunk = key.chunkSizeBytes + 16
+        // Drop the last chunk: a valid stream of three chunks.
+        remote.objects[VOICE] = sealed.copyOfRange(0, sealed.size - sealedChunk)
+
+        val result = store.ensureDownloaded(
+            path = VOICE,
+            fileName = "voice.m4a",
+            kind = MediaFileKind.Audio,
+            sizeBytes = plaintext.size.toLong(),
+            key = key,
+        )
 
         assertTrue(result is AppResult.Failure)
         assertNull(store.localFileFor(VOICE))

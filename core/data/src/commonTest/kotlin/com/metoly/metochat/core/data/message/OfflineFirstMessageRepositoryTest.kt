@@ -51,6 +51,7 @@ import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -532,8 +533,10 @@ class OfflineFirstMessageRepositoryTest {
             ),
             expectedSenderKeys = null,
         )
-        val content = SealedContent.decode(plaintext)
-        val image = assertNotNull(content as? MessageContent.Image)
+        val openedContent = assertIs<SealedContent.Opened.Content>(
+            SealedContent.open(plaintext, SealedContent.Context(conversationId.value, sent.clientId)),
+        )
+        val image = assertNotNull(openedContent.content as? MessageContent.Image)
         val source = assertNotNull(image.image.source as? MediaSource.Remote)
         assertEquals(path, source.path)
         val fileKey = assertNotNull(source.key, "the key has to travel inside the sealed content")
@@ -596,7 +599,10 @@ class OfflineFirstMessageRepositoryTest {
             EncryptedMessage(ciphertext = after, nonce = assertNotNull(edited.nonce), senderKeyId = assertNotNull(edited.senderKeyId)),
             expectedSenderKeys = null,
         )
-        assertEquals(MessageContent.Text("yeni metin"), SealedContent.decode(plaintext))
+        val openedContent = assertIs<SealedContent.Opened.Content>(
+            SealedContent.open(plaintext, SealedContent.Context(conversationId.value, edited.clientId)),
+        )
+        assertEquals(MessageContent.Text("yeni metin"), openedContent.content)
     }
 
     @Test

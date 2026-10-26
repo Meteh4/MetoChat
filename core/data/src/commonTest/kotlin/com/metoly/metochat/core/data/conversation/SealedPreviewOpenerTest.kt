@@ -132,7 +132,9 @@ class SealedPreviewOpenerTest {
         receiverPublicKey: String,
         content: MessageContent,
     ): SealedPreview {
-        val encrypted = sender.encryptSession(receiverPublicKey, SealedContent.encode(content))
+        // The preview checks the conversation a payload names, not the message: it knows no client id.
+        val context = SealedContent.Context(conversationId = CHAT)
+        val encrypted = sender.encryptSession(receiverPublicKey, SealedContent.encode(content, context))
         return SealedPreview(
             ciphertext = encrypted.ciphertext,
             nonce = encrypted.nonce,

@@ -8,8 +8,9 @@ import com.metoly.metochat.core.model.media.MediaSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNull
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
 
 /**
  * The inside of a sealed message (ADR 0048 §2.3): the whole content travels in the envelope, and
@@ -26,25 +27,64 @@ class SealedContentTest {
         )
 
         for (content in contents) {
-            assertEquals(content, SealedContent.decode(SealedContent.encode(content)))
+            val opened = assertIs<SealedContent.Opened.Content>(
+                SealedContent.open(SealedContent.encode(content, CONTEXT), CONTEXT),
+            )
+            assertEquals(content, opened.content)
         }
+    }
+
+    @Test
+    fun aPayloadOnlyOpensInTheMessageItWasSealedFor() {
+        val encoded = SealedContent.encode(MessageContent.Text(body = "for you only"), CONTEXT)
+
+        // Moved into another conversation, or re-delivered under a fresh client id (F-14, F-15).
+        assertIs<SealedContent.Opened.Refused>(
+            SealedContent.open(encoded, SealedContent.Context(conversationId = "another-chat", clientId = CLIENT)),
+        )
+        assertIs<SealedContent.Opened.Refused>(
+            SealedContent.open(encoded, SealedContent.Context(conversationId = CHAT, clientId = "another-client")),
+        )
+        // A caller that only knows the conversation (the chat-list preview) checks just that much.
+        assertIs<SealedContent.Opened.Content>(
+            SealedContent.open(encoded, SealedContent.Context(conversationId = CHAT)),
+        )
     }
 
     @Test
     fun aPayloadWithoutTheVersionByteIsRawTextOfAnEarlierBuild() {
         // Not an envelope: the caller reads these bytes as the message body, which is what a build
         // that sealed the text alone produced.
-        assertNull(SealedContent.decode("plain text".encodeToByteArray()))
-        assertNull(SealedContent.decode(ByteArray(0)))
+        assertEquals(
+            SealedContent.Opened.RawText("plain text"),
+            SealedContent.open("plain text".encodeToByteArray(), CONTEXT),
+        )
+        assertEquals(SealedContent.Opened.RawText(""), SealedContent.open(ByteArray(0), CONTEXT))
+    }
+
+    @Test
+    fun anEnvelopeOfTheEarlierVersionStillOpens() {
+        // What a build before the message binding wrote: version 1, then the content alone.
+        val body = Json.encodeToString(MessageContent.serializer(), MessageContent.Text(body = "old")).encodeToByteArray()
+        val legacy = ByteArray(body.size + 1).also { bytes ->
+            bytes[0] = 1
+            body.copyInto(bytes, destinationOffset = 1)
+        }
+
+        // It cannot be checked against a message — that is the recorded limitation of old rows —
+        // and it is still the content the sender sealed, not a corrupt payload.
+        val opened = assertIs<SealedContent.Opened.Content>(SealedContent.open(legacy, CONTEXT))
+        assertEquals(MessageContent.Text(body = "old"), opened.content)
     }
 
     @Test
     fun aDamagedEnvelopeIsNotMistakenForSomethingElse() {
-        val encoded = SealedContent.encode(MessageContent.Text(body = "hi"))
+        val encoded = SealedContent.encode(MessageContent.Text(body = "hi"), CONTEXT)
         val damaged = encoded.copyOf()
         damaged[damaged.lastIndex] = '!'.code.toByte()
 
-        assertNull(SealedContent.decode(damaged))
+        // Ours and unreadable: never re-read as raw text, which would show the JSON as the message.
+        assertIs<SealedContent.Opened.Refused>(SealedContent.open(damaged, CONTEXT))
     }
 
     @Test
@@ -114,6 +154,9 @@ class SealedContentTest {
     }
 
     private companion object {
+        const val CHAT = "conversation-1"
+        const val CLIENT = "client-1"
+        val CONTEXT = SealedContent.Context(conversationId = CHAT, clientId = CLIENT)
         val FILE_KEY = FileKey(key = "a2V5", noncePrefix = "bm9uY2U", chunkSizeBytes = 4 * 1024 * 1024)
     }
 }

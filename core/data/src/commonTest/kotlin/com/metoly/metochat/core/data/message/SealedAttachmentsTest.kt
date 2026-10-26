@@ -53,6 +53,20 @@ class SealedAttachmentsTest {
     }
 
     @Test
+    fun thePlaintextSizeTravelsWithTheSealedObject() {
+        // The recipient needs the size the sender knew to notice a download that stopped early
+        // (review 2026-10-26, F-6); it is inside the sealed content, so nobody else ever sees it.
+        val content = MessageContent.Image(
+            image = ImageAttachment(source = MediaSource.Local("/outbox/0.jpg"), sizeBytes = 4_096),
+        )
+
+        val sealed = content.sealed()
+
+        val image = (sealed as MessageContent.Image).image
+        assertEquals(4_096, (image.source as MediaSource.Remote).sizeBytes)
+    }
+
+    @Test
     fun aVideoAndItsPosterAreBothSealed() {
         val content = MessageContent.Video(
             video = VideoAttachment(
