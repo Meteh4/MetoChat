@@ -57,6 +57,11 @@ public class BackupKeysUseCase(
     }
 
     private companion object {
-        const val MIN_PASSWORD_LENGTH = 8
+        /**
+         * Twelve characters, and deliberately in step with the sheet: the backup is stored on the
+         * account, so anyone holding a copy of it can attack the password offline, where the
+         * PBKDF2 cost stops being a rate limit and becomes the only defence.
+         */
+        const val MIN_PASSWORD_LENGTH = 12
     }
 }

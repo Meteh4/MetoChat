@@ -625,6 +625,7 @@
     <string name="chat_e2ee_verified">Verified</string>
     <string name="chat_e2ee_unverified">Unverified device</string>
     <!-- E2EE safety number verification (ADR 0048) -->
+    <string name="chat_plaintext_notice">Not end-to-end encrypted — the server can read this chat</string>
     <string name="chat_e2ee_verify_title">Verify the safety number</string>
     <string name="chat_e2ee_verify_hint">Read this number to the other person and compare it with theirs. Both screens show the same one while nobody is in the middle.</string>
     <string name="chat_e2ee_verify_mismatch">That is not this chat's number. One character is enough to tell two keys apart, so check again before you carry on.</string>
@@ -632,4 +633,17 @@
     <string name="chat_e2ee_verify_number_caption">Safety number</string>
     <string name="chat_e2ee_verify_confirm">Verify</string>
     <string name="chat_e2ee_verify_skip">Skip</string>
+    <string name="chat_e2ee_verify_scan">Scan their code</string>
+    <string name="chat_e2ee_scan_title">Scan safety number</string>
+    <string name="chat_e2ee_scan_subtitle">Point the camera at the other phone's safety number.</string>
+    <string name="chat_e2ee_scan_cancel">Cancel</string>
+    <string name="chat_e2ee_scan_unavailable">The camera is not available. Type the number instead.</string>
+    <string name="chat_e2ee_verify_qr_caption">Or show this code to the other phone</string>
+    <string name="chat_e2ee_safety_number_qr_a11y">Safety number as a QR code. The number is written above it.</string>
+    <string name="chat_e2ee_safety_number_a11y">Safety number, read in fours: %1$s</string>
+    <string name="chat_e2ee_key_changed_title">Safety number changed</string>
+    <string name="chat_e2ee_key_changed_body">The other person reinstalled MetoChat or restored a different key, so this chat has a new safety number. Read it to them and compare it with theirs before you accept — everything they send stays sealed until you do.</string>
+    <string name="chat_e2ee_key_changed_caption">New safety number</string>
+    <string name="chat_e2ee_key_changed_accept">Accept new number</string>
+    <string name="chat_e2ee_key_changed_later">Not now</string>
 </resources>

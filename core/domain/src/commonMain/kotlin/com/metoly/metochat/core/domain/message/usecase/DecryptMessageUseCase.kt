@@ -60,11 +60,23 @@ public class DecryptMessageUseCase(
             }
         }
 
+        // The envelope names the message it was sealed for, so a row moved into another
+        // conversation — or an old payload re-delivered under a new client id — is refused here
+        // instead of being shown as this message (review 2026-10-26, F-14 and F-15).
+        val context = SealedContent.Context(
+            conversationId = stored.conversationId.value,
+            clientId = stored.clientId.value,
+        )
+
         return plaintext.fold(
             onSuccess = { bytes ->
                 // A sealed message carries the whole content (text, caption, location, sticker) in
                 // a versioned envelope; a payload without it is raw text from an earlier build.
-                AppResult.Success(SealedContent.decode(bytes) ?: MessageContent.Text(bytes.decodeToString()))
+                when (val opened = SealedContent.open(bytes, context)) {
+                    is SealedContent.Opened.Content -> AppResult.Success(opened.content)
+                    is SealedContent.Opened.RawText -> AppResult.Success(MessageContent.Text(opened.text))
+                    is SealedContent.Opened.Refused -> AppResult.Failure(MessageError.DecryptionFailed)
+                }
             },
             onFailure = { error -> AppResult.Failure(error.toMessageError()) },
         )

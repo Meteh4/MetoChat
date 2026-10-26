@@ -74,6 +74,8 @@ import com.metoly.metochat.core.domain.notification.usecase.SetConversationMuted
 import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistrationUseCase
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
 import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
+import com.metoly.metochat.core.domain.message.usecase.DeleteKeyBackupUseCase
+import com.metoly.metochat.core.domain.message.usecase.KeyBackupStatusUseCase
 import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.ConversationSecurityUseCase
 import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
@@ -246,6 +248,8 @@ public val domainModule: Module = module {
     factoryOf(::ConversationSecurityUseCase)
     factoryOf(::BackupKeysUseCase)
     factoryOf(::RestoreKeysUseCase)
+    factoryOf(::KeyBackupStatusUseCase)
+    factoryOf(::DeleteKeyBackupUseCase)
     factoryOf(::VerifySafetyNumberUseCase)
 
     factoryOf(::DownloadMediaUseCase)

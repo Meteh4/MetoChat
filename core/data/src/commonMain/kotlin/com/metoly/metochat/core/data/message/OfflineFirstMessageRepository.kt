@@ -31,6 +31,7 @@ import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.withVotes
+import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.LinkPreview
@@ -299,11 +300,20 @@ internal class OfflineFirstMessageRepository(
      * the server has to tally, or a file that was uploaded in the clear), when there is no peer key,
      * or when sealing fails: the caller then fails the message instead of sending it in the clear.
      */
-    private fun seal(content: MessageContent, peerKey: String?): MessageContent.Encrypted? {
+    private fun seal(
+        content: MessageContent,
+        peerKey: String?,
+        conversationId: ConversationId,
+        clientId: ClientMessageId,
+    ): MessageContent.Encrypted? {
         if (!content.isSealableEndToEnd) return null
         val remotePublicKey = peerKey ?: return null
+        val context = SealedContent.Context(
+            conversationId = conversationId.value,
+            clientId = clientId.value,
+        )
         return runCatching {
-            val encrypted = crypto.encryptSession(remotePublicKey, SealedContent.encode(content))
+            val encrypted = crypto.encryptSession(remotePublicKey, SealedContent.encode(content, context))
             MessageContent.Encrypted(
                 ciphertext = encrypted.ciphertext,
                 nonce = encrypted.nonce,
@@ -400,10 +410,19 @@ internal class OfflineFirstMessageRepository(
                 expectedSenderKeys = peerKeys,
             )
         }.getOrElse { error -> throw MessagePreparationException(MessageError.DecryptionFailed, error) }
-        val opened = SealedContent.decode(plaintext)
-            ?: throw MessagePreparationException(MessageError.DecryptionFailed)
+        // The payload names the message it was sealed for; an edit may only reuse it there.
+        val context = SealedContent.Context(
+            conversationId = message.conversationId.value,
+            clientId = message.clientId.value,
+        )
+        val opened = when (val result = SealedContent.open(plaintext, context)) {
+            is SealedContent.Opened.Content -> result.content
+            is SealedContent.Opened.RawText -> MessageContent.Text(result.text)
+            is SealedContent.Opened.Refused ->
+                throw MessagePreparationException(MessageError.DecryptionFailed)
+        }
         val sealed = suspendRunCatching {
-            crypto.encryptSession(peerKey, SealedContent.encode(opened.withEditedText(text)))
+            crypto.encryptSession(peerKey, SealedContent.encode(opened.withEditedText(text), context))
         }.getOrElse { error -> throw MessagePreparationException(MessageError.EncryptionFailed, error) }
         val updated = remote.editEncryptedMessage(
             messageId = message.id.value,
@@ -854,6 +873,12 @@ internal class OfflineFirstMessageRepository(
             for (file in pending) {
                 if (!files.exists(file.localUri)) throw MessagePreparationException(MessageError.FileUnreadable)
                 val fileKey = keys[file.remotePath].takeIf { sealed }
+                // Sealing adds a tag per chunk: a file that fits the limit can still be too large
+                // for the bucket once sealed. Refused here, before the file is sealed and uploaded,
+                // rather than by Storage after the whole object has crossed the network.
+                if (fileKey != null && crypto.sealedFileSize(file.sizeBytes, fileKey) > MessageLimits.MAX_SEALED_FILE_BYTES) {
+                    throw MessagePreparationException(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))
+                }
                 // Sealing on every attempt is free of surprises: the chunk nonces are derived from
                 // the key, so the same key always produces the same object.
                 val source = if (fileKey == null) null else sealFile(clientId, file, fileKey)
@@ -951,7 +976,7 @@ internal class OfflineFirstMessageRepository(
                     // and a kind that cannot be sealed (a poll, whose options the server has to
                     // count) fails visibly rather than leaking its content to the server.
                     val sealedContent = store.sealed.value[clientId]
-                        ?: seal(plan.content, e2eeState.peerKey)
+                        ?: seal(plan.content, e2eeState.peerKey, store.conversationId, clientId)
                             ?.also { copy -> store.sealed.update { it + (clientId to copy) } }
                     if (sealedContent == null) {
                         log.w { "E2EE conversation: content could not be sealed, refusing to send" }

@@ -140,11 +140,16 @@ internal class PersistentMediaFileRepository(
             if (key == null) {
                 remote.download(path, CountingSink(files.create(partial), sizeBytes, onProgress))
             } else {
-                // Progress follows the ciphertext (what actually crosses the network); the plain
-                // copy that is kept is a few bytes smaller per chunk.
-                remote.download(path, CountingSink(files.create(sealedCopy), sizeBytes, onProgress))
+                // Progress follows the ciphertext (what actually crosses the network), which is the
+                // plaintext size plus one tag per chunk; the plain copy that is kept is the file.
+                val sealedSize = sizeBytes?.let { plain -> crypto.sealedFileSize(plain, key) }
+                remote.download(path, CountingSink(files.create(sealedCopy), sealedSize, onProgress))
                 files.open(sealedCopy).use { source ->
-                    files.create(partial).use { sink -> EncryptedFiles.open(crypto, key, source, sink) }
+                    files.create(partial).use { sink ->
+                        // The size inside the sealed message is what proves the tail arrived: a
+                        // stream cut on a chunk boundary opens cleanly but short (ADR 0048 §2.6).
+                        EncryptedFiles.open(crypto, key, source, sink, expectedPlaintextBytes = sizeBytes)
+                    }
                 }
             }
             files.move(partial, target)

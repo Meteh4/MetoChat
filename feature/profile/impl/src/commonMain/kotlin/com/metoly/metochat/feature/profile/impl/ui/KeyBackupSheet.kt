@@ -41,6 +41,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
 import com.metoly.metochat.feature.profile.impl.resources.Res
 import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_failed
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_offline_warning
 import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_password_label
 import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_password_placeholder
 import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_subtitle
@@ -178,6 +179,9 @@ internal fun KeyBackupSheetContent(
             onKeyboardAction = { if (canSubmit) onSubmit() else keyboard?.hide() },
         )
         KeySheetNotice(text = stringResource(Res.string.profile_e2ee_backup_warning))
+        // The blob sits on the server and can be attacked offline: the password is the only thing
+        // between a copy of it and the history, so the sheet says so before one is chosen.
+        KeySheetNotice(text = stringResource(Res.string.profile_e2ee_backup_offline_warning))
         if (didFail) {
             MetoErrorBanner(
                 message = stringResource(Res.string.profile_e2ee_backup_failed),
@@ -195,5 +199,9 @@ internal fun KeyBackupSheetContent(
     }
 }
 
-/** Mirrors `BackupKeysUseCase`'s own minimum, so the button is never enabled for a rejected password. */
-private const val MIN_BACKUP_PASSWORD_LENGTH = 8
+/**
+ * Mirrors `BackupKeysUseCase`'s own minimum, so the button is never enabled for a rejected password.
+ * Twelve characters, because this is the only thing standing between a copy of the backup and the
+ * message history it opens.
+ */
+private const val MIN_BACKUP_PASSWORD_LENGTH = 12

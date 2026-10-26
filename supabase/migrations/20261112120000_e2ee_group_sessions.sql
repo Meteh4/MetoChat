@@ -10,6 +10,21 @@
 --
 -- New error codes (keep in sync with core/data/.../common/RemoteErrorCodes.kt):
 --   EG001 group_key_missing   EG002 group_key_untrusted   EG003 group_rotation_failed
+--
+-- ============================================================================================
+-- INERT. Nothing reads or writes these tables yet: groups are not end-to-end encrypted (ADR 0048
+-- §4), and no client code calls the RPCs below. This migration is kept so the schema is reviewed
+-- once rather than decided twice, and it is safe to leave applied — but it carries **no** rows, and
+-- the client must not grow a code path that half-uses it.
+--
+-- What that means in practice until groups land:
+--   * no grants or policies may be added to `group_sender_keys` / `group_key_versions` for a
+--     feature that does not exist; the tables stay `security definer`-only through the RPCs here;
+--   * a group conversation is plaintext, and the client must keep refusing to seal into one
+--     (`E2eeKeyManager.activate` refuses a non-direct conversation);
+--   * if groups are dropped from the roadmap, drop these tables in a migration of their own rather
+--     than editing this file — it is already applied in production (review 2026-10-26, F-18).
+-- ============================================================================================
 
 -- ---------------------------------------------------------------------------------------------
 -- 1. Group sender keys (one per (group, member device))

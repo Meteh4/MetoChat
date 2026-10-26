@@ -76,13 +76,26 @@ internal class SupabaseMediaRepository(
      */
     override suspend fun decryptedCopy(source: MediaSource.Remote): AppResult<String?, MediaError> {
         val key = source.key ?: return AppResult.Success(null)
-        return downloadToCache(source.path, source.path.substringAfterLast('/'), key)
+        return downloadToCache(
+            path = source.path,
+            fileName = source.path.substringAfterLast('/'),
+            key = key,
+            // The declared plaintext size, so a stream cut on a chunk boundary is refused.
+            expectedPlaintextBytes = source.sizeBytes,
+        )
     }
 
     override suspend fun loadImageBytes(source: MediaSource): AppResult<ByteArray, MediaError> {
         val localPath = when (source) {
             is MediaSource.Local -> source.uri
-            is MediaSource.Remote -> when (val downloaded = downloadToCache(source.path, source.path.substringAfterLast('/'), source.key)) {
+            is MediaSource.Remote -> when (
+                val downloaded = downloadToCache(
+                    path = source.path,
+                    fileName = source.path.substringAfterLast('/'),
+                    key = source.key,
+                    expectedPlaintextBytes = source.sizeBytes,
+                )
+            ) {
                 is AppResult.Success -> downloaded.data
                 is AppResult.Failure -> return AppResult.Failure(downloaded.error)
             }
@@ -114,6 +127,9 @@ internal class SupabaseMediaRepository(
         path: String,
         fileName: String,
         key: FileKey? = null,
+        // The plaintext size the sealed message declares, where the caller has it: a sealed
+        // stream cut on a chunk boundary opens cleanly but short, and only the size notices.
+        expectedPlaintextBytes: Long? = null,
     ): AppResult<String, MediaError> =
         withContext(ioDispatcher) {
             // One download per file; a second request waits and then finds the finished copy.
@@ -130,7 +146,15 @@ internal class SupabaseMediaRepository(
                     } else {
                         remote.download(path, files.create(sealedCopy))
                         files.open(sealedCopy).use { source ->
-                            files.create(partial).use { sink -> EncryptedFiles.open(crypto, key, source, sink) }
+                            files.create(partial).use { sink ->
+                                EncryptedFiles.open(
+                                    crypto = crypto,
+                                    key = key,
+                                    source = source,
+                                    sink = sink,
+                                    expectedPlaintextBytes = expectedPlaintextBytes,
+                                )
+                            }
                         }
                     }
                     files.move(partial, target)

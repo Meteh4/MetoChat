@@ -367,6 +367,7 @@ public val dataModule: Module = module {
             liveUpdates = get(),
             preferences = get(),
             decider = get(),
+            sealedPreviews = get(),
             clock = get(),
             messaging = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),

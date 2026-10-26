@@ -2,6 +2,8 @@
 
 package com.metoly.metochat.core.data.media
 
+import com.metoly.metochat.core.crypto.CryptoError
+import com.metoly.metochat.core.crypto.CryptoException
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.model.media.FileKey
 import kotlinx.io.Buffer
@@ -55,10 +57,24 @@ internal object EncryptedFiles {
     /**
      * Opens [source] — the bytes of a sealed file — into [sink] and returns the plaintext size.
      *
-     * Throws [com.metoly.metochat.core.crypto.CryptoException] when a chunk does not authenticate:
-     * a wrong key, a tampered byte, a reordered or a truncated file.
+     * Every chunk authenticates on its own, which is not enough to notice a file whose *tail* is
+     * gone: a cut exactly on a chunk boundary leaves a shorter but perfectly valid stream. The
+     * number of chunks is therefore checked against [expectedPlaintextBytes] — the size the sender
+     * put inside the sealed message — and a file that opens to anything else is refused instead of
+     * being kept shorter than it was sent. `null` skips the check where the size is unknown (an
+     * image copied for display, a caller that predates the check).
+     *
+     * Throws [com.metoly.metochat.core.crypto.CryptoException] when a chunk does not authenticate
+     * (a wrong key, a tampered byte, a reordered chunk) or when the opened size is not the
+     * expected one.
      */
-    fun open(crypto: CryptoPlatform, key: FileKey, source: RawSource, sink: RawSink): Long {
+    fun open(
+        crypto: CryptoPlatform,
+        key: FileKey,
+        source: RawSource,
+        sink: RawSink,
+        expectedPlaintextBytes: Long? = null,
+    ): Long {
         val sealedChunk = key.chunkSizeBytes.toLong() + TAG_SIZE
         val pending = Buffer()
         var index = 0
@@ -78,6 +94,9 @@ internal object EncryptedFiles {
             written += writePlain(crypto, key, index, pending.readByteArray(pending.size.toInt()), sink)
         }
         sink.flush()
+        if (expectedPlaintextBytes != null && expectedPlaintextBytes >= 0 && written != expectedPlaintextBytes) {
+            throw CryptoException(CryptoError.DecryptionFailed)
+        }
         return written
     }
 

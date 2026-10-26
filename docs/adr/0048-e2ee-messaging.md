@@ -40,7 +40,7 @@ initial secret from, evaluated per message:
 
 ```
 ss₁ = ECDH(my identity key,        peer identity key)   // authenticates the sender
-ss₂ = ECDH(fresh ephemeral key,    peer identity key)   // forward secret for this message
+ss₂ = ECDH(fresh ephemeral key,    peer identity key)   // a new secret for this message
 key = HKDF-SHA256(ss₁ ‖ ss₂, salt = iv, info = "MetoChat E2EE v1 message")
 ct  = AES-256-GCM(key, iv, plaintext, aad = header)
 
@@ -55,14 +55,43 @@ Why not a chain ratchet:
   of the timeline, the outbox re-send path). A stateful ratchet makes decryption order-dependent;
   a lost or rolled-back chain key would silently turn stored messages unreadable, and out-of-order
   delivery would need skipped-message-key storage that this client has nowhere to put.
-- The benefit a ratchet adds over this construction is *post-compromise healing* (a symmetric chain
-  re-keys after each DH step). It is not worth an unreadable-history failure mode here, and the
-  property that matters most — **a past ciphertext stays unreadable even if the identity key leaks
-  later** — is delivered by the per-message ephemeral key, whose private half is destroyed after
-  one use.
+- A stateless construction is what makes the history readable at all: every row is opened from the
+  identity key alone, so nothing has to be replayed in the order it was sent.
 
-What this construction does **not** give: post-compromise security, and message-independent
-forward secrecy across a whole conversation (each message is individually forward secret).
+**What this construction does and does not give.** The honest one-line statement of the protocol:
+*content is confidential to the two devices and authenticated; the identity key is the master
+secret for that side's whole history — whoever holds it can read everything that side ever sent or
+received, in every conversation.*
+
+| Property | Delivered? | Why |
+|---|---|---|
+| Nobody but the endpoints can read the content | **Yes** | AES-256-GCM under `HKDF(ss₁ ‖ ss₂)`; file keys never leave the sealed envelope. |
+| A server cannot substitute a key and have it accepted | **Yes** | TOFU pin per conversation + `KeyUntrusted`; the header is the AEAD's associated data (§2.2). |
+| A row's claimed sender cannot be forged | **Yes** | The sender key is inside the authenticated header and `sender_key_id` is cross-checked against it. |
+| Tampering with a file, or reordering/duplicating its chunks, is detected | **Yes** | The chunk index is in the nonce *and* the AAD; a truncated tail is caught by the declared size (§2.6). |
+| A message already sealed cannot be read by someone who later steals the **sender's** key | **Yes** | `ss₂` is computed from an ephemeral private half that is destroyed after one message. |
+| A message already **received** cannot be read by someone who later steals **my** key | **No** | Both DH terms are recomputable from my static private key and the public keys in the header. |
+| A message I already **sent** cannot be read by someone who later steals my key | **No** | The self-copy is `HKDF(ECDH(my private, my public))` — derivable from the identity key. |
+| The identity private key never leaves the device | **Yes, since this ADR's F-1 work** | It lives in the device-local `metadata` table, excluded from Android cloud backup/device transfer and from iOS app-data backup (§2.5). |
+| Post-compromise healing (a later message stays secret after a compromise) | **No** | That is what a ratchet would add, and it is the price of replayable history. |
+
+**This is a deliberate, recorded trade-off, not an oversight.** The alternative — a real double
+ratchet — buys post-compromise healing and per-conversation forward secrecy, and costs a failure
+mode this client cannot accept: history that becomes unreadable when a chain key is lost, rolled
+back, restored from a backup, or read out of order. Two consequences follow, and both are binding
+on future work:
+
+1. **The identity key is treated as the crown jewel.** It is excluded from platform backups (F-1),
+   it is only ever exported inside the password-sealed backup (§2.8), and it is erased when another
+   account signs in on the same device. A restore of a different key rotates the published key and
+   forces a new safety-number comparison (§2.2).
+2. **No document, comment or piece of UI may claim forward secrecy for the conversation as a
+   whole.** The lock means *the server cannot read this* — nothing more. Anything stronger than
+   that is only true at the message level, against the sender's key, and the wording says so.
+
+A device compromise is therefore a **full-history compromise of that side** until the identity is
+replaced: the response to it is to forget the identity, publish a new key (which the peer sees as a
+changed safety number, §2.2) and treat everything previously exchanged as disclosed.
 
 ### 2.2 Key model
 
@@ -85,9 +114,27 @@ forward secrecy across a whole conversation (each message is individually forwar
   R-COMP-52): the subject's lit disc, the number in one grouped block on a raised surface, the
   app's own field under it with the mismatch in its error text, and the stack of app buttons —
   never Material's `AlertDialog` with a `TextField`, which is what shipped first and is exactly the
-  kind of local re-invention R-COMP-55 now forbids. A verification belongs to *that pair of keys*: when either
+  kind of local re-invention R-COMP-55 now forbids.
+- **The number is also a code, and can be scanned.** Thirty-two characters typed by hand are the
+  very transcription the number exists to make unnecessary (2026-10-26 review, F-19), so the dialog
+  draws the number as a QR code (`MetoQrCode`, shared with the invite screen) for the other phone
+  to read, and — where the platform has a camera sheet (`QrCodeScanner`; Desktop does not) — offers
+  to scan theirs instead of asking for the characters. The scanned text is untrusted input and goes
+  through the same whole-number comparison as typed text, so a code showing anything else is simply
+  a mismatch. The number block carries a grouped `contentDescription`, so a screen reader reads it
+  in fours rather than spelling a 32-character token. A verification belongs to *that pair of keys*: when either
   device gets a new identity (a reinstall, a restore from a different backup), the number changes
   and the chat reads unverified again, which is exactly the moment to compare it again.
+- **A pin can go stale, and that is a first-class flow.** A reinstall, a restore from a different
+  backup or an account switch on the peer's side publishes a *new* key while this chat still pins
+  the old one — which used to leave the conversation dead in both directions (their messages come
+  back `KeyUntrusted`, ours are sealed for a key nobody holds) with nothing on screen to explain
+  it. `E2eeKeyManager.refreshPeerKey` asks the directory whether the pin is still current (when the
+  chat opens, and after a message is refused as untrusted; throttled per conversation), and keeps a
+  different key aside as `e2ee_peer_key_changed:<conversationId>`. **Nothing uses it** until the
+  user reads the new safety number off the peer's screen and accepts it: accepting re-pins, drops
+  the opened-message cache and re-renders the timeline. A key the server hands over is never
+  trusted on its own — that is exactly what the pin is for.
 - One device per user is assumed: a message sealed for a peer's newest device key is not readable
   on that user's other devices. Multi-device fan-out is a follow-up (§4).
 
@@ -126,6 +173,33 @@ forward secrecy across a whole conversation (each message is individually forwar
 8. **Media gallery, starred messages**: both read stored rows, so both open sealed rows the same way
    the chat does (`DecryptMessageUseCase`); a row this device cannot open simply does not appear,
    rather than appearing as something it is not.
+
+### 2.3.1 What a payload is bound to, and the replay story
+
+The AEAD authenticates a message against *its own header* — the ephemeral and sender public keys.
+That header says nothing about **where** the message lives, so without another binding the server
+could do two things the ciphertext itself would not stop:
+
+- move one of my own sealed messages into another conversation — the self-copy opens, the pin does
+  not apply to my own messages, and the row would appear as something I wrote *there* (F-15);
+- re-deliver an old payload under a fresh `client_id`, and have the timeline show it again as a new
+  message from the peer (F-14).
+
+Both are closed by binding the message into the authenticated plaintext: the envelope
+(`SealedContent`) carries the conversation id and the client id it was sealed for, and `open`
+refuses a payload that names a different one. The binding is *inside* the AEAD, so it cannot be
+edited without breaking the tag, and the wire format of the header does not change. The chat-list
+preview knows the conversation but no client id, so it checks the conversation only.
+
+Limits, recorded rather than implied:
+
+- **Rows sealed before this change** (envelope version 1) cannot be checked; they open as before.
+  This is a limitation of existing history, not of the format.
+- **Replay of an unchanged row** is not a client-side attack: the row keeps its primary key, and a
+  re-sent payload with the same `client_id` collides on `(sender_id, client_id)` and is rejected by
+  the server. What remains possible for a server that fully controls delivery is *withholding* or
+  *reordering* messages — invisible to the recipient by nature, and out of scope (Signal-class
+  systems share it). Nothing in the client trusts server-supplied ordering for anything but display.
 
 ### 2.4 Storage / RPC schema
 
@@ -209,11 +283,37 @@ to the server:
   hidden and no query is sent. (A local search over the pages this device holds is a follow-up,
   §4.)
 
-### 2.7 Offline-first / Room
+### 2.7 Offline-first / Room, and what is plaintext on the device
 
 Room stores `ciphertext`, `nonce`, `sender_key_id`, `is_encrypted` alongside the existing content
-JSON. Decrypted text is an in-memory cache owned by the chat ViewModel. Composer drafts remain
-device-local plaintext until sent.
+JSON. Decrypted text is an in-memory cache owned by the chat ViewModel: it is never written back.
+
+That is the whole of the "at rest it is ciphertext" claim, and it is worth being exact about what is
+*not* covered by it, because a reader will otherwise assume the device holds nothing readable:
+
+| On the device | Plaintext? | Why | What protects it |
+|---|---|---|---|
+| Received/sent message content in Room | **No** | The row keeps the ciphertext; the opened content lives in memory only. | AES-256-GCM; the identity key never leaves the device (`§2.5`). |
+| Files the device downloaded (photos, video, voice, documents) | **Yes** | Sealed objects are opened into the media directory, because players and image loaders need a real file. | The app sandbox, plus exclusion from platform backups (below). Deleted with the message or from Settings → storage. |
+| Composer drafts (`composer_drafts`) | **Yes** | A draft is written on every keystroke, before there is a message to seal; sealing it would only move the key onto the same device. | App sandbox; the row is dropped when the chat is deleted and when the account signs out. |
+| The outbox payload of an unsent message (`outbox.content`) | **Yes**, until the send commits | The optimistic copy is what the user sees while it is in flight; sealing it in place would make a failed send unreadable. Cleared as soon as the server row exists. | App sandbox; cleared with the chat and on sign-out. |
+| The identity private key (`metadata`, `crypto:e2ee_identity`) | **Yes** | It is what decrypts everything; it has to be readable on the device. | App sandbox, Android Keystore-backed storage if the platform offers it, and **excluded from platform backups** (below). Only export is the password-sealed backup (`§2.8`). |
+| Room itself | Not encrypted (no SQLCipher) | Adding SQLCipher would not change any row above: the identity key would then be sealed by a key that has to live on the same device. | The rows that matter are ciphertext; the plaintext rows are the four above, on purpose. |
+
+**Platform backups are off for this app's data** (2026-10-26 review, F-1). The identity key used to
+travel in Android Auto Backup / device-to-device transfer and in the iOS app-data backup — which
+would have made the whole history readable on another device without the backup password, and made
+"losing the password loses the history" false on a phone that was restored from a backup:
+
+- **Android**: `android:dataExtractionRules` and `android:fullBackupContent` point at
+  `res/xml/data_extraction_rules.xml` / `res/xml/backup_rules.xml`, which exclude `database`,
+  `file` and `external` from both cloud backup and device transfer.
+- **iOS**: `excludeAppDataFromBackup()` runs before Koin is built and sets
+  `NSURLIsExcludedFromBackupKey` on the databases directory and the files directory, so nothing this
+  app writes is carried by an iCloud/iTunes backup.
+
+The room left for someone who wants history on a new phone is the product's own path: the
+password-sealed key backup, which the user chose and can revoke (`§2.8`).
 
 ### 2.8 Key backup / recovery
 
@@ -235,7 +335,25 @@ sheet rather than in a toast that would outlive it.
 
 ### 2.9 DSAR / export-user-data
 
-Exported data contains ciphertext only; plaintext is not exportable from the server.
+Exported data contains ciphertext only; plaintext is not exportable from the server. The export is
+expected to be *complete* for the caller, though — the user's own data has to come back, even when
+nobody can read it on the server:
+
+- `messages.json` carries `ciphertext`, `nonce`, `sender_key_id` and `is_encrypted` next to the
+  plaintext columns, so a sealed conversation exports as its real rows instead of blank ones. The
+  caller can open them with their own identity (or the password-sealed key backup, `§2.8`) inside
+  another copy of the app;
+- a separate `e2ee.json` holds the caller's own `device_keys` row and `key_backups` row. The backup
+  row is the sealed blob — the export cannot and does not decrypt it, and the password is not part
+  of the export;
+- sealed **file** objects were already included (they are the caller's objects), and the keys that
+  open them are inside the exported ciphertext, so an export of an encrypted chat is self-contained;
+- the manifest counts them (`e2ee_device_keys`, `e2ee_key_backups`) so a consumer can tell an empty
+  account from a failed section.
+
+What the export deliberately does not contain is a decrypted history: producing one would need the
+backup password, which the server never has, and would make the export a second, unguarded copy of
+everything the feature exists to protect.
 
 ### 2.10 The chat list shows what a sealed message says
 
@@ -312,8 +430,10 @@ The chat and the media gallery open sealed rows through one `SealedTimelineOpene
 - **Multi-device fan-out**: seal one message per recipient device instead of per user.
 - **Streaming sealed media**: the sealed object is downloaded whole before it plays; range requests
   over a chunked AEAD would need a chunk index and a per-chunk URL.
-- **Group chats**: sender keys for the group session (schema already sketched in
-  `20261112120000_e2ee_group_sessions.sql`), currently groups stay plaintext.
+- **Group chats**: sender keys for the group session, currently groups stay plaintext. The schema
+  sketched in `20261112120000_e2ee_group_sessions.sql` is applied and **inert** — no client code
+  writes to it, no grants beyond the RPCs — and the migration header says so. Either the feature
+  lands, or those tables are dropped in a migration of their own.
 - **Searching an encrypted chat on the device**: the decrypted timeline is already in memory, so a
   local search over the stored pages is the honest version of the server-side one.
 - **Security sign-off** by security-architect and security-appsec-engineer before merge to `main`.

@@ -29,16 +29,22 @@ internal fun MessageContent.withSealedFiles(
     remotePathOf: (localUri: String) -> String?,
     keyOf: (remotePath: String) -> FileKey?,
 ): MessageContent {
-    fun MediaSource.sealedOrSame(): MediaSource = when (this) {
-        is MediaSource.Local -> remotePathOf(uri)?.let { path -> MediaSource.Remote(path, keyOf(path)) } ?: this
-        is MediaSource.Remote -> keyOf(path)?.let { key -> copy(key = key) } ?: this
+    // The plaintext size travels with the object (ADR 0048 §2.6): the recipient needs it to tell a
+    // complete download from one that was cut on a chunk boundary, and only the two people in the
+    // conversation ever see it — it is sealed like the rest of the content.
+    fun MediaSource.sealedOrSame(sizeBytes: Long?): MediaSource = when (this) {
+        is MediaSource.Local -> remotePathOf(uri)
+            ?.let { path -> MediaSource.Remote(path = path, key = keyOf(path), sizeBytes = sizeBytes) }
+            ?: this
+        is MediaSource.Remote -> keyOf(path)?.let { key -> copy(key = key, sizeBytes = sizeBytes) } ?: this
     }
 
-    fun ImageAttachment.sealed(): ImageAttachment = copy(source = source.sealedOrSame())
+    fun ImageAttachment.sealed(): ImageAttachment = copy(source = source.sealedOrSame(sizeBytes))
 
     fun VideoAttachment.sealed(): VideoAttachment = copy(
-        source = source.sealedOrSame(),
-        thumbnail = thumbnail?.sealedOrSame(),
+        source = source.sealedOrSame(sizeBytes),
+        // A poster frame has no size of its own in the message; only the video's is declared.
+        thumbnail = thumbnail?.sealedOrSame(sizeBytes = null),
     )
 
     return when (this) {
@@ -54,9 +60,10 @@ internal fun MessageContent.withSealedFiles(
         is MessageContent.Image -> copy(image = image.sealed())
         is MessageContent.MultiImage -> copy(images = images.map { it.sealed() })
         is MessageContent.Video -> copy(video = video.sealed())
-        is MessageContent.Audio -> copy(audio = audio.copy(source = audio.source.sealedOrSame()))
-        is MessageContent.AudioFile -> copy(audio = audio.copy(source = audio.source.sealedOrSame()))
-        is MessageContent.Document -> copy(document = document.copy(source = document.source.sealedOrSame()))
+        is MessageContent.Audio -> copy(audio = audio.copy(source = audio.source.sealedOrSame(audio.sizeBytes)))
+        is MessageContent.AudioFile -> copy(audio = audio.copy(source = audio.source.sealedOrSame(audio.sizeBytes)))
+        is MessageContent.Document ->
+            copy(document = document.copy(source = document.source.sealedOrSame(document.sizeBytes)))
 
         is MessageContent.Sticker -> copy(
             art = when (val sticker = art) {

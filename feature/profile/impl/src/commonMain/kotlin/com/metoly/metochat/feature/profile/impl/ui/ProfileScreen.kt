@@ -25,7 +25,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,6 +48,11 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.layout.LocalMetoBottomBarInset
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.domain.message.repository.BackupState
+import com.metoly.metochat.core.domain.message.usecase.DeleteKeyBackupUseCase
+import com.metoly.metochat.core.domain.message.usecase.KeyBackupStatusUseCase
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_delete_backup_deleted_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_delete_backup_failed_toast
 import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
 import com.metoly.metochat.core.domain.message.usecase.RestoreKeysUseCase
 import com.metoly.metochat.core.model.user.DataExportDeliveryMethod
@@ -90,8 +97,19 @@ internal fun ProfileDestination(
     // E2EE key backup (ADR 0048 §2.9): the sealing happens on the device, inside the use case.
     val backupKeysUseCase = koinInject<BackupKeysUseCase>()
     val restoreKeysUseCase = koinInject<RestoreKeysUseCase>()
+    val keyBackupStatus = koinInject<KeyBackupStatusUseCase>()
+    val deleteKeyBackup = koinInject<DeleteKeyBackupUseCase>()
     var showKeyBackup by rememberSaveable { mutableStateOf(false) }
     var showKeyRestore by rememberSaveable { mutableStateOf(false) }
+    var showDeleteKeyBackup by rememberSaveable { mutableStateOf(false) }
+    // The security section says whether a backup exists, not only that one can be made (ADR 0048 §2.9).
+    // The check is repeated whenever this device changes the answer (a new backup, a restore, a
+    // delete): the flow asks the server once per collection, so a collected-once row would keep
+    // telling the user something that is no longer true.
+    var backupRecheck by remember { mutableIntStateOf(0) }
+    val backupState by produceState(initialValue = BackupState.Unknown, backupRecheck) {
+        keyBackupStatus().collect { state -> value = state }
+    }
     // Asked from the settings, right where the user sees that notifications are off (R-UI-*).
     val requestNotifications = rememberPermissionRequest(AppPermission.Notifications) { granted ->
         viewModel.onAction(ProfileAction.NotificationPermissionAnswered(granted))
@@ -196,6 +214,8 @@ internal fun ProfileDestination(
             blockedUsersViewModel = koinViewModel<BlockedUsersViewModel>(),
             onOpenKeyBackup = { showKeyBackup = true },
             onOpenKeyRestore = { showKeyRestore = true },
+            backupState = backupState,
+            onDeleteKeyBackup = { showDeleteKeyBackup = true },
         )
     }
 
@@ -211,9 +231,33 @@ internal fun ProfileDestination(
                         getString(Res.string.profile_e2ee_backup_created_toast),
                         MetoToastKind.Success,
                     )
+                    backupRecheck++
                 }
             },
             onDismiss = { showKeyBackup = false },
+        )
+    }
+
+    if (showDeleteKeyBackup) {
+        DeleteKeyBackupDialog(
+            onConfirm = {
+                showDeleteKeyBackup = false
+                scope.launch {
+                    val deleted = deleteKeyBackup()
+                    toastState.show(
+                        getString(
+                            if (deleted) {
+                                Res.string.profile_e2ee_delete_backup_deleted_toast
+                            } else {
+                                Res.string.profile_e2ee_delete_backup_failed_toast
+                            },
+                        ),
+                        if (deleted) MetoToastKind.Success else MetoToastKind.Error,
+                    )
+                    if (deleted) backupRecheck++
+                }
+            },
+            onDismiss = { showDeleteKeyBackup = false },
         )
     }
 
@@ -227,6 +271,7 @@ internal fun ProfileDestination(
                         getString(Res.string.profile_e2ee_restore_success_toast),
                         MetoToastKind.Success,
                     )
+                    backupRecheck++
                 }
             },
             onDismiss = { showKeyRestore = false },
@@ -254,6 +299,8 @@ internal fun ProfileScreen(
     blockedUsersViewModel: BlockedUsersViewModel,
     onOpenKeyBackup: () -> Unit = {},
     onOpenKeyRestore: () -> Unit = {},
+    backupState: BackupState = BackupState.Unknown,
+    onDeleteKeyBackup: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     val bottomBarInset = LocalMetoBottomBarInset.current
@@ -276,6 +323,8 @@ internal fun ProfileScreen(
             onOpenRetention = { onAction(ProfileAction.OpenRetentionClicked) },
             onOpenKeyBackup = onOpenKeyBackup,
             onOpenKeyRestore = onOpenKeyRestore,
+            backupState = backupState,
+            onDeleteKeyBackup = onDeleteKeyBackup,
             bottomBarInset = bottomBarInset,
             modifier = Modifier.fillMaxSize().metoBackdropSource(profileBackdrop),
         )
@@ -324,6 +373,8 @@ private fun ProfilePage(
     onOpenRetention: () -> Unit,
     onOpenKeyBackup: () -> Unit,
     onOpenKeyRestore: () -> Unit = {},
+    backupState: BackupState = BackupState.Unknown,
+    onDeleteKeyBackup: () -> Unit = {},
     bottomBarInset: Dp,
     modifier: Modifier = Modifier,
 ) {
@@ -349,6 +400,8 @@ private fun ProfilePage(
                 onOpenRetention = { onAction(ProfileAction.OpenRetentionClicked) },
                 onOpenKeyBackup = onOpenKeyBackup,
                 onOpenKeyRestore = onOpenKeyRestore,
+                backupState = backupState,
+                onDeleteKeyBackup = onDeleteKeyBackup,
             )
             Spacer(Modifier.height(MetoSpacing.xl))
             // A backlog used to be visible only inside a chat (ADR 0041, B-11): here it is one tap

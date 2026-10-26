@@ -34,4 +34,32 @@ public interface E2eeDeviceKeys {
      * the server — which have to be decided before the peer key exists, too.
      */
     public suspend fun isEndToEnd(conversationId: ConversationId): Boolean
+
+    /**
+     * The peer key the directory holds for [conversationId] when it differs from the pinned one,
+     * or `null` when there is nothing to tell.
+     *
+     * A pin is written once and a peer that reinstalls gets a new key pair, so the pin *can* go
+     * stale. This is the candidate a stale pin leaves behind: it is **not** used for anything until
+     * the user accepts it ([acceptPeerKeyChange]) — trusting a key the server just handed over
+     * would undo the pin.
+     */
+    public suspend fun pendingPeerKey(conversationId: ConversationId): String?
+
+    /**
+     * Asks the directory whether [conversationId]'s peer still publishes the pinned key, and
+     * records the answer as [pendingPeerKey] when it does not. Returns the new key, or `null` when
+     * nothing changed (or the directory could not be asked).
+     *
+     * Called when an E2EE chat opens and after a message is refused as untrusted, so a peer that
+     * reinstalled is noticed instead of the chat going quietly dead (ADR 0048 §2.2).
+     */
+    public suspend fun refreshPeerKey(conversationId: ConversationId): String?
+
+    /**
+     * Replaces the pin of [conversationId] with the key the directory holds, after the user read the
+     * new safety number off the peer's screen and accepted it. Returns the key now pinned, or `null`
+     * when there was no pending change to accept.
+     */
+    public suspend fun acceptPeerKeyChange(conversationId: ConversationId): String?
 }

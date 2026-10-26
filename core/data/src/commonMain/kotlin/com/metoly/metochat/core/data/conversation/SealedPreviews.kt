@@ -106,8 +106,14 @@ internal class SealedPreviewOpener(
                     expectedSenderKeys = peerKeys,
                 )
                 // A sealed message carries the whole content in a versioned envelope; a payload
-                // without it is raw text from an earlier build, exactly as in the timeline.
-                SealedContent.decode(plaintext) ?: MessageContent.Text(plaintext.decodeToString())
+                // without it is raw text from an earlier build, exactly as in the timeline. The
+                // preview knows the conversation but neither the client id nor the message id the
+                // sender bound, so only the conversation can be checked here.
+                when (val opened = SealedContent.open(plaintext, SealedContent.Context(conversationId.value))) {
+                    is SealedContent.Opened.Content -> opened.content
+                    is SealedContent.Opened.RawText -> MessageContent.Text(opened.text)
+                    is SealedContent.Opened.Refused -> throw IllegalArgumentException(opened.reason)
+                }
             }
         }.onFailure { error ->
             log.w(error) { "Opening the preview of ${last.id.value} failed" }

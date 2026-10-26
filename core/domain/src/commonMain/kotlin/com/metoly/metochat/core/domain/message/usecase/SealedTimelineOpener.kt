@@ -41,6 +41,16 @@ public class SealedTimelineOpener(
     /** One opening at a time: the cache is shared, and two passes over it would duplicate work. */
     private val mutex = Mutex()
 
+    /**
+     * Forgets everything that was opened, so the next emission opens every sealed row again. Called
+     * when the key a chat decrypts with changes — the peer's key was replaced and the user accepted
+     * it — because what failed before can succeed now.
+     */
+    public suspend fun invalidate() = mutex.withLock {
+        opened.clear()
+        reported.clear()
+    }
+
     public suspend fun open(timeline: MessageTimeline): MessageTimeline = mutex.withLock {
         if (timeline.messages.none { it.content is MessageContent.Encrypted }) return@withLock timeline
         var anyOpened = false

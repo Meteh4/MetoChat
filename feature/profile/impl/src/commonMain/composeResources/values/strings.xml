@@ -331,7 +331,7 @@
     <string name="profile_e2ee_backup_title">E2EE key backup</string>
     <string name="profile_e2ee_backup_subtitle">Back up your device key so you can read your encrypted messages on a new device.</string>
     <string name="profile_e2ee_backup_password_label">Password</string>
-    <string name="profile_e2ee_backup_password_placeholder">At least 8 characters</string>
+    <string name="profile_e2ee_backup_password_placeholder">At least 12 characters</string>
     <string name="profile_e2ee_confirm_password_label">Confirm password</string>
     <string name="profile_e2ee_passwords_dont_match">Passwords do not match</string>
     <string name="profile_e2ee_create_backup">Create backup</string>
@@ -347,4 +347,13 @@
     <string name="profile_e2ee_backup_failed">The key backup could not be saved. Check your connection and try again.</string>
     <string name="profile_e2ee_restore_failed">The keys could not be restored. Check your connection and try again.</string>
     <string name="profile_e2ee_restore_warning">Restoring replaces the key this device uses now. Messages sealed for the current key will not open with the restored one.</string>
+    <string name="profile_e2ee_backup_state_backed_up">Backed up — recover your history on a new device</string>
+    <string name="profile_e2ee_backup_state_missing">Not backed up — a reinstall loses your history</string>
+    <string name="profile_e2ee_delete_backup_title">Delete key backup</string>
+    <string name="profile_e2ee_delete_backup_body">The backup is removed from your account. This device keeps its key and its messages, but a reinstall or a new device will no longer be able to read your encrypted history, and nobody — including MetoChat — can restore it.</string>
+    <string name="profile_e2ee_delete_backup_confirm">Delete backup</string>
+    <string name="profile_e2ee_delete_backup_cancel">Keep it</string>
+    <string name="profile_e2ee_delete_backup_deleted_toast">Key backup deleted</string>
+    <string name="profile_e2ee_delete_backup_failed_toast">The key backup could not be deleted. Check your connection and try again.</string>
+    <string name="profile_e2ee_backup_offline_warning">The backup is stored sealed, and only this password opens it — so it is only as strong as the password. Anyone who copies it can try passwords offline, without MetoChat or a rate limit, which is why a long one matters.</string>
 </resources>

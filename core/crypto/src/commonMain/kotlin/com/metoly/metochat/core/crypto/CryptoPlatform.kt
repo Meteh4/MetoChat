@@ -27,14 +27,14 @@ import kotlinx.serialization.serializer
  *
  *    ```
  *    ss₁ = ECDH(my identity key,   peer identity key)   // authenticates the sender
- *    ss₂ = ECDH(fresh ephemeral key, peer identity key) // forward secret for this message
+ *    ss₂ = ECDH(fresh ephemeral key, peer identity key) // a secret of its own for this message
  *    key = HKDF-SHA256(ss₁ ‖ ss₂, salt = iv, info = "MetoChat E2EE v1 message")
  *    ```
  *
- *    The ephemeral key pair is used for exactly one message and then dropped, so the ciphertext of
- *    a past message cannot be read from the device keys alone: each one needs the ephemeral private
- *    key that no longer exists. The static term is what makes the message *authenticated* — only
- *    the holder of the claimed identity key can compute `ss₁`.
+ *    The ephemeral key pair is used for exactly one message and then dropped, so someone who later
+ *    steals the **sender's** identity key still cannot open a message that was already sent: `ss₂`
+ *    needs the ephemeral private half, which no longer exists. The static term is what makes the
+ *    message *authenticated* — only the holder of the claimed identity key can compute `ss₁`.
  *
  * 3. **Opening a message** mirrors it: the ephemeral and sender public keys travel inside the
  *    ciphertext header, and the receiver recomputes the same secret with its own identity key.
@@ -43,7 +43,18 @@ import kotlinx.serialization.serializer
  *    state to lose, which is why this shape is used instead of a stateful double ratchet: MetoChat
  *    re-renders stored history, and a lost chain key would silently make old messages unreadable.
  *
- * 4. **Authenticity is enforced by the caller's pin.** [decryptSession] takes the peer key(s) that
+ * 4. **What a stolen identity key means.** This construction buys replayable history with a
+ *    deliberate trade-off: the identity key is the master secret of that side's whole history. An
+ *    attacker who has my private half can recompute `ss₁` and `ss₂` of every message I *received*
+ *    (both are derivable from my static key plus the public keys in the header) and the self-copy
+ *    of every message I *sent* (it is sealed to `ECDH(my private, my public)`). There is no
+ *    post-compromise healing: a later message is not protected by an earlier one having been
+ *    compromised. This is why the identity key is excluded from platform backups and only ever
+ *    leaves the device inside the password-sealed backup, and why no wording, here or in the UI,
+ *    may describe the conversation as forward secret. ADR 0048 §2.1 records the trade-off and the
+ *    alternative that was rejected.
+ *
+ * 5. **Authenticity is enforced by the caller's pin.** [decryptSession] takes the peer key(s) that
  *    the conversation is pinned to and refuses a message whose sender key is not one of them
  *    ([CryptoError.KeyUntrusted]); a server that swaps in a key of its own cannot make the client
  *    display attacker-chosen plaintext as the peer's message. The first key a conversation sees is
