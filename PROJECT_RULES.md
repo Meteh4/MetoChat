@@ -913,6 +913,22 @@ section; where the two disagree, this document wins.
 | **R-WIDGET-7** | Options (scope, previews, unread-only, theme) belong to the **widget instance**, not to the snapshot. Android uses a configuration Activity + per-id `SharedPreferences`; iOS uses `AppIntentConfiguration`. Deleting a widget removes its settings and page index. |
 | **R-WIDGET-8** | Native widgets ship real picker previews (`previewImage`, `previewLayout` on API 31+, SwiftUI placeholders), content descriptions, and the release checklist at `docs/qa/home-screen-widgets-release-checklist.md`. |
 
+### 11.10 Locally decrypted push previews (ADR 0050)
+
+`send-push` cannot read an E2EE row, so its OS notification is generic. A data-only push may be
+opened **on the device** before it is posted; the server is never given the plaintext. These rules
+apply to every platform that implements that step (Android in phase 1, an iOS Notification Service
+Extension in the separate phase 2).
+
+| Rule | Requirement |
+|---|---|
+| **R-PUSH-1** | Plaintext never goes to the server: no new RPC, Edge Function field, analytics event or log line carries the opened text. The server keeps its generic sealed-row wording and never attaches a sealed file. |
+| **R-PUSH-2** | Plaintext is never persisted: not in Room, a file, a `PendingIntent` extra, a shortcut or a `Bundle`. It lives only in the string handed to the notification poster; sign-out/dismissal keep existing cleanup. |
+| **R-PUSH-3** | `preview_enabled` is honoured on the server **and** on the device. The device uses `NotificationRepository.confirmedPreferences()` — a fresh server answer — not the in-memory defaults of a freshly started push process or a mirror changed on another device. An unconfirmed, failed or timed-out read means off. |
+| **R-PUSH-4** | Opening a pushed row reuses the chat's own path: pinned peer keys, the `SealedContent` v2 conversation/client-id binding, and a check that the row's conversation equals the push's conversation. A tampered or moved row cannot inject text. |
+| **R-PUSH-5** | Every wait is bounded and every failure is a fallback to the server's wording, not an error: unsigned-in, offline, Koin missing, stale preference, missing row, sync timeout, wrong key, unsupported kind. No `!!`, no `println`, no swallowed `CancellationException`, no PII in Kermit lines. |
+| **R-PUSH-6** | Redeploying `send-push` uses `scripts/bundle-send-push.sh` (pinned esbuild, recorded hashes); the live version and its E2EE markers are verified after every deploy. iOS `mutable-content` and the NSE target belong to phase 2, never to an Android change. |
+
 ## 12. Performance & Recomposition Rules
 
 > Performance is not a "we'll look at it later" topic; it is checked in every PR.

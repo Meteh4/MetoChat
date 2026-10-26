@@ -274,6 +274,14 @@ behind `storage_path`/`thumbnail_path` is ciphertext — a panel would render ga
 would cache a file it cannot read. The chat list names such a row ("Encrypted message") instead of
 showing an empty line.
 
+**That is the server's side of the story, not the user's.** A data-only push can be opened on the
+receiving device before the OS notification is posted: [ADR 0050](./0050-locally-decrypted-rich-notifications.md)
+(phase 1, Android) reads the ciphertext from Room and opens it with the same `decryptSession`, peer
+key pin and `SealedContent` binding used here, then replaces only the notification's text. Nothing
+is sent back to the server, written to the database or logged; every failure keeps the generic
+wording above. The iOS Notification Service Extension is a separate, later phase. This does not
+change the rule above: `send-push` still sees no plaintext and still attaches no sealed file.
+
 Two features are *turned off* in an encrypted chat rather than degraded, because both hand content
 to the server:
 

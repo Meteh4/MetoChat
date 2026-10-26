@@ -74,6 +74,23 @@ internal class OfflineFirstNotificationRepository(
             }
         }
 
+    /**
+     * The server's **current** answer, fetched now (ADR 0050, R-PUSH-3). A push can arrive hours
+     * after the last refresh, and previews may have been switched off on another device in the
+     * meantime, so the cached mirror is not authoritative for a decision that reveals plaintext.
+     * The answer also refreshes [stored] for the settings screen. `null` when signed out, offline
+     * or the request failed — the caller then keeps the server's generic wording.
+     */
+    override suspend fun confirmedPreferences(): NotificationPreferences? {
+        val userId = owner.userId.value ?: return null
+        if (!network.isOnline.value) return null
+        return suspendRunCatching { remote.fetchPreferences() }
+            .onSuccess { preferences -> stored[userId].value = preferences.toDomain() }
+            .onFailure { error -> log.w(error) { "Refreshing the notification preferences for a push failed" } }
+            .getOrNull()
+            ?.toDomain()
+    }
+
     override suspend fun updatePreferences(preferences: NotificationPreferences): EmptyResult<NotificationError> {
         val userId = owner.userId.value ?: return AppResult.Failure(NotificationError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(NotificationError.Network)

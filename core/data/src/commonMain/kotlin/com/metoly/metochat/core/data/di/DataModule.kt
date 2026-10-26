@@ -39,6 +39,9 @@ import com.metoly.metochat.core.data.message.SupabaseTypingRepository
 import com.metoly.metochat.core.data.notification.DefaultPushRegistrationRepository
 import com.metoly.metochat.core.data.notification.InAppNotificationDecider
 import com.metoly.metochat.core.data.notification.OfflineFirstNotificationRepository
+import com.metoly.metochat.core.data.notification.OfflineFirstPushMessageAccess
+import com.metoly.metochat.core.data.notification.OfflineFirstRichPushPreview
+import com.metoly.metochat.core.data.notification.PushMessageAccess
 import com.metoly.metochat.core.data.notification.RealtimeInAppNotificationCenter
 import com.metoly.metochat.core.data.presence.SupabasePresenceRepository
 import com.metoly.metochat.core.data.settings.DefaultThemePreferencesRepository
@@ -81,6 +84,7 @@ import com.metoly.metochat.core.domain.message.repository.KeyBackupRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.RetentionJobRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
+import com.metoly.metochat.core.domain.notification.RichPushPreview
 import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
 import com.metoly.metochat.core.domain.notification.repository.PushRegistrationRepository
@@ -366,6 +370,20 @@ public val dataModule: Module = module {
             owner = get(),
             network = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    }
+    // Locally decrypted rich push previews (ADR 0050). The port is common, but only a platform that
+    // receives data-only pushes — Android in phase 1 — calls it, before the OS notification is
+    // posted. Nothing here is eager: a push-only process resolves it on demand with a short budget.
+    single<PushMessageAccess> {
+        OfflineFirstPushMessageAccess(messages = get(), decrypt = get())
+    }
+    single<RichPushPreview> {
+        OfflineFirstRichPushPreview(
+            access = get(),
+            preferences = get(),
+            owner = get(),
+            network = get(),
         )
     }
     single<InAppNotificationCenter>(createdAtStart = true) {

@@ -1,0 +1,130 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.notification
+
+import co.touchlab.kermit.Logger
+import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.local.LocalDataOwner
+import com.metoly.metochat.core.data.message.previewText
+import com.metoly.metochat.core.domain.notification.RichPushPreview
+import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageId
+import kotlin.time.Duration.Companion.milliseconds
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withTimeoutOrNull
+
+/**
+ * Turns the generic OS notification of a sealed message into its text, on this device
+ * (ADR 0050, phase 1 — Android).
+ *
+ * The server still sends the same data-only push; it never learns the plaintext and never receives
+ * it back. What changes is the last metre: before the notification is posted, the ciphertext that
+ * Room already holds (or that one normal pager refresh brings in) is opened with
+ * [com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase] — the same peer-key pin,
+ * the same versioned [com.metoly.metochat.core.model.message.SealedContent] envelope and the same
+ * conversation/client-id binding the chat timeline uses.
+ *
+ * Every uncertainty resolves to `null`, i.e. to the server's generic wording: unsigned-in, offline,
+ * previews switched off or not yet known, a plaintext row, a row of another conversation, a missing
+ * or unopenable ciphertext, or a kind with no text. Plaintext is never written to Room, a file, a
+ * shortcut, an Intent extra or a log line; it lives only in the string returned to the poster.
+ */
+internal class OfflineFirstRichPushPreview(
+    private val access: PushMessageAccess,
+    private val preferences: NotificationRepository,
+    private val owner: LocalDataOwner,
+    private val network: NetworkMonitor,
+) : RichPushPreview {
+
+    private val log = Logger.withTag("RichPushPreview")
+
+    override suspend fun open(conversationId: ConversationId, messageId: MessageId): String? = try {
+        resolve(conversationId, messageId)
+    } catch (cancellation: CancellationException) {
+        // The caller's timeout or process death is not a decryption failure: let it through.
+        throw cancellation
+    } catch (error: Exception) {
+        // The port promises a nullable answer, including on an unexpected Room or crypto error.
+        // A future iOS Notification Service Extension gets the same guarantee for free.
+        log.w(error) { "Resolving a pushed preview failed; the generic wording stays." }
+        null
+    }
+
+    private suspend fun resolve(conversationId: ConversationId, messageId: MessageId): String? {
+        // The identity key and the per-account database are unavailable until the session is restored.
+        if (owner.userId.value == null) return null
+
+        // Read the row first: a plaintext push already carries its real preview, so it must not pay
+        // for a preference request or a sync. A cold-start row that is not here yet is the only
+        // case that still needs them.
+        val cached = access.stored(messageId)
+        if (cached != null && !isPushedSealedRow(cached, conversationId)) return null
+        // The server already honours this switch when it builds the push; the device re-checks it,
+        // because a locally decrypted preview would otherwise override the user's choice.
+        if (!previewsAllowed()) return null
+
+        val stored = cached ?: synced(conversationId, messageId) ?: return null
+        if (!isPushedSealedRow(stored, conversationId)) return null
+
+        val opened = access.open(messageId) ?: return null
+        if (opened is MessageContent.Encrypted || opened == MessageContent.Deleted) return null
+        val text = opened.previewText().asNotificationPreview()
+        if (text == null) {
+            // An image without a caption, a voice note, a sticker: the server's "Photo" wording is
+            // the right one, and the sealed file itself is still not shown by the OS panel.
+            log.i { "A pushed sealed message has no text to show; its kind wording stays." }
+        } else {
+            log.i { "A pushed sealed message was opened on this device." }
+        }
+        return text
+    }
+
+    /**
+     * A push names its conversation. A row of another chat — however it got here — must not become
+     * the text of this notification, even before the envelope binding is checked. Only sealed rows
+     * are generic on the server; decrypting a plaintext one would add work without adding anything.
+     */
+    private fun isPushedSealedRow(stored: Message, conversationId: ConversationId): Boolean =
+        stored.conversationId == conversationId && stored.content is MessageContent.Encrypted
+
+    /** Never syncs a push without a connection; the pager would only replay stored rows. */
+    private suspend fun synced(conversationId: ConversationId, messageId: MessageId): Message? =
+        if (network.isOnline.value) access.sync(conversationId, messageId) else null
+
+    /**
+     * Only a **fresh server answer** may allow a locally decrypted preview. In a process a push
+     * started, `observePreferences()` would otherwise emit the in-memory defaults, and in a
+     * long-running one it could hold a value changed on another device hours ago. A failed or
+     * timed-out read is treated as off: showing less is always safe.
+     */
+    private suspend fun previewsAllowed(): Boolean {
+        val confirmed = withTimeoutOrNull(PREFERENCES_TIMEOUT) {
+            preferences.confirmedPreferences()
+        } ?: return false
+        return confirmed.previewEnabled
+    }
+
+    /** One line, bounded like the server's `messagePreview`, without control whitespace. */
+    private fun String.asNotificationPreview(): String? {
+        val collapsed = WHITESPACE.replace(this, " ").trim()
+        if (collapsed.isEmpty()) return null
+        return if (collapsed.length <= MAX_PREVIEW_LENGTH) {
+            collapsed
+        } else {
+            collapsed.take(MAX_PREVIEW_LENGTH - 1).trimEnd() + ELLIPSIS
+        }
+    }
+
+    private companion object {
+        /** The preference is already mirrored in memory; a push cannot wait for the network. */
+        val PREFERENCES_TIMEOUT = 500.milliseconds
+
+        /** The same bound as `_shared/content.ts` `MAX_PREVIEW_LENGTH` (ADR 0050 §5). */
+        const val MAX_PREVIEW_LENGTH = 140
+        const val ELLIPSIS = "…"
+        val WHITESPACE = Regex("\\s+")
+    }
+}

@@ -64,6 +64,13 @@ Navigation 3, Koin and Supabase.
     in the chat list is still the record
   - Notification settings: direct messages, groups, friend requests, whether the text is shown, and
     a per-chat mute (1 hour, 8 hours, 1 week, or until switched back on)
+  - **E2EE messages still show their text on Android** ([ADR 0050](./docs/adr/0050-locally-decrypted-rich-notifications.md)):
+    the server can only send a generic "New message" line, so the app opens the ciphertext from its
+    own offline cache before posting the notification. Plaintext never reaches the server, is never
+    written back to the database and is never logged. Previews off, a missing key, an offline
+    device or any other failure keeps the generic wording; sealed photos still have no picture.
+    iOS needs a separate Notification Service Extension phase, and Desktop already opens previews
+    locally
   - A tap opens the conversation itself (`metochat://chat/<id>`), with the app's own back stack
     behind it
   - On Android, notifications are conversations ([ADR 0023](./docs/adr/0023-conversation-notifications.md)):
