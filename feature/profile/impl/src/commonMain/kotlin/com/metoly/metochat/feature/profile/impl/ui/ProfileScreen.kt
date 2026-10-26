@@ -107,7 +107,12 @@ internal fun ProfileDestination(
     // delete): the flow asks the server once per collection, so a collected-once row would keep
     // telling the user something that is no longer true.
     var backupRecheck by remember { mutableIntStateOf(0) }
-    val backupState by produceState(initialValue = BackupState.Unknown, backupRecheck) {
+    // The type argument is spelled out: given a key, `produceState` infers the state type from the
+    // initial value alone, and `BackupState.Unknown` is narrower than what the flow emits.
+    val backupState: BackupState by produceState<BackupState>(
+        initialValue = BackupState.Unknown,
+        backupRecheck,
+    ) {
         keyBackupStatus().collect { state -> value = state }
     }
     // Asked from the settings, right where the user sees that notifications are off (R-UI-*).
