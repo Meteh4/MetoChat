@@ -18,9 +18,9 @@ import com.metoly.metochat.core.data.paging.ConversationKey
 import com.metoly.metochat.core.data.paging.KeysetPager
 import com.metoly.metochat.core.data.paging.PagedLocalSource
 import com.metoly.metochat.core.data.paging.PagerConfig
+import com.metoly.metochat.core.data.paging.PagerEvent
 import com.metoly.metochat.core.data.paging.PinnedFirstNewest
 import com.metoly.metochat.core.data.paging.StoredKey
-import com.metoly.metochat.core.data.paging.toResult
 import com.metoly.metochat.core.data.paging.toStoredKey
 import com.metoly.metochat.core.database.LocalTransactions
 import com.metoly.metochat.core.database.dao.ComposerDraftDao
@@ -70,6 +70,7 @@ import kotlinx.coroutines.launch
 internal class OfflineFirstConversationRepository(
     private val remote: ConversationRemoteDataSource,
     private val e2ee: E2eeKeyManager,
+    private val sealedPreviews: SealedPreviewOpener,
     private val groupRemote: GroupRemoteDataSource,
     private val conversations: ConversationDao,
     private val messages: MessageDao,
@@ -182,11 +183,25 @@ internal class OfflineFirstConversationRepository(
                     .of(list)
                     .observe(changes = remote.conversationChanges(userId), isOnline = network.isOnline, isFatal = ::isFatal)
                     .map { event ->
-                        // Explicit lambda: `toConversationError` has a pure `RemoteFailure` overload too.
-                        event.toResult(
-                            { error: Throwable -> error.toConversationError() },
-                            ConversationEntity::toDomain,
-                        )
+                        // Written out instead of `toResult`: opening a sealed preview suspends, and
+                        // this mapping is the one place that needs it (ADR 0048 §2.10). A sealed
+                        // newest message is cached as ciphertext and opened here, on the device,
+                        // so the list can say what it says.
+                        when (event) {
+                            is PagerEvent.Loaded -> AppResult.Success(
+                                PagedList(
+                                    items = event.list.items.map { entity ->
+                                        sealedPreviews.open(entity.toDomain())
+                                    },
+                                    hasMore = event.list.hasMore,
+                                    isLoaded = event.list.isLoaded,
+                                ),
+                            )
+                            // Explicit: `toConversationError` has a pure `RemoteFailure` overload too.
+                            is PagerEvent.RefreshFailed -> AppResult.Failure(
+                                event.error.toConversationError(),
+                            )
+                        }
                     }
             }
         }
@@ -236,7 +251,8 @@ internal class OfflineFirstConversationRepository(
             )
             val page = rows.take(SEARCH_PAGE_SIZE)
             SearchPage(
-                items = page.map { it.toDomain() },
+                // A search result is not stored, so its sealed preview is opened right here.
+                items = page.map { row -> sealedPreviews.open(row.toDomain()) },
                 nextCursor = page.lastOrNull()?.let { row ->
                     ConversationCursor(
                         lastActivityAt = row.lastMessageAt ?: row.createdAt,
@@ -292,7 +308,7 @@ internal class OfflineFirstConversationRepository(
         combine(conversations.observe(id.value), missing) { row, isMissing -> row to isMissing }
             .collect { (row, isMissing) ->
                 when {
-                    row != null -> send(AppResult.Success(row.toDomain()))
+                    row != null -> send(AppResult.Success(sealedPreviews.open(row.toDomain())))
                     isMissing -> send(AppResult.Success(null))
                     // Unknown yet: nothing stored and not fetched.
                     else -> Unit

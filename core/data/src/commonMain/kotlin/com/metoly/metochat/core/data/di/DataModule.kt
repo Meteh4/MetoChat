@@ -15,6 +15,7 @@ import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
 import com.metoly.metochat.core.data.e2ee.SupabaseKeyBackupRepository
 import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
+import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
 import com.metoly.metochat.core.data.friend.BlockedUsersRepositoryImpl
 import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
 import com.metoly.metochat.core.data.group.OfflineFirstGroupRepository
@@ -148,6 +149,9 @@ public val dataModule: Module = module {
         )
     } binds arrayOf(E2eeDeviceKeys::class)
     single<KeyBackupRepository> { SupabaseKeyBackupRepository(remote = get()) }
+    // The chat list shows what a sealed message says without the server reading it: the newest
+    // message's ciphertext is opened here, in memory, with the same primitive the timeline uses.
+    single { SealedPreviewOpener(crypto = get(), e2ee = get(), owner = get()) }
 
     single<ConnectivityRepository> { NetworkConnectivityRepository(monitor = get()) }
     single<LiveUpdatesRepository>(createdAtStart = true) {
@@ -208,6 +212,7 @@ public val dataModule: Module = module {
         OfflineFirstConversationRepository(
             remote = get(),
             e2ee = get(),
+            sealedPreviews = get(),
             groupRemote = get(),
             conversations = get(),
             messages = get(),

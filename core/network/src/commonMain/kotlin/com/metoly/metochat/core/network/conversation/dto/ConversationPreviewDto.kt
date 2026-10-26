@@ -32,6 +32,15 @@ public data class ConversationPreviewDto(
     @SerialName("last_message_sender_id") val lastMessageSenderId: String? = null,
     @SerialName("last_message_kind") val lastMessageKind: String? = null,
     @SerialName("last_message_body") val lastMessageBody: String? = null,
+    /**
+     * The sealed newest message (ADR 0048 §2.10): [lastMessageBody] is `null` for it, and these
+     * four columns are what the client needs to open it locally. All of them are `null` for a
+     * plaintext conversation — and a server that does not know them omits them.
+     */
+    @SerialName("last_message_ciphertext") val lastMessageCiphertext: String? = null,
+    @SerialName("last_message_nonce") val lastMessageNonce: String? = null,
+    @SerialName("last_message_sender_key_id") val lastMessageSenderKeyId: String? = null,
+    @SerialName("last_message_is_encrypted") val lastMessageIsEncrypted: Boolean = false,
     @SerialName("last_message_attachment_count") val lastMessageAttachmentCount: Int? = null,
     @SerialName("last_message_file_name") val lastMessageFileName: String? = null,
     @SerialName("last_message_duration_ms") val lastMessageDurationMs: Long? = null,

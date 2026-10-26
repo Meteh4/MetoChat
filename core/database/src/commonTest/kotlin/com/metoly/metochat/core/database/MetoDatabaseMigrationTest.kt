@@ -117,7 +117,7 @@ class MetoDatabaseMigrationTest {
             MetoDatabaseMigrations.MIGRATION_18_19.migrate(connection)
 
             assertEquals(18, MetoDatabaseMigrations.MIGRATION_18_19.startVersion)
-            assertEquals(MetoDatabase.VERSION, MetoDatabaseMigrations.MIGRATION_18_19.endVersion)
+            assertEquals(19, MetoDatabaseMigrations.MIGRATION_18_19.endVersion)
             assertEquals(
                 expected = "{\"type\":\"text\"}",
                 actual = connection.textValue("SELECT `content_json` FROM `messages` WHERE `id` = 'msg-1'"),
@@ -128,6 +128,50 @@ class MetoDatabaseMigrationTest {
                     "SELECT CASE WHEN `is_encrypted` = 0 AND `ciphertext` IS NULL " +
                         "AND `nonce` IS NULL AND `sender_key_id` IS NULL THEN 1 ELSE 0 END " +
                         "FROM `messages` WHERE `id` = 'msg-1'",
+                ),
+            )
+        } finally {
+            connection.close()
+        }
+    }
+
+    @Test
+    fun upgradingFromVersion19KeepsStoredConversationsAndAddsTheSealedPreviewColumns() = runTest {
+        val driver = BundledSQLiteDriver()
+        val connection = driver.open(":memory:")
+        try {
+            connection.execSQL(
+                "CREATE TABLE `conversations` (`id` TEXT NOT NULL PRIMARY KEY, " +
+                    "`last_message_text` TEXT, `unread_count` INTEGER NOT NULL)",
+            )
+            connection.execSQL(
+                "INSERT INTO `conversations` (`id`, `last_message_text`, `unread_count`) " +
+                    "VALUES ('chat-1', 'see you at eight', 2)",
+            )
+
+            MetoDatabaseMigrations.MIGRATION_19_20.migrate(connection)
+
+            assertEquals(19, MetoDatabaseMigrations.MIGRATION_19_20.startVersion)
+            assertEquals(MetoDatabase.VERSION, MetoDatabaseMigrations.MIGRATION_19_20.endVersion)
+            // The plaintext row is untouched: no ciphertext, and the flag stays false.
+            assertEquals(
+                expected = "see you at eight",
+                actual = connection.textValue(
+                    "SELECT `last_message_text` FROM `conversations` WHERE `id` = 'chat-1'",
+                ),
+            )
+            assertEquals(
+                expected = 1,
+                actual = connection.intValue(
+                    "SELECT CASE WHEN `last_message_is_encrypted` = 0 AND `last_message_ciphertext` IS NULL " +
+                        "AND `last_message_nonce` IS NULL AND `last_message_sender_key_id` IS NULL " +
+                        "THEN 1 ELSE 0 END FROM `conversations` WHERE `id` = 'chat-1'",
+                ),
+            )
+            assertEquals(
+                expected = 2,
+                actual = connection.intValue(
+                    "SELECT `unread_count` FROM `conversations` WHERE `id` = 'chat-1'",
                 ),
             )
         } finally {

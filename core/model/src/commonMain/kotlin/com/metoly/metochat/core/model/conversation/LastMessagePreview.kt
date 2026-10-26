@@ -34,4 +34,24 @@ public data class LastMessagePreview(
      * draw it; the in-app banner uses it to honour a mention the way the push does.
      */
     val mentionsMe: Boolean = false,
+    /**
+     * The sealed newest message (ADR 0048 §2.10): a sealed row has no [text] on the server, so the
+     * ciphertext travels with the list and is opened on the device. `null` for a plaintext
+     * conversation — and for a sealed one whose preview this device could not open.
+     */
+    val sealed: SealedPreview? = null,
+)
+
+/**
+ * The sealed form of a chat-list row: everything needed to open the newest message locally.
+ *
+ * It never reaches the UI — [LastMessagePreview.text] is filled in from it once the message is
+ * opened (ADR 0048 §2.10) — and it is not written to the database as plaintext either: the cached
+ * conversation stores this, not what it says.
+ */
+@Serializable
+public data class SealedPreview(
+    val ciphertext: String,
+    val nonce: String,
+    val senderKeyId: String,
 )

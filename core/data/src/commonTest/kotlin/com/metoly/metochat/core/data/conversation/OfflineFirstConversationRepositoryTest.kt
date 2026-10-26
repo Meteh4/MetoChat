@@ -70,6 +70,11 @@ class OfflineFirstConversationRepositoryTest {
     private fun TestScope.repository(): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
         remote = remote,
         e2ee = e2eeManager(),
+        sealedPreviews = SealedPreviewOpener(
+            crypto = CryptoPlatform(),
+            e2ee = e2eeManager(),
+            owner = FakeLocalDataOwner(USER_ID),
+        ),
         groupRemote = NoGroupRemote(),
         conversations = conversations,
         messages = FakeMessageDao(),

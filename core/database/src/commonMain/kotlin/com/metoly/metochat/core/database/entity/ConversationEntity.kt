@@ -45,8 +45,22 @@ public data class ConversationEntity(
     /** `public.message_kind` value. */
     @ColumnInfo(name = "last_message_kind")
     val lastMessageKind: String?,
+    /** The plaintext body of the newest message; `null` when it is sealed (ADR 0048 §2.10). */
     @ColumnInfo(name = "last_message_text")
     val lastMessageText: String?,
+    /**
+     * The sealed preview of the newest message (ADR 0048 §2.10). A sealed row has no body, so the
+     * ciphertext is cached here and opened on demand — the plaintext preview is never written to
+     * the database, exactly like the sealed messages themselves: it lives in memory only.
+     */
+    @ColumnInfo(name = "last_message_ciphertext")
+    val lastMessageCiphertext: String? = null,
+    @ColumnInfo(name = "last_message_nonce")
+    val lastMessageNonce: String? = null,
+    @ColumnInfo(name = "last_message_sender_key_id")
+    val lastMessageSenderKeyId: String? = null,
+    @ColumnInfo(name = "last_message_is_encrypted", defaultValue = "0")
+    val lastMessageIsEncrypted: Boolean = false,
     @ColumnInfo(name = "last_message_sent_micros")
     val lastMessageSentMicros: Long?,
     @ColumnInfo(name = "last_message_attachment_count")

@@ -8,6 +8,7 @@ import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.conversation.LastMessagePreview
+import com.metoly.metochat.core.model.conversation.SealedPreview
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.user.UserId
@@ -73,6 +74,22 @@ private fun ConversationPreviewDto.lastMessagePreview(): LastMessagePreview? {
         fileName = lastMessageFileName,
         durationMillis = lastMessageDurationMs,
         mentionsMe = lastMessageMentionsMe,
+        // A sealed row has no body on the server: the ciphertext is opened on this device
+        // (ADR 0048 §2.10). A row without its nonce cannot be opened, so it is reported as
+        // plaintext-empty, which the list draws as "encrypted message".
+        sealed = sealedPreview(),
+    )
+}
+
+/** The sealed form of this row, or `null` when the newest message is plaintext. */
+private fun ConversationPreviewDto.sealedPreview(): SealedPreview? {
+    if (!lastMessageIsEncrypted) return null
+    val ciphertext = lastMessageCiphertext ?: return null
+    val nonce = lastMessageNonce ?: return null
+    return SealedPreview(
+        ciphertext = ciphertext,
+        nonce = nonce,
+        senderKeyId = lastMessageSenderKeyId.orEmpty(),
     )
 }
 

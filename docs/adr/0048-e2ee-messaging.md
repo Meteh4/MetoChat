@@ -233,6 +233,32 @@ sheet rather than in a toast that would outlive it.
 
 Exported data contains ciphertext only; plaintext is not exportable from the server.
 
+### 2.10 The chat list shows what a sealed message says
+
+A sealed row has no `body`, so the list's own RPC (`get_my_conversations`) had nothing to preview and
+the row honestly said "encrypted message" — a fact, not a feature: a chat list that cannot show the
+last line is not usable. The preview is therefore opened on the device:
+
+- the list RPC returns the newest message's `ciphertext`, `nonce` and `sender_key_id` next to the
+  columns it already returned (they are `null` for a plaintext row). The RPC stays `security
+  invoker`, so `messages` RLS still decides who may read that ciphertext: the server hands the
+  addressee their own mail, and still cannot read a word of it;
+- `SealedPreviewOpener` opens it with the same `decryptSession` and the same peer key pin the
+  timeline uses. A message sealed by a key the conversation is not pinned to is *not* shown, and
+  neither is one whose peer key cannot be resolved yet (an own message still opens: its self copy
+  is sealed under a key only this device can derive);
+- the opened content fills in the preview — text or caption, and for media the file name, the
+  duration and the number of attachments, which the server does not have for a sealed message;
+- the opened preview never leaves memory: it lives in a bounded per-account cache keyed by
+  ciphertext (an edit produces new ciphertext, so a stale entry can never be shown). The cached
+  conversation stores `last_message_ciphertext` / `_nonce` / `_sender_key_id` /
+  `_is_encrypted` — never a plaintext preview, exactly like the sealed messages themselves
+  (§2.7). A preview that cannot be opened (no identity yet, key still being fetched, a corrupt
+  row) still renders as the "encrypted message" label, which is now the fallback rather than the
+  normal state.
+
+Groups keep the plaintext-only list shape: they are not E2EE yet (§2.4).
+
 ---
 
 ## 3. Consequences
