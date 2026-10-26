@@ -898,8 +898,8 @@ internal class OfflineFirstMessageRepository(
                 val e2eeState = e2ee.stateFor(store.conversationId)
                 if (e2eeState.isE2ee) {
                     // An E2EE conversation never carries plaintext: only sealed content is sent,
-                    // and a kind that cannot be sealed yet (polls, media) fails visibly rather
-                    // than leaking its content to the server.
+                    // and a kind that cannot be sealed (a poll, whose options the server has to
+                    // count) fails visibly rather than leaking its content to the server.
                     val sealedContent = store.sealed.value[clientId]
                         ?: seal(plan.content, e2eeState.peerKey)
                             ?.also { copy -> store.sealed.update { it + (clientId to copy) } }
