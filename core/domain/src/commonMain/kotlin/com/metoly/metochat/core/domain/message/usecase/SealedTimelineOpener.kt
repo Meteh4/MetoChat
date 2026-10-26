@@ -46,7 +46,7 @@ public class SealedTimelineOpener(
      * when the key a chat decrypts with changes — the peer's key was replaced and the user accepted
      * it — because what failed before can succeed now.
      */
-    public suspend fun invalidate() = mutex.withLock {
+    public suspend fun invalidate(): Unit = mutex.withLock {
         opened.clear()
         reported.clear()
     }
