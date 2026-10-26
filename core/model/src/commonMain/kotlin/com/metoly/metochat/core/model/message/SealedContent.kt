@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.model.message
 
+import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaSource
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
@@ -171,3 +172,51 @@ public fun MessageContent.withEditedText(text: String?): MessageContent = when (
     MessageContent.Unsupported,
     -> this
 }
+
+/**
+ * Whether [content] can be sealed *without* leaving part of it in the clear (ADR 0048 §2.6).
+ *
+ * What is refused, deliberately, is content whose plaintext lives *outside* the message row:
+ *
+ * - **polls** — the question and the options are written to the poll tables so the server can
+ *   count the votes, which a ciphertext does not allow;
+ * - **system rows, deleted placeholders, unknown kinds and already-sealed rows** — nothing to
+ *   seal, or nothing this version understands.
+ *
+ * Everything else is sealable — including media — but only once its files are sealed too: an
+ * attachment whose [MediaSource.Remote] carries a [FileKey] is ciphertext in Storage, so the whole
+ * message leaks nothing. An attachment pointing at a plaintext object keeps the message refused,
+ * which is exactly what stops a caption from looking private while the photo is readable by the
+ * server. [MediaSource.Local] only appears in the optimistic copy on the sending device and never
+ * in a sealed message, so it counts as not sealed.
+ */
+public val MessageContent.isSealableEndToEnd: Boolean
+    get() = when (this) {
+        is MessageContent.Text,
+        is MessageContent.Location,
+        -> true
+
+        is MessageContent.Image -> image.source.isSealedFile
+        is MessageContent.MultiImage -> images.isNotEmpty() && images.all { it.source.isSealedFile }
+        is MessageContent.Video ->
+            video.source.isSealedFile && (video.thumbnail == null || video.thumbnail.isSealedFile)
+        is MessageContent.Audio -> audio.source.isSealedFile
+        is MessageContent.AudioFile -> audio.source.isSealedFile
+        is MessageContent.Document -> document.source.isSealedFile
+
+        is MessageContent.Sticker -> when (val sticker = art) {
+            is StickerArt.Bundled -> true
+            is StickerArt.Uploaded -> sticker.image.source.isSealedFile
+        }
+
+        is MessageContent.Poll,
+        is MessageContent.System,
+        MessageContent.Unsupported,
+        MessageContent.Deleted,
+        is MessageContent.Encrypted,
+        -> false
+    }
+
+/** True when this source is ciphertext in Storage, carrying the key that opens it. */
+private val MediaSource.isSealedFile: Boolean
+    get() = this is MediaSource.Remote && key != null
