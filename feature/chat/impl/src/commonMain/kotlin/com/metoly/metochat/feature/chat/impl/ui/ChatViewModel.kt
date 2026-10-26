@@ -711,7 +711,9 @@ internal class ChatViewModel(
                     if (
                         // An encrypted chat keeps its links on the device: unfurling would hand the
                         // URL to the server, which is exactly what the chat is sealed against
-                        // (ADR 0048 §2.6).
+                        // (ADR 0048 §2.6). Asked of the key state rather than of the screen, so a
+                        // URL typed before the conversation has loaded is not unfurled either.
+                        useCases.security?.isEndToEnd(conversationId) == true ||
                         currentLocal.isEncrypted ||
                         candidateUrl == null ||
                         currentLocal.composerMode is ComposerModeUi.Editing ||
