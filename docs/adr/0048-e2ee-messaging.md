@@ -213,12 +213,21 @@ device-local plaintext until sent.
 
 ### 2.8 Key backup / recovery
 
-`BackupKeysUseCase` exports the identity bundle (identity key pair + one prekey, JSON), seals it on
-the device with PBKDF2-SHA256(600 000) → AES-256-GCM under the user's backup password, and stores
-the ciphertext in `key_backups`. `RestoreKeysUseCase` opens it, installs the identity and
-re-publishes the public key. The password is never stored, never sent and never logged: a wrong
-password simply fails the GCM tag check. Losing the password loses the history — the UI says so
-before the user picks one.
+`BackupKeysUseCase` exports the identity bundle (the identity key pair, JSON), seals it on the
+device with PBKDF2-SHA256(600 000) → AES-256-GCM under the user's backup password, and stores the
+ciphertext in `key_backups`. `RestoreKeysUseCase` opens it, installs the identity and re-publishes
+the public key. The password is never stored, never sent and never logged: a wrong password simply
+fails the GCM tag check. Losing the password loses the history — the UI says so before the user
+picks one.
+
+Both halves live in the profile's security section as **glass sheets**, not as full-screen forms
+(`KeyBackupSheet`, `KeyRestoreSheet`): the same disc header, design-system password fields with
+show/hide and autofill hints, a raised notice card, and one primary action that carries a loading
+state. Two things the sheets say that a form usually does not: the consequence of losing the
+password sits directly above the button that commits to it, and the restore states that it
+*replaces* the key this device holds, so messages sealed for the current key will not open with the
+restored one. Both refuse to dismiss while their work is in flight, and a failure is reported on the
+sheet rather than in a toast that would outlive it.
 
 ### 2.9 DSAR / export-user-data
 

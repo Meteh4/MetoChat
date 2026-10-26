@@ -33,8 +33,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
@@ -201,44 +199,38 @@ internal fun ProfileDestination(
         )
     }
 
+    // The key sheets open from the security section and wear the same glass as the sheets beside
+    // them (ADR 0048 §2.9); each one reports its own success, and the toast names what happened.
     if (showKeyBackup) {
-        Dialog(
-            onDismissRequest = { showKeyBackup = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            KeyBackupSetupScreen(
-                backupKeysUseCase = backupKeysUseCase,
-                onBackupComplete = {
-                    showKeyBackup = false
-                    scope.launch {
-                        toastState.show(
-                            getString(Res.string.profile_e2ee_backup_created_toast),
-                            MetoToastKind.Success,
-                        )
-                    }
-                },
-            )
-        }
+        KeyBackupSheet(
+            backupKeysUseCase = backupKeysUseCase,
+            onBackupComplete = {
+                showKeyBackup = false
+                scope.launch {
+                    toastState.show(
+                        getString(Res.string.profile_e2ee_backup_created_toast),
+                        MetoToastKind.Success,
+                    )
+                }
+            },
+            onDismiss = { showKeyBackup = false },
+        )
     }
 
     if (showKeyRestore) {
-        Dialog(
-            onDismissRequest = { showKeyRestore = false },
-            properties = DialogProperties(usePlatformDefaultWidth = false),
-        ) {
-            KeyRestoreScreen(
-                restoreKeysUseCase = restoreKeysUseCase,
-                onRestored = {
-                    showKeyRestore = false
-                    scope.launch {
-                        toastState.show(
-                            getString(Res.string.profile_e2ee_restore_success_toast),
-                            MetoToastKind.Success,
-                        )
-                    }
-                },
-            )
-        }
+        KeyRestoreSheet(
+            restoreKeysUseCase = restoreKeysUseCase,
+            onRestored = {
+                showKeyRestore = false
+                scope.launch {
+                    toastState.show(
+                        getString(Res.string.profile_e2ee_restore_success_toast),
+                        MetoToastKind.Success,
+                    )
+                }
+            },
+            onDismiss = { showKeyRestore = false },
+        )
     }
 }
 

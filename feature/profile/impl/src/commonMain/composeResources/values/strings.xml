@@ -330,12 +330,9 @@
     <!-- E2EE key backup (ADR 0048) -->
     <string name="profile_e2ee_backup_title">E2EE key backup</string>
     <string name="profile_e2ee_backup_subtitle">Back up your device key so you can read your encrypted messages on a new device.</string>
-    <string name="profile_e2ee_recovery_phrase_title">Recovery phrase</string>
-    <string name="profile_e2ee_backup_password_title">Backup password</string>
     <string name="profile_e2ee_backup_password_label">Password</string>
     <string name="profile_e2ee_backup_password_placeholder">At least 8 characters</string>
     <string name="profile_e2ee_confirm_password_label">Confirm password</string>
-    <string name="profile_e2ee_confirm_password_placeholder">Enter the password again</string>
     <string name="profile_e2ee_passwords_dont_match">Passwords do not match</string>
     <string name="profile_e2ee_create_backup">Create backup</string>
     <string name="profile_e2ee_backup_created_toast">Key backup saved</string>
@@ -343,9 +340,11 @@
     <string name="profile_e2ee_restore_title">Restore encrypted keys</string>
     <string name="profile_e2ee_restore_subtitle">Read your encrypted messages again after a reinstall or on a new device.</string>
     <string name="profile_e2ee_restore_password_label">Backup password</string>
-    <string name="profile_e2ee_restore_password_placeholder">The password you chose when backing up</string>
     <string name="profile_e2ee_restore_action">Restore keys</string>
     <string name="profile_e2ee_restore_wrong_password">That password does not open the backup.</string>
     <string name="profile_e2ee_restore_no_backup">This account has no key backup yet.</string>
     <string name="profile_e2ee_restore_success_toast">Keys restored</string>
+    <string name="profile_e2ee_backup_failed">The key backup could not be saved. Check your connection and try again.</string>
+    <string name="profile_e2ee_restore_failed">The keys could not be restored. Check your connection and try again.</string>
+    <string name="profile_e2ee_restore_warning">Restoring replaces the key this device uses now. Messages sealed for the current key will not open with the restored one.</string>
 </resources>
