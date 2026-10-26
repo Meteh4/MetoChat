@@ -1,5 +1,9 @@
 # Security & Architecture Review — End-to-End Encryption (E2EE)
 
+> **Follow-up:** the remediation of every finding below is tracked in
+> [`2026-10-26-e2ee-remediation.md`](2026-10-26-e2ee-remediation.md) — what changed per finding, and
+> what still needs a device or a live project to close.
+
 - **Date:** 2026-10-26
 - **Branch:** `arena/e76271f9-metochat` (HEAD `bd8aabf`, from `main` @ `4e5be7e`)
 - **Artifact under review:** ADR 0048 (`docs/adr/0048-e2ee-messaging.md`), `core:crypto`,

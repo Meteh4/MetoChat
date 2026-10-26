@@ -36,7 +36,7 @@ where deleted_at is not null
 -- 2. The exclusivity constraint, with the tombstone case stated
 -- ---------------------------------------------------------------------------------------------
 
-alter table public.messages drop constraint e2ee_content_exclusivity;
+alter table public.messages drop constraint if exists e2ee_content_exclusivity;
 
 alter table public.messages add constraint e2ee_content_exclusivity check (
     case

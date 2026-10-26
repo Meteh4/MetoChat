@@ -35,7 +35,7 @@ public const val QR_CODE_QUIET_ZONE_MODULES: Int = 4
  * whole physical pixel — filtering a fractional edge can turn one dark module into two grey columns
  * and makes a photographed code needlessly fragile.
  *
- * @param size the symbol's side length in modules.
+ * @param matrixSize the symbol's side length in modules.
  * @param darkModules row-major indices (`y * size + x`) of the dark modules.
  * @param contentDescription what a screen reader says instead of the pattern; a QR is meaningless
  *   to it, and the value it encodes is the text beside it.
@@ -44,7 +44,7 @@ public const val QR_CODE_QUIET_ZONE_MODULES: Int = 4
  */
 @Composable
 public fun MetoQrCode(
-    size: Int,
+    matrixSize: Int,
     darkModules: List<Int>,
     contentDescription: String,
     modifier: Modifier = Modifier,
@@ -57,21 +57,22 @@ public fun MetoQrCode(
             .aspectRatio(1f)
             .semantics { this.contentDescription = contentDescription },
     ) {
+        // `size` here is the canvas, not the matrix: the two are different numbers.
         drawRect(MetoQrCodeColors.Background)
-        val canvasSize = this.size.minDimension.toInt()
+        val canvasSize = size.minDimension.toInt()
         val layout = qrCodePixelLayout(
             canvasSize = canvasSize,
-            matrixSize = size,
+            matrixSize = matrixSize,
             quietZoneModules = QR_CODE_QUIET_ZONE_MODULES,
         ) ?: return@Canvas
         // Keep every edge on an integer physical pixel. The Canvas is square in production, while
         // these insets also keep the symbol centred if a test or preview gives it unequal sides.
-        val horizontalInset = (this.size.width.toInt() - canvasSize) / 2
-        val verticalInset = (this.size.height.toInt() - canvasSize) / 2
+        val horizontalInset = (size.width.toInt() - canvasSize) / 2
+        val verticalInset = (size.height.toInt() - canvasSize) / 2
         val moduleSize = layout.moduleSize.toFloat()
         for (index in darkModules) {
-            val x = index % size
-            val y = index / size
+            val x = index % matrixSize
+            val y = index / matrixSize
             drawRect(
                 color = MetoQrCodeColors.Foreground,
                 topLeft = Offset(

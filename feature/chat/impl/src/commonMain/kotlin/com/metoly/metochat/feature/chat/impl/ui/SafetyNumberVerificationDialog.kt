@@ -146,7 +146,7 @@ internal fun SafetyNumberQr(safetyNumber: String) {
     }
     MetoSectionCaption(title = stringResource(Res.string.chat_e2ee_verify_qr_caption))
     MetoQrCode(
-        size = code.size,
+        matrixSize = code.size,
         darkModules = darkModules,
         contentDescription = stringResource(Res.string.chat_e2ee_safety_number_qr_a11y),
         // Half the invite screen's size: this one sits under a number and a field, in a dialog.

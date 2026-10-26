@@ -196,7 +196,7 @@ private fun MyQrCodeCard(
             shadowElevation = MetoSpacing.xs,
         ) {
             MetoQrCode(
-                size = qr.size,
+                matrixSize = qr.size,
                 darkModules = qr.darkModules,
                 contentDescription = stringResource(Res.string.my_qr_code_description, handle),
             )
