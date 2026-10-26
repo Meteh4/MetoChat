@@ -806,7 +806,7 @@ internal class OfflineFirstMessageRepository(
                 val fileKey = keys[file.remotePath].takeIf { sealed }
                 // Sealing on every attempt is free of surprises: the chunk nonces are derived from
                 // the key, so the same key always produces the same object.
-                val source = if (fileKey == null) null else sealFile(store, clientId, file, fileKey)
+                val source = if (fileKey == null) null else sealFile(clientId, file, fileKey)
                 val localPath = source ?: file.localUri
                 val sizeBytes = if (fileKey == null) file.sizeBytes else crypto.sealedFileSize(file.sizeBytes, fileKey)
                 val contentType = if (fileKey == null) file.contentType else SEALED_CONTENT_TYPE
@@ -843,7 +843,6 @@ internal class OfflineFirstMessageRepository(
 
     /** Seals [file] into the message's work directory and returns the scratch path. */
     private suspend fun sealFile(
-        store: ConversationStore,
         clientId: ClientMessageId,
         file: PendingUpload,
         fileKey: FileKey,
