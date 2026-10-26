@@ -19,6 +19,18 @@ public interface MessageDao {
     )
     public fun observeNewest(conversationId: String, limit: Int): Flow<List<MessageEntity>>
 
+    /**
+     * The newest [limit] incoming, plaintext messages across every conversation, newest first
+     * (ADR 0049 §4). Own messages, tombstones and sealed rows are left out: a widget shows what
+     * arrived from other people and can never open E2EE ciphertext. Only the device's cached,
+     * gap-free newest run is stored, so the feed is exactly what the app can already show offline.
+     */
+    @Query(
+        "SELECT * FROM messages WHERE sender_id != :viewerId AND is_encrypted = 0 " +
+            "ORDER BY sent_at_micros DESC, id DESC LIMIT :limit",
+    )
+    public fun observeRecentIncoming(viewerId: String, limit: Int): Flow<List<MessageEntity>>
+
     @Query("SELECT id, sent_at_micros AS micros FROM messages WHERE conversation_id = :conversationId")
     public suspend fun sortKeys(conversationId: String): List<TimeKeyRow>
 

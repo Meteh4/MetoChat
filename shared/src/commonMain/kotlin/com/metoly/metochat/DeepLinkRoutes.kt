@@ -8,6 +8,7 @@ import com.metoly.metochat.feature.chat.api.ChatRoute
 import com.metoly.metochat.feature.contacts.api.AddFriendRoute
 import com.metoly.metochat.feature.contacts.api.UserInviteRoute
 import com.metoly.metochat.feature.home.api.HomeRoute
+import com.metoly.metochat.core.model.widget.WidgetContract
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -59,7 +60,9 @@ internal class DeepLinkRoutes {
         if (UserInviteLink.isUserLink(url)) {
             return listOf(HomeRoute, UserInviteRoute(UserInviteLink.parse(url).orEmpty()))
         }
-        val target = url.substring(prefix.length)
+        val afterScheme = url.substring(prefix.length)
+        val query = afterScheme.substringAfter('?', "").substringBefore('#')
+        val target = afterScheme
             .substringBefore('?')
             .substringBefore('#')
             .trim('/')
@@ -67,11 +70,27 @@ internal class DeepLinkRoutes {
             target == FRIEND_REQUESTS -> listOf(HomeRoute, AddFriendRoute)
             target.startsWith("$CHAT_HOST/") -> {
                 val conversationId = target.removePrefix("$CHAT_HOST/").trim('/')
-                conversationId.takeIf { it.isNotEmpty() }?.let { listOf(HomeRoute, ChatRoute(it)) }
+                // A widget tap carries the id of the message it was showing (ADR 0049 §5).
+                val messageId = queryParameter(query, WidgetContract.MESSAGE_PARAM)
+                conversationId.takeIf { it.isNotEmpty() }
+                    ?.let { listOf(HomeRoute, ChatRoute(it, messageId)) }
             }
             else -> null
         }
     }
+
+    /** The first value of [name] in a `key=value&key=value` query; ids are UUIDs, so no decoding. */
+    private fun queryParameter(query: String, name: String): String? =
+        query.split('&').firstNotNullOfOrNull { part ->
+            val separator = part.indexOf('=')
+            if (separator < 0) {
+                null
+            } else if (part.substring(0, separator) == name) {
+                part.substring(separator + 1).takeIf { it.isNotEmpty() }
+            } else {
+                null
+            }
+        }
 
     private companion object {
         /** Must match the scheme in `AndroidManifest.xml` and `Info.plist` (and `AuthDeepLink`). */

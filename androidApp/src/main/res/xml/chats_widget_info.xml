@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    "Chats" home-screen widget (ADR 0049 §3): profile photo, name and unread count; a tap opens the
+    chat. `updatePeriodMillis` is only a fallback — the app pushes a refresh broadcast whenever it
+    writes a new snapshot, so the widget is current as soon as the app is.
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_chats_description"
+    android:initialLayout="@layout/widget_initial"
+    android:minHeight="110dp"
+    android:minWidth="180dp"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="2"
+    android:targetCellWidth="3"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />

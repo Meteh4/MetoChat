@@ -100,6 +100,7 @@ MetoChat is a real-time chat application built with **Kotlin Multiplatform + Com
 | Zoomable photos and videos | **Telephoto** `zoomable` (KMP) — the media viewer's `ZoomablePhoto` and `VideoPage` (through `rememberMediaZoom`), which the media editor's previews reuse ([ADR 0008](docs/adr/0008-media-viewer.md), [ADR 0024](docs/adr/0024-media-editor.md), [ADR 0031](docs/adr/0031-video-zoom-and-ios-media-playback.md)) | `me.saket.telephoto:zoomable` |
 | Maps & geocoding | **OpenStreetMap** tiles + Nominatim (free, no SDK — see §8.7) | — |
 | Local database (offline first) | **Room 3** (KMP) on the bundled SQLite driver — `core:database` only (§8.8) | `androidx.room3:*`, `androidx.sqlite:sqlite-bundled` |
+| Home-screen widgets (ADR 0049) | **Jetpack Glance AppWidget** — Android only, `:androidApp`/`core:data/androidMain`; **WidgetKit** — SwiftUI app extension in `iosApp/WidgetExtension`. Both render a JSON `WidgetSnapshot` published by `core:data` into shared app-private storage; never in `commonMain` UI. | `androidx.glance:glance-appwidget` |
 | Glass / blur effects | Haze (`haze`, `haze-glass`, `haze-glass-material3`, `haze-blur`, `haze-blur-materials`) — `core:designsystem` only ([ADR 0010](docs/adr/0010-liquid-glass.md)) | `dev.chrisbanes.haze:*` |
 | Serialization | kotlinx.serialization | `org.jetbrains.kotlinx:kotlinx-serialization-json` |
 | Concurrency | kotlinx.coroutines | `org.jetbrains.kotlinx:kotlinx-coroutines-*` |

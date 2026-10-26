@@ -50,7 +50,10 @@ import com.metoly.metochat.core.data.user.OfflineFirstProfileRepository
 import com.metoly.metochat.core.data.user.OfflineFirstUserRepository
 import com.metoly.metochat.core.data.user.SupabaseDataExportRepository
 import com.metoly.metochat.core.data.user.SupabaseDeviceSessionRepository
+import com.metoly.metochat.core.data.widget.WidgetAvatarLoader
+import com.metoly.metochat.core.data.widget.WidgetSnapshotPublisher
 import com.metoly.metochat.core.database.dao.ConversationDao
+import com.metoly.metochat.core.database.dao.MessageDao
 import com.metoly.metochat.core.database.di.databaseModule
 import com.metoly.metochat.core.domain.auth.AuthCallbackHandler
 import com.metoly.metochat.core.domain.auth.repository.EmailAuthRepository
@@ -390,6 +393,26 @@ public val dataModule: Module = module {
         DefaultThemePreferencesRepository(
             store = get(),
             ioDispatcher = get(named(IO_DISPATCHER)),
+        )
+    }
+
+    // Home-screen widgets (ADR 0049). Eager and application-scoped: it observes the offline Room
+    // cache and re-publishes a snapshot to the native widgets whenever chat data changes, and
+    // clears every widget file on sign-out / account switch (the platform sink is bound below in
+    // `platformDataModule`, one per target).
+    single { WidgetAvatarLoader(media = get(), ioDispatcher = get(named(IO_DISPATCHER))) }
+    single<WidgetSnapshotPublisher>(createdAtStart = true) {
+        WidgetSnapshotPublisher(
+            conversations = get<ConversationDao>(),
+            messages = get<MessageDao>(),
+            notifications = get<NotificationRepository>(),
+            sessions = get<SessionRepository>(),
+            owner = get<LocalDataOwner>(),
+            sink = get(),
+            avatarLoader = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+            clock = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
         )
     }
 }

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--suppress SpellCheckingInspection -->
+<resources>
+    <!-- Dark variant of the widget's first frame (ADR 0049). -->
+    <color name="widget_initial_background">#FF121119</color>
+    <color name="widget_initial_text">#FFB49FFF</color>
+</resources>

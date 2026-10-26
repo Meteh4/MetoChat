@@ -18,6 +18,8 @@ composeMultiplatform = "1.12.2"
 cryptography = "0.6.0"
 filekit = "0.16.0"
 firebase-messaging = "26.0.0"
+# Jetpack Glance: Android home-screen widgets (ADR 0049). Android-only, latest stable line.
+glance = "1.2.0"
 # Transcoding videos before they are sent (ADR 0028); the version ComposeMediaPlayer's Android player pulls in.
 media3 = "1.11.1"
 googleid = "1.2.1"
@@ -61,6 +63,8 @@ turbine = { module = "app.cash.turbine:turbine", version.ref = "turbine" }
 # AndroidX (Android-only app shell)
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "androidx-core" }
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "androidx-activity" }
+# Glance AppWidget: the two native Android home-screen widgets live in :androidApp (ADR 0049).
+androidx-glance-appwidget = { module = "androidx.glance:glance-appwidget", version.ref = "glance" }
 
 # Compose Multiplatform
 # noinspection UnusedVersionCatalogEntry

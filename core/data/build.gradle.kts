@@ -19,6 +19,9 @@ kotlin {
             implementation(libs.kotlinx.serialization.json)
             implementation(libs.koin.core)
             implementation(libs.kermit)
+            // Widget avatars: a plain Ktor client fetches public profile-photo URLs (ADR 0049).
+            // The per-platform engine comes from core:network at runtime.
+            implementation(libs.ktor.client.core)
             // Local files of media messages (reading, compressing photos, cache directories).
             implementation(libs.filekit.core)
             // Pure-Kotlin image codecs: imported animated stickers (GIF, animated WebP) are probed

@@ -52,6 +52,34 @@ class DeepLinkRoutesTest {
     }
 
     @Test
+    fun widgetMessageDeepLinkOpensTheChatAtThatMessage() {
+        val routes = DeepLinkRoutes()
+
+        assertTrue(routes.route("metochat://chat/conversation-42?message=message-7"))
+
+        // ADR 0049 §5: the chat opens scrolled to and highlighting this message.
+        assertEquals(listOf(HomeRoute, ChatRoute("conversation-42", "message-7")), routes.pending.value)
+    }
+
+    @Test
+    fun messageQueryIsReadAmongOtherParameters() {
+        val routes = DeepLinkRoutes()
+
+        assertTrue(routes.route("metochat://chat/conversation-42?from=widget&message=message-7#ignored"))
+
+        assertEquals(listOf(HomeRoute, ChatRoute("conversation-42", "message-7")), routes.pending.value)
+    }
+
+    @Test
+    fun emptyMessageQueryKeepsTheOrdinaryChatRoute() {
+        val routes = DeepLinkRoutes()
+
+        assertTrue(routes.route("metochat://chat/conversation-42?message="))
+
+        assertEquals(listOf(HomeRoute, ChatRoute("conversation-42")), routes.pending.value)
+    }
+
+    @Test
     fun emptyChatAndForeignSchemesDoNotMutatePendingNavigation() {
         val routes = DeepLinkRoutes()
 

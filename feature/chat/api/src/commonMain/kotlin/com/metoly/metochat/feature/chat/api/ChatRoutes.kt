@@ -7,9 +7,15 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 
-/** Messages of one conversation. */
+/**
+ * Messages of one conversation.
+ *
+ * @property targetMessageId set by a home-screen widget deep link (ADR 0049 §5): the chat opens
+ *   scrolled to and highlighting this message. `null` for an ordinary open. It is an id only
+ *   (R-NAV-3); the chat screen loads the message from its repository.
+ */
 @Serializable
-public data class ChatRoute(val conversationId: String) : NavKey
+public data class ChatRoute(val conversationId: String, val targetMessageId: String? = null) : NavKey
 
 /**
  * Full-screen photos and videos of a conversation, opened at file [position] of the message with

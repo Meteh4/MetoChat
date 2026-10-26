@@ -41,6 +41,14 @@ Navigation 3, Koin and Supabase.
   - Chats, messages, friends and friend requests load page by page (keyset cursors) as you scroll
   - Everything loaded before is stored on the device (Room) and shown instantly, also offline
   - Messages written offline are queued and sent when the connection returns, even after a restart
+- **Home-screen widgets** ([ADR 0049](./docs/adr/0049-home-screen-widgets.md)) — quick access from
+  the launcher on Android (Jetpack Glance) and iOS (WidgetKit):
+  - **Chats**: profile photo, name and, on the right, how many messages arrived; a tap opens the chat.
+  - **Latest message**: the newest incoming message and who sent it, **one message at a time** with
+    previous/next controls to walk through the recent messages of any direct chat or group; a tap
+    opens that chat **scrolled to that message** (`metochat://chat/<id>?message=<id>`).
+  - Both are an offline view of a signed-in snapshot, honour the "show previews" switch, and are
+    cleared on sign-out.
 - **Notifications** ([ADR 0013](./docs/adr/0013-notifications.md))
   - Push on Android (FCM) and iOS (APNs), sent by the `send-push` Edge Function that the database
     triggers feed — the client never sends anything and never sees a secret
@@ -127,6 +135,8 @@ The app handles these URLs of the `metochat` scheme:
   localhost callback server, no URL scheme needed)
 - `metochat://chat/<conversation_id>` and `metochat://friend-requests` — notification taps, turned
   into a back stack by `DeepLinkRoutes` ([ADR 0013](./docs/adr/0013-notifications.md), R-NAV-13)
+- `metochat://chat/<conversation_id>?message=<message_id>` — a home-screen widget tap; opens the
+  chat at exactly that message ([ADR 0049](./docs/adr/0049-home-screen-widgets.md))
 - `metochat://user/<handle>` — friend invites shared as links or QR codes. On Android/iOS, a valid
   invite opens a profile confirmation before any request is sent; malformed invites open an
   explanatory state instead of reaching auth. Desktop does not register a custom URL scheme and

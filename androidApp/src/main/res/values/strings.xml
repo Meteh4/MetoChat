@@ -29,4 +29,35 @@
     <string name="notification_action_decline">Decline</string>
     <string name="notification_friend_accepted">You and %1$s are now friends</string>
     <string name="notification_friend_request_failed">That did not work. Open the app to answer the request.</string>
+
+    <!-- Home-screen widgets (ADR 0049). English is the only UI language (R-LANG-3). -->
+    <string name="widget_chats_label">Chats</string>
+    <string name="widget_chats_description">Your recent chats with their unread message counts. Tap to open a chat.</string>
+    <string name="widget_messages_label">Latest message</string>
+    <string name="widget_messages_description">The latest messages from your chats. Tap to open the message.</string>
+    <string name="widget_chats_title">Chats</string>
+    <string name="widget_messages_title">Latest messages</string>
+    <string name="widget_unread_total">%1$d unread</string>
+    <string name="widget_open_app">Open MetoChat</string>
+    <string name="widget_sign_in">Open MetoChat to see your chats.</string>
+    <string name="widget_no_chats">No chats yet.</string>
+    <string name="widget_no_messages">No messages yet.</string>
+    <string name="widget_previous_message">Previous message</string>
+    <string name="widget_next_message">Next message</string>
+    <string name="widget_message_position">%1$d of %2$d</string>
+
+    <!-- Kind labels shown when a message has no text or previews are switched off. -->
+    <string name="widget_kind_new_message">New message</string>
+    <string name="widget_kind_message">Message</string>
+    <string name="widget_kind_photo">Photo</string>
+    <string name="widget_kind_photos">Photos</string>
+    <string name="widget_kind_video">Video</string>
+    <string name="widget_kind_voice">Voice message</string>
+    <string name="widget_kind_audio">Audio</string>
+    <string name="widget_kind_document">Document</string>
+    <string name="widget_kind_location">Location</string>
+    <string name="widget_kind_poll">Poll</string>
+    <string name="widget_kind_sticker">Sticker</string>
+    <string name="widget_kind_encrypted">Encrypted message</string>
+    <string name="widget_kind_no_messages">No messages yet</string>
 </resources>
