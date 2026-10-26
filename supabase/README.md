@@ -335,6 +335,16 @@ none of which are shared between Android and iOS.
    `supabase/config.toml` already sets `[functions.send-push] verify_jwt = false` (the caller is the
    database and authenticates with the shared secret; `pg_net` has no user session to send).
    `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are provided by the platform inside the function.
+
+   Without the CLI, the dashboard editor takes **one self-contained file**: bundle the entrypoint and
+   paste the result (the CLI does the same bundling, it just ships an `.eszip`):
+   ```bash
+   npx esbuild supabase/functions/send-push/index.ts --bundle --format=esm \
+     --platform=neutral --target=es2022 --minify --outfile=/tmp/send-push.mjs
+   ```
+   A function deployed that way reads as minified code in the dashboard. The files under
+   `supabase/functions/` stay the source of truth: the next `supabase functions deploy send-push`
+   replaces the pasted bundle with the CLI's own.
 3. **Function secrets** (`supabase secrets set NAME=value`, never in this repository — §5.1 says
    where each value comes from):
    ```bash
