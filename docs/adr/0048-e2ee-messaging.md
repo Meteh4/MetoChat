@@ -220,8 +220,11 @@ Exported data contains ciphertext only; plaintext is not exportable from the ser
 - Dual-write: `send_message` (legacy) and `send_encrypted_message` (new) coexist; a conversation
   with history keeps its format.
 - `MessageContent.Encrypted` exists in the domain model; the chat screen decrypts off the main
-  thread and caches the result in memory.
-- Push, search, link previews and chat-list previews degrade gracefully for encrypted content.
+  thread and caches the result in memory. The gallery, the starred list, the edit path and the
+  forward path all open sealed rows the same way, so an encrypted chat behaves like any other.
+- Push stays generic and the chat list names a sealed message instead of showing an empty line;
+  search and link previews are switched off in an encrypted chat rather than answered with
+  something the server cannot know (§2.6).
 - Sending in an E2EE conversation can fail (`EncryptionFailed`) where plaintext sending would not
   have: polls, and a peer that has not published a key yet.
 - Media in an E2EE conversation costs one download per file per device before it renders: the
