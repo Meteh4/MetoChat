@@ -7,6 +7,7 @@ import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.databasesDir
 import io.github.vinceglb.filekit.filesDir
 import io.github.vinceglb.filekit.path
+import kotlinx.cinterop.ExperimentalForeignApi
 import platform.Foundation.NSURL
 import platform.Foundation.NSURLIsExcludedFromBackupKey
 
@@ -25,6 +26,9 @@ import platform.Foundation.NSURLIsExcludedFromBackupKey
  *
  * Called once from the iOS entry point, before anything touches the database.
  */
+// NSURL.setResourceValue is a cinterop binding with an NSError** out-parameter; Kotlin 2.4 marks
+// those declarations @ExperimentalForeignApi (ERROR-level opt-in), so the call site must opt in.
+@OptIn(ExperimentalForeignApi::class)
 public fun excludeAppDataFromBackup() {
     val log = Logger.withTag("BackupExclusions")
     listOf(
