@@ -3,6 +3,7 @@
 package com.metoly.metochat.widget
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -11,6 +12,7 @@ import androidx.glance.GlanceModifier
 import androidx.glance.Image
 import androidx.glance.ImageProvider
 import androidx.glance.LocalSize
+import androidx.glance.action.Action
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
@@ -34,38 +36,89 @@ import com.metoly.metochat.core.model.widget.WidgetMessage
 import com.metoly.metochat.core.model.widget.WidgetSnapshot
 import java.text.DateFormat
 import java.util.Date
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * The "Latest message" home-screen widget (ADR 0049 §4): it shows the most recent incoming message
  * with the sender and the chat it belongs to — one message at a time — and up/down controls walk
  * through the previous and next messages. Tapping the card opens that chat scrolled to that exact
- * message. Works for direct chats and groups alike because the snapshot already resolved the sender.
+ * message. It works for direct chats and groups alike because the snapshot already resolved the
+ * sender, and each instance can be configured to follow all chats, only direct chats, only groups
+ * or one selected conversation.
  */
 internal class MessagesWidget : GlanceAppWidget() {
 
     override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val snapshot = WidgetSnapshotReader.read(context)
-        val palette = WidgetPalette.of(context)
+        val appWidgetId = WidgetPageIndex.idOf(context, id)
+        val config = WidgetConfigStore.read(context, appWidgetId)
+        val state = withContext(Dispatchers.IO) {
+            val current = WidgetSnapshotReader.read(context)
+            val visible = current?.messages.orEmpty().filter { config.matches(it) }
+            val page = WidgetPageIndex.get(context, appWidgetId)
+                .coerceIn(0, (visible.size - 1).coerceAtLeast(0))
+            // Decode only the avatar that is actually drawn: the widget shows one message at a
+            // time, so a 40-message snapshot must not decode 40 images for one card (R-PERF).
+            val shown = if (current?.signedIn == true) visible.getOrNull(page)?.avatarFileName else null
+            MessagesGlanceState(
+                snapshot = current,
+                palette = WidgetPalette.of(context, config.forcedDark(current?.darkTheme)),
+                bitmaps = WidgetSnapshotReader.avatarsFor(context, listOf(shown), 32),
+                messages = visible,
+                index = page,
+            )
+        }
         provideContent {
-            val lastIndex = (snapshot?.messages?.size ?: 1) - 1
-            val index = WidgetPageIndex.get(context, id).coerceIn(0, lastIndex.coerceAtLeast(0))
-            MessagesContent(context = context, snapshot = snapshot, palette = palette, index = index)
+            MessagesContent(
+                context = context,
+                snapshot = state.snapshot,
+                messages = state.messages,
+                palette = state.palette,
+                config = config,
+                bitmaps = state.bitmaps,
+                index = state.index,
+                unreadTotal = state.messages.distinctBy { it.conversationId }
+                    .sumOf { it.unreadCount.coerceAtLeast(0) },
+            )
         }
     }
 }
 
+/** Everything the composition needs, resolved on IO before Glance composes on the main thread. */
+private data class MessagesGlanceState(
+    val snapshot: WidgetSnapshot?,
+    val palette: WidgetPalette,
+    val bitmaps: Map<String, Bitmap>,
+    val messages: List<WidgetMessage>,
+    val index: Int,
+)
+
 @Composable
-private fun MessagesContent(context: Context, snapshot: WidgetSnapshot?, palette: WidgetPalette, index: Int) {
+private fun MessagesContent(
+    context: Context,
+    snapshot: WidgetSnapshot?,
+    messages: List<WidgetMessage>,
+    palette: WidgetPalette,
+    config: WidgetConfig,
+    bitmaps: Map<String, Bitmap>,
+    index: Int,
+    unreadTotal: Int,
+) {
     WidgetSurface(palette = palette, action = null) {
         when {
-            snapshot == null || !snapshot.signedIn -> WidgetEmptyState(
+            snapshot == null -> WidgetEmptyState(
+                message = context.getString(R.string.widget_setup),
+                palette = palette,
+                openAction = WidgetActions.openApp(context),
+            )
+            !snapshot.signedIn -> WidgetEmptyState(
                 message = context.getString(R.string.widget_sign_in),
                 palette = palette,
                 openAction = WidgetActions.openApp(context),
             )
-            snapshot.messages.isEmpty() -> WidgetEmptyState(
+            messages.isEmpty() -> WidgetEmptyState(
                 message = context.getString(R.string.widget_no_messages),
                 palette = palette,
                 openAction = WidgetActions.openApp(context),
@@ -73,10 +126,13 @@ private fun MessagesContent(context: Context, snapshot: WidgetSnapshot?, palette
             else -> MessagePage(
                 context = context,
                 snapshot = snapshot,
-                message = snapshot.messages[index],
+                message = messages[index],
                 palette = palette,
+                config = config,
+                bitmaps = bitmaps,
                 index = index,
-                count = snapshot.messages.size,
+                count = messages.size,
+                unreadTotal = unreadTotal,
             )
         }
     }
@@ -88,14 +144,18 @@ private fun MessagePage(
     snapshot: WidgetSnapshot,
     message: WidgetMessage,
     palette: WidgetPalette,
+    config: WidgetConfig,
+    bitmaps: Map<String, Bitmap>,
     index: Int,
     count: Int,
+    unreadTotal: Int,
 ) {
+    val showPreviews = snapshot.showPreviews && config.showPreviews
     Column(modifier = GlanceModifier.fillMaxSize()) {
         WidgetHeader(
             title = context.getString(R.string.widget_messages_title),
             palette = palette,
-            unreadTotal = snapshot.unreadTotal,
+            unreadTotal = unreadTotal,
         )
         Spacer(GlanceModifier.height(8.dp))
 
@@ -108,7 +168,7 @@ private fun MessagePage(
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 WidgetAvatar(
-                    bitmap = WidgetSnapshotReader.avatar(context, message.avatarFileName),
+                    bitmap = message.avatarFileName?.let(bitmaps::get),
                     initials = message.senderInitials,
                     palette = palette,
                     sizeDp = 32,
@@ -131,7 +191,7 @@ private fun MessagePage(
             Spacer(GlanceModifier.height(8.dp))
             if (LocalSize.current.height >= 110.dp) {
                 Text(
-                    text = message.text ?: kindLabel(message.contentKind, snapshot.showPreviews),
+                    text = message.text?.takeIf { showPreviews } ?: kindLabel(message.contentKind, showPreviews),
                     style = TextStyle(color = palette.onSurface, fontSize = 14.sp),
                     maxLines = if (LocalSize.current.height >= 160.dp) 4 else 2,
                 )
@@ -176,7 +236,7 @@ private fun PageControls(context: Context, palette: WidgetPalette, index: Int, c
 private fun PageButton(
     resId: Int,
     description: String,
-    action: androidx.glance.action.Action,
+    action: Action,
     enabled: Boolean,
 ) {
     // A disabled edge still has a target: the callback clamps the index, so nothing jumps.

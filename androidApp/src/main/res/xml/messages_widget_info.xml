@@ -1,15 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     "Latest message" home-screen widget (ADR 0049 §4): one message at a time, previous/next
-    controls, and a tap that opens the conversation at that exact message.
+    controls, and a tap that opens the conversation at that exact message. Per-instance settings
+    are chosen in WidgetConfigActivity (ADR 0049 §7).
 -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="com.metoly.metochat.widget.WidgetConfigActivity"
     android:description="@string/widget_messages_description"
     android:initialLayout="@layout/widget_initial"
     android:minHeight="110dp"
     android:minWidth="180dp"
+    android:previewImage="@drawable/widget_messages_preview"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="2"
     android:targetCellWidth="3"
     android:updatePeriodMillis="1800000"
-    android:widgetCategory="home_screen" />
+    android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable" />

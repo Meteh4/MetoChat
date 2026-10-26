@@ -7,6 +7,7 @@ import com.metoly.metochat.core.data.location.DeviceLocationProvider
 import com.metoly.metochat.core.data.media.excludeAppDataFromBackup
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
+import com.metoly.metochat.core.domain.widget.WidgetReloader
 import com.metoly.metochat.location.IosDeviceLocationProvider
 import com.metoly.metochat.location.IosLocationBridge
 import com.metoly.metochat.nativesignin.IosNativeIdTokenSource
@@ -16,18 +17,21 @@ import com.metoly.metochat.push.IosPushBridge
 import com.metoly.metochat.push.IosPushMessaging
 import com.metoly.metochat.qr.IosQrCodeScanner
 import com.metoly.metochat.qr.IosQrCodeScannerBridge
+import com.metoly.metochat.widget.IosWidgetBridge
+import com.metoly.metochat.widget.IosWidgetReloader
 import org.koin.dsl.module
 
 /**
  * iOS entry point for dependency injection. Called once from `iOSApp.init` (Swift:
- * `IosKoinInitializerKt.doInitKoin(nativeSignIn: NativeSignInBridge(), location: LocationBridge(),
- * push: PushBridge(), qrScanner: QrCodeScannerBridge())`), before any UI exists.
+ * `IosKoinInitializerKt.doInitKoin(nativeSignIn: ..., location: ..., push: ...,
+ * qrScanner: ..., widget: WidgetBridge())`), before any UI exists.
  */
 fun initKoin(
     nativeSignIn: IosNativeSignInBridge,
     location: IosLocationBridge,
     push: IosPushBridge,
     qrScanner: IosQrCodeScannerBridge,
+    widget: IosWidgetBridge,
 ) {
     // Before the database is opened: what the device backup may copy is decided per path, and the
     // key that opens every E2EE message lives in one of them (ADR 0048 §2.5).
@@ -40,6 +44,8 @@ fun initKoin(
                 single<PushMessaging> { IosPushMessaging(push) }
                 // QR invites: AVFoundation scanner sheet implemented in Swift (ADR 0047).
                 single<QrCodeScanner> { IosQrCodeScanner(qrScanner) }
+                // WidgetKit timeline reloads are requested after every snapshot write (ADR 0049 §2).
+                single<WidgetReloader> { IosWidgetReloader(widget) }
             },
         )
     }

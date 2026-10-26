@@ -3,6 +3,7 @@
 package com.metoly.metochat.widget
 
 import android.content.Context
+import android.graphics.Bitmap
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -27,30 +28,57 @@ import androidx.glance.text.TextStyle
 import com.metoly.metochat.R
 import com.metoly.metochat.core.model.widget.WidgetChat
 import com.metoly.metochat.core.model.widget.WidgetSnapshot
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * The "Chats" home-screen widget (ADR 0049 §3): a compact chat list with a profile photo, the name
  * and, on the right, how many messages arrived. Tapping a row opens that conversation directly.
  * It is a pure, offline view of the snapshot the app published — no network, no database, no Koin.
+ * Each instance applies its own [WidgetConfig] (scope, previews, unread-only, theme).
  */
 internal class ChatsWidget : GlanceAppWidget() {
 
     override val sizeMode: SizeMode = SizeMode.Exact
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val snapshot = WidgetSnapshotReader.read(context)
-        val palette = WidgetPalette.of(context)
+        val config = WidgetConfigStore.read(context, WidgetPageIndex.idOf(context, id))
+        val (snapshot, palette, bitmaps) = withContext(Dispatchers.IO) {
+            val current = WidgetSnapshotReader.read(context)
+            Triple(
+                current,
+                WidgetPalette.of(context, config.forcedDark(current?.darkTheme)),
+                WidgetSnapshotReader.avatarsFor(context, current?.chats.orEmpty().map { it.avatarFileName }, 38),
+            )
+        }
         provideContent {
-            ChatsContent(context = context, snapshot = snapshot, palette = palette)
+            ChatsContent(
+                context = context,
+                snapshot = snapshot,
+                palette = palette,
+                config = config,
+                bitmaps = bitmaps,
+            )
         }
     }
 }
 
 @Composable
-private fun ChatsContent(context: Context, snapshot: WidgetSnapshot?, palette: WidgetPalette) {
+private fun ChatsContent(
+    context: Context,
+    snapshot: WidgetSnapshot?,
+    palette: WidgetPalette,
+    config: WidgetConfig,
+    bitmaps: Map<String, Bitmap>,
+) {
     WidgetSurface(palette = palette, action = null) {
         when {
-            snapshot == null || !snapshot.signedIn -> WidgetEmptyState(
+            snapshot == null -> WidgetEmptyState(
+                message = context.getString(R.string.widget_setup),
+                palette = palette,
+                openAction = WidgetActions.openApp(context),
+            )
+            !snapshot.signedIn -> WidgetEmptyState(
                 message = context.getString(R.string.widget_sign_in),
                 palette = palette,
                 openAction = WidgetActions.openApp(context),
@@ -60,34 +88,68 @@ private fun ChatsContent(context: Context, snapshot: WidgetSnapshot?, palette: W
                 palette = palette,
                 openAction = WidgetActions.openApp(context),
             )
-            else -> ChatList(context = context, snapshot = snapshot, palette = palette)
+            else -> ChatList(
+                context = context,
+                snapshot = snapshot,
+                palette = palette,
+                config = config,
+                bitmaps = bitmaps,
+            )
         }
     }
 }
 
 @Composable
-private fun ChatList(context: Context, snapshot: WidgetSnapshot, palette: WidgetPalette) {
+private fun ChatList(
+    context: Context,
+    snapshot: WidgetSnapshot,
+    palette: WidgetPalette,
+    config: WidgetConfig,
+    bitmaps: Map<String, Bitmap>,
+) {
     val maxRows = when {
         LocalSize.current.height >= 220.dp -> 6
         LocalSize.current.height >= 150.dp -> 4
         else -> 2
     }
+    val chats = snapshot.chats.filter { config.matches(it) }
     Column(modifier = GlanceModifier.fillMaxSize()) {
         WidgetHeader(
             title = context.getString(R.string.widget_chats_title),
             palette = palette,
-            unreadTotal = snapshot.unreadTotal,
+            unreadTotal = chats.sumOf { it.unreadCount.coerceAtLeast(0) },
         )
         Spacer(GlanceModifier.height(10.dp))
-        snapshot.chats.take(maxRows).forEachIndexed { index, chat ->
-            if (index > 0) Spacer(GlanceModifier.height(8.dp))
-            ChatRow(context = context, chat = chat, snapshot = snapshot, palette = palette)
+        if (chats.isEmpty()) {
+            Text(
+                text = context.getString(R.string.widget_no_matching_chats),
+                style = TextStyle(color = palette.onSurfaceVariant, fontSize = 12.sp),
+            )
+        } else {
+            chats.take(maxRows).forEachIndexed { index, chat ->
+                if (index > 0) Spacer(GlanceModifier.height(8.dp))
+                ChatRow(
+                    context = context,
+                    chat = chat,
+                    snapshot = snapshot,
+                    palette = palette,
+                    config = config,
+                    bitmaps = bitmaps,
+                )
+            }
         }
     }
 }
 
 @Composable
-private fun ChatRow(context: Context, chat: WidgetChat, snapshot: WidgetSnapshot, palette: WidgetPalette) {
+private fun ChatRow(
+    context: Context,
+    chat: WidgetChat,
+    snapshot: WidgetSnapshot,
+    palette: WidgetPalette,
+    config: WidgetConfig,
+    bitmaps: Map<String, Bitmap>,
+) {
     Row(
         modifier = GlanceModifier
             .fillMaxWidth()
@@ -95,7 +157,7 @@ private fun ChatRow(context: Context, chat: WidgetChat, snapshot: WidgetSnapshot
         verticalAlignment = Alignment.CenterVertically,
     ) {
         WidgetAvatar(
-            bitmap = WidgetSnapshotReader.avatar(context, chat.avatarFileName),
+            bitmap = chat.avatarFileName?.let(bitmaps::get),
             initials = chat.initials,
             palette = palette,
             sizeDp = 38,
@@ -108,7 +170,9 @@ private fun ChatRow(context: Context, chat: WidgetChat, snapshot: WidgetSnapshot
                 maxLines = 1,
             )
             Text(
-                text = chat.subtitle ?: kindLabel(chat.subtitleKind, snapshot.showPreviews),
+                text = chat.subtitle
+                    ?.takeIf { snapshot.showPreviews && config.showPreviews }
+                    ?: kindLabel(chat.subtitleKind, snapshot.showPreviews && config.showPreviews),
                 style = TextStyle(color = palette.onSurfaceVariant, fontSize = 12.sp),
                 maxLines = 1,
             )

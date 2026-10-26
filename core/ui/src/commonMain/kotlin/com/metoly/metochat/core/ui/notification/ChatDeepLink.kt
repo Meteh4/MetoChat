@@ -7,15 +7,12 @@ import com.metoly.metochat.core.model.widget.WidgetContract
 
 /**
  * The scheme and host of every navigation deep link the app opens (R-NAV-13). They must match
- * `AndroidManifest.xml`, `Info.plist` and the parser in `:shared` (`DeepLinkRoutes`), which is why the
- * builder lives in one place instead of being spelled out at each call site.
- *
- * The Android notification module (`androidApp/push`) still builds the same URL from a plain
- * `String` id when a push payload carries no link of its own; it cannot use this builder without
- * depending on `core:ui`, and its values are the same prefix. Changing the format means changing
- * both.
+ * `AndroidManifest.xml`, `Info.plist` and the parser in `:shared` (`DeepLinkRoutes`), which is why
+ * the builder lives in one place instead of being spelled out at each call site. The canonical
+ * value lives in [WidgetContract] so `:androidApp` — which cannot depend on `core:ui` — can build
+ * the very same URL.
  */
-public const val CHAT_DEEP_LINK_PREFIX: String = "metochat://chat/"
+public const val CHAT_DEEP_LINK_PREFIX: String = WidgetContract.CHAT_DEEP_LINK_PREFIX
 
 /**
  * The link that opens one conversation: what a push carries, what the in-app banner opens on a tap
@@ -26,10 +23,9 @@ public fun ConversationId.toChatDeepLink(): String = "$CHAT_DEEP_LINK_PREFIX$val
 
 /**
  * The link a home-screen widget opens when its message is tapped (ADR 0049 §5): the conversation
- * plus the id of the exact message to scroll to and highlight. `[messageId]` and a conversation id
- * are server UUIDs (only `[A-Za-z0-9-]`), so they need no percent-encoding. The parser in
- * `DeepLinkRoutes` reads the query parameter and the chat screen honours it through
- * `ChatOpenIntents.requestJumpToMessage`.
+ * plus the id of the exact message to scroll to and highlight. Ids are server UUIDs (only
+ * `[A-Za-z0-9-]`), so they need no percent-encoding. `DeepLinkRoutes` hands the message id to
+ * `PendingMessageJump` and builds an ordinary `ChatRoute`; the chat screen consumes it once.
  */
 public fun chatMessageDeepLink(conversationId: String, messageId: String): String =
     "$CHAT_DEEP_LINK_PREFIX$conversationId?${WidgetContract.MESSAGE_PARAM}=$messageId"

@@ -169,5 +169,7 @@ val chatFeatureModule: Module = module {
             forwardMessage = get(),
         )
     }
-    single<EntryProviderInstaller>(named("chat")) { ChatEntryProviderInstaller(chatOpenIntents = get(), clock = get()) }
+    single<EntryProviderInstaller>(named("chat")) {
+        ChatEntryProviderInstaller(chatOpenIntents = get(), pendingJump = get(), clock = get())
+    }
 }

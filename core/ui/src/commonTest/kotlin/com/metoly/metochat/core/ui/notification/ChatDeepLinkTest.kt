@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.ui.notification
 
+import com.metoly.metochat.core.model.widget.WidgetContract
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
@@ -21,5 +22,15 @@ class ChatDeepLinkTest {
         val id = com.metoly.metochat.core.model.conversation.ConversationId("conversation-42")
         assertEquals("metochat://chat/conversation-42", id.toChatDeepLink())
         assertEquals("metochat://chat/", CHAT_DEEP_LINK_PREFIX)
+    }
+
+    @Test
+    fun theBuilderIsTheSingleSourceSharedWithTheNativeWidgets() {
+        // Y2: core:ui, androidApp and the Swift extension must never drift apart on the URL shape.
+        assertEquals(WidgetContract.CHAT_DEEP_LINK_PREFIX, CHAT_DEEP_LINK_PREFIX)
+        assertEquals(
+            "${WidgetContract.CHAT_DEEP_LINK_PREFIX}c1?${WidgetContract.MESSAGE_PARAM}=m1",
+            chatMessageDeepLink("c1", "m1"),
+        )
     }
 }

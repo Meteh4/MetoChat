@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+ adds a real RemoteViews preview in the picker and makes configuration optional. -->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="com.metoly.metochat.widget.WidgetConfigActivity"
+    android:description="@string/widget_messages_description"
+    android:initialLayout="@layout/widget_initial"
+    android:minHeight="110dp"
+    android:minWidth="180dp"
+    android:previewImage="@drawable/widget_messages_preview"
+    android:previewLayout="@layout/widget_messages_preview"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="2"
+    android:targetCellWidth="3"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable|configuration_optional" />

@@ -1,16 +1,21 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
     "Chats" home-screen widget (ADR 0049 §3): profile photo, name and unread count; a tap opens the
-    chat. `updatePeriodMillis` is only a fallback — the app pushes a refresh broadcast whenever it
-    writes a new snapshot, so the widget is current as soon as the app is.
+    chat. `updatePeriodMillis` is only a fallback — the app sends an explicit refresh broadcast
+    whenever it writes a new snapshot, so the widget is current as soon as the app is.
+    `configuration_optional` (see xml-v31) lets the launcher add it without forcing the setup
+    screen; `reconfigurable` allows changing its scope, previews, unread filter and theme later.
 -->
 <appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="com.metoly.metochat.widget.WidgetConfigActivity"
     android:description="@string/widget_chats_description"
     android:initialLayout="@layout/widget_initial"
     android:minHeight="110dp"
     android:minWidth="180dp"
+    android:previewImage="@drawable/widget_chats_preview"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="2"
     android:targetCellWidth="3"
     android:updatePeriodMillis="1800000"
-    android:widgetCategory="home_screen" />
+    android:widgetCategory="home_screen"
+    android:widgetFeatures="reconfigurable" />

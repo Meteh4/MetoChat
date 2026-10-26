@@ -186,6 +186,21 @@
         </provider>
 
         <!--
+            Per-instance widget settings (ADR 0049 §7): the scope, preview, unread filter and
+            theme of one placed widget. Exported and ACTION_APPWIDGET_CONFIGURE: the launcher
+            starts it when the widget is added or reconfigured. It reads only the local snapshot.
+        -->
+        <activity
+            android:name=".widget.WidgetConfigActivity"
+            android:exported="true"
+            android:label="@string/widget_config_label"
+            android:theme="@style/Theme.MetoChat">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_CONFIGURE" />
+            </intent-filter>
+        </activity>
+
+        <!--
             Home-screen widgets (ADR 0049). Exported: the system AppWidgetManager sends their
             APPWIDGET_UPDATE broadcast to these receivers. They only read app-private files.
         -->

@@ -7,9 +7,9 @@ package com.metoly.metochat.core.model.widget
  *
  * A widget cannot reach Koin, Room or the Supabase session: it runs in a separate process and only
  * reads a small snapshot the app publishes to a shared, app-private location. These constants are
- * shared by the publisher (`core:data`), the Android Glance widgets (`androidApp`) and — mirrored
- * as literals with a cross-reference comment — the iOS WidgetKit extension, so all of them agree
- * on where the snapshot and its avatar images live.
+ * shared by the publisher (`core:data`), the deep-link builders (`core:ui`, `:shared`), the Android
+ * Glance widgets (`androidApp`) and — mirrored as literals with a cross-reference comment — the iOS
+ * WidgetKit extension, so all of them agree on URLs, file names and limits.
  */
 public object WidgetContract {
 
@@ -19,22 +19,40 @@ public object WidgetContract {
     /** Name of the JSON file holding the serialized [WidgetSnapshot]. */
     public const val SNAPSHOT_FILE: String = "snapshot.json"
 
-    /** Sub-directory of [WIDGETS_DIR] holding the downloaded avatar images. */
+    /** Sub-directory of [WIDGETS_DIR] holding the downloaded avatar images (Base64 text files). */
     public const val AVATARS_DIR: String = "avatars"
 
     /** App Group read by the iOS widgets; must match the app and widget entitlements. */
     public const val APP_GROUP_ID: String = "group.com.metoly.metochat"
 
     /**
-     * Android broadcast action that asks both Glance widgets to redraw. Sent by the publisher after
-     * it wrote a new snapshot; handled by `androidApp/widget/WidgetRefreshReceiver`.
+     * Android broadcast action that asks both Glance widgets to redraw. Sent by
+     * `AndroidWidgetReloader` after the snapshot changed. Must match the manifest intent-filter.
      */
     public const val REFRESH_ACTION: String = "com.metoly.metochat.action.WIDGET_REFRESH"
 
-    /** Query parameter of a chat deep link that carries the message to jump to (ADR 0049 §5). */
+    /** Fully-qualified class name of the Android refresh receiver (explicit broadcast, R8-safe). */
+    public const val REFRESH_RECEIVER: String = "com.metoly.metochat.widget.WidgetRefreshReceiver"
+
+    // --- Deep links: the single home of the chat URL shape (ADR 0049 §5) ---
+    public const val SCHEME: String = "metochat"
+    public const val CHAT_HOST: String = "chat"
+    public const val CHAT_DEEP_LINK_PREFIX: String = "metochat://chat/"
     public const val MESSAGE_PARAM: String = "message"
 
-    /** Bound on the number of chats and messages written to a snapshot; a widget cannot show more. */
+    // --- Limits ---
+    /** Rows of the "Chats" widget (it only draws the first few that fit its height). */
     public const val MAX_CHATS: Int = 8
-    public const val MAX_MESSAGES: Int = 20
+
+    /** Messages written to a snapshot. Enough for a per-chat scope without a huge file. */
+    public const val MAX_MESSAGES: Int = 40
+
+    /** Newest messages kept from any one conversation so a busy chat cannot starve the others. */
+    public const val PER_CHAT_CAP: Int = 3
+
+    /** How many extra candidates are read from Room before the per-chat balance is applied. */
+    public const val MESSAGE_OVERFETCH: Int = 4
+
+    /** Hard cap on a downloaded avatar, in bytes. */
+    public const val MAX_AVATAR_BYTES: Int = 512 * 1024
 }

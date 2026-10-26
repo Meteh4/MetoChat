@@ -37,21 +37,17 @@ import com.metoly.metochat.R
 import com.metoly.metochat.core.model.widget.WidgetContentKind
 
 /**
- * Day/night colours for the widgets (ADR 0049 §3). Glance has no `MaterialTheme` in this module,
- * so the palette is resolved once from the device configuration in `provideGlance` and passed down.
- * `background(day, night)` handles the system's own day/night switch; text colours use the resolved
- * `ColorProvider` because a `TextStyle` needs one concrete provider.
+ * Day/night colours for the widgets (ADR 0049 §3, ADR 0035). Glance has no `MaterialTheme` in this
+ * module, so the palette is resolved once in `provideGlance` from three inputs — the app's theme
+ * preference carried by the snapshot, the widget instance's own theme override and the system
+ * `uiMode` — and passed down. Both arguments of `background(day, night)` are given the resolved
+ * colour, so a forced light/dark widget cannot be switched by the OS behind our back (Y1).
  */
 internal class WidgetPalette private constructor(private val isDark: Boolean) {
 
-    val backgroundDay = Color(0xFFF6F3FF.toInt())
-    val backgroundNight = Color(0xFF121119.toInt())
-    val surfaceDay = Color(0xFFFFFFFF.toInt())
-    val surfaceNight = Color(0xFF211F2C.toInt())
-    val badgeDay = Color(0xFF6A4CE2.toInt())
-    val badgeNight = Color(0xFF9C82FF.toInt())
-    val placeholderDay = Color(0xFFE3DCF7.toInt())
-    val placeholderNight = Color(0xFF3A3550.toInt())
+    val background: Color = if (isDark) Color(0xFF121119.toInt()) else Color(0xFFF6F3FF.toInt())
+    val badge: Color = if (isDark) Color(0xFF9C82FF.toInt()) else Color(0xFF6A4CE2.toInt())
+    val placeholder: Color = if (isDark) Color(0xFF3A3550.toInt()) else Color(0xFFE3DCF7.toInt())
 
     val onSurface: ColorProvider = text(0xFF1B1924.toInt(), 0xFFF3F0FB.toInt())
     val onSurfaceVariant: ColorProvider = text(0xFF605B70.toInt(), 0xFFBEB7D0.toInt())
@@ -62,9 +58,10 @@ internal class WidgetPalette private constructor(private val isDark: Boolean) {
     private fun text(day: Int, night: Int): ColorProvider = ColorProvider(Color(if (isDark) night else day))
 
     companion object {
-        fun of(context: Context): WidgetPalette {
+        /** Follows the OS only when neither the app nor this widget instance forced a theme. */
+        fun of(context: Context, forcedDark: Boolean?): WidgetPalette {
             val mask = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
-            return WidgetPalette(mask == Configuration.UI_MODE_NIGHT_YES)
+            return WidgetPalette(forcedDark ?: (mask == Configuration.UI_MODE_NIGHT_YES))
         }
     }
 }
@@ -78,7 +75,7 @@ internal fun WidgetSurface(
 ) {
     val modifier = GlanceModifier
         .fillMaxSize()
-        .background(day = palette.backgroundDay, night = palette.backgroundNight)
+        .background(day = palette.background, night = palette.background)
         .cornerRadius(20.dp)
         .padding(12.dp)
         .let { if (action != null) it.clickable(action) else it }
@@ -103,10 +100,18 @@ internal fun WidgetAvatar(
         )
     } else {
         Box(
-            modifier = modifier.background(day = palette.placeholderDay, night = palette.placeholderNight),
+            modifier = modifier.background(day = palette.placeholder, night = palette.placeholder),
             contentAlignment = Alignment.Center,
         ) {
-            Text(text = initials, style = TextStyle(color = palette.onPlaceholder, fontSize = 15.sp, fontWeight = FontWeight.Bold))
+            Text(
+                text = initials,
+                style = TextStyle(
+                    color = palette.onPlaceholder,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold,
+                ),
+                maxLines = 1,
+            )
         }
     }
 }
@@ -118,14 +123,19 @@ internal fun UnreadBadge(count: Int, palette: WidgetPalette) {
     Box(
         modifier = GlanceModifier
             .height(22.dp)
-            .background(day = palette.badgeDay, night = palette.badgeNight)
+            .background(day = palette.badge, night = palette.badge)
             .cornerRadius(11.dp)
             .padding(6.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text(
             text = if (count > 99) "99+" else count.toString(),
-            style = TextStyle(color = palette.onBadge, fontSize = 11.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center),
+            style = TextStyle(
+                color = palette.onBadge,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            ),
         )
     }
 }

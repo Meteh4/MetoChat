@@ -47,8 +47,12 @@ Navigation 3, Koin and Supabase.
   - **Latest message**: the newest incoming message and who sent it, **one message at a time** with
     previous/next controls to walk through the recent messages of any direct chat or group; a tap
     opens that chat **scrolled to that message** (`metochat://chat/<id>?message=<id>`).
-  - Both are an offline view of a signed-in snapshot, honour the "show previews" switch, and are
-    cleared on sign-out.
+  - Both are an offline view of a signed-in snapshot, honour the app's "show previews" switch and
+    theme preference, and switch to a clear signed-in prompt immediately on sign-out.
+  - **Per-widget settings** on both platforms: all chats / direct chats / groups / one selected
+    chat, show or hide message previews on this instance, unread conversations only, and follow-app
+    / light / dark colour scheme. Android shows real previews in the widget picker and supports
+    reconfiguration; iOS uses Edit Widget and also offers compact lock-screen accessory layouts.
 - **Notifications** ([ADR 0013](./docs/adr/0013-notifications.md))
   - Push on Android (FCM) and iOS (APNs), sent by the `send-push` Edge Function that the database
     triggers feed — the client never sends anything and never sees a secret
@@ -136,7 +140,11 @@ The app handles these URLs of the `metochat` scheme:
 - `metochat://chat/<conversation_id>` and `metochat://friend-requests` — notification taps, turned
   into a back stack by `DeepLinkRoutes` ([ADR 0013](./docs/adr/0013-notifications.md), R-NAV-13)
 - `metochat://chat/<conversation_id>?message=<message_id>` — a home-screen widget tap; opens the
-  chat at exactly that message ([ADR 0049](./docs/adr/0049-home-screen-widgets.md))
+  chat at exactly that message. The message id travels through an ephemeral one-shot hand-off,
+  never through the saved navigation route ([ADR 0049](./docs/adr/0049-home-screen-widgets.md)).
+  Native release validation follows the
+  [home-screen widgets QA checklist](./docs/qa/home-screen-widgets-release-checklist.md); run
+  `bash scripts/verify-widgets.sh` for toolchain-free structural checks.
 - `metochat://user/<handle>` — friend invites shared as links or QR codes. On Android/iOS, a valid
   invite opens a profile confirmation before any request is sent; malformed invites open an
   explanatory state instead of reaching auth. Desktop does not register a custom URL scheme and

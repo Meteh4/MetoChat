@@ -21,10 +21,12 @@ import com.metoly.metochat.core.model.widget.WidgetMessage
  * Actions and keys shared by the two Glance widgets (ADR 0049 §4/§5).
  *
  * A tap opens the app through the same `metochat://chat/<id>` scheme a notification uses
- * (R-NAV-13), optionally carrying `?message=<id>` so the chat scrolls to that message. The
- * "previous / next" controls are Glance action callbacks that move a per-instance index stored in a
- * small file (see [WidgetPageIndex]), then redraw it — RemoteViews cannot do a continuous scroll
- * gesture, so one message is shown at a time and discrete buttons walk the list.
+ * (R-NAV-13), optionally carrying `?message=<id>` so the chat scrolls to that message. The URL
+ * shape comes from [WidgetContract], the same source the Kotlin publisher and the iOS extension
+ * use — no duplicated literals. The "previous / next" controls are Glance action callbacks that
+ * move a per-instance index stored in a small file (see [WidgetPageIndex]), then redraw it —
+ * RemoteViews cannot do a continuous scroll gesture, so one message is shown at a time and
+ * discrete buttons walk the list.
  */
 internal object WidgetActions {
 
@@ -34,7 +36,7 @@ internal object WidgetActions {
     /** Opens a conversation; when [messageId] is set, the chat jumps to and highlights it. */
     fun openChat(context: Context, conversationId: String, messageId: String? = null): Action {
         val url = buildString {
-            append("metochat://chat/").append(conversationId)
+            append(WidgetContract.CHAT_DEEP_LINK_PREFIX).append(conversationId)
             if (messageId != null) {
                 append('?').append(WidgetContract.MESSAGE_PARAM).append('=').append(messageId)
             }
@@ -60,6 +62,14 @@ internal object WidgetActions {
     /** A tap anywhere on the message card opens that message's chat, scrolled to the message. */
     fun openMessage(context: Context, message: WidgetMessage): Action =
         openChat(context, message.conversationId, message.messageId)
+
+    /** The very same explicit refresh broadcast the publisher sends after writing a snapshot. */
+    fun refreshWidgets(context: Context) {
+        context.sendBroadcast(
+            Intent(WidgetContract.REFRESH_ACTION)
+                .setClassName(context.packageName, WidgetContract.REFRESH_RECEIVER),
+        )
+    }
 }
 
 /** Glance callback: shifts the message index, clamps it to the list, and redraws the widget. */
@@ -67,7 +77,8 @@ internal class MessagesPageCallback : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val direction = parameters[WidgetActions.DIRECTION] ?: return
         val count = (parameters[WidgetActions.COUNT] ?: 1).coerceAtLeast(1)
-        WidgetPageIndex.move(context, glanceId, direction, count)
+        val appWidgetId = WidgetPageIndex.idOf(context, glanceId)
+        WidgetPageIndex.move(context, appWidgetId, direction, count)
         MessagesWidget().updateAll(context)
     }
 }

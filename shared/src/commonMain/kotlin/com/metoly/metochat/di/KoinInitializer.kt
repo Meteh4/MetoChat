@@ -36,7 +36,7 @@ internal val appModule: Module = module {
     )
     viewModelOf(::AppViewModel)
     // Holds the synthetic back stack of a deep link until a graph can show it (R-NAV-13).
-    single { DeepLinkRoutes() }
+    single { DeepLinkRoutes(get()) }
     single { IncomingShareInbox() }
 }
 

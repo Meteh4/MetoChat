@@ -26,6 +26,7 @@ import com.metoly.metochat.core.data.settings.DevicePreferencesDataSource
 import com.metoly.metochat.core.data.sticker.AndroidStickerBackgroundRemover
 import com.metoly.metochat.core.data.user.AndroidDeviceIdentity
 import com.metoly.metochat.core.data.user.DeviceIdentity
+import com.metoly.metochat.core.data.widget.AndroidWidgetReloader
 import com.metoly.metochat.core.data.widget.AndroidWidgetSnapshotSink
 import com.metoly.metochat.core.data.widget.WidgetSnapshotSink
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
@@ -34,6 +35,7 @@ import com.metoly.metochat.core.domain.notification.DesktopNotificationService
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
+import com.metoly.metochat.core.domain.widget.WidgetReloader
 import com.metoly.metochat.core.network.OAuthClientIds
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
@@ -78,4 +80,6 @@ internal actual val platformDataModule: Module = module {
     // Home-screen widgets (ADR 0049): the snapshot is written to filesDir, shared with the Glance
     // receivers that render it.
     single<WidgetSnapshotSink> { AndroidWidgetSnapshotSink(androidContext()) }
+    // Redraws both Glance widgets after the publisher wrote the shared files.
+    single<WidgetReloader> { AndroidWidgetReloader(androidContext()) }
 }

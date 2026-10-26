@@ -30,32 +30,51 @@ internal data class WidgetDraft(
  * the single source of truth (R-OFF-1), so a widget always shows exactly what the app last knew,
  * also offline. When [showPreviews] is `false`, no message plaintext is written to the payload —
  * only the [WidgetContentKind] labels — honouring the notification "show previews" switch.
+ *
+ * Archived conversations are excluded from both the chat rows and the message feed: the home screen
+ * must never reveal a chat the user deliberately put away. The unread total is the sum of the
+ * badges actually drawn, never of the whole database. [darkTheme] carries the device's theme
+ * preference (`null` = follow the OS, ADR 0035) so the widget matches the app, not just the system.
  */
 internal fun buildWidgetDraft(
     viewerId: String,
     conversations: List<ConversationEntity>,
     messages: List<MessageEntity>,
     showPreviews: Boolean,
+    darkTheme: Boolean?,
     nowEpochMillis: Long,
 ): WidgetDraft {
     val refs = LinkedHashSet<WidgetAvatarRef>()
     val previews = conversations.map { it.toDomain() }
     val byId = previews.associateBy { it.id.value }
 
-    val chats = previews
+    val visible = previews
         .filterNot { it.isArchived }
         .take(WidgetContract.MAX_CHATS)
-        .map { preview -> preview.toWidgetChat(showPreviews, refs) }
+    val chats = visible.map { preview -> preview.toWidgetChat(showPreviews, refs) }
 
-    val widgetMessages = messages.mapNotNull { entity ->
-        val conversation = byId[entity.conversationId] ?: return@mapNotNull null
-        entity.toWidgetMessage(conversation, viewerId, showPreviews, refs)
-    }.take(WidgetContract.MAX_MESSAGES)
+    // The DAO already balances this list (at most PER_CHAT_CAP per conversation), but the mapper
+    // enforces the same cap as a last line of defence: a future query change must not let one busy
+    // group starve the others and make "previous message" useless (ADR 0049 §4).
+    val perChat = HashMap<String, Int>()
+    val widgetMessages = messages
+        .sortedWith(compareByDescending<MessageEntity> { it.sentAtMicros }.thenByDescending { it.id })
+        .mapNotNull { entity ->
+            val conversation = byId[entity.conversationId] ?: return@mapNotNull null
+            if (conversation.isArchived) return@mapNotNull null
+            val seen = perChat[entity.conversationId] ?: 0
+            if (seen >= WidgetContract.PER_CHAT_CAP) return@mapNotNull null
+            val mapped = entity.toWidgetMessage(conversation, viewerId, showPreviews, refs)
+            if (mapped != null) perChat[entity.conversationId] = seen + 1
+            mapped
+        }
+        .take(WidgetContract.MAX_MESSAGES)
 
     val snapshot = WidgetSnapshot(
         signedIn = true,
         showPreviews = showPreviews,
-        unreadTotal = previews.sumOf { it.unreadCount },
+        darkTheme = darkTheme,
+        unreadTotal = visible.sumOf { it.unreadCount.coerceAtLeast(0) },
         chats = chats,
         messages = widgetMessages,
         updatedAtEpochMillis = nowEpochMillis,
@@ -93,7 +112,7 @@ private fun MessageEntity.toWidgetMessage(
 ): WidgetMessage? {
     // The DAO already excludes own messages; keep the guard here so a future query change cannot
     // make the widget show something the user wrote themselves as "incoming".
-    if (senderId == viewerId) return null
+    if (senderId == viewerId || isEncrypted) return null
     val message = toDomain()
     val body = widgetBodyOf(message.content) ?: return null
     val (rawText, contentKind) = body
@@ -106,9 +125,9 @@ private fun MessageEntity.toWidgetMessage(
         else -> chatTitle
     }
     val avatar = when {
-        isGroup -> sender?.avatarUrl?.let { WidgetAvatarRef.Public(it) }
-            ?: conversation.groupPhotoPath?.let { WidgetAvatarRef.Private(it) }
-        else -> conversation.peer?.avatarUrl?.let { WidgetAvatarRef.Public(it) }
+        isGroup -> WidgetAvatarRef.publicOrNull(sender?.avatarUrl)
+            ?: WidgetAvatarRef.privateOrNull(conversation.groupPhotoPath)
+        else -> WidgetAvatarRef.publicOrNull(conversation.peer?.avatarUrl)
     }
     if (avatar != null) refs += avatar
 
@@ -133,8 +152,8 @@ private fun ConversationPreview.senderOf(senderId: String, isGroup: Boolean): Us
 
 /** The avatar of a chat row: its group photo, or the peer's profile photo. */
 private fun ConversationPreview.avatarRef(): WidgetAvatarRef? = when (kind) {
-    ConversationKind.Group -> groupPhotoPath?.let { WidgetAvatarRef.Private(it) }
-    ConversationKind.Direct -> peer?.avatarUrl?.let { WidgetAvatarRef.Public(it) }
+    ConversationKind.Group -> WidgetAvatarRef.privateOrNull(groupPhotoPath)
+    ConversationKind.Direct -> WidgetAvatarRef.publicOrNull(peer?.avatarUrl)
 }
 
 private fun ConversationPreview.widgetTitle(): String = when (kind) {

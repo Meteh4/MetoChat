@@ -17,7 +17,8 @@ struct iOSApp: App {
             nativeSignIn: NativeSignInBridge(),
             location: LocationBridge(),
             push: PushBridge.shared,
-            qrScanner: QrCodeScannerBridge()
+            qrScanner: QrCodeScannerBridge(),
+            widget: WidgetBridge()
         )
     }
 
