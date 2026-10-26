@@ -25,4 +25,13 @@ public interface E2eeDeviceKeys {
      * messages.
      */
     public suspend fun pinnedPeerKey(conversationId: ConversationId): String?
+
+    /**
+     * Whether [conversationId] is (or is meant to be) end-to-end encrypted, answered from local
+     * state alone: a pinned peer key, or a chat created as E2EE whose key is still being fetched.
+     *
+     * The screen uses it for the things an encrypted chat must not do — unfurling a link, searching
+     * the server — which have to be decided before the peer key exists, too.
+     */
+    public suspend fun isEndToEnd(conversationId: ConversationId): Boolean
 }

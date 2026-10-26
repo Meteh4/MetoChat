@@ -43,23 +43,44 @@ internal fun ConversationPreview.toItemUi(
     )
 }
 
-internal fun LastMessagePreview.toLastMessageUi(): LastMessageUi = LastMessageUi(
-    kind = kind,
-    // Single line in the list: line breaks would be cut off. Sticker ids and system-event JSON are
-    // not user-facing text, so those kinds use their labels instead.
-    text = if (kind == MessageKind.Sticker || kind == MessageKind.Poll || kind == MessageKind.System) {
-        ""
+internal fun LastMessagePreview.toLastMessageUi(): LastMessageUi {
+    // A sealed message reaches the list as a text row without a body: the server never sees what it
+    // says (ADR 0048 §2.6), and a plaintext text always has one. Naming it keeps the row from
+    // looking empty, without guessing at content nobody here can read.
+    val shownKind = if (kind == MessageKind.Text && text.isBlank() && attachmentCount == 0) {
+        MessageKind.Encrypted
     } else {
-        text.replace(LINE_BREAKS, " ").trim()
-    },
-    attachmentCount = attachmentCount,
-    detail = when (kind) {
-        MessageKind.Document, MessageKind.AudioFile -> fileName
-        MessageKind.Audio, MessageKind.Video -> durationMillis?.let(MediaFormatter::duration)
-        MessageKind.Text, MessageKind.Image, MessageKind.MultiImage, MessageKind.Location, MessageKind.Unsupported,
-        MessageKind.Deleted, MessageKind.Sticker, MessageKind.Poll, MessageKind.System, MessageKind.Encrypted,
-        -> null
-    },
-)
+        kind
+    }
+    return LastMessageUi(
+        kind = shownKind,
+        // Single line in the list: line breaks would be cut off. Sticker ids and system-event JSON
+        // are not user-facing text, so those kinds use their labels instead.
+        text = if (showingLabel(shownKind)) {
+            ""
+        } else {
+            text.replace(LINE_BREAKS, " ").trim()
+        },
+        attachmentCount = attachmentCount,
+        detail = detailOf(shownKind),
+    )
+}
+
+/** Kinds whose preview is a label (their text is an id, a JSON event, or nothing to show). */
+private fun showingLabel(kind: MessageKind): Boolean = when (kind) {
+    MessageKind.Sticker, MessageKind.Poll, MessageKind.System, MessageKind.Encrypted -> true
+    MessageKind.Text, MessageKind.Image, MessageKind.MultiImage, MessageKind.Video, MessageKind.Audio,
+    MessageKind.AudioFile, MessageKind.Document, MessageKind.Location, MessageKind.Unsupported,
+    MessageKind.Deleted,
+    -> false
+}
+
+private fun LastMessagePreview.detailOf(kind: MessageKind): String? = when (kind) {
+    MessageKind.Document, MessageKind.AudioFile -> fileName
+    MessageKind.Audio, MessageKind.Video -> durationMillis?.let(MediaFormatter::duration)
+    MessageKind.Text, MessageKind.Image, MessageKind.MultiImage, MessageKind.Location, MessageKind.Unsupported,
+    MessageKind.Deleted, MessageKind.Sticker, MessageKind.Poll, MessageKind.System, MessageKind.Encrypted,
+    -> null
+}
 
 private val LINE_BREAKS = Regex("\\s*[\\r\\n]+\\s*")

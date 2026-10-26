@@ -174,7 +174,17 @@ the plaintext file. Consequences worth stating:
 
 Push notifications stay generic: the notification text is built from the message row, which for a
 sealed message holds no readable content, and no picture is attached to it — the server never sees
-a poster or a photo it could show. Search only sees plaintext conversations.
+a poster or a photo it could show. The chat list names such a row ("Encrypted message") instead of
+showing an empty line.
+
+Two features are *turned off* in an encrypted chat rather than degraded, because both hand content
+to the server:
+
+- **Link previews** — unfurling a URL asks the server to fetch it, so the composer offers none and
+  clears a preview it already had;
+- **Chat search** — the server matches on `body`, which a sealed row does not have, so the entry is
+  hidden and no query is sent. (A local search over the pages this device holds is a follow-up,
+  §4.)
 
 ### 2.7 Offline-first / Room
 
@@ -226,4 +236,6 @@ Exported data contains ciphertext only; plaintext is not exportable from the ser
   over a chunked AEAD would need a chunk index and a per-chunk URL.
 - **Group chats**: sender keys for the group session (schema already sketched in
   `20261112120000_e2ee_group_sessions.sql`), currently groups stay plaintext.
+- **Searching an encrypted chat on the device**: the decrypted timeline is already in memory, so a
+  local search over the stored pages is the honest version of the server-side one.
 - **Security sign-off** by security-architect and security-appsec-engineer before merge to `main`.

@@ -157,7 +157,7 @@ internal class E2eeKeyManager(
      * rule — a pinned peer key, or a chat created as E2EE — so the upload and the message can never
      * disagree about whether a file needs sealing.
      */
-    suspend fun isEndToEnd(conversationId: ConversationId): Boolean =
+    override suspend fun isEndToEnd(conversationId: ConversationId): Boolean =
         pinnedPeerKey(conversationId) != null || isDesignated(conversationId)
 
     /** Loads (or creates) and publishes this device's identity. Callers tolerate failures. */

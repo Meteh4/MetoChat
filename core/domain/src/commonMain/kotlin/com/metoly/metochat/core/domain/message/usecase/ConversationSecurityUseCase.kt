@@ -45,6 +45,13 @@ public class ConversationSecurityUseCase(
         )
     }
 
+    /**
+     * Whether [conversationId] is end-to-end encrypted — including a new chat whose peer key is
+     * still on its way, which the screen must already treat as encrypted.
+     */
+    public suspend fun isEndToEnd(conversationId: ConversationId): Boolean =
+        keys.isEndToEnd(conversationId)
+
     /** Whether the user compared [fingerprint] out of band (trust on first use, upgraded). */
     public fun isVerified(fingerprint: DeviceFingerprint): Boolean =
         deviceTrust.trust(fingerprint) == TrustDecision.Trusted

@@ -175,6 +175,8 @@ private data class LocalState(
     val isMuteDialogVisible: Boolean = false,
     /** This chat's safety number and the user's verification of it (ADR 0048 §2.2). */
     val security: ChatSecurityUi? = null,
+    /** The chat is end-to-end encrypted, peer key or not: what the screen must not do in it. */
+    val isEncrypted: Boolean = false,
     val isSecurityDialogVisible: Boolean = false,
     val isSafetyNumberMismatch: Boolean = false,
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
@@ -621,6 +623,7 @@ internal class ChatViewModel(
             search = searchUi(search = local.search, preview = loaded?.preview, viewerId = messages.viewerId),
             pendingJumpMessageId = local.pendingJumpMessageId,
             votingPollIds = local.votingPollIds,
+            isEncrypted = local.isEncrypted,
             security = local.security?.copy(
                 isDialogVisible = local.isSecurityDialogVisible,
                 isMismatch = local.isSafetyNumberMismatch,
@@ -706,6 +709,10 @@ internal class ChatViewModel(
                     composerUnfurlJob = null
                     val currentLocal = localState.value
                     if (
+                        // An encrypted chat keeps its links on the device: unfurling would hand the
+                        // URL to the server, which is exactly what the chat is sealed against
+                        // (ADR 0048 §2.6).
+                        currentLocal.isEncrypted ||
                         candidateUrl == null ||
                         currentLocal.composerMode is ComposerModeUi.Editing ||
                         currentLocal.attachments.isNotEmpty()
@@ -931,7 +938,10 @@ internal class ChatViewModel(
                 .distinctUntilChanged()
                 .collect { (peerId, _, _) ->
                     val security = securityOf(peerId)
-                    localState.update { local -> local.copy(security = security) }
+                    // Answered separately: a chat created as E2EE has no safety number until its
+                    // peer key is pinned, and it is already encrypted for all that.
+                    val isEncrypted = security != null || useCases.security?.isEndToEnd(conversationId) == true
+                    localState.update { local -> local.copy(security = security, isEncrypted = isEncrypted) }
                 }
         }
     }
@@ -2098,6 +2108,9 @@ internal class ChatViewModel(
 
     /** Opens the search bar in place of the top bar, over a fresh (empty) search. */
     private fun openSearch() {
+        // A sealed chat has nothing to search *for* on the server (ADR 0048 §2.6): the row has no
+        // body to match, so the bar is not opened and no query leaves the device.
+        if (localState.value.isEncrypted) return
         cancelSearch()
         localState.update { it.copy(search = SearchState(isActive = true), pendingJumpMessageId = null) }
     }

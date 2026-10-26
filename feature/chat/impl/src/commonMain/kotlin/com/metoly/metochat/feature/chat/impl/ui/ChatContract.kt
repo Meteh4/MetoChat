@@ -220,6 +220,8 @@ internal data class ChatSecurityUi(
  * @property votingPollIds polls whose vote is on its way to the server (the answer already shows).
  * @property security the safety number of this chat, `null` while it is not end-to-end encrypted
  *   (a legacy plaintext chat, a group, or a new chat whose peer key is not pinned yet).
+ * @property isEncrypted the chat is end-to-end encrypted: no link unfurl, no server-side search
+ *   (ADR 0048 §2.6).
  */
 @Immutable
 @Serializable
@@ -269,6 +271,7 @@ internal data class ChatUiState(
     val pendingJumpMessageId: String? = null,
     val votingPollIds: ImmutableList<String> = persistentListOf(),
     val security: ChatSecurityUi? = null,
+    val isEncrypted: Boolean = false,
 )
 
 @Serializable
