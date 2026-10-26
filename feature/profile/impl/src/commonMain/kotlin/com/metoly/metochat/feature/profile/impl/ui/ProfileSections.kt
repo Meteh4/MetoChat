@@ -39,6 +39,10 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_devices_row_de
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_row_only_this
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_row_others
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_subtitle
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_restore_subtitle
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_restore_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_export_data
 import com.metoly.metochat.feature.profile.impl.resources.profile_export_data_subtitle
 import com.metoly.metochat.feature.profile.impl.resources.profile_export_data_subtitle_processing
