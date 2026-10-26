@@ -19,6 +19,7 @@ import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId

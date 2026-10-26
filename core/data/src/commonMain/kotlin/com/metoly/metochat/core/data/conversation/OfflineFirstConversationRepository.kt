@@ -9,6 +9,7 @@ import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.common.keepListening
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
 import com.metoly.metochat.core.data.local.toEpochMicros
