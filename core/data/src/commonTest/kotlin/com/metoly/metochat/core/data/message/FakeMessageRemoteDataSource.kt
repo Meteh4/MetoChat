@@ -104,6 +104,7 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
             conversationId = conversationId,
             senderId = ME,
             clientId = clientId,
+            kind = request.kind,
             ciphertext = request.ciphertext,
             nonce = request.nonce,
             senderKeyId = request.senderKeyId,

@@ -118,6 +118,7 @@ internal class SupabaseMessageRemoteDataSource(
                     put("p_ciphertext", request.ciphertext)
                     put("p_nonce", request.nonce)
                     put("p_sender_key_id", request.senderKeyId)
+                    put("p_kind", request.kind)
                 },
             )
             .decodeAs<JsonElement>()

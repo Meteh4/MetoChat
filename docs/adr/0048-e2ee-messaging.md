@@ -172,6 +172,21 @@ the plaintext file. Consequences worth stating:
 - **polls stay plaintext-only** (the server tallies the options, which a ciphertext does not allow),
   and so does anything that would leave part of a message readable.
 
+**The `kind` of a sealed row is still the client's to set.** `send_encrypted_message` takes the same
+`message_kind` a plaintext send would (`p_kind`), so a sealed photo is stored as `image` and a
+notification can say "Photo" instead of a generic line. It reveals the *shape* of a message, never
+its content — the same thing the `kind` column already says for a plaintext row — and the recipient's
+app renders from the decrypted content regardless.
+
+**`message_details` carries the sealed columns.** The view is what every message-facing RPC answers
+with — a page, a `get_message_changes` sync, the row an edit or a reaction returns — and it was
+written before E2EE, so a sealed row used to come back with `is_encrypted` absent and no ciphertext.
+That was not cosmetic: the client stores what the sync returns, so a reaction on a sealed message
+would have replaced the device's only copy of the ciphertext with nothing, and the sender's own edit
+would have returned a row it could no longer open. `ciphertext`, `nonce`, `sender_key_id` and
+`is_encrypted` are appended to the view (20261115120000); the view is `security_invoker`, so they are
+readable by the conversation's participants only, exactly like `get_encrypted_messages`.
+
 Push notifications stay generic: the notification text is built from the message row, which for a
 sealed message holds no readable content, and **no picture is attached to it** — the server never
 sees a poster or a photo it could show. That is enforced where the push is built, not merely where

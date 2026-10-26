@@ -965,6 +965,9 @@ internal class OfflineFirstMessageRepository(
                             ciphertext = sealedContent.ciphertext,
                             nonce = sealedContent.nonce,
                             senderKeyId = sealedContent.senderKeyId,
+                            // The row keeps its kind even though nobody can read its content: the
+                            // notification and the chat list name a sealed photo as a photo.
+                            kind = plan.request.kind,
                         ),
                     )
                 } else if (poll != null) {
