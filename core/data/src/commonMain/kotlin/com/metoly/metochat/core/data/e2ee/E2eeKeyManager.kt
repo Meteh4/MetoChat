@@ -149,6 +149,17 @@ internal class E2eeKeyManager(
     suspend fun isDesignated(conversationId: ConversationId): Boolean =
         metadata.get(DESIGNATED_PREFIX + conversationId.value) != null
 
+    /**
+     * Whether [conversationId] is encrypted, answered from local state only.
+     *
+     * [stateFor] needs the network to pin a peer key and throws when it cannot; this does not,
+     * which is what lets the *file* upload decide before any byte leaves the device. It is the same
+     * rule — a pinned peer key, or a chat created as E2EE — so the upload and the message can never
+     * disagree about whether a file needs sealing.
+     */
+    suspend fun isEndToEnd(conversationId: ConversationId): Boolean =
+        pinnedPeerKey(conversationId) != null || isDesignated(conversationId)
+
     /** Loads (or creates) and publishes this device's identity. Callers tolerate failures. */
     suspend fun prepare(userId: String): Unit = mutex.withLock { ensureReady(userId) }
 

@@ -3,6 +3,8 @@
 package com.metoly.metochat.core.model.message
 
 import com.metoly.metochat.core.model.location.GeoPoint
+import com.metoly.metochat.core.model.media.FileKey
+import com.metoly.metochat.core.model.media.MediaSource
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -46,14 +48,57 @@ class SealedContentTest {
     }
 
     @Test
-    fun onlyContentThatLeavesNothingInTheClearIsSealed() {
+    fun textAndBundledStickersAreAlwaysSealed() {
         assertTrue(MessageContent.Text(body = "hi").isSealableEndToEnd)
         assertTrue(MessageContent.Location(point = GeoPoint(0.0, 0.0)).isSealableEndToEnd)
         assertTrue(MessageContent.Sticker(art = StickerArt.Bundled(id = "wave")).isSealableEndToEnd)
+    }
 
-        // Files stay readable in the Storage bucket, so sealing their caption would be theatre.
-        assertFalse(MessageContent.Unsupported.isSealableEndToEnd)
-        assertFalse(MessageContent.Deleted.isSealableEndToEnd)
+    @Test
+    fun aFileIsSealedOnlyWhenItsStoredObjectIsCiphertext() {
+        val sealed = MediaSource.Remote(path = "chat/1/2/0.jpg", key = FILE_KEY)
+        val plain = MediaSource.Remote(path = "chat/1/2/0.jpg")
+
+        assertTrue(MessageContent.Image(image = ImageAttachment(source = sealed)).isSealableEndToEnd)
+        // A caption over a plaintext object must not pretend to be private.
+        assertFalse(MessageContent.Image(image = ImageAttachment(source = plain)).isSealableEndToEnd)
+        // The optimistic copy on the sending device is a local file: not sealed yet.
+        assertFalse(MessageContent.Image(image = ImageAttachment(source = MediaSource.Local("file:///tmp/a.jpg"))).isSealableEndToEnd)
+
+        // Every file of an album, and the poster of a video, has to be sealed too.
+        assertTrue(
+            MessageContent.MultiImage(
+                images = listOf(ImageAttachment(source = sealed), ImageAttachment(source = sealed)),
+            ).isSealableEndToEnd,
+        )
+        assertFalse(
+            MessageContent.MultiImage(
+                images = listOf(ImageAttachment(source = sealed), ImageAttachment(source = plain)),
+            ).isSealableEndToEnd,
+        )
+        assertFalse(
+            MessageContent.Video(
+                video = VideoAttachment(source = sealed, thumbnail = plain),
+            ).isSealableEndToEnd,
+        )
+        assertTrue(
+            MessageContent.Video(
+                video = VideoAttachment(source = sealed, thumbnail = sealed),
+            ).isSealableEndToEnd,
+        )
+        assertTrue(
+            MessageContent.Audio(audio = AudioAttachment(source = sealed, durationMillis = 1_000)).isSealableEndToEnd,
+        )
+        assertTrue(
+            MessageContent.Document(document = DocumentAttachment(source = sealed, fileName = "a.pdf")).isSealableEndToEnd,
+        )
+        assertFalse(
+            MessageContent.Sticker(art = StickerArt.Uploaded(ImageAttachment(source = plain))).isSealableEndToEnd,
+        )
+    }
+
+    @Test
+    fun aPollOrAPlaceholderIsNeverSealed() {
         // A poll is counted by the server, which cannot read a ciphertext.
         assertFalse(
             MessageContent.Poll(
@@ -64,5 +109,11 @@ class SealedContentTest {
                 ),
             ).isSealableEndToEnd,
         )
+        assertFalse(MessageContent.Unsupported.isSealableEndToEnd)
+        assertFalse(MessageContent.Deleted.isSealableEndToEnd)
+    }
+
+    private companion object {
+        val FILE_KEY = FileKey(key = "a2V5", noncePrefix = "bm9uY2U", chunkSizeBytes = 4 * 1024 * 1024)
     }
 }

@@ -5,8 +5,10 @@ package com.metoly.metochat.core.data.media
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.model.media.AuthorizedUrl
+import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
@@ -35,6 +37,7 @@ internal class SupabaseMediaRepository(
     private val remote: MediaRemoteDataSource,
     private val files: LocalFileStore,
     private val clock: Clock,
+    private val crypto: CryptoPlatform,
     private val ioDispatcher: CoroutineDispatcher,
 ) : MediaRepository {
 
@@ -66,10 +69,20 @@ internal class SupabaseMediaRepository(
         )
     }
 
+    /**
+     * A decrypted copy of [source] in the cache (ADR 0048 §2.6), for image loaders and anything
+     * else that needs a file rather than bytes. `null` when the object is not sealed, so the caller
+     * can keep using the plain streaming URL for a legacy message.
+     */
+    override suspend fun decryptedCopy(source: MediaSource.Remote): AppResult<String?, MediaError> {
+        val key = source.key ?: return AppResult.Success(null)
+        return downloadToCache(source.path, source.path.substringAfterLast('/'), key)
+    }
+
     override suspend fun loadImageBytes(source: MediaSource): AppResult<ByteArray, MediaError> {
         val localPath = when (source) {
             is MediaSource.Local -> source.uri
-            is MediaSource.Remote -> when (val downloaded = downloadToCache(source.path, source.path.substringAfterLast('/'))) {
+            is MediaSource.Remote -> when (val downloaded = downloadToCache(source.path, source.path.substringAfterLast('/'), source.key)) {
                 is AppResult.Success -> downloaded.data
                 is AppResult.Failure -> return AppResult.Failure(downloaded.error)
             }
@@ -90,8 +103,18 @@ internal class SupabaseMediaRepository(
         }
     }
 
-    /** Copies a stored file into the cache once, so reading it again is a file read. */
-    private suspend fun downloadToCache(path: String, fileName: String): AppResult<String, MediaError> =
+    /**
+     * Copies a stored file into the cache once, so reading it again is a file read.
+     *
+     * A sealed object ([key]) is downloaded as ciphertext into a partial file and opened into the
+     * target: the plaintext never exists under a Storage path, and a failed open leaves nothing
+     * behind to be picked up later by mistake.
+     */
+    private suspend fun downloadToCache(
+        path: String,
+        fileName: String,
+        key: FileKey? = null,
+    ): AppResult<String, MediaError> =
         withContext(ioDispatcher) {
             // One download per file; a second request waits and then finds the finished copy.
             lockFor(path).withLock {
@@ -100,17 +123,34 @@ internal class SupabaseMediaRepository(
                 if (files.exists(target)) return@withLock AppResult.Success(target)
 
                 val partial = "$target$PARTIAL_SUFFIX"
+                val sealedCopy = "$partial$SEALED_SUFFIX"
                 try {
-                    remote.download(path, files.create(partial))
+                    if (key == null) {
+                        remote.download(path, files.create(partial))
+                    } else {
+                        remote.download(path, files.create(sealedCopy))
+                        files.open(sealedCopy).use { source ->
+                            files.create(partial).use { sink -> EncryptedFiles.open(crypto, key, source, sink) }
+                        }
+                    }
                     files.move(partial, target)
                     AppResult.Success(target)
                 } catch (cancelled: CancellationException) {
-                    withContext(NonCancellable) { files.delete(partial) }
+                    withContext(NonCancellable) {
+                        files.delete(partial)
+                        files.delete(sealedCopy)
+                    }
                     throw cancelled
                 } catch (error: Exception) {
                     log.w(error) { "Downloading a file failed" }
-                    withContext(NonCancellable) { files.delete(partial) }
+                    withContext(NonCancellable) {
+                        files.delete(partial)
+                        files.delete(sealedCopy)
+                    }
                     AppResult.Failure(error.toMediaError())
+                } finally {
+                    // The ciphertext copy only ever exists while it is being opened.
+                    if (key != null) withContext(NonCancellable) { files.delete(sealedCopy) }
                 }
             }
         }
@@ -128,6 +168,7 @@ internal class SupabaseMediaRepository(
         val MIN_REMAINING_VALIDITY: Duration = 30.minutes
 
         private const val PARTIAL_SUFFIX = ".part"
+        private const val SEALED_SUFFIX = ".sealed"
         private const val MAX_STICKER_RENDER_BYTES = 5 * 1024 * 1024
     }
 }

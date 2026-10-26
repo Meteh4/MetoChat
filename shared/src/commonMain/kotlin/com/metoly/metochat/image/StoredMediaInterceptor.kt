@@ -6,6 +6,7 @@ import coil3.intercept.Interceptor
 import coil3.network.NetworkHeaders
 import coil3.network.httpHeaders
 import coil3.request.ImageResult
+import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.model.media.MediaSource
 import okio.Path.Companion.toPath
@@ -14,7 +15,9 @@ import okio.Path.Companion.toPath
  * Lets the UI load any [MediaSource] with Coil (`AsyncImage(model = source)`):
  *
  * - [MediaSource.Remote] becomes the file's stable Storage URL plus the current authorization
- *   headers. The URL never changes, so the memory and disk caches survive token refreshes.
+ *   headers. The URL never changes, so the memory and disk caches survive token refreshes. A
+ *   *sealed* object (ADR 0048 §2.6) has no such URL: it is downloaded and opened first, and the
+ *   loader is handed the plain local copy.
  * - [MediaSource.Local] becomes the file (absolute path) or content URI.
  */
 internal class StoredMediaInterceptor(private val mediaRepository: MediaRepository) : Interceptor {
@@ -23,11 +26,19 @@ internal class StoredMediaInterceptor(private val mediaRepository: MediaReposito
         val request = chain.request
         val mapped = when (val data = request.data) {
             is MediaSource.Remote -> {
-                val authorized = mediaRepository.authorizedUrl(data.path)
-                val headers = NetworkHeaders.Builder().apply {
-                    authorized.headers.forEach { (name, value) -> set(name, value) }
-                }.build()
-                request.newBuilder().data(authorized.url).httpHeaders(headers).build()
+                // A sealed object (ADR 0048 §2.6) is ciphertext: the loader gets a decrypted local
+                // copy instead of a URL it could not decode.
+                val localCopy = if (data.isSealed) mediaRepository.decryptedCopy(data) else null
+                val decrypted = (localCopy as? AppResult.Success)?.data
+                if (decrypted != null) {
+                    request.newBuilder().data(decrypted.toPath()).build()
+                } else {
+                    val authorized = mediaRepository.authorizedUrl(data.path)
+                    val headers = NetworkHeaders.Builder().apply {
+                        authorized.headers.forEach { (name, value) -> set(name, value) }
+                    }.build()
+                    request.newBuilder().data(authorized.url).httpHeaders(headers).build()
+                }
             }
             is MediaSource.Local -> request.newBuilder().data(localData(data.uri)).build()
             else -> return chain.proceed()

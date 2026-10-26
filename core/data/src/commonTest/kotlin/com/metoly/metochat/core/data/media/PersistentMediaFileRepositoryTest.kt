@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.media
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.fake.FakeMediaFileDao
 import com.metoly.metochat.core.data.message.FakeLocalFileStore
 import com.metoly.metochat.core.data.message.FakeMediaRemoteDataSource
@@ -32,6 +33,7 @@ class PersistentMediaFileRepositoryTest {
     private val remote = FakeMediaRemoteDataSource()
     private val files = FakeLocalFileStore()
     private val records = FakeMediaFileDao()
+    private val crypto = CryptoPlatform()
     private val clock = object : Clock {
         override fun now(): Instant = Instant.fromEpochSeconds(DOWNLOADED_AT_SECONDS)
     }
@@ -41,6 +43,7 @@ class PersistentMediaFileRepositoryTest {
         files = files,
         records = records,
         clock = clock,
+        crypto = crypto,
         ioDispatcher = StandardTestDispatcher(testScheduler),
     )
 

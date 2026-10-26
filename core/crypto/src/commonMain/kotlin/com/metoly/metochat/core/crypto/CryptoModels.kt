@@ -63,26 +63,6 @@ public data class EncryptedMessage(
 )
 
 /**
- * The key of one sealed media file (ADR 0048 §2.6).
- *
- * A photo, a video or a document is a random 256-bit key sealed chunk by chunk
- * ([CryptoPlatform.sealFileChunk]) and uploaded as ciphertext; this is what the sender puts inside
- * the *sealed message content*, so only the recipient ever learns it. The server sees a blob it
- * cannot name, let alone read.
- *
- * @property key Base64url 32-byte AES-256 key.
- * @property noncePrefix Base64url 8-byte random prefix of every chunk nonce; the other 4 bytes are
- *   the chunk index, which is also the chunk's associated data.
- * @property chunkSizeBytes plaintext bytes per chunk.
- */
-@Serializable
-public data class FileKey(
-    val key: String,
-    val noncePrefix: String,
-    val chunkSizeBytes: Int,
-)
-
-/**
  * Trust decision for a remote device. [Trusted] / [Untrusted] / [Unknown] map to
  * verification badges shown in the conversation header (per UX decision).
  */

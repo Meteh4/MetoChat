@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.domain.media.repository
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.media.StoredMediaFile
@@ -37,6 +38,9 @@ public interface MediaFileRepository {
      *   show what it is.
      * @param sizeBytes the file's size when the message knows it; without it progress cannot be a
      *   fraction and [onProgress] reports `null`.
+     * @param key the key of a sealed object (ADR 0048 §2.6): the download is ciphertext and is
+     *   opened into the copy, so what ends up on the device is the plain file and what Storage
+     *   holds never is.
      * @param onProgress the fraction downloaded, 0..1, or `null` while the size is unknown. Called
      *   on the download's dispatcher, so it must not block.
      */
@@ -46,6 +50,7 @@ public interface MediaFileRepository {
         kind: MediaFileKind,
         mimeType: String? = null,
         sizeBytes: Long? = null,
+        key: FileKey? = null,
         onProgress: (Float?) -> Unit = {},
     ): AppResult<String, MediaError>
 

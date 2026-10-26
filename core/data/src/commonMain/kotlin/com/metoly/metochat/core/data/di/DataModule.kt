@@ -293,7 +293,13 @@ public val dataModule: Module = module {
         )
     }
     single<MediaRepository> {
-        SupabaseMediaRepository(remote = get(), files = get(), clock = get(), ioDispatcher = get(named(IO_DISPATCHER)))
+        SupabaseMediaRepository(
+            remote = get(),
+            files = get(),
+            clock = get(),
+            crypto = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
     }
     single<MediaFileRepository> {
         PersistentMediaFileRepository(
@@ -301,6 +307,7 @@ public val dataModule: Module = module {
             files = get(),
             records = get(),
             clock = get(),
+            crypto = get(),
             ioDispatcher = get(named(IO_DISPATCHER)),
         )
     }

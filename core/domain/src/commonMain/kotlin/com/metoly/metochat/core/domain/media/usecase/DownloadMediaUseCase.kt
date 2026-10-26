@@ -37,6 +37,7 @@ public class DownloadMediaUseCase(private val mediaFiles: MediaFileRepository) {
             kind = kind,
             mimeType = mimeType,
             sizeBytes = sizeBytes,
+            key = source.key,
             onProgress = onProgress,
         )
     }

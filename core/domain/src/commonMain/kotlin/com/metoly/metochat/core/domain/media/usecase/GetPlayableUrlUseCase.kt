@@ -24,7 +24,18 @@ public class GetPlayableUrlUseCase(
         is MediaSource.Local -> AppResult.Success(source.uri)
         is MediaSource.Remote -> {
             val localCopy = mediaFiles.localFileFor(source.path)
-            if (localCopy != null) AppResult.Success(localCopy) else repository.playbackUrl(source.path)
+            when {
+                localCopy != null -> AppResult.Success(localCopy)
+                // A sealed object has no playable URL: the player has to be handed the plain file,
+                // which means downloading and opening it here (ADR 0048 §2.6).
+                source.isSealed -> when (val copy = repository.decryptedCopy(source)) {
+                    // `decryptedCopy` answers `null` only for an unsealed object, which cannot
+                    // happen here: the branch is entered because the object is sealed.
+                    is AppResult.Success -> copy.data?.let { AppResult.Success(it) } ?: AppResult.Failure(MediaError.Unknown)
+                    is AppResult.Failure -> AppResult.Failure(copy.error)
+                }
+                else -> repository.playbackUrl(source.path)
+            }
         }
     }
 }

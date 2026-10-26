@@ -5,10 +5,12 @@ package com.metoly.metochat.core.data.media
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
+import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.local.toEpochMicros
 import com.metoly.metochat.core.database.dao.MediaFileDao
 import com.metoly.metochat.core.database.entity.MediaFileEntity
 import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
+import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
 import com.metoly.metochat.core.model.media.StoredMediaFile
@@ -42,6 +44,7 @@ internal class PersistentMediaFileRepository(
     private val files: LocalFileStore,
     private val records: MediaFileDao,
     private val clock: Clock,
+    private val crypto: CryptoPlatform,
     private val ioDispatcher: CoroutineDispatcher,
 ) : MediaFileRepository {
 
@@ -67,13 +70,14 @@ internal class PersistentMediaFileRepository(
         kind: MediaFileKind,
         mimeType: String?,
         sizeBytes: Long?,
+        key: FileKey?,
         onProgress: (Float?) -> Unit,
     ): AppResult<String, MediaError> = withContext(ioDispatcher) {
         localFileFor(path)?.let { return@withContext AppResult.Success(it) }
         // One download per file: a second caller waits for it and then finds the finished copy.
         lockFor(path).withLock {
             localFileFor(path)?.let { return@withLock AppResult.Success(it) }
-            download(path, fileName, kind, mimeType, sizeBytes, onProgress)
+            download(path, fileName, kind, mimeType, sizeBytes, key, onProgress)
         }
     }
 
@@ -106,13 +110,20 @@ internal class PersistentMediaFileRepository(
         }
     }
 
-    /** Streams the file into a partial copy, then publishes it as the copy of [path]. */
+    /**
+     * Streams the file into a partial copy, then publishes it as the copy of [path].
+     *
+     * A sealed object ([key], ADR 0048 §2.6) arrives as ciphertext and is opened while it is
+     * written, so the ciphertext copy is thrown away and only the plain file is kept — that is the
+     * whole point: what this device stores is readable, what the server stores is not.
+     */
     private suspend fun download(
         path: String,
         fileName: String,
         kind: MediaFileKind,
         mimeType: String?,
         sizeBytes: Long?,
+        key: FileKey?,
         onProgress: (Float?) -> Unit,
     ): AppResult<String, MediaError> {
         val target = files.child(directoryFor(path), SafeMediaFileNames.of(fileName))
@@ -123,9 +134,19 @@ internal class PersistentMediaFileRepository(
             return AppResult.Success(target)
         }
         val partial = "$target$PARTIAL_SUFFIX"
+        val sealedCopy = "$partial$SEALED_SUFFIX"
         return try {
             onProgress(if (sizeBytes == null || sizeBytes <= 0) null else 0f)
-            remote.download(path, CountingSink(files.create(partial), sizeBytes, onProgress))
+            if (key == null) {
+                remote.download(path, CountingSink(files.create(partial), sizeBytes, onProgress))
+            } else {
+                // Progress follows the ciphertext (what actually crosses the network); the plain
+                // copy that is kept is a few bytes smaller per chunk.
+                remote.download(path, CountingSink(files.create(sealedCopy), sizeBytes, onProgress))
+                files.open(sealedCopy).use { source ->
+                    files.create(partial).use { sink -> EncryptedFiles.open(crypto, key, source, sink) }
+                }
+            }
             files.move(partial, target)
             record(path, target, fileName, kind, mimeType)
             onProgress(1f)
@@ -137,6 +158,8 @@ internal class PersistentMediaFileRepository(
             log.w(error) { "Downloading $path failed" }
             withContext(NonCancellable) { files.delete(partial) }
             AppResult.Failure(error.toMediaError())
+        } finally {
+            if (key != null) withContext(NonCancellable) { files.delete(sealedCopy) }
         }
     }
 
@@ -196,6 +219,7 @@ internal class PersistentMediaFileRepository(
 
     private companion object {
         const val PARTIAL_SUFFIX = ".part"
+        const val SEALED_SUFFIX = ".sealed"
     }
 }
 

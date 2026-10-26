@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.crypto
 
+import com.metoly.metochat.core.model.media.FileKey
 import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlinx.coroutines.sync.Mutex
