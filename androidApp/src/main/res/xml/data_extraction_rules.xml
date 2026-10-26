@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+    Auto Backup and device-to-device transfer, for Android 12+ (ADR 0048 §2.5).
+
+    `cloud-backup` is what leaves the device; `device-transfer` is what a new phone receives over
+    the cable. Both would otherwise carry the E2EE identity key and the decrypted media, which would
+    make the password-sealed key backup beside the point: the key would simply arrive in the new
+    install, without the password.
+-->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="database" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="external" path="." />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="database" path="." />
+        <exclude domain="file" path="." />
+        <exclude domain="external" path="." />
+    </device-transfer>
+</data-extraction-rules>
