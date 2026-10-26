@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -82,11 +83,52 @@ import com.metoly.metochat.core.ui.permission.AppPermission
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.feature.chat.api.LocationViewerRoute
 import com.metoly.metochat.feature.chat.impl.platform.showsHideKeyboardButton
+import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
+import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.MediaEditorScreen
+import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberAttachmentPickers
+import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
+import com.metoly.metochat.feature.chat.impl.ui.audio.rememberAudioPlayback
+import com.metoly.metochat.feature.chat.impl.ui.component.ArchivedChatBanner
+import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchBar
+import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchResults
+import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
+import com.metoly.metochat.feature.chat.impl.ui.component.MessageCallbacks
+import com.metoly.metochat.feature.chat.impl.ui.component.MessageList
+import com.metoly.metochat.feature.chat.impl.ui.component.MessageListFollowState
+import com.metoly.metochat.feature.chat.impl.ui.component.MessageListPlaceholder
+import com.metoly.metochat.feature.chat.impl.ui.component.MessageSelectionTopBar
+import com.metoly.metochat.feature.chat.impl.ui.component.SeenBySheet
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.MuteConversationDialog
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.SelectedMessagesDeletionDialog
+import com.metoly.metochat.feature.chat.impl.ui.component.composer.BlockedPeerBar
+import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
+import com.metoly.metochat.feature.chat.impl.ui.component.composer.PlaintextNotice
+import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerActions
+import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerFloatingAction
+import com.metoly.metochat.feature.chat.impl.ui.component.composer.composerFloatingAction
+import com.metoly.metochat.feature.chat.impl.ui.component.rememberMessageListFollowState
+import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
+import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
+import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
+import com.metoly.metochat.feature.chat.impl.ui.poll.CreatePollSheet
+import com.metoly.metochat.feature.chat.impl.ui.sticker.ChatStickerSheets
+import com.metoly.metochat.feature.chat.impl.ui.sticker.OpenedSticker
+import com.metoly.metochat.feature.chat.impl.ui.sticker.editor.StickerEditorScreen
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_hide_keyboard
 import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
 import com.metoly.metochat.feature.chat.impl.resources.chat_copied
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_cancel
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_subtitle
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_decryption_failed
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_untrusted
@@ -119,42 +161,6 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_import
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_removed
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_saved
 import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
-import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
-import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.MediaEditorScreen
-import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberAttachmentPickers
-import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
-import com.metoly.metochat.feature.chat.impl.ui.audio.rememberAudioPlayback
-import com.metoly.metochat.feature.chat.impl.ui.component.ArchivedChatBanner
-import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchBar
-import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchResults
-import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
-import com.metoly.metochat.feature.chat.impl.ui.component.MessageCallbacks
-import com.metoly.metochat.feature.chat.impl.ui.component.MessageList
-import com.metoly.metochat.feature.chat.impl.ui.component.MessageListFollowState
-import com.metoly.metochat.feature.chat.impl.ui.component.MessageListPlaceholder
-import com.metoly.metochat.feature.chat.impl.ui.component.MessageSelectionTopBar
-import com.metoly.metochat.feature.chat.impl.ui.component.SeenBySheet
-import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
-import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
-import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
-import com.metoly.metochat.feature.chat.impl.ui.component.actions.MuteConversationDialog
-import com.metoly.metochat.feature.chat.impl.ui.component.actions.SelectedMessagesDeletionDialog
-import com.metoly.metochat.feature.chat.impl.ui.component.composer.BlockedPeerBar
-import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
-import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerActions
-import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerFloatingAction
-import com.metoly.metochat.feature.chat.impl.ui.component.composer.composerFloatingAction
-import com.metoly.metochat.feature.chat.impl.ui.component.rememberMessageListFollowState
-import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
-import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
-import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
-import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
-import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
-import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
-import com.metoly.metochat.feature.chat.impl.ui.poll.CreatePollSheet
-import com.metoly.metochat.feature.chat.impl.ui.sticker.ChatStickerSheets
-import com.metoly.metochat.feature.chat.impl.ui.sticker.OpenedSticker
-import com.metoly.metochat.feature.chat.impl.ui.sticker.editor.StickerEditorScreen
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.openFileWithDefaultApplication
@@ -796,6 +802,12 @@ internal fun ChatScreen(
                                         .onSizeChanged { size -> composerHeight = size.height },
                                 )
                             } else if (!state.isUnavailable && !state.search.isActive) {
+                                // A direct chat with no pinned peer key is still plaintext: say it,
+                                // because a chat that carries the lock and one that does not look
+                                // otherwise the same (ADR 0048 §2.2).
+                                if (!state.isEncrypted && state.peer != null) {
+                                    PlaintextNotice(modifier = Modifier.fillMaxWidth())
+                                }
                                 ChatComposer(
                                     state = composerState,
                                     attachments = state.attachments,
@@ -812,6 +824,7 @@ internal fun ChatScreen(
                                     actions = composerActions,
                                     isOffline = state.isOffline,
                                     composerLinkPreview = state.composerLinkPreview,
+                                    canPoll = !state.isEncrypted,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .onSizeChanged { size -> composerHeight = size.height },
@@ -935,6 +948,23 @@ internal fun ChatScreen(
         )
     }
     state.security?.takeIf { security -> security.isDialogVisible }?.let { security ->
+        // The native camera sheet lives outside Compose: the theme and the copy cross into it.
+        val accentArgb = MaterialTheme.colorScheme.primary.toArgb().toLong()
+        val scanTitle = stringResource(Res.string.chat_e2ee_scan_title)
+        val scanSubtitle = stringResource(Res.string.chat_e2ee_scan_subtitle)
+        val scanCancel = stringResource(Res.string.chat_e2ee_scan_cancel)
+        val onScanSafetyNumber = remember(accentArgb, scanTitle, scanSubtitle, scanCancel, onAction) {
+            {
+                onAction(
+                    ChatAction.ScanSafetyNumber(
+                        accentArgb = accentArgb,
+                        title = scanTitle,
+                        subtitle = scanSubtitle,
+                        cancelLabel = scanCancel,
+                    ),
+                )
+            }
+        }
         // The number and the comparison are the ViewModel's (ChatSecurityUi); verifying a wrong
         // one keeps this open with the mismatch under the field.
         SafetyNumberVerificationDialog(
@@ -942,6 +972,20 @@ internal fun ChatScreen(
             isMismatch = security.isMismatch,
             onConfirm = { entered -> onAction(ChatAction.VerifySafetyNumber(entered)) },
             onDismiss = { onAction(ChatAction.DismissSecurityDialog) },
+            canScan = security.canScanSafetyNumber,
+            onScan = onScanSafetyNumber,
+        )
+    }
+    // The peer reinstalled: the new number is shown, and nothing is pinned until the user says the
+    // two screens match (ADR 0048 §2.2).
+    val changedSafetyNumber = state.security
+        ?.takeIf { security -> security.isKeyChangeDialogVisible }
+        ?.changedSafetyNumber
+    if (changedSafetyNumber != null) {
+        PeerKeyChangedDialog(
+            newSafetyNumber = changedSafetyNumber,
+            onAccept = { onAction(ChatAction.AcceptPeerKeyChange) },
+            onDismiss = { onAction(ChatAction.DismissPeerKeyChange) },
         )
     }
     if (state.isDeleteChatDialogVisible) {
@@ -1069,6 +1113,8 @@ private suspend fun ChatEffect.message(): String = when (this) {
         StickerLibraryError.StorageFailure -> getString(Res.string.chat_sticker_error_storage_failure)
         StickerLibraryError.AnimationTooLong -> getString(Res.string.chat_sticker_error_animation_too_long)
     }
+    // The camera could not be used to read their code; typing it in still works.
+    ChatEffect.SafetyNumberScanUnavailable -> getString(Res.string.chat_e2ee_scan_unavailable)
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer,
     is ChatEffect.RestoreComposerDraft, ChatEffect.ChatDeleted, is ChatEffect.ConversationMuteChanged,

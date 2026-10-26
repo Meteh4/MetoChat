@@ -65,6 +65,12 @@ internal fun AttachChoices(
     onPickLocation: () -> Unit,
     onPickSticker: () -> Unit,
     onPickPoll: () -> Unit,
+    /**
+     * Whether the chat can carry a poll. A poll's options are counted by the server, so an
+     * end-to-end encrypted chat cannot hold one (ADR 0048 §2.6): the choice is absent there rather
+     * than offered and refused after the question has been written.
+     */
+    canPoll: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val appearance = remember { List(MAX_CHOICES) { Animatable(0f) } }
@@ -131,13 +137,15 @@ internal fun AttachChoices(
             appearance = appearance[index++],
             onClick = onPickSticker,
         )
-        AttachChoice(
-            icon = MetoIcons.Poll,
-            label = Res.string.chat_attach_poll,
-            iconTint = MetoAttachmentColors.Poll,
-            appearance = appearance[index],
-            onClick = onPickPoll,
-        )
+        if (canPoll) {
+            AttachChoice(
+                icon = MetoIcons.Poll,
+                label = Res.string.chat_attach_poll,
+                iconTint = MetoAttachmentColors.Poll,
+                appearance = appearance[index],
+                onClick = onPickPoll,
+            )
+        }
     }
 }
 

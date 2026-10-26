@@ -86,6 +86,7 @@ val chatFeatureModule: Module = module {
             downloads = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
             chatIntents = get(),
+            qrCodeScanner = get(),
         )
     }
     viewModel { (conversationId: String, clientId: String, position: Int) ->

@@ -15,6 +15,8 @@ import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.domain.message.TypingTimings
 import com.metoly.metochat.core.domain.message.usecase.SealedTimelineOpener
+import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
+import com.metoly.metochat.core.domain.qrcode.QrCodeScannerCallback
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationError
@@ -180,6 +182,10 @@ private data class LocalState(
     val isEncrypted: Boolean = false,
     val isSecurityDialogVisible: Boolean = false,
     val isSafetyNumberMismatch: Boolean = false,
+    /** The "safety number changed" dialog is open (a new peer key is waiting for an answer). */
+    val isPeerKeyChangeDialogVisible: Boolean = false,
+    /** The changed number the user already answered "not now" to, so it does not reopen. */
+    val dismissedPeerKeyChange: String? = null,
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
     val activeStickerPackId: String? = null,
     val stickerEditor: StickerEditorUi? = null,
@@ -282,6 +288,12 @@ internal class ChatViewModel(
     mappingDispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** What another screen asked of this chat (the contact info's "search in chat"). */
     private val chatIntents: ChatOpenIntents = ChatOpenIntents(),
+    /**
+     * The camera, for reading the peer's safety number off their screen instead of typing thirty-two
+     * characters by hand (ADR 0048 §2.2). Platforms without a scanner UI bind an implementation
+     * that reports `isAvailable = false` and the dialog hides the action.
+     */
+    private val qrCodeScanner: QrCodeScanner = UnavailableQrCodeScanner,
 ) : ViewModel() {
 
     private val log = Logger.withTag("ChatViewModel")
@@ -294,6 +306,9 @@ internal class ChatViewModel(
     private val stickerAssetJobs = mutableMapOf<String, Job>()
     // The latest choice made on a poll while its earlier vote is still on its way (see votePoll).
     private val waitingVotes = mutableMapOf<String, List<String>>()
+
+    /** One camera session per tap: a second tap while the scanner opens does nothing (R-FB-6). */
+    private var scanActive: Boolean = false
     // Serializes reaction toggles per message so rapid consecutive taps never reorder over the network.
     private val reactionLocks = mutableMapOf<String, Mutex>()
     // Lazy list rows are disposed while scrolling; keep a small byte cache so revisiting a sticker
@@ -472,6 +487,9 @@ internal class ChatViewModel(
         },
     )
 
+    /** Ticks whenever the timeline has to be opened again — see [refreshTicks] use in [messages]. */
+    private val refreshTicks = MutableStateFlow(0)
+
     /**
      * A state flow rather than `onStart { emit(MessagesState()) }`. When the streams restart after
      * the screen was away (media viewer, app in the background), the chat keeps showing its
@@ -485,7 +503,10 @@ internal class ChatViewModel(
                 groupSenderNames,
                 groupMentionNames,
                 groupMembers,
-            ) { readAt, senderNames, mentionNames, members ->
+                // Bumped when the key a chat decrypts with changes: the rows that were sealed
+                // before have to be opened again (ADR 0048 §2.2).
+                refreshTicks,
+            ) { readAt, senderNames, mentionNames, members, _ ->
                 val zone = timeZone()
                 // Every sealed row this device can open, opened once per ciphertext (ADR 0048):
                 // the chat draws plaintext, and a row nobody can open stays visibly sealed.
@@ -601,6 +622,7 @@ internal class ChatViewModel(
             security = local.security?.copy(
                 isDialogVisible = local.isSecurityDialogVisible,
                 isMismatch = local.isSafetyNumberMismatch,
+                isKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible,
             ),
         )
     }.stateIn(
@@ -917,18 +939,35 @@ internal class ChatViewModel(
                     // Answered separately: a chat created as E2EE has no safety number until its
                     // peer key is pinned, and it is already encrypted for all that.
                     val isEncrypted = security != null || useCases.security?.isEndToEnd(conversationId) == true
-                    localState.update { local -> local.copy(security = security, isEncrypted = isEncrypted) }
+                    localState.update { local ->
+                        val changed = security?.changedSafetyNumber
+                        local.copy(
+                            security = security,
+                            isEncrypted = isEncrypted,
+                            // A new key opens the dialog by itself — the chat cannot be read until
+                            // the user decides — but answering "not now" is remembered for it.
+                            isPeerKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible ||
+                                (changed != null && changed != local.dismissedPeerKeyChange),
+                        )
+                    }
                 }
         }
     }
 
-    /** This chat's safety number, `null` while it is not end-to-end encrypted. */
+    /**
+     * This chat's safety number, `null` while it is not end-to-end encrypted.
+     *
+     * Asks the key directory first (throttled inside it), so a peer that reinstalled shows up as a
+     * changed number instead of the chat going quietly dead (ADR 0048 §2.2).
+     */
     private suspend fun securityOf(peerId: UserId?): ChatSecurityUi? {
         val security = useCases.security ?: return null
-        val fingerprint = security.fingerprintOf(conversationId, peerId) ?: return null
+        val state = security.stateOf(conversationId, peerId) ?: return null
         return ChatSecurityUi(
-            safetyNumber = fingerprint.fingerprint,
-            isVerified = security.isVerified(fingerprint),
+            safetyNumber = state.safetyNumber,
+            isVerified = state.isVerified,
+            changedSafetyNumber = state.changedSafetyNumber,
+            canScanSafetyNumber = qrCodeScanner.isAvailable,
         )
     }
 
@@ -959,6 +998,90 @@ internal class ChatViewModel(
                 TrustDecision.Untrusted, TrustDecision.Unknown ->
                     localState.update { local -> local.copy(isSafetyNumberMismatch = true) }
             }
+        }
+    }
+
+    /**
+     * Opens the camera to read the other phone's safety number, and compares what it read exactly
+     * as if it had been typed (ADR 0048 §2.2).
+     *
+     * A code is untrusted input like any other: it goes through the same whole-number comparison,
+     * so a code showing anything else — another chat's number, a truncated one, a QR of somebody's
+     * website — is simply a mismatch. Cancellation stays quiet; permission denial and a missing
+     * camera say so, and the field remains the fallback.
+     */
+    private fun scanSafetyNumber(action: ChatAction.ScanSafetyNumber) {
+        if (!qrCodeScanner.isAvailable) {
+            _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            return
+        }
+        if (scanActive) return
+        scanActive = true
+        val callback = object : QrCodeScannerCallback {
+            // Native scanner APIs can race success, dismissal and lifecycle callbacks; whichever
+            // terminal answer arrives first owns this scan.
+            private var finished: Boolean = false
+
+            private fun finish(block: () -> Unit = {}) {
+                if (finished) return
+                finished = true
+                scanActive = false
+                block()
+            }
+
+            override fun onCode(value: String) = finish { verifySafetyNumber(value) }
+
+            override fun onCancelled() = finish()
+
+            override fun onPermissionDenied() = finish {
+                _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            }
+
+            override fun onUnavailable() = finish {
+                _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            }
+        }
+        try {
+            qrCodeScanner.startScan(
+                accentArgb = action.accentArgb,
+                title = action.title,
+                subtitle = action.subtitle,
+                cancelLabel = action.cancelLabel,
+                callback = callback,
+            )
+        } catch (error: Exception) {
+            // Service lookup and native presentation can both fail synchronously.
+            scanActive = false
+            log.w(error) { "Opening the scanner for a safety number failed" }
+            _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+        }
+    }
+
+    /**
+     * Pins the new peer key and opens the chat again: the rows that were sealed against the retired
+     * key are retried, and the safety number on screen becomes the new one, unverified until the
+     * user compares it (ADR 0048 §2.2).
+     */
+    private fun acceptPeerKeyChange() {
+        viewModelScope.launch {
+            val security = useCases.security ?: return@launch
+            if (!security.acceptKeyChange(conversationId)) {
+                localState.update { it.copy(isPeerKeyChangeDialogVisible = false) }
+                return@launch
+            }
+            sealedTimeline.invalidate()
+            localState.update { local ->
+                local.copy(
+                    isPeerKeyChangeDialogVisible = false,
+                    dismissedPeerKeyChange = null,
+                    isSafetyNumberMismatch = false,
+                )
+            }
+            val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val refreshed = securityOf(peerId)
+            localState.update { local -> local.copy(security = refreshed) }
+            // Everything that was sealed is opened again with the key just pinned.
+            refreshTicks.update { it + 1 }
         }
     }
 
@@ -1097,6 +1220,14 @@ internal class ChatViewModel(
                 it.copy(isSecurityDialogVisible = false, isSafetyNumberMismatch = false)
             }
             is ChatAction.VerifySafetyNumber -> verifySafetyNumber(action.entered)
+            is ChatAction.ScanSafetyNumber -> scanSafetyNumber(action)
+            ChatAction.AcceptPeerKeyChange -> acceptPeerKeyChange()
+            ChatAction.DismissPeerKeyChange -> localState.update { local ->
+                local.copy(
+                    isPeerKeyChangeDialogVisible = false,
+                    dismissedPeerKeyChange = local.security?.changedSafetyNumber,
+                )
+            }
             is ChatAction.MuteConversation -> setMuted(action.duration.endsAt(clock.now()))
             ChatAction.UnmuteConversation -> setMuted(null)
             ChatAction.UnarchiveConversation -> unarchive()
@@ -2370,4 +2501,22 @@ private fun FriendError.toConversationError(): ConversationError = when (this) {
     FriendError.SessionExpired -> ConversationError.SessionExpired
     FriendError.Blocked -> ConversationError.Blocked
     else -> ConversationError.Unknown
+}
+
+/**
+ * The scanner a chat has when none was injected (previews, tests): this platform's camera is not
+ * offered, so the safety-number dialog keeps the typed comparison and shows no Scan action. The app
+ * wires the real one in [ChatFeatureModule].
+ */
+private object UnavailableQrCodeScanner : QrCodeScanner {
+
+    override val isAvailable: Boolean = false
+
+    override fun startScan(
+        accentArgb: Long,
+        title: String,
+        subtitle: String,
+        cancelLabel: String,
+        callback: QrCodeScannerCallback,
+    ) = callback.onUnavailable()
 }

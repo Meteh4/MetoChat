@@ -173,6 +173,12 @@ internal data class ChatSearchUi(
  *   trusted on first use.
  * @property isDialogVisible the comparison dialog is open.
  * @property isMismatch what the user entered was not this chat's number.
+ * @property canScanSafetyNumber this platform can read the other phone's code with the camera, so
+ *   the dialog offers to scan instead of asking for thirty-two characters typed by hand.
+ * @property changedSafetyNumber the number of a key the directory now publishes for the peer, when
+ *   it is not the pinned one: the peer reinstalled, and the chat stays sealed until the user reads
+ *   the new number to them and accepts it (ADR 0048 §2.2). `null` while the pin is current.
+ * @property isKeyChangeDialogVisible the "safety number changed" dialog is open.
  */
 @Immutable
 @Serializable
@@ -181,6 +187,9 @@ internal data class ChatSecurityUi(
     val isVerified: Boolean = false,
     val isDialogVisible: Boolean = false,
     val isMismatch: Boolean = false,
+    val changedSafetyNumber: String? = null,
+    val isKeyChangeDialogVisible: Boolean = false,
+    val canScanSafetyNumber: Boolean = false,
 )
 
 /**
@@ -536,6 +545,29 @@ internal sealed interface ChatAction {
     @Serializable
     data class VerifySafetyNumber(val entered: String) : ChatAction
 
+    /**
+     * The peer published a new key (a reinstall on their side) and the user read the new safety
+     * number off their screen: pin it, and open the rows that were sealed against the old one.
+     */
+    @Serializable
+    data object AcceptPeerKeyChange : ChatAction
+
+    /** Leaves the pin as it is: the chat stays sealed until the change is accepted. */
+    @Serializable
+    data object DismissPeerKeyChange : ChatAction
+
+    /**
+     * Opens the native camera sheet to read the other phone's safety number instead of typing it.
+     * The labels are resolved from Compose Resources before they cross into a native sheet.
+     */
+    @Serializable
+    data class ScanSafetyNumber(
+        val accentArgb: Long,
+        val title: String,
+        val subtitle: String,
+        val cancelLabel: String,
+    ) : ChatAction
+
     /** Silences notifications of this chat for [duration]. */
     @Serializable
     data class MuteConversation(val duration: MuteDuration) : ChatAction
@@ -624,6 +656,13 @@ internal sealed interface ChatEffect {
     /** E2EE: the sender's device key is not yet trusted. */
     @Serializable
     data class KeyUntrusted(val messageId: String, val deviceId: String) : ChatEffect
+
+    /**
+     * E2EE: the camera could not be used to read the peer's safety number — no permission, no
+     * camera, or no scanner on this platform. The comparison can still be typed.
+     */
+    @Serializable
+    data object SafetyNumberScanUnavailable : ChatEffect
 
     /** Notifications of this chat were silenced ([isMuted]), or switched back on. */
     @Serializable

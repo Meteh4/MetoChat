@@ -1,6 +1,6 @@
 @file:Suppress("RedundantSuppression", "SpellCheckingInspection")
 
-package com.metoly.metochat.feature.contacts.impl.ui.myqrcode
+package com.metoly.metochat.core.ui.qrcode
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
