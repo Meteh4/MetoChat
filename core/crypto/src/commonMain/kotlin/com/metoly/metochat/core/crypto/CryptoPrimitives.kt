@@ -44,8 +44,13 @@ internal object CryptoPrimitives {
     /** A P-256 key pair as raw bytes: an uncompressed point and a fixed-size scalar. */
     class KeyPairRaw(val publicKey: ByteArray, val privateKey: ByteArray)
 
+    /**
+     * A fresh key pair. Generation is `*Blocking` like the rest of this object: the callers here are
+     * not suspending (a message is sealed inside a synchronous path), and every provider implements
+     * the blocking form — `generateKey()` is the `suspend` one and is what the iOS target rejects.
+     */
     fun generateKeyPair(): KeyPairRaw {
-        val pair = ecdh.keyPairGenerator(EC.Curve.P256).generateKey()
+        val pair = ecdh.keyPairGenerator(EC.Curve.P256).generateKeyBlocking()
         return KeyPairRaw(
             publicKey = pair.publicKey.encodeToByteArrayBlocking(EC.PublicKey.Format.RAW.Uncompressed),
             privateKey = pair.privateKey.encodeToByteArrayBlocking(EC.PrivateKey.Format.RAW),
