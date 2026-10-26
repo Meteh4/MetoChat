@@ -56,6 +56,9 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
 
     /** Thrown by edit, delete and react. */
     var actionError: Throwable? = null
+
+    /** The ciphertexts `edit_encrypted_message` was called with, in order. */
+    val editedCiphertexts = mutableListOf<String>()
     val hiddenIds = mutableListOf<String>()
 
     /** When set, sends wait for it, to observe the in-flight state. */
@@ -171,6 +174,24 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     override suspend fun editMessage(messageId: String, body: String?): MessageDto {
         actionError?.let { throw it }
         return update(messageId) { it.copy(body = body, editedAt = Instant.fromEpochSeconds(clock++)) }
+    }
+
+    override suspend fun editEncryptedMessage(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+    ): MessageDto {
+        actionError?.let { throw it }
+        editedCiphertexts += ciphertext
+        return update(messageId) {
+            it.copy(
+                ciphertext = ciphertext,
+                nonce = nonce,
+                senderKeyId = senderKeyId,
+                editedAt = Instant.fromEpochSeconds(clock++),
+            )
+        }
     }
 
     override suspend fun deleteMessageForEveryone(messageId: String): List<String> {

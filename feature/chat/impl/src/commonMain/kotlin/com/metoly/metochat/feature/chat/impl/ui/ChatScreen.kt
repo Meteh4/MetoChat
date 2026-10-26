@@ -741,6 +741,11 @@ internal fun ChatScreen(
                                 onUnmute = { onAction(ChatAction.UnmuteConversation) },
                                 onDeleteChat = onDeleteChat,
                                 modifier = topBarModifier,
+                                isEncrypted = state.security != null,
+                                isVerified = state.security?.isVerified == true,
+                                onOpenSecurity = state.security?.let {
+                                    { onAction(ChatAction.OpenSecurityDialog) }
+                                },
                             )
                         }
                         Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
@@ -926,6 +931,16 @@ internal fun ChatScreen(
         MuteConversationDialog(
             onSelect = { duration -> onAction(ChatAction.MuteConversation(duration)) },
             onDismiss = { onAction(ChatAction.DismissMuteDialog) },
+        )
+    }
+    state.security?.takeIf { security -> security.isDialogVisible }?.let { security ->
+        // The number and the comparison are the ViewModel's (ChatSecurityUi); verifying a wrong
+        // one keeps this open with the mismatch under the field.
+        SafetyNumberVerificationDialog(
+            safetyNumber = security.safetyNumber,
+            isMismatch = security.isMismatch,
+            onConfirm = { entered -> onAction(ChatAction.VerifySafetyNumber(entered)) },
+            onDismiss = { onAction(ChatAction.DismissSecurityDialog) },
         )
     }
     if (state.isDeleteChatDialogVisible) {

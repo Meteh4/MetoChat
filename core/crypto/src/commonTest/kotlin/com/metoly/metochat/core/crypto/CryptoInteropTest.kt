@@ -8,6 +8,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.test.runTest
 
@@ -32,6 +33,33 @@ public class CryptoInteropTest {
         // 65 raw bytes (0x04 ‖ X ‖ Y) as unpadded Base64url.
         assertEquals(87, first.publicKey.length, "P-256 uncompressed public key")
         assertEquals(32, first.keyId.length)
+    }
+
+    /**
+     * The whole point of a safety number is that both people read out the *same* string; a key
+     * substituted by the server has to make them differ (ADR 0048 §2.2).
+     */
+    @Test
+    public fun safetyNumber_isTheSameOnBothSidesAndFollowsTheKeys() = runTest {
+        val alice = device()
+        val bob = device()
+        val aliceKey = alice.identityOrNull()!!.publicKey
+        val bobKey = bob.identityOrNull()!!.publicKey
+
+        val onAliceScreen = alice.safetyNumberOf(bobKey)
+        val onBobsScreen = bob.safetyNumberOf(aliceKey)
+        assertEquals(onAliceScreen, onBobsScreen)
+        assertEquals(32, onAliceScreen!!.length, "the number is 32 hex characters")
+
+        // Another device in the middle, or the peer's own number compared with itself, is a
+        // different string: a comparison that matches means these two keys and no others.
+        val mallory = device()
+        assertNotEquals(onAliceScreen, alice.safetyNumberOf(mallory.identityOrNull()!!.publicKey))
+        assertNotEquals(onAliceScreen, alice.safetyNumberOf(aliceKey))
+
+        // A damaged key (or a device that has not made its identity yet) has no number at all.
+        assertNull(CryptoPlatform().safetyNumberOf(bobKey))
+        assertNull(alice.safetyNumberOf("not base64 !!"))
     }
 
     @Test

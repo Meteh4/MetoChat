@@ -53,6 +53,34 @@ public object SealedContent {
 }
 
 /**
+ * [this] content with its editable text — a text body or a caption — replaced by [text].
+ *
+ * A plaintext message is edited by writing the new body into its row; a sealed row has no body the
+ * server could write, so the edit is made here, inside the envelope, and the result is sealed again
+ * exactly like the message that was first sent (ADR 0048 §2.3).
+ *
+ * Kinds the UI does not offer an edit for (a voice note, a location, a sticker, a poll) come back
+ * unchanged; so do rows this version cannot read.
+ */
+public fun MessageContent.withEditedText(text: String?): MessageContent = when (this) {
+    is MessageContent.Text -> MessageContent.Text(text.orEmpty())
+    is MessageContent.Image -> copy(caption = text)
+    is MessageContent.MultiImage -> copy(caption = text)
+    is MessageContent.Video -> copy(caption = text)
+    is MessageContent.AudioFile -> copy(caption = text)
+    is MessageContent.Document -> copy(caption = text)
+    is MessageContent.Audio,
+    is MessageContent.Location,
+    is MessageContent.Sticker,
+    is MessageContent.Poll,
+    is MessageContent.System,
+    is MessageContent.Encrypted,
+    MessageContent.Deleted,
+    MessageContent.Unsupported,
+    -> this
+}
+
+/**
  * Whether [content] can be sealed *without* leaving part of it in the clear (ADR 0048 §2.6).
  *
  * What is refused, deliberately, is content whose plaintext lives *outside* the message row:

@@ -165,6 +165,25 @@ internal data class ChatSearchUi(
 )
 
 /**
+ * The encryption of the open chat, as the screen shows it (ADR 0048 §2.2).
+ *
+ * @property safetyNumber the number of this device and the peer's device; both people see the same
+ *   one, which is what makes reading it out to each other mean something.
+ * @property isVerified the user compared the numbers and the peer's device is no longer merely
+ *   trusted on first use.
+ * @property isDialogVisible the comparison dialog is open.
+ * @property isMismatch what the user entered was not this chat's number.
+ */
+@Immutable
+@Serializable
+internal data class ChatSecurityUi(
+    val safetyNumber: String,
+    val isVerified: Boolean = false,
+    val isDialogVisible: Boolean = false,
+    val isMismatch: Boolean = false,
+)
+
+/**
  * @property peer `null` until the conversation is loaded; group chats carry a group title and member count.
  * @property isUnavailable the conversation does not exist or the user left it.
  * @property isLoading no messages to show yet (first load).
@@ -199,6 +218,8 @@ internal data class ChatSearchUi(
  * @property pendingJumpMessageId the message the timeline must scroll to after a search result was
  *   picked; `null` when there is nothing to jump to.
  * @property votingPollIds polls whose vote is on its way to the server (the answer already shows).
+ * @property security the safety number of this chat, `null` while it is not end-to-end encrypted
+ *   (a legacy plaintext chat, a group, or a new chat whose peer key is not pinned yet).
  */
 @Immutable
 @Serializable
@@ -247,6 +268,7 @@ internal data class ChatUiState(
     val search: ChatSearchUi = ChatSearchUi(),
     val pendingJumpMessageId: String? = null,
     val votingPollIds: ImmutableList<String> = persistentListOf(),
+    val security: ChatSecurityUi? = null,
 )
 
 @Serializable
@@ -499,6 +521,17 @@ internal sealed interface ChatAction {
 
     @Serializable
     data object DismissMuteDialog : ChatAction
+
+    /** Shows this chat's safety number, for comparing it with the peer (ADR 0048 §2.2). */
+    @Serializable
+    data object OpenSecurityDialog : ChatAction
+
+    @Serializable
+    data object DismissSecurityDialog : ChatAction
+
+    /** The number the user read off the peer's screen; trusted when it matches. */
+    @Serializable
+    data class VerifySafetyNumber(val entered: String) : ChatAction
 
     /** Silences notifications of this chat for [duration]. */
     @Serializable

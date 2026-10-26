@@ -9,6 +9,7 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.onFailure
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
+import com.metoly.metochat.core.crypto.TrustDecision
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.MessageMentions
@@ -172,6 +173,10 @@ private data class LocalState(
     val isDeleteChatDialogVisible: Boolean = false,
     val isDeletingChat: Boolean = false,
     val isMuteDialogVisible: Boolean = false,
+    /** This chat's safety number and the user's verification of it (ADR 0048 §2.2). */
+    val security: ChatSecurityUi? = null,
+    val isSecurityDialogVisible: Boolean = false,
+    val isSafetyNumberMismatch: Boolean = false,
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
     val activeStickerPackId: String? = null,
     val stickerEditor: StickerEditorUi? = null,
@@ -616,6 +621,10 @@ internal class ChatViewModel(
             search = searchUi(search = local.search, preview = loaded?.preview, viewerId = messages.viewerId),
             pendingJumpMessageId = local.pendingJumpMessageId,
             votingPollIds = local.votingPollIds,
+            security = local.security?.copy(
+                isDialogVisible = local.isSecurityDialogVisible,
+                isMismatch = local.isSafetyNumberMismatch,
+            ),
         )
     }.stateIn(
         viewModelScope,
@@ -633,6 +642,7 @@ internal class ChatViewModel(
         trackActiveConversation()
         publishDownloadedFiles()
         followPeerRelationship()
+        followEncryption()
         restoreComposerDraft()
         answerOpenIntents()
         writeDraftWhileTyping()
@@ -903,6 +913,69 @@ internal class ChatViewModel(
         }
     }
 
+    /**
+     * Keeps what the chat says about its encryption current (ADR 0048 §2.2): the safety number
+     * follows the conversation (a new chat pins its peer key on the first send, and the number is
+     * there from then on) and disappears when the chat is not encrypted at all.
+     */
+    private fun followEncryption() {
+        viewModelScope.launch {
+            conversation
+                .map { state ->
+                    val preview = (state as? ConversationState.Loaded)?.preview
+                    // The newest message is watched too: a new chat pins its peer key on its first
+                    // send, and this is what makes the lock appear right after that send instead of
+                    // on the next visit.
+                    Triple(preview?.peer?.id, preview?.lastMessage?.id, preview?.kind)
+                }
+                .distinctUntilChanged()
+                .collect { (peerId, _, _) ->
+                    val security = securityOf(peerId)
+                    localState.update { local -> local.copy(security = security) }
+                }
+        }
+    }
+
+    /** This chat's safety number, `null` while it is not end-to-end encrypted. */
+    private suspend fun securityOf(peerId: UserId?): ChatSecurityUi? {
+        val security = useCases.security ?: return null
+        val fingerprint = security.fingerprintOf(conversationId, peerId) ?: return null
+        return ChatSecurityUi(
+            safetyNumber = fingerprint.fingerprint,
+            isVerified = security.isVerified(fingerprint),
+        )
+    }
+
+    /**
+     * Compares what the user typed with this chat's safety number and, when it matches, records
+     * that they checked it: the peer's device becomes verified instead of merely trusted on first
+     * use (ADR 0048 §2.2). A number that does not match leaves the dialog open, saying so.
+     */
+    private fun verifySafetyNumber(entered: String) {
+        viewModelScope.launch {
+            val security = useCases.security ?: return@launch
+            val verify = useCases.verifySafetyNumber ?: return@launch
+            val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val fingerprint = security.fingerprintOf(conversationId, peerId) ?: return@launch
+            when (verify.verify(fingerprint, entered)) {
+                TrustDecision.Trusted -> {
+                    security.verify(fingerprint)
+                    val refreshed = securityOf(peerId)
+                    localState.update { local ->
+                        local.copy(
+                            security = refreshed,
+                            isSecurityDialogVisible = false,
+                            isSafetyNumberMismatch = false,
+                        )
+                    }
+                }
+                // Anything else is a number that did not match: the dialog says so and stays open.
+                TrustDecision.Untrusted, TrustDecision.Unknown ->
+                    localState.update { local -> local.copy(isSafetyNumberMismatch = true) }
+            }
+        }
+    }
+
     /** What another screen asked of this chat, taken once and only while fresh. */
     private fun answerOpenIntents() {
         viewModelScope.launch {
@@ -1031,6 +1104,13 @@ internal class ChatViewModel(
             ChatAction.DismissMessageDeletion -> localState.update { it.copy(messageDeletion = null) }
             ChatAction.OpenMuteDialog -> localState.update { it.copy(isMuteDialogVisible = true) }
             ChatAction.DismissMuteDialog -> localState.update { it.copy(isMuteDialogVisible = false) }
+            ChatAction.OpenSecurityDialog -> localState.update {
+                it.copy(isSecurityDialogVisible = true, isSafetyNumberMismatch = false)
+            }
+            ChatAction.DismissSecurityDialog -> localState.update {
+                it.copy(isSecurityDialogVisible = false, isSafetyNumberMismatch = false)
+            }
+            is ChatAction.VerifySafetyNumber -> verifySafetyNumber(action.entered)
             is ChatAction.MuteConversation -> setMuted(action.duration.endsAt(clock.now()))
             ChatAction.UnmuteConversation -> setMuted(null)
             ChatAction.UnarchiveConversation -> unarchive()

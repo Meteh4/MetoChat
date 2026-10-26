@@ -75,6 +75,7 @@ import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistration
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
 import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
 import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
+import com.metoly.metochat.core.domain.message.usecase.ConversationSecurityUseCase
 import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
@@ -242,6 +243,7 @@ public val domainModule: Module = module {
     // the CoroutineDispatcher that has a default in common code.
     factory { DecryptMessageUseCase(crypto = get(), repository = get()) }
     factoryOf(::DeviceTrustUseCase)
+    factoryOf(::ConversationSecurityUseCase)
     factoryOf(::BackupKeysUseCase)
     factoryOf(::RestoreKeysUseCase)
     factoryOf(::VerifySafetyNumberUseCase)

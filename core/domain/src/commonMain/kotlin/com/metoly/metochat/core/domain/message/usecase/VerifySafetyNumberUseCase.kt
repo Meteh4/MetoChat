@@ -7,12 +7,12 @@ import com.metoly.metochat.core.crypto.DeviceFingerprint
 import com.metoly.metochat.core.crypto.TrustDecision
 
 /**
- * Verifies a remote device's safety number — the fingerprint of the device key the conversation is
- * pinned to (ADR 0048 §2.2).
+ * Verifies a remote device's safety number — the number of this device and the peer key the
+ * conversation is pinned to (ADR 0048 §2.2).
  *
  * Used when the user chooses to explicitly trust a device beyond TOFU: both people read the same
  * number off their screens (or compare it out of band) and the device is marked trusted. The number
- * itself is produced by [CryptoPlatform.fingerprintOf], never by the server.
+ * is produced by [CryptoPlatform.safetyNumberOf], never by the server.
  */
 public class VerifySafetyNumberUseCase(private val crypto: CryptoPlatform) {
 
@@ -24,6 +24,8 @@ public class VerifySafetyNumberUseCase(private val crypto: CryptoPlatform) {
         deviceFingerprint: DeviceFingerprint,
         enteredSafetyNumber: String,
     ): TrustDecision {
+        // Compared whole: a prefix match would let a number that merely starts the same be
+        // accepted (and would halve what an attacker has to find).
         val expected = normalize(deviceFingerprint.fingerprint)
         val entered = normalize(enteredSafetyNumber)
         return if (entered.isNotEmpty() && expected.isNotEmpty() && entered == expected) {
@@ -39,11 +41,7 @@ public class VerifySafetyNumberUseCase(private val crypto: CryptoPlatform) {
         return crypto.trustDevice(deviceFingerprint)
     }
 
+    /** Spaces, dashes and lower case are the user's business, not part of the number. */
     private fun normalize(safetyNumber: String): String =
-        safetyNumber.filter { char -> char.isLetterOrDigit() }.uppercase().take(SAFETY_NUMBER_LENGTH)
-
-    private companion object {
-        /** The dialog shows the first 16 characters, grouped in fours. */
-        const val SAFETY_NUMBER_LENGTH = 16
-    }
+        safetyNumber.filter { char -> char.isLetterOrDigit() }.uppercase()
 }

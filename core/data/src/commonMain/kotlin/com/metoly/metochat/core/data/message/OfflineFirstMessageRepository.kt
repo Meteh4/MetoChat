@@ -47,11 +47,13 @@ import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.message.isSealableEndToEnd
+import com.metoly.metochat.core.model.message.withEditedText
 import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.media.EncryptedFiles
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
@@ -359,10 +361,58 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> =
         runAction("Editing a message") {
+            val stored = storedMessage(messageId)
+            val content = stored?.content
+            if (stored != null && content is MessageContent.Encrypted) {
+                // A sealed row has no body the server could write into (ADR 0048 §2.3): the edit is
+                // applied inside the ciphertext, here, and only the new ciphertext is sent.
+                editEncrypted(stored, content, text)
+                return@runAction
+            }
             val updated = remote.editMessage(messageId.value, text).toDomain()
             storeIfPresent(updated)
             scheduleMessageUnfurlIfNeeded(updated, suppressLinkPreview = false)
         }
+
+    /**
+     * Opens a sealed message, puts [text] in place of the text or caption it has, and seals the
+     * whole content again for the same peer key — so the edit is readable by the same two people
+     * and by nobody else, and the row keeps the shape it was sent with.
+     *
+     * A failure is the message's failure, not a silent no-op: an edit that cannot be sealed is not
+     * sent at all, and one that cannot be opened is reported as a decryption failure.
+     */
+    private suspend fun editEncrypted(
+        message: Message,
+        content: MessageContent.Encrypted,
+        text: String?,
+    ) {
+        val peerKey = e2ee.pinnedPeerKey(message.conversationId)
+        if (peerKey == null) throw MessagePreparationException(MessageError.EncryptionFailed)
+        val peerKeys = e2ee.peerKeys(message.conversationId)
+        val plaintext = suspendRunCatching {
+            crypto.decryptSession(
+                EncryptedMessage(
+                    ciphertext = content.ciphertext,
+                    nonce = content.nonce,
+                    senderKeyId = content.senderKeyId,
+                ),
+                expectedSenderKeys = peerKeys,
+            )
+        }.getOrElse { error -> throw MessagePreparationException(MessageError.DecryptionFailed, error) }
+        val opened = SealedContent.decode(plaintext)
+            ?: throw MessagePreparationException(MessageError.DecryptionFailed)
+        val sealed = suspendRunCatching {
+            crypto.encryptSession(peerKey, SealedContent.encode(opened.withEditedText(text)))
+        }.getOrElse { error -> throw MessagePreparationException(MessageError.EncryptionFailed, error) }
+        val updated = remote.editEncryptedMessage(
+            messageId = message.id.value,
+            ciphertext = sealed.ciphertext,
+            nonce = sealed.nonce,
+            senderKeyId = sealed.senderKeyId,
+        ).toDomain()
+        storeIfPresent(updated)
+    }
 
     override suspend fun deleteMessageForEveryone(messageId: MessageId): EmptyResult<MessageError> =
         runAction("Deleting a message for everyone") {

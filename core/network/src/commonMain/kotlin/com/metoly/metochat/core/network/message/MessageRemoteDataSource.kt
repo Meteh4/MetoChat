@@ -66,6 +66,17 @@ public interface MessageRemoteDataSource {
     public suspend fun editMessage(messageId: String, body: String?): MessageDto
 
     /**
+     * Replaces the ciphertext of an own *sealed* message — an edit made on the device and sealed
+     * again (ADR 0048 §2.3), since the row has no body the server could write into.
+     */
+    public suspend fun editEncryptedMessage(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+    ): MessageDto
+
+    /**
      * Deletes an own message for everyone. Returns the Storage paths of its files, which the caller
      * deletes (empty when it had none or was already deleted).
      */

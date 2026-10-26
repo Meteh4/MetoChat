@@ -73,8 +73,17 @@ forward secrecy across a whole conversation (each message is individually forwar
   except inside the password-sealed `key_backups` row.
 - Trust: **TOFU plus pinning**. The first peer key a conversation is activated with is pinned in
   that conversation's metadata; `decryptSession` refuses a message whose sender key is not the
-  pinned one (`KeyUntrusted`), so a server cannot substitute a key of its own. Users can compare
-  safety numbers (SHA-256 fingerprints) out of band to upgrade TOFU to verified.
+  pinned one (`KeyUntrusted`), so a server cannot substitute a key of its own.
+- **Safety number**: `SHA-256(len‖mine ‖ len‖theirs)` over the raw public keys, with the two keys
+  sorted by their bytes so both devices hash the same pair in the same order, shown as 32 hex
+  characters in groups of four. Both keys are in the digest on purpose: a number that described
+  only the peer key would be *different on the two screens*, so reading it out loud would prove
+  nothing, while a key substituted in the middle makes the two screens disagree. The chat shows the
+  number behind the lock in the top bar (menu → *Safety number*); a match is recorded in the trust
+  store and the lock turns accent-coloured, a mismatch leaves the dialog open saying so. Compared
+  whole — a prefix is not the number. A verification belongs to *that pair of keys*: when either
+  device gets a new identity (a reinstall, a restore from a different backup), the number changes
+  and the chat reads unverified again, which is exactly the moment to compare it again.
 - One device per user is assumed: a message sealed for a peer's newest device key is not readable
   on that user's other devices. Multi-device fan-out is a follow-up (§4).
 
@@ -102,6 +111,17 @@ forward secrecy across a whole conversation (each message is individually forwar
    in memory by the ViewModel (never written back to Room as plaintext).
 5. A conversation that was never designated is *not* converted, except when a ciphertext arrives in
    it — proof that the other side already treats it as E2EE.
+6. **Edit**: the row has no body the server could write into, so the edit is applied on the device —
+   the message is opened, its text or caption replaced (`withEditedText`) and the whole content
+   sealed again for the same peer key, which `edit_encrypted_message` stores in place of the old
+   ciphertext. Same rules as a plaintext edit: own message, not deleted, fifteen-minute window.
+7. **Forward**: the server cannot copy a row it cannot read, so a message of an E2EE conversation is
+   forwarded by sending it again from this device ([resentDraftOf]) — the copy is sealed for the
+   conversation it lands in, and it is refused for kinds that cannot be sent again (a poll, a
+   tombstone).
+8. **Media gallery, starred messages**: both read stored rows, so both open sealed rows the same way
+   the chat does (`DecryptMessageUseCase`); a row this device cannot open simply does not appear,
+   rather than appearing as something it is not.
 
 ### 2.4 Storage / RPC schema
 
@@ -152,9 +172,9 @@ the plaintext file. Consequences worth stating:
 - **polls stay plaintext-only** (the server tallies the options, which a ciphertext does not allow),
   and so does anything that would leave part of a message readable.
 
-Push notifications stay generic (a sealed conversation's notification carries no content). Search
-only sees plaintext conversations, and media in a notification is not decrypted (the keys live in
-the message, which is opened when the chat is).
+Push notifications stay generic: the notification text is built from the message row, which for a
+sealed message holds no readable content, and no picture is attached to it — the server never sees
+a poster or a photo it could show. Search only sees plaintext conversations.
 
 ### 2.7 Offline-first / Room
 
@@ -206,7 +226,4 @@ Exported data contains ciphertext only; plaintext is not exportable from the ser
   over a chunked AEAD would need a chunk index and a per-chunk URL.
 - **Group chats**: sender keys for the group session (schema already sketched in
   `20261112120000_e2ee_group_sessions.sql`), currently groups stay plaintext.
-- **Safety-number dialog entry point**: the dialog and `VerifySafetyNumberUseCase` exist, but no
-  chat-screen action opens it yet — the pins already refuse a substituted key, so this is the
-  user-facing badge only.
 - **Security sign-off** by security-architect and security-appsec-engineer before merge to `main`.

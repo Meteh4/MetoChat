@@ -70,6 +70,8 @@ val chatFeatureModule: Module = module {
             composerDraft = get(),
             unfurlLink = get(),
             observeRecentReactions = get(),
+            security = get(),
+            verifySafetyNumber = get(),
         )
     }
     factoryOf(::ChatPeerUseCases)

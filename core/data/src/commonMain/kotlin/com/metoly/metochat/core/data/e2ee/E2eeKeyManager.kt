@@ -142,7 +142,7 @@ internal class E2eeKeyManager(
     }
 
     /** The pinned peer device key (Base64) of [conversationId], or `null` when it is plaintext. */
-    suspend fun pinnedPeerKey(conversationId: ConversationId): String? =
+    override suspend fun pinnedPeerKey(conversationId: ConversationId): String? =
         metadata.get(PEER_KEY_PREFIX + conversationId.value)
 
     /** True when [conversationId] was created as an E2EE chat and is waiting for its peer key. */

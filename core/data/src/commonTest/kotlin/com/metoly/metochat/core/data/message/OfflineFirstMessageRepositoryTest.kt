@@ -37,6 +37,7 @@ import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessagePollOption
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
@@ -554,6 +555,48 @@ class OfflineFirstMessageRepositoryTest {
         // The ciphertext scratch copy is gone; the picked file stays for the outgoing bubble only
         // until the message is stored, and the work directory is cleaned with it.
         assertTrue(files.files.keys.none { it.startsWith(files.outboxDirectory("client-1")) })
+    }
+
+    /**
+     * An edit of a message in an encrypted chat (ADR 0048 §2.3): the server has no body to write
+     * into, so the device opens the row, puts the new text in and seals the whole content again —
+     * same peer key, so the same two people can read it, and nobody else learns what changed.
+     */
+    @Test
+    fun editingAnEncryptedMessageSendsANewCiphertextInsteadOfABody() = runTest {
+        val peerKeyPair = cryptoPlatform.generateIdentityKeyPair()
+        val peer = CryptoPlatform()
+        peer.importKeyBundle(
+            """{"version":1,"deviceId":"peer-device","publicKey":"${peerKeyPair.publicKey}",""" +
+                """"privateKey":"${peerKeyPair.privateKey}","createdAt":"2026-10-26T00:00:00Z"}""",
+        )
+        metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + conversationId.value, peerKeyPair.publicKey))
+
+        val repository = repository()
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("eski metin"))
+        runCurrent()
+
+        val sent = remote.stored.single()
+        val before = assertNotNull(sent.ciphertext)
+
+        val result = repository.editMessage(MessageId(sent.id), "yeni metin")
+        runCurrent()
+        assertTrue(result is AppResult.Success)
+
+        // No body reached the server; a new ciphertext did, and it is not the old one.
+        val edited = remote.stored.single()
+        assertNull(edited.body)
+        val after = assertNotNull(edited.ciphertext)
+        assertNotEquals(before, after)
+        assertEquals(listOf(after), remote.editedCiphertexts)
+
+        // What the peer opens is the whole content again, with the new text in it.
+        val plaintext = peer.decryptSession(
+            EncryptedMessage(ciphertext = after, nonce = assertNotNull(edited.nonce), senderKeyId = assertNotNull(edited.senderKeyId)),
+            expectedSenderKeys = null,
+        )
+        assertEquals(MessageContent.Text("yeni metin"), SealedContent.decode(plaintext))
     }
 
     @Test

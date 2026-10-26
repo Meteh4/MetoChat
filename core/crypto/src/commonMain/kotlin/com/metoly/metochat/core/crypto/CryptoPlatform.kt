@@ -288,9 +288,35 @@ public class CryptoPlatform(
     }
 
     /**
-     * The safety number of a Base64 device key: SHA-256 of the raw key, 32 upper-case hex
-     * characters. Both sides of a conversation display the same number for the same key, so users
-     * can compare it out of band; a substituted key produces a different number.
+     * The safety number of *this* device and [peerPublicKey]: SHA-256 over both raw keys, 32
+     * upper-case hex characters that the two people compare out of band (ADR 0048 §2.2).
+     *
+     * Both keys go into one digest, and in an order neither side chooses (the keys are sorted by
+     * their hex, so the same pair always hashes the same way). A number that described only the
+     * peer key would be *different on the two screens* — each side would read out the other's key —
+     * and comparing them would prove nothing; with both keys, a server that put a key of its own in
+     * the middle makes the two numbers disagree, which is exactly what the comparison is for.
+     *
+     * `null` when this device has no identity yet or [peerPublicKey] is not a Base64 key.
+     */
+    public fun safetyNumberOf(peerPublicKey: String): String? {
+        val identity = identityOrNull() ?: return null
+        val mine = Bytes.decodeOrNull(identity.publicKey) ?: return null
+        val theirs = Bytes.decodeOrNull(peerPublicKey) ?: return null
+        // Ordered by the key bytes, not by who is asking: both sides hash the same pair in the
+        // same order, so both display the same number.
+        val (first, second) = if (Bytes.hex(mine) <= Bytes.hex(theirs)) mine to theirs else theirs to mine
+        val digest = CryptoPrimitives.sha256(
+            Bytes.concat(Bytes.lengthPrefixed(first), Bytes.lengthPrefixed(second)),
+        )
+        return Bytes.hex(digest).uppercase().take(SAFETY_NUMBER_LENGTH)
+    }
+
+    /**
+     * The fingerprint of a Base64 device key: SHA-256 of the raw key, 32 upper-case hex
+     * characters. Used as the key id in the message header and in the `sender_key_id` column, so
+     * the sender of a row can be named without the key itself; user-facing comparison uses
+     * [safetyNumberOf], which covers both sides.
      */
     public fun fingerprintOf(publicKey: String): String {
         val raw = Bytes.decodeOrNull(publicKey) ?: publicKey.encodeToByteArray()

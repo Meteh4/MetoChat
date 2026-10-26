@@ -25,15 +25,22 @@ public class DeviceTrustUseCase(private val crypto: CryptoPlatform) {
         crypto.fingerprintOf(publicKey)
 
     /**
-     * The fingerprint a user compares out of band for [userId]'s device: the safety number of the
-     * peer key the conversation is pinned to.
+     * The safety number of this device and the peer key [peerKey] — the number the two people read
+     * off their screens and compare (ADR 0048 §2.2), `null` when this device has no identity yet.
+     *
+     * It covers both keys, so both screens show the same string; see
+     * [CryptoPlatform.safetyNumberOf].
      */
-    public fun fingerprintOfPeerKey(userId: UserId, peerKey: String): DeviceFingerprint =
-        DeviceFingerprint(
-            userId = userId,
-            deviceId = "",
-            fingerprint = crypto.fingerprintOf(peerKey),
-        )
+    public fun safetyNumberOf(peerKey: String): String? = crypto.safetyNumberOf(peerKey)
+
+    /**
+     * The number a user compares out of band with [userId]'s device, as the trust store keys it:
+     * the safety number of this device and the peer key the conversation is pinned to.
+     */
+    public fun fingerprintOfPeerKey(userId: UserId, peerKey: String): DeviceFingerprint? =
+        safetyNumberOf(peerKey)?.let { number ->
+            DeviceFingerprint(userId = userId, deviceId = "", fingerprint = number)
+        }
 
     /** Records the user's verification of [deviceFingerprint] (or withdraws it). */
     public suspend fun setTrusted(deviceFingerprint: DeviceFingerprint, trusted: Boolean) {

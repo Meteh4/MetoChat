@@ -227,6 +227,7 @@
     <string name="chat_forward_archived_supporting">%1$s · Archived</string>
     <string name="chat_message_starred">Starred</string>
     <string name="chat_menu_starred">Starred messages</string>
+    <string name="chat_menu_security">Safety number</string>
     <string name="chat_menu_mute">Mute notifications</string>
     <string name="chat_menu_unmute">Turn notifications back on</string>
     <string name="chat_muted">Notifications are muted</string>
@@ -624,8 +625,10 @@
     <string name="chat_e2ee_unverified">Unverified device</string>
     <!-- E2EE safety number verification (ADR 0048) -->
     <string name="chat_e2ee_verify_title">Verify the safety number</string>
+    <string name="chat_e2ee_verify_hint">Read this number to the other person and compare it with theirs. Both screens show the same one while nobody is in the middle.</string>
+    <string name="chat_e2ee_verify_mismatch">That is not this chat's number. Only one digit is enough to tell a key apart, so check again before you carry on.</string>
     <string name="chat_e2ee_verify_enter_number">Enter the safety number</string>
-    <string name="chat_e2ee_verify_number_placeholder">XXXX XXXX XXXX XXXX</string>
+    <string name="chat_e2ee_verify_number_placeholder">XXXX XXXX XXXX XXXX XXXX XXXX XXXX XXXX</string>
     <string name="chat_e2ee_verify_confirm">Verify</string>
     <string name="chat_e2ee_verify_skip">Skip</string>
     <string name="chat_e2ee_verify_close">Close</string>
