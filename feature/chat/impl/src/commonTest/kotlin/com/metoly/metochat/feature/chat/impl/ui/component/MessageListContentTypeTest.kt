@@ -61,6 +61,7 @@ class MessageListContentTypeTest {
             ),
             MessageBodyUi.Unsupported,
             MessageBodyUi.Deleted,
+            MessageBodyUi.Encrypted,
         )
         val reply = ReplyUi(
             messageId = "reply",
@@ -90,7 +91,7 @@ class MessageListContentTypeTest {
             }
         }
 
-        assertEquals(48, contentTypes.size)
+        assertEquals(52, contentTypes.size)
         assertFalse(0 in contentTypes || 1 in contentTypes || 2 in contentTypes)
         assertFalse(
             GroupEventItemUi(

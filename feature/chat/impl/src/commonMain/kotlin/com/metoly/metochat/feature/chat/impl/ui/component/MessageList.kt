@@ -90,6 +90,7 @@ private fun MessageBodyUi.kindIndex(): Int = when (this) {
     is MessageBodyUi.System -> 11
     MessageBodyUi.Unsupported -> 9
     MessageBodyUi.Deleted -> 10
+    MessageBodyUi.Encrypted -> 13
 }
 
 /** How far below its resting place an arriving row starts before it rises into place. */

@@ -259,6 +259,23 @@ last line is not usable. The preview is therefore opened on the device:
 
 Groups keep the plaintext-only list shape: they are not E2EE yet (§2.4).
 
+### 2.11 While a sealed row is being opened
+
+The chat and the media gallery open sealed rows through one `SealedTimelineOpener`
+(`core:domain`). Two rules it exists for:
+
+- **An emission that decrypts nothing new still carries the plaintext.** The timeline emits on every
+  reaction, read cursor and send; remembering what was opened by message id *and* ciphertext keeps
+  that cheap. Counting only fresh decryptions as "changed" made such an emission return the sealed
+  timeline, so every bubble in the chat briefly fell back to a placeholder while a message was on
+  its way. A cache hit is an opened message like any other.
+- **A row that is not open is drawn as sealed, not as unknown.** `MessageContent.Encrypted` maps to
+  its own body (`MessageBodyUi.Encrypted`, "Encrypted message" with a lock), never to the
+  `Unsupported` body — that one says "this message needs a newer version of MetoChat", which is
+  false for a message this app understands perfectly and simply has not opened (yet, or ever, after
+  a restore behind a different key). Decryption failures are still reported once per ciphertext, so
+  a genuinely unreadable row is not silent.
+
 ---
 
 ## 3. Consequences

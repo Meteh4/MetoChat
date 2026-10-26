@@ -103,8 +103,9 @@ internal fun MessageContent.toBodyUi(
     is MessageContent.System -> MessageBodyUi.System(event)
     MessageContent.Unsupported -> MessageBodyUi.Unsupported
     MessageContent.Deleted -> MessageBodyUi.Deleted
-    // Still encrypted: decryption failed or has not run yet, so there is nothing to render.
-    is MessageContent.Encrypted -> MessageBodyUi.Unsupported
+    // Still encrypted: this device has not opened it (yet), so there is nothing to render — but
+    // the message is understood, only sealed, and the bubble says exactly that (ADR 0048 §2.3).
+    is MessageContent.Encrypted -> MessageBodyUi.Encrypted
 }
 
 /**

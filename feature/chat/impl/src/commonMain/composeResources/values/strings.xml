@@ -75,6 +75,7 @@
     <string name="chat_link_preview_dismiss">Remove link preview</string>
     <string name="chat_location">Location</string>
     <string name="chat_message_unsupported">This message needs a newer version of MetoChat.</string>
+    <string name="chat_message_encrypted">Encrypted message</string>
     <string name="chat_error_too_many_files">You can attach up to %1$d files at once.</string>
     <string name="chat_error_file_too_large">Files can be at most %1$s.</string>
     <string name="chat_error_video_too_large_as_picked">This video is over %1$s, the most one message can carry, and this device cannot make it smaller. Pick a smaller video or send it from a phone.</string>

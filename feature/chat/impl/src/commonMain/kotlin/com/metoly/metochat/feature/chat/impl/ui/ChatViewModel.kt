@@ -14,6 +14,7 @@ import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.domain.message.TypingTimings
+import com.metoly.metochat.core.domain.message.usecase.SealedTimelineOpener
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationError
@@ -457,6 +458,21 @@ internal class ChatViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
     /**
+     * Opens the sealed rows of this chat (ADR 0048 §2.3). Decryption is stateless and repeatable
+     * — there is no ratchet state to burn — so the opener keeps what it opened and returns the
+     * same plaintext on every later emission of the timeline.
+     *
+     * A failure is reported once per row and the row stays sealed; the bubble says so instead of
+     * pretending the message is unreadable by this version.
+     */
+    private val sealedTimeline = SealedTimelineOpener(
+        decryptMessage = { messageId -> useCases.decryptMessage(messageId) },
+        onFailure = { messageId, error ->
+            _effects.trySend(ChatEffect.ShowDecryptionError(messageId.value, error))
+        },
+    )
+
+    /**
      * A state flow rather than `onStart { emit(MessagesState()) }`. When the streams restart after
      * the screen was away (media viewer, app in the background), the chat keeps showing its
      * messages instead of flashing the loading placeholder, which would also recreate the list
@@ -471,7 +487,9 @@ internal class ChatViewModel(
                 groupMembers,
             ) { readAt, senderNames, mentionNames, members ->
                 val zone = timeZone()
-                val decrypted = decryptTimeline(timeline)
+                // Every sealed row this device can open, opened once per ciphertext (ADR 0048):
+                // the chat draws plaintext, and a row nobody can open stays visibly sealed.
+                val decrypted = sealedTimeline.open(timeline)
                 MessagesState(
                     isLoaded = timeline.isLoaded,
                     items = buildChatItems(
@@ -490,50 +508,6 @@ internal class ChatViewModel(
         }
         .flowOn(mappingDispatcher)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), MessagesState())
-
-    /**
-     * Plaintext of the messages decrypted on this screen, keyed by message id and ciphertext.
-     *
-     * Decryption is stateless and repeatable (ADR 0048 — no ratchet state to burn), so this cache
-     * is an optimisation: every emission of the timeline re-runs the mapping, and only a new
-     * ciphertext (an edit or a resend) is worth another pass. Keying on the ciphertext is what
-     * keeps a *replaced* row from showing the previous plaintext.
-     */
-    private val decryptedContents = mutableMapOf<String, Pair<String, MessageContent>>()
-
-    /** Messages whose decryption already failed, so the failure is reported once, not per emission. */
-    private val reportedDecryptionFailures = mutableSetOf<String>()
-
-    /** Decrypts every [MessageContent.Encrypted] message off the main thread; failures keep ciphertext. */
-    private suspend fun decryptTimeline(timeline: MessageTimeline): MessageTimeline {
-        var changed = false
-        val decryptedMessages = timeline.messages.map { message ->
-            val content = message.content
-            if (content !is MessageContent.Encrypted) return@map message
-
-            val cached = decryptedContents[message.id.value]
-            if (cached != null && cached.first == content.ciphertext) {
-                return@map message.copy(content = cached.second)
-            }
-
-            when (val result = useCases.decryptMessage(message.id)) {
-                is AppResult.Success -> {
-                    changed = true
-                    decryptedContents[message.id.value] = content.ciphertext to result.data
-                    message.copy(content = result.data)
-                }
-                is AppResult.Failure -> {
-                    if (reportedDecryptionFailures.add(message.id.value)) {
-                        _effects.trySend(ChatEffect.ShowDecryptionError(message.id.value, result.error))
-                    }
-                    // A failed row stays encrypted; it is retried when its ciphertext changes.
-                    if (cached != null) decryptedContents.remove(message.id.value)
-                    message
-                }
-            }
-        }
-        return if (changed) timeline.copy(messages = decryptedMessages.toImmutableList()) else timeline
-    }
 
     private val peerId: Flow<UserId?> = conversation
         .map { (it as? ConversationState.Loaded)?.preview?.peer?.id }
