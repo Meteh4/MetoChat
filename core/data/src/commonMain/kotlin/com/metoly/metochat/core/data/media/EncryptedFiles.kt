@@ -81,6 +81,14 @@ internal object EncryptedFiles {
         return written
     }
 
+    /**
+     * Writes [bytes] to [sink]. A [RawSink] takes a [Buffer] **and** the number of bytes to move out
+     * of it (`write(source, byteCount)`), so the count is the size of what was just put in.
+     */
+    private fun RawSink.writeBytes(bytes: ByteArray) {
+        write(Buffer().apply { write(bytes) }, bytes.size.toLong())
+    }
+
     private fun writeChunk(
         crypto: CryptoPlatform,
         key: FileKey,
@@ -89,7 +97,7 @@ internal object EncryptedFiles {
         sink: RawSink,
     ): Long {
         val sealed = crypto.sealFileChunk(key, index, plaintext)
-        sink.write(Buffer().apply { write(sealed) })
+        sink.writeBytes(sealed)
         return sealed.size.toLong()
     }
 
@@ -101,7 +109,7 @@ internal object EncryptedFiles {
         sink: RawSink,
     ): Long {
         val plaintext = crypto.openFileChunk(key, index, ciphertext)
-        sink.write(Buffer().apply { write(plaintext) })
+        sink.writeBytes(plaintext)
         return plaintext.size.toLong()
     }
 }
