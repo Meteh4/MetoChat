@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.message
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.getOrNull
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
@@ -15,6 +16,7 @@ import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
 import com.metoly.metochat.core.data.fake.ImmediateTransactions
+import com.metoly.metochat.core.data.media.EncryptedFiles
 import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.media.NoVideoTranscoder
 import com.metoly.metochat.core.data.media.VideoDetails
@@ -38,9 +40,11 @@ import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessagePollOption
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlin.test.Test
@@ -63,6 +67,9 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.Buffer
+import kotlinx.io.RawSink
+import kotlinx.io.readByteArray
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfflineFirstMessageRepositoryTest {
@@ -471,6 +478,81 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(MessageKindDto.MULTI_IMAGE, request.kind)
         assertEquals(listOf("0.jpg", "1.jpg", "2.jpg"), request.attachments.map { it.path.substringAfterLast('/') })
         assertEquals(3, (latest.messages.single().content as MessageContent.MultiImage).images.size)
+        assertTrue(files.files.keys.none { it.startsWith(files.outboxDirectory("client-1")) })
+    }
+
+    /**
+     * The whole point of ADR 0048 §2.6: in an encrypted chat the photo does not go to Storage as a
+     * photo. The object is ciphertext under a neutral type, and the only thing that can open it —
+     * the key — travels inside the sealed message, which is verified here by decrypting the sent
+     * row as the peer would.
+     */
+    @Test
+    fun aPhotoInAnEncryptedChatIsUploadedAsCiphertextAndOpensWithTheSealedKey() = runTest {
+        val peerKeyPair = cryptoPlatform.generateIdentityKeyPair()
+        val peer = CryptoPlatform()
+        peer.importKeyBundle(
+            """{"version":1,"deviceId":"peer-device","publicKey":"${peerKeyPair.publicKey}",""" +
+                """"privateKey":"${peerKeyPair.privateKey}","createdAt":"2026-10-26T00:00:00Z"}""",
+        )
+        // A pinned peer key is what makes a conversation E2EE; no network is involved.
+        metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + conversationId.value, peerKeyPair.publicKey))
+
+        val repository = repository()
+        observe(repository)
+        val photo = ByteArray(200) { index -> index.toByte() }
+        files.files["picked/1.jpg"] = photo
+
+        repository.sendMessage(
+            conversationId,
+            MessageDraft.Images(listOf(LocalFile("picked/1.jpg", "1.jpg", photo.size.toLong(), "image/jpeg"))),
+        )
+        runCurrent()
+
+        // Storage holds something that is not the photo, under a type that names nothing.
+        val path = media.uploadedPaths.single()
+        assertEquals("application/octet-stream", media.uploadedTypes.single())
+        val stored = media.objects.getValue(path)
+        assertFalse(stored.contentEquals(photo))
+        // One GCM tag per chunk, and nothing else: the size gives away no more than that.
+        assertTrue(stored.size >= photo.size + 16)
+
+        // The row the server keeps is ciphertext.
+        val sent = remote.stored.single()
+        assertTrue(sent.isEncrypted)
+        assertNull(sent.body)
+
+        // The peer opens it exactly as the app would, and finds the object plus the key.
+        val plaintext = peer.decryptSession(
+            EncryptedMessage(
+                ciphertext = assertNotNull(sent.ciphertext),
+                nonce = assertNotNull(sent.nonce),
+                senderKeyId = assertNotNull(sent.senderKeyId),
+            ),
+            expectedSenderKeys = null,
+        )
+        val content = SealedContent.decode(plaintext)
+        val image = assertNotNull(content as? MessageContent.Image)
+        val source = assertNotNull(image.image.source as? MediaSource.Remote)
+        assertEquals(path, source.path)
+        val fileKey = assertNotNull(source.key, "the key has to travel inside the sealed content")
+
+        // Only that key opens the stored object, and it yields the original bytes.
+        val opened = Buffer()
+        EncryptedFiles.open(
+            crypto = cryptoPlatform,
+            key = fileKey,
+            source = Buffer().apply { write(stored) },
+            sink = object : RawSink {
+                override fun write(source: Buffer, byteCount: Long) = opened.write(source, byteCount)
+                override fun flush() = Unit
+                override fun close() = Unit
+            },
+        )
+        assertTrue(opened.readByteArray().contentEquals(photo))
+
+        // The ciphertext scratch copy is gone; the picked file stays for the outgoing bubble only
+        // until the message is stored, and the work directory is cleaned with it.
         assertTrue(files.files.keys.none { it.startsWith(files.outboxDirectory("client-1")) })
     }
 

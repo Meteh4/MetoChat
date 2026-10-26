@@ -19,7 +19,11 @@ What it demonstrates, in order:
    info = "MetoChat E2EE v1 message", 32)``.
 4. ``header = len(ephemeralPublic) || ephemeralPublic || len(senderPublic) || senderPublic`` is the
    AES-GCM associated data, and the payload is ``AES-256-GCM(key, iv, plaintext, header)``.
-5. ``sender_key_id`` is ``SHA-256(senderPublic)`` in upper-case hex, truncated to 32 characters.
+5. Before it sits the sender's own copy, sealed with a key only the sender can derive:
+   ``HKDF-SHA256(ECDH(sender, sender), salt = iv, info = "MetoChat E2EE v1 self copy", 44)``, the
+   first 32 bytes as key and the last 12 as IV. That is what lets the sender read its own message
+   back from the server, on any installation holding the restored identity.
+6. ``sender_key_id`` is ``SHA-256(senderPublic)`` in upper-case hex, truncated to 32 characters.
 """
 
 import base64
@@ -33,6 +37,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 INFO = b"MetoChat E2EE v1 message"
+SELF_INFO = b"MetoChat E2EE v1 self copy"
 # Fixed inputs so the vectors are reproducible; no real device ever uses these keys.
 RECEIVER_PRIVATE = bytes.fromhex(
     "1111111111111111111111111111111111111111111111111111111111111111"
@@ -69,6 +74,14 @@ def message_key(ikm: bytes, iv: bytes) -> bytes:
     return HKDF(algorithm=hashes.SHA256(), length=32, salt=iv, info=INFO).derive(ikm)
 
 
+def self_material(sender_private, sender_public: bytes, iv: bytes) -> tuple:
+    """The sender's own-copy key and IV: key || iv of 44 bytes from its self-DH."""
+    material = HKDF(algorithm=hashes.SHA256(), length=44, salt=iv, info=SELF_INFO).derive(
+        ecdh(sender_private, sender_public)
+    )
+    return material[:32], material[32:]
+
+
 def length_prefixed(raw: bytes) -> bytes:
     return struct.pack(">H", len(raw)) + raw
 
@@ -82,8 +95,10 @@ def seal(receiver_public: bytes, sender_private, sender_public: bytes, ephemeral
     header = length_prefixed(ephemeral_public) + length_prefixed(sender_public)
     key = message_key(ikm, IV)
     payload = AESGCM(key).encrypt(IV, PLAINTEXT, header)
+    self_key, self_iv = self_material(sender_private, sender_public, IV)
+    self_copy = AESGCM(self_key).encrypt(self_iv, PLAINTEXT, header)
     return {
-        "ciphertext": b64url(header + payload),
+        "ciphertext": b64url(header + length_prefixed(self_copy) + payload),
         "nonce": b64url(IV),
         "sender_key_id": fingerprint(sender_public),
     }
@@ -96,13 +111,15 @@ def open_sealed(sealed: dict, receiver_private, sender_public: bytes) -> bytes:
     rest = raw[2 + ephemeral_size:]
     (sender_size,) = struct.unpack(">H", rest[:2])
     header_sender = rest[2:2 + sender_size]
-    payload = rest[2 + sender_size:]
     if header_sender != sender_public:
         raise ValueError("sender key mismatch")
     header = raw[:2 + ephemeral_size] + length_prefixed(header_sender)
+    (self_size,) = struct.unpack(">H", rest[2 + sender_size:4 + sender_size])
+    payload = rest[4 + sender_size + self_size:]
+    iv = base64.urlsafe_b64decode(sealed["nonce"] + "==")
     ikm = ecdh(receiver_private, header_sender) + ecdh(receiver_private, ephemeral_public)
-    key = message_key(ikm, base64.urlsafe_b64decode(sealed["nonce"] + "=="))
-    return AESGCM(key).decrypt(base64.urlsafe_b64decode(sealed["nonce"] + "=="), payload, header)
+    key = message_key(ikm, iv)
+    return AESGCM(key).decrypt(iv, payload, header)
 
 
 def main() -> None:
@@ -123,6 +140,18 @@ def main() -> None:
         raise AssertionError("a tampered ciphertext must not open")
     except Exception:
         pass
+
+    # 2b. The sender's own copy opens with the key only the sender can derive.
+    raw = base64.urlsafe_b64decode(sealed["ciphertext"] + "=" * (-len(sealed["ciphertext"]) % 4))
+    (ephemeral_size,) = struct.unpack(">H", raw[:2])
+    rest = raw[2 + ephemeral_size:]
+    (sender_size,) = struct.unpack(">H", rest[:2])
+    sender_key = rest[2:2 + sender_size]
+    (self_size,) = struct.unpack(">H", rest[2 + sender_size:4 + sender_size])
+    self_copy = rest[4 + sender_size:4 + sender_size + self_size]
+    header = raw[:2 + ephemeral_size] + length_prefixed(sender_key)
+    self_key, self_iv = self_material(sender_private, sender_public, IV)
+    assert AESGCM(self_key).decrypt(self_iv, self_copy, header) == PLAINTEXT
 
     # 3. The ephemeral term is what makes each ciphertext unique: sealing twice differs.
     again = seal(receiver_public, sender_private, sender_public, ephemeral_private, ephemeral_public)

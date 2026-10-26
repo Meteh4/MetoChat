@@ -64,6 +64,37 @@ public class CryptoInteropTest {
         assertContentEquals(plaintext, opened)
     }
 
+    /**
+     * The sender has to be able to read the message it just sent back from the server row, where it
+     * only exists as ciphertext sealed for the peer.
+     */
+    @Test
+    public fun aDeviceOpensItsOwnSentMessage() = runTest {
+        val alice = device()
+        val bob = device()
+        val sealed = alice.encryptSession(bob.identityOrNull()!!.publicKey, "my own words".encodeToByteArray())
+
+        // The conversation is pinned to Bob's key; that pin must not block Alice's own copy.
+        val opened = alice.decryptSession(
+            sealed,
+            expectedSenderKeys = listOf(bob.identityOrNull()!!.publicKey),
+        )
+        assertEquals("my own words", opened.decodeToString())
+    }
+
+    @Test
+    public fun theSendersCopySurvivesARestoreOnAnotherDevice() = runTest {
+        val alice = device()
+        val bob = device()
+        val sealed = alice.encryptSession(bob.identityOrNull()!!.publicKey, "still mine".encodeToByteArray())
+
+        // A reinstall: the identity comes back from the backup, the conversation's pin does not.
+        val restored = CryptoPlatform()
+        restored.importKeyBundle(alice.exportKeyBundle())
+
+        assertEquals("still mine", restored.decryptSession(sealed).decodeToString())
+    }
+
     @Test
     public fun decrypt_isRepeatable() = runTest {
         val alice = device()
@@ -296,7 +327,8 @@ public class CryptoInteropTest {
         const val VECTOR_CIPHERTEXT =
             "AEEEUadYCDOJjqGxg8vXNQpAmQeMbvHB4Y6XDNdoMDXyXn0BEFInErC1p8_wgWhUhphKlOaDHtrEbnNg-p2D" +
                 "SnqBoQBBBNZak5d8qj0bCBhS_1ennkZfFmBXcwS66tUF3TpIWJzzUBheiVNy32Ih6joTdVfkc_3bZ1XwW9UHw8U" +
-                "z_OnJEoUxVXRIqNmc01VOWp7RA66zhBSbiBqumfrmEKoAAo_2gkwNiSA84ZKUKjBd2qL2tWnSaGA_KH16L-I"
+                "z_OnJEoUAOfdWUN1KFV5DboQuMO0fAITAF1cgYMNdda9xnhusCNRHZ-aOqVy5cmD_lAd_bCN_b21DmYSopUBu7TFVd" +
+                "Eio2ZzTVU5antEDrrOEFJuIGq6Z-uYQqgACj_aCTA2JIDzhkpQqMF3aova1adJoYD8ofXov4g"
         const val VECTOR_NONCE = "AAECAwQFBgcICQoL"
         const val VECTOR_SENDER_KEY_ID = "6FC66A90486171CA69B512BE185D66A7"
     }

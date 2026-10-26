@@ -51,10 +51,16 @@ import kotlinx.serialization.json.Json
  * The wire format of one [EncryptedMessage]:
  *
  * ```
- * ciphertext = base64url( len‖ephemeralPublic  ‖ len‖senderPublic ‖ AES-256-GCM(key, iv, plaintext) )
+ * ciphertext = base64url( len‖ephemeralPublic ‖ len‖senderPublic
+ *                         ‖ len‖selfCopy ‖ AES-256-GCM(key, iv, plaintext) )
  * nonce      = base64url(iv, 12 bytes)
  * senderKeyId= fingerprint(senderPublic)
  * ```
+ *
+ * `selfCopy` is the same plaintext sealed under a key only this identity can derive
+ * (`ECDH(my private, my public)`), so the sender can read its own message back from the stored row
+ * and keep doing so after restoring the identity elsewhere. The recipient can open the message
+ * without it.
  *
  * The header is passed to AES-GCM as associated data, so a tampered header fails authentication.
  *
@@ -166,8 +172,16 @@ public class CryptoPlatform(
             )
             val key = CryptoPrimitives.hkdf(ikm, salt = iv, info = MESSAGE_INFO, sizeBytes = KEY_SIZE)
             val payload = CryptoPrimitives.seal(key, iv, plaintext, header)
+            // A copy only this identity can open, so the sender can read its own message from the
+            // stored row — including after a restore on another device (ADR 0048 §2.3).
+            val selfCopy = CryptoPrimitives.seal(
+                key = selfKey(identity, iv),
+                iv = selfIv(identity, iv),
+                plaintext = plaintext,
+                associatedData = header,
+            )
             EncryptedMessage(
-                ciphertext = Bytes.encode(Bytes.concat(header, payload)),
+                ciphertext = Bytes.encode(Bytes.concat(header, Bytes.lengthPrefixed(selfCopy), payload)),
                 nonce = Bytes.encode(iv),
                 senderKeyId = identity.keyId,
             )
@@ -199,7 +213,10 @@ public class CryptoPlatform(
             val (senderPublic, payload) = Bytes.splitLengthPrefixed(afterEphemeral)
                 ?: throw CryptoException(CryptoError.DecryptionFailed)
 
-            if (expectedSenderKeys != null && expectedSenderKeys.isNotEmpty() &&
+            // A message this device sealed itself is not "somebody else's key": the sender reads
+            // its own copy, so the pin of the conversation does not apply to it.
+            val mine = isSameKey(publicKeyOf(identity), senderPublic)
+            if (!mine && expectedSenderKeys != null && expectedSenderKeys.isNotEmpty() &&
                 expectedSenderKeys.none { expected -> isSameKey(expected, senderPublic) }
             ) {
                 throw CryptoException(CryptoError.KeyUntrusted)
@@ -218,12 +235,22 @@ public class CryptoPlatform(
                 Bytes.lengthPrefixed(ephemeralPublic),
                 Bytes.lengthPrefixed(senderPublic),
             )
-            val ikm = Bytes.concat(
-                CryptoPrimitives.sharedSecret(privateKeyOf(identity), senderPublic),
-                CryptoPrimitives.sharedSecret(privateKeyOf(identity), ephemeralPublic),
-            )
-            val key = CryptoPrimitives.hkdf(ikm, salt = iv, info = MESSAGE_INFO, sizeBytes = KEY_SIZE)
-            CryptoPrimitives.open(key, iv, payload, header)
+            if (mine) {
+                // The copy the sender wrote for itself; the payload sealed for the peer needs the
+                // peer key, which a second installation may not even have.
+                val (selfCopy, _) = Bytes.splitLengthPrefixed(payload)
+                    ?: throw CryptoException(CryptoError.DecryptionFailed)
+                CryptoPrimitives.open(selfKey(identity, iv), selfIv(identity, iv), selfCopy, header)
+            } else {
+                val (_, sealedPayload) = Bytes.splitLengthPrefixed(payload)
+                    ?: throw CryptoException(CryptoError.DecryptionFailed)
+                val ikm = Bytes.concat(
+                    CryptoPrimitives.sharedSecret(privateKeyOf(identity), senderPublic),
+                    CryptoPrimitives.sharedSecret(privateKeyOf(identity), ephemeralPublic),
+                )
+                val key = CryptoPrimitives.hkdf(ikm, salt = iv, info = MESSAGE_INFO, sizeBytes = KEY_SIZE)
+                CryptoPrimitives.open(key, iv, sealedPayload, header)
+            }
         } catch (error: CryptoException) {
             throw error
         } catch (error: Exception) {
@@ -364,6 +391,26 @@ public class CryptoPlatform(
         } catch (error: Exception) {
             throw CryptoException(CryptoError.DecryptionFailed)
         }
+    }
+
+    /**
+     * The key of the sender's own copy of a message.
+     *
+     * It comes from the identity's own key pair — `ECDH(my private, my public)` — so the sender can
+     * recompute it for any message it ever sealed, on any installation holding the restored
+     * identity, without the conversation's peer key. Nobody else can: the peer never sees this
+     * private half.
+     */
+    private fun selfKey(identity: DeviceIdentity, iv: ByteArray): ByteArray =
+        selfMaterial(identity, iv).copyOfRange(0, KEY_SIZE)
+
+    /** The IV of the sender's own copy; unique per message because [iv] is. */
+    private fun selfIv(identity: DeviceIdentity, iv: ByteArray): ByteArray =
+        selfMaterial(identity, iv).copyOfRange(KEY_SIZE, KEY_SIZE + IV_SIZE)
+
+    private fun selfMaterial(identity: DeviceIdentity, iv: ByteArray): ByteArray {
+        val secret = CryptoPrimitives.sharedSecret(privateKeyOf(identity), publicKeyOf(identity))
+        return CryptoPrimitives.hkdf(secret, salt = iv, info = SELF_INFO, sizeBytes = KEY_SIZE + IV_SIZE)
     }
 
     /**
@@ -513,6 +560,7 @@ public class CryptoPlatform(
         const val TRUSTED_KEY = "e2ee_trusted_devices"
         const val MESSAGE_INFO = "MetoChat E2EE v1 message"
         const val BACKUP_INFO = "MetoChat E2EE v1 key backup"
+        const val SELF_INFO = "MetoChat E2EE v1 self copy"
         const val BACKUP_VERSION = 1
         const val IV_SIZE = 12
         const val KEY_SIZE = 32

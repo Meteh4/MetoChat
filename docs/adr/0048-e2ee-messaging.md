@@ -43,6 +43,10 @@ ss₁ = ECDH(my identity key,        peer identity key)   // authenticates the s
 ss₂ = ECDH(fresh ephemeral key,    peer identity key)   // forward secret for this message
 key = HKDF-SHA256(ss₁ ‖ ss₂, salt = iv, info = "MetoChat E2EE v1 message")
 ct  = AES-256-GCM(key, iv, plaintext, aad = header)
+
+// the sender's own copy, so it can read back what it sent:
+selfKey ‖ selfIv = HKDF-SHA256(ECDH(my identity key, my identity key),
+                               salt = iv, info = "MetoChat E2EE v1 self copy", 44 bytes)
 ```
 
 Why not a chain ratchet:
@@ -82,11 +86,17 @@ forward secrecy across a whole conversation (each message is individually forwar
    key is fetched (`get_peer_device_key`, limited to conversation participants) and pinned as
    `e2ee_peer_key:<conversationId>`. A failed fetch leaves `e2ee_pending:<conversationId>` behind;
    the next send retries inside its network-retry loop.
-3. **Send**: `stateFor(conversation)` says whether the conversation is E2EE. If it is, the text is
-   sealed (`encryptSession`) and stored with `send_encrypted_message`; a sealed copy is cached per
-   client id so a retry re-sends the same ciphertext. If it is not, the legacy `send_message` path
-   runs unchanged. **An E2EE conversation never falls back to plaintext**: an unsealable kind
-   (polls, media today) fails visibly with `MessageError.EncryptionFailed`.
+3. **Send**: `stateFor(conversation)` says whether the conversation is E2EE. If it is, the whole
+   content — text, caption, location, sticker, and the files' keys — is sealed into one envelope
+   (`SealedContent`, `encryptSession`) and stored with `send_encrypted_message`; a sealed copy is
+   cached per client id so a retry re-sends the same ciphertext. Files are sealed before they are
+   uploaded (§2.6). If the conversation is not E2EE, the legacy `send_message` path runs unchanged.
+   **An E2EE conversation never falls back to plaintext**: content that cannot be sealed (a poll,
+   a file that was uploaded in the clear) fails visibly with `MessageError.EncryptionFailed`.
+   The ciphertext also carries a copy sealed with a key derived from the sender's own key pair, so
+   the sender — and only the sender — can read the message back from the stored row, including
+   after restoring the identity on another installation; the conversation's peer pin does not
+   apply to one's own messages.
 4. **Receive**: `get_messages` returns the ciphertext columns; `DecryptMessageUseCase` decrypts off
    the main thread, checking the sender key against the pinned peer key, and the result is cached
    in memory by the ViewModel (never written back to Room as plaintext).
@@ -120,9 +130,31 @@ placement is deliberate: the E2EE key is erased together with the account data i
 
 ### 2.6 Media, push, search
 
-Unchanged from the first iteration: media messages and polls are **not** sealed yet and therefore
-fail in E2EE conversations instead of leaking; push notifications stay generic; search only sees
-plaintext conversations.
+**Files are sealed.** Every file of a message gets a random 256-bit key
+(`CryptoPlatform.newFileKey`); the bytes are chunked (4 MiB) and each chunk is sealed with
+AES-256-GCM under a nonce of `prefix(8) ‖ index(4)`, with the same index bound as associated data.
+A reordered, duplicated or truncated object therefore does not open — it does not open *wrong*.
+
+```
+storage object = AES-256-GCM(chunk₀) ‖ AES-256-GCM(chunk₁) ‖ …
+message payload = { …, "key": { key, noncePrefix, chunkSizeBytes } }   // inside the ciphertext
+```
+
+The key travels **inside the sealed message**, never to Storage, so the object is uploaded with a
+neutral `application/octet-stream` type and Storage never learns what it holds. On the reading side
+the app downloads the ciphertext, opens it into the local copy (or the cache) and only ever keeps
+the plaintext file. Consequences worth stating:
+
+- the sender's key is stored with the delivery *before* the first byte is uploaded, and is reused on
+  every retry — a key lost after the upload would leave an object nobody can read;
+- a file has no streaming URL: playback and image loading go through the decrypted local copy;
+- a poster/thumbnail is sealed like any other file;
+- **polls stay plaintext-only** (the server tallies the options, which a ciphertext does not allow),
+  and so does anything that would leave part of a message readable.
+
+Push notifications stay generic (a sealed conversation's notification carries no content). Search
+only sees plaintext conversations, and media in a notification is not decrypted (the keys live in
+the message, which is opened when the chat is).
 
 ### 2.7 Offline-first / Room
 
@@ -161,14 +193,17 @@ Exported data contains ciphertext only; plaintext is not exportable from the ser
   thread and caches the result in memory.
 - Push, search, link previews and chat-list previews degrade gracefully for encrypted content.
 - Sending in an E2EE conversation can fail (`EncryptionFailed`) where plaintext sending would not
-  have: media, polls, and a peer that has not published a key yet.
+  have: polls, and a peer that has not published a key yet.
+- Media in an E2EE conversation costs one download per file per device before it renders: the
+  object cannot be streamed, and the plain copy is what the UI is handed.
 
 ## 4. Open items
 
 - **Post-compromise security**: a per-conversation symmetric ratchet on top of the current
   construction, with persisted chain keys, if the history-replay constraint can be solved.
 - **Multi-device fan-out**: seal one message per recipient device instead of per user.
-- **Media E2EE**: seal file bytes in Storage with a per-file key carried in the message.
+- **Streaming sealed media**: the sealed object is downloaded whole before it plays; range requests
+  over a chunked AEAD would need a chunk index and a per-chunk URL.
 - **Group chats**: sender keys for the group session (schema already sketched in
   `20261112120000_e2ee_group_sessions.sql`), currently groups stay plaintext.
 - **Safety-number dialog entry point**: the dialog and `VerifySafetyNumberUseCase` exist, but no
