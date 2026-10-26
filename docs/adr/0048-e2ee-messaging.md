@@ -81,7 +81,11 @@ forward secrecy across a whole conversation (each message is individually forwar
   nothing, while a key substituted in the middle makes the two screens disagree. The chat shows the
   number behind the lock in the top bar (menu → *Safety number*); a match is recorded in the trust
   store and the lock turns accent-coloured, a mismatch leaves the dialog open saying so. Compared
-  whole — a prefix is not the number. A verification belongs to *that pair of keys*: when either
+  whole — a prefix is not the number. The comparison itself is the app's dialog (`MetoAlertDialog`,
+  R-COMP-52): the subject's lit disc, the number in one grouped block on a raised surface, the
+  app's own field under it with the mismatch in its error text, and the stack of app buttons —
+  never Material's `AlertDialog` with a `TextField`, which is what shipped first and is exactly the
+  kind of local re-invention R-COMP-55 now forbids. A verification belongs to *that pair of keys*: when either
   device gets a new identity (a reinstall, a restore from a different backup), the number changes
   and the chat reads unverified again, which is exactly the moment to compare it again.
 - One device per user is assumed: a message sealed for a peer's newest device key is not readable

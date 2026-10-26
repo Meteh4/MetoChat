@@ -763,6 +763,30 @@ val dataModule = module {
 
 ## 11. Compose Multiplatform & Material 3 Rules
 
+> **Reuse before you author (R-COMP-55).** No UI is written from scratch before the design system
+> has been searched. A new element — a dialog, a field, a tile, a chip, a button, an empty state, a
+> sheet, a piece of chrome — is built from the components that already exist (`core:designsystem`:
+> `MetoAlertDialog`, `MetoTextField`/`MetoPasswordField`, `MetoPrimaryButton`/`MetoSecondaryButton`,
+> `MetoSettingTile`, `MetoSectionCaption`, `MetoIconDisc`, `MetoEmptyState`,
+> `MetoGlassModalBottomSheet`, `MetoDropdownMenu`, `MetoFilterChip`, `MetoLabeledIconButton`,
+> `MetoErrorBanner`, the `MetoGlass*` wrappers, …) and their content slots. A new component is
+> added only when an existing one cannot be made to mean it as a parameter, a state or a
+> composition, and the PR must say what was tried and why it fell short — "it looked different",
+> "it was quicker" and "Material has it" are not answers.
+>
+> Material's widgets — `AlertDialog`, `TextField`/`OutlinedTextField`, `TextButton`/`Button`/
+> `FilledTonalButton`, `DropdownMenu`, `FilterChip`, `Slider`, `Checkbox`, `RadioButton`, `Switch`,
+> `Card`, `Snackbar`, and a `Scaffold`/`TopAppBar` used as a screen's chrome — MUST NOT appear in a
+> feature module, **not even inside a feature-local wrapper**: the wrapper is the defect, not the
+> mitigation. A screen-local helper that redraws the app's own look (a hand-built card, sheet, pill
+> or dialog) breaks the same rule. Call sites that predate the rule are debt, not precedent: new
+> code never adds one, and a file that is materially changed is brought up to the rule in the same
+> PR. On review, the PR is changed to the design-system component; it is never merged with a TODO.
+> It is checked rather than remembered: `python3 tools/design-system-reuse-check.py` fails on a new
+> Material widget in a feature module, and the files that predate the rule are counted debt inside
+> that script — the list only ever shrinks.
+> Details: [`core/designsystem/COMPONENT_RULES.md`](core/designsystem/COMPONENT_RULES.md).
+
 ### 11.1 Compose Multiplatform
 
 - All UI code is written in **`commonMain`**. Platform-specific UI is written only when unavoidable, via `expect/actual`, in the narrowest scope.
@@ -1058,6 +1082,7 @@ The following list must be ticked in every PR description:
 - [ ] No hard-coded text/colors/dimensions; Compose Resources and theme tokens are used.
 - [ ] Light/dark `@Preview`s were added.
 - [ ] New/changed reusable components follow `core/designsystem/COMPONENT_RULES.md` (R-COMP-*), including its Definition of Done; feature modules use the design-system component instead of a local re-implementation.
+- [ ] The design system was searched before any UI was written (R-COMP-55): existing components and their slots are used, no Material widget appears in a feature — directly or behind a local wrapper — and a genuinely new component is justified in the PR.
 - [ ] Visible state changes are animated with `MaterialTheme.motionScheme` specs and do not replay on scroll (R-MOT-*).
 - [ ] Permissions are asked at the moment of use, with an explanation, a settings path after refusal, and a permission-free fallback (R-PERM-*).
 - [ ] Actions give perceivable feedback through `MetoHaptics` and typed toasts (`MetoToastKind`), are safe against double taps, and follow platform conventions (R-FB-*).
