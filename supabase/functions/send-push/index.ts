@@ -119,7 +119,7 @@ async function handleMessage(
 
   const messages = await rest.select<MessageRow>("messages", {
     id: `eq.${messageId}`,
-    select: "id,conversation_id,sender_id,kind,body,location_label,created_at,deleted_at",
+    select: "id,conversation_id,sender_id,kind,body,location_label,created_at,deleted_at,is_encrypted",
     limit: "1",
   });
   const message = messages[0];
@@ -247,6 +247,9 @@ async function handleMessage(
  * skip the query; a failure only costs the picture, never the notification.
  */
 async function loadFirstAttachment(rest: RestClient, message: MessageRow): Promise<AttachmentRow | null> {
+  // A sealed message has no picture to show (ADR 0048 §2.6): its files are ciphertext, so the row
+  // is not even read — one query less, and no path that an app could try to fetch unkeyed.
+  if (message.is_encrypted) return null;
   if (!["image", "multi_image", "video", "sticker"].includes(message.kind)) return null;
   try {
     const attachments = await rest.select<AttachmentRow>("message_attachments", {

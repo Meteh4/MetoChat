@@ -173,8 +173,12 @@ the plaintext file. Consequences worth stating:
   and so does anything that would leave part of a message readable.
 
 Push notifications stay generic: the notification text is built from the message row, which for a
-sealed message holds no readable content, and no picture is attached to it — the server never sees
-a poster or a photo it could show. The chat list names such a row ("Encrypted message") instead of
+sealed message holds no readable content, and **no picture is attached to it** — the server never
+sees a poster or a photo it could show. That is enforced where the push is built, not merely where
+it is drawn: `send-push` selects `is_encrypted` and both `loadFirstAttachment` (one query fewer) and
+`notificationAttachment` (`_shared/content.ts`) answer `null` for a sealed row, because the object
+behind `storage_path`/`thumbnail_path` is ciphertext — a panel would render garbage and the app
+would cache a file it cannot read. The chat list names such a row ("Encrypted message") instead of
 showing an empty line.
 
 Two features are *turned off* in an encrypted chat rather than degraded, because both hand content

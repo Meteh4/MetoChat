@@ -20,6 +20,11 @@ export interface MessageRow {
   location_label: string | null;
   created_at: string;
   deleted_at: string | null;
+  /**
+   * An E2EE row (ADR 0048): the content is ciphertext, and so are the files it points at. Nothing
+   * of it is readable here — not the body, and not the images below.
+   */
+  is_encrypted?: boolean | null;
 }
 
 export interface ConversationRow {
@@ -144,6 +149,11 @@ export function notificationAttachment(
   previewEnabled: boolean,
 ): NotificationAttachment | null {
   if (!previewEnabled || !attachment || attachment.message_id !== message.id) return null;
+  // A sealed message's "photo" is AES-GCM ciphertext: the panel would draw garbage, and fetching
+  // it into the notification cache would copy a file this device cannot read anyway. An E2EE
+  // message therefore never names one — its files are opened only from inside the app, with the
+  // key that travels in the sealed content (ADR 0048 §2.6).
+  if (message.is_encrypted) return null;
   switch (message.kind) {
     case "image":
     case "multi_image":

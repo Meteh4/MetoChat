@@ -7,10 +7,11 @@ import kotlin.concurrent.Volatile
 import kotlin.time.Clock
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.builtins.ListSerializer
-import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.serializer
 
 /**
  * The E2EE boundary of MetoChat (ADR 0048).
@@ -102,10 +103,12 @@ public class CryptoPlatform(
             keyStore.write(IDENTITY_KEY, json.encodeToString(DeviceIdentity.serializer(), fresh))
         }
 
+        // An unreadable trust list is *not* an error: trust is user state, and a damaged value must
+        // degrade to "nothing verified yet" rather than to "everything trusted".
         trustedFingerprints = keyStore.read(TRUSTED_KEY)
             ?.let { value -> runCatching { json.decodeFromString(TRUSTED_LIST, value) }.getOrNull() }
-            ?.toSet()
             .orEmpty()
+            .toSet()
 
         cachedIdentity = identity
         identity
@@ -215,7 +218,7 @@ public class CryptoPlatform(
 
             // A message this device sealed itself is not "somebody else's key": the sender reads
             // its own copy, so the pin of the conversation does not apply to it.
-            val mine = isSameKey(publicKeyOf(identity), senderPublic)
+            val mine = publicKeyOf(identity).contentEquals(senderPublic)
             if (!mine && expectedSenderKeys != null && expectedSenderKeys.isNotEmpty() &&
                 expectedSenderKeys.none { expected -> isSameKey(expected, senderPublic) }
             ) {
@@ -324,10 +327,13 @@ public class CryptoPlatform(
     }
 
     /**
-     * The secret half of this device: its identity and one unused prekey, as a JSON bundle.
+     * The secret half of this device — the identity key pair — as a JSON bundle.
      *
-     * This is the only place the private key leaves the device, and it does so encrypted — the
-     * caller seals the bundle under the user's backup password before it is stored.
+     * The bundle holds exactly what a restore needs, and nothing else: the protocol never asks for
+     * a prekey (a message is sealed against the peer's *identity* key with a fresh ephemeral key,
+     * see the class docs), so keeping an unused prekey in here would only widen the blob that has
+     * to be protected. This is the only place the private key leaves the device, and it does so
+     * encrypted — the caller seals the bundle under the user's backup password before it is stored.
      */
     public suspend fun exportKeyBundle(): String {
         val identity = ensureIdentity()
@@ -336,7 +342,6 @@ public class CryptoPlatform(
             publicKey = identity.publicKey,
             privateKey = identity.privateKey,
             createdAt = identity.createdAt,
-            preKey = generatePreKey(signed = true),
         )
         return json.encodeToString(KeyBundle.serializer(), bundle)
     }
@@ -570,7 +575,15 @@ public class CryptoPlatform(
         }
     }
 
-    /** The stored form of the device identity plus its prekey (the backup payload). */
+    /**
+     * The stored form of the device identity (the backup payload).
+     *
+     * Every field is a `String`/`Int` on purpose: the payload is the one object that has to survive
+     * a restore *before* any of this module's own state exists, so it stays free of nested types
+     * whose serializers would have to resolve inside a private nested class. Unknown keys are
+     * ignored on decode, so bundles written by an older build (which also carried a prekey) still
+     * restore.
+     */
     @Serializable
     private data class KeyBundle(
         val version: Int = BACKUP_VERSION,
@@ -578,7 +591,6 @@ public class CryptoPlatform(
         val publicKey: String,
         val privateKey: String,
         val createdAt: String,
-        val preKey: PreKey? = null,
     )
 
     private companion object {
@@ -604,6 +616,9 @@ public class CryptoPlatform(
         const val NONCE_PREFIX_SIZE = 8
         const val FILE_TAG_SIZE = 16L
 
-        val TRUSTED_LIST = ListSerializer(serializer<String>())
+        // The explicit type is the point: the trust list is the only place this file needs a
+        // serializer it does not get from a `@Serializable` companion, and an untyped `val` here
+        // made every use of it (`decodeFromString`, `encodeToString`) fail to infer.
+        val TRUSTED_LIST: KSerializer<List<String>> = ListSerializer(serializer<String>())
     }
 }
