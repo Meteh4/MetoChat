@@ -8,11 +8,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
@@ -27,12 +25,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalClipboard
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoEmptyState
 import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicator
@@ -44,6 +38,7 @@ import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoQrCodeColors
+import com.metoly.metochat.core.ui.qrcode.MetoQrCode
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
@@ -66,7 +61,6 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 
-private const val QUIET_ZONE_MODULES = 4
 private const val PANE_LOADING = 0
 private const val PANE_CODE = 1
 private const val PANE_UNAVAILABLE = 2
@@ -201,13 +195,10 @@ private fun MyQrCodeCard(
             color = MetoQrCodeColors.Background,
             shadowElevation = MetoSpacing.xs,
         ) {
-            QrCodeImage(
-                qr = qr,
-                description = stringResource(Res.string.my_qr_code_description, handle),
-                modifier = Modifier
-                    .widthIn(max = MetoSpacing.qrCodeSize)
-                    .fillMaxWidth()
-                    .aspectRatio(1f),
+            MetoQrCode(
+                matrixSize = qr.size,
+                darkModules = qr.darkModules,
+                contentDescription = stringResource(Res.string.my_qr_code_description, handle),
             )
         }
         Surface(
@@ -232,39 +223,6 @@ private fun MyQrCodeCard(
                 text = stringResource(Res.string.my_qr_action_share),
                 onClick = onShare,
                 icon = { Icon(painterResource(MetoIcons.Share), contentDescription = null) },
-            )
-        }
-    }
-}
-
-/** Draws a QR symbol with an opaque four-module quiet zone; theme and glass never tint the code. */
-@Composable
-private fun QrCodeImage(qr: QrCodeUi, description: String, modifier: Modifier = Modifier) {
-    Canvas(
-        modifier = modifier.semantics { contentDescription = description },
-    ) {
-        drawRect(MetoQrCodeColors.Background)
-        val canvasSize = size.minDimension.toInt()
-        val layout = qrCodePixelLayout(
-            canvasSize = canvasSize,
-            matrixSize = qr.size,
-            quietZoneModules = QUIET_ZONE_MODULES,
-        ) ?: return@Canvas
-        // Keep every edge on an integer physical pixel. The Canvas is square in production, while
-        // these insets also keep the symbol centred if a test or preview gives it unequal sides.
-        val horizontalInset = (size.width.toInt() - canvasSize) / 2
-        val verticalInset = (size.height.toInt() - canvasSize) / 2
-        val moduleSize = layout.moduleSize.toFloat()
-        for (index in qr.darkModules) {
-            val x = index % qr.size
-            val y = index / qr.size
-            drawRect(
-                color = MetoQrCodeColors.Foreground,
-                topLeft = Offset(
-                    x = (horizontalInset + layout.moduleOffset(x)).toFloat(),
-                    y = (verticalInset + layout.moduleOffset(y)).toFloat(),
-                ),
-                size = Size(moduleSize, moduleSize),
             )
         }
     }

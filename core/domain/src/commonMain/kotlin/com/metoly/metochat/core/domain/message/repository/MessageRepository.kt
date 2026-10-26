@@ -85,6 +85,13 @@ public interface MessageRepository {
      * database only (R-OFF-1): an action is offered on a message the user is looking at, which is a
      * message this device has stored.
      */
+    /**
+     * The peer device keys (Base64) [conversationId] is pinned to, or an empty list for a legacy
+     * plaintext conversation (ADR 0048). Decryption uses them to refuse a message sealed by a key
+     * the conversation was not pinned to.
+     */
+    public suspend fun e2eePeerKeys(conversationId: ConversationId): List<String> = emptyList()
+
     public suspend fun storedMessage(messageId: MessageId): Message?
 
     /**

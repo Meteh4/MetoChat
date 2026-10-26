@@ -7,6 +7,7 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.common.keepListening
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesRepository
@@ -53,6 +54,12 @@ internal class RealtimeInAppNotificationCenter(
     private val liveUpdates: LiveUpdatesRepository,
     preferences: NotificationRepository,
     private val decider: InAppNotificationDecider,
+    /**
+     * Opens the newest message of an E2EE conversation (ADR 0048 §2.10). The server holds only
+     * ciphertext, so without this the banner and the desktop notification would be the one place
+     * in the app where a sealed message has no text — while the chat list right behind it does.
+     */
+    private val sealedPreviews: SealedPreviewOpener,
     private val clock: Clock,
     private val messaging: PushMessaging,
     applicationScope: CoroutineScope,
@@ -126,7 +133,7 @@ internal class RealtimeInAppNotificationCenter(
             .onFailure { error -> log.w(error) { "Fetching the chats for an in-app notification failed" } }
             .getOrNull()
             ?: return
-        val fresh = snapshot.map { it.toDomain() }
+        val fresh = snapshot.map { row -> sealedPreviews.open(row.toDomain()) }
         val announcements = decider.decide(
             snapshot = fresh,
             userId = userId,

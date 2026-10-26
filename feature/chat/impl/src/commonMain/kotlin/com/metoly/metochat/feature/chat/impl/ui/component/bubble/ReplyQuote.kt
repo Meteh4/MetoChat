@@ -148,7 +148,7 @@ private fun MessageKind.label(): String = stringResource(
         MessageKind.Poll -> Res.string.chat_reply_poll
         MessageKind.System -> Res.string.chat_reply_unsupported
         MessageKind.Deleted -> Res.string.chat_reply_deleted
-        MessageKind.Unsupported -> Res.string.chat_reply_unsupported
+        MessageKind.Unsupported, MessageKind.Encrypted -> Res.string.chat_reply_unsupported
     },
 )
 
@@ -163,5 +163,5 @@ private fun MessageKind.icon(): DrawableResource? = when (this) {
     MessageKind.Poll -> MetoIcons.CheckCircle
     MessageKind.System -> null
     MessageKind.Deleted -> MetoIcons.Block
-    MessageKind.Text, MessageKind.Unsupported -> null
+    MessageKind.Text, MessageKind.Unsupported, MessageKind.Encrypted -> null
 }

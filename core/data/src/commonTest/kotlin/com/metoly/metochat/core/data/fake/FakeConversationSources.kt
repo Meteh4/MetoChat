@@ -27,6 +27,8 @@ internal class FakeConversationDao : ConversationDao {
 
     val rows = MutableStateFlow<Map<String, ConversationEntity>>(emptyMap())
 
+    override suspend fun get(id: String): ConversationEntity? = rows.value[id]
+
     /** Seeds one stored conversation, with only what a list reads filled in. */
     fun store(
         id: String,
@@ -166,7 +168,16 @@ internal class FakeConversationRemote(
 
     override suspend fun fetchConversation(conversationId: String): ConversationPreviewDto? = null
 
-    override suspend fun createDirectConversation(friendId: String): String = error("Not used")
+    /** The id [createDirectConversation] answers with; the E2EE designation test uses it. */
+    var createdConversationId: String = "created-chat"
+
+    /** The peer of every [createDirectConversation] call, in order. */
+    val createDirectCalls: MutableList<String> = mutableListOf()
+
+    override suspend fun createDirectConversation(friendId: String): String {
+        createDirectCalls += friendId
+        return createdConversationId
+    }
 
     override suspend fun deleteConversation(conversationId: String) {
         deleteCalls += conversationId

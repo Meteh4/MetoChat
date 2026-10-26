@@ -8,6 +8,8 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             implementation(projects.feature.profile.api)
+            // Key backup setup screen: key backup models and use cases (ADR 0048).
+            implementation(projects.core.crypto)
             // The profile photo picker (the group photo picker uses the same).
             implementation(libs.filekit.dialogs.compose)
             // StorageViewModel and DevicesViewModel format instants themselves; the dependency is

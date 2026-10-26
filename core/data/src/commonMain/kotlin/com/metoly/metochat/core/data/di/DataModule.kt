@@ -10,7 +10,12 @@ import com.metoly.metochat.core.data.common.deviceLanguageTag
 import com.metoly.metochat.core.data.connectivity.NetworkConnectivityRepository
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.connectivity.RealtimeLiveUpdatesRepository
+import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
+import com.metoly.metochat.core.data.e2ee.SupabaseKeyBackupRepository
 import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
+import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
 import com.metoly.metochat.core.data.friend.BlockedUsersRepositoryImpl
 import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
 import com.metoly.metochat.core.data.group.OfflineFirstGroupRepository
@@ -45,6 +50,7 @@ import com.metoly.metochat.core.data.user.OfflineFirstProfileRepository
 import com.metoly.metochat.core.data.user.OfflineFirstUserRepository
 import com.metoly.metochat.core.data.user.SupabaseDataExportRepository
 import com.metoly.metochat.core.data.user.SupabaseDeviceSessionRepository
+import com.metoly.metochat.core.database.dao.ConversationDao
 import com.metoly.metochat.core.database.di.databaseModule
 import com.metoly.metochat.core.domain.auth.AuthCallbackHandler
 import com.metoly.metochat.core.domain.auth.repository.EmailAuthRepository
@@ -63,6 +69,8 @@ import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.media.video.VideoCompressor
 import com.metoly.metochat.core.domain.message.repository.ComposerDraftRepository
+import com.metoly.metochat.core.domain.message.repository.E2eeDeviceKeys
+import com.metoly.metochat.core.domain.message.repository.KeyBackupRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.RetentionJobRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
@@ -126,6 +134,25 @@ public val dataModule: Module = module {
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
     }
+    // E2EE (ADR 0048): the device key lives in the local database, so it is erased with the
+    // account it belongs to; the manager publishes it and pins conversation peer keys.
+    single { CryptoPlatform(keyStore = MetadataCryptoKeyStore(metadata = get())) }
+    single {
+        val conversations = get<ConversationDao>()
+        E2eeKeyManager(
+            crypto = get(),
+            deviceKeys = get(),
+            conversationOf = conversations::get,
+            metadata = get(),
+            owner = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
+        )
+    } binds arrayOf(E2eeDeviceKeys::class)
+    single<KeyBackupRepository> { SupabaseKeyBackupRepository(remote = get()) }
+    // The chat list shows what a sealed message says without the server reading it: the newest
+    // message's ciphertext is opened here, in memory, with the same primitive the timeline uses.
+    single { SealedPreviewOpener(crypto = get(), e2ee = get(), owner = get()) }
+
     single<ConnectivityRepository> { NetworkConnectivityRepository(monitor = get()) }
     single<LiveUpdatesRepository>(createdAtStart = true) {
         RealtimeLiveUpdatesRepository(connection = get(), monitor = get(), scope = get(named(APPLICATION_SCOPE)))
@@ -184,6 +211,8 @@ public val dataModule: Module = module {
     single<ConversationRepository>(createdAtStart = true) {
         OfflineFirstConversationRepository(
             remote = get(),
+            e2ee = get(),
+            sealedPreviews = get(),
             groupRemote = get(),
             conversations = get(),
             messages = get(),
@@ -269,7 +298,13 @@ public val dataModule: Module = module {
         )
     }
     single<MediaRepository> {
-        SupabaseMediaRepository(remote = get(), files = get(), clock = get(), ioDispatcher = get(named(IO_DISPATCHER)))
+        SupabaseMediaRepository(
+            remote = get(),
+            files = get(),
+            clock = get(),
+            crypto = get(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+        )
     }
     single<MediaFileRepository> {
         PersistentMediaFileRepository(
@@ -277,6 +312,7 @@ public val dataModule: Module = module {
             files = get(),
             records = get(),
             clock = get(),
+            crypto = get(),
             ioDispatcher = get(named(IO_DISPATCHER)),
         )
     }
@@ -289,6 +325,8 @@ public val dataModule: Module = module {
         OfflineFirstMessageRepository(
             remote = get(),
             media = get(),
+            crypto = get(),
+            e2ee = get(),
             preparer = get(),
             files = get(),
             messages = get(),
@@ -329,6 +367,7 @@ public val dataModule: Module = module {
             liveUpdates = get(),
             preferences = get(),
             decider = get(),
+            sealedPreviews = get(),
             clock = get(),
             messaging = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),

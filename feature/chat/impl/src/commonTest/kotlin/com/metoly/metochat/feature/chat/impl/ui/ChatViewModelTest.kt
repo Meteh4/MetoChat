@@ -28,6 +28,8 @@ import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.DeviceTrustUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
@@ -62,6 +64,7 @@ import com.metoly.metochat.core.domain.sticker.RequestStickerBackupUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationParticipant
@@ -163,6 +166,9 @@ class ChatViewModelTest {
         /** Longer than the pause after which the composer draft is written (ADR 0034). */
         const val DRAFT_PAUSE_MILLIS = 1_000L
     }
+
+    /** A device with no identity yet: decryption fails, which is what the E2EE tests expect. */
+    private val cryptoPlatform = CryptoPlatform()
 
     private val dispatcher = StandardTestDispatcher()
     private val conversationId = ConversationId("conversation")
@@ -268,6 +274,8 @@ class ChatViewModelTest {
                 sendMessage = SendMessageUseCase(messages),
                 retryMessage = RetryMessageUseCase(messages),
                 discardMessage = DiscardMessageUseCase(messages),
+                decryptMessage = DecryptMessageUseCase(cryptoPlatform, messages),
+                deviceTrust = DeviceTrustUseCase(cryptoPlatform),
                 setTyping = SetTypingUseCase(typing),
                 markConversationRead = MarkConversationReadUseCase(conversations),
                 observeConnectivity = ObserveConnectivityUseCase(connectivity),

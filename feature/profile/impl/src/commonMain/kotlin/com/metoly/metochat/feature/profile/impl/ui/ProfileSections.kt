@@ -18,6 +18,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
 import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoDisclosureRow
+import com.metoly.metochat.core.domain.message.repository.BackupState
 import com.metoly.metochat.core.designsystem.component.MetoEditableAvatar
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
@@ -39,6 +40,13 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_devices_row_de
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_row_only_this
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_row_others
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_subtitle
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_state_backed_up
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_state_missing
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_delete_backup_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_restore_subtitle
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_restore_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_export_data
 import com.metoly.metochat.feature.profile.impl.resources.profile_export_data_subtitle
 import com.metoly.metochat.feature.profile.impl.resources.profile_export_data_subtitle_processing
@@ -120,6 +128,11 @@ internal fun ProfileSettingsGroup(
     onOpenStorage: () -> Unit,
     onOpenDevices: () -> Unit,
     onOpenRetention: () -> Unit,
+    onOpenKeyBackup: () -> Unit = {},
+    onOpenKeyRestore: () -> Unit = {},
+    /** Whether the account holds a key backup — the one thing a reinstall depends on (ADR 0048 §2.9). */
+    backupState: BackupState = BackupState.Unknown,
+    onDeleteKeyBackup: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
     Column(
@@ -181,6 +194,40 @@ internal fun ProfileSettingsGroup(
             icon = MetoIcons.Devices,
             tint = MetoSettingColors.Sessions,
             supportingText = devicesSupportingText,
+            enabled = !state.isSigningOut && !state.isDeletingAccount,
+        )
+        // The row says whether a backup exists rather than only offering to make one: a user who
+        // never opened this section is one reinstall away from losing every message, and "back up
+        // your key" as a standing offer does not say that nothing has happened yet (ADR 0048 §2.9).
+        val backupSupportingText = when (backupState) {
+            BackupState.HasBackup -> stringResource(Res.string.profile_e2ee_backup_state_backed_up)
+            BackupState.NoBackup -> stringResource(Res.string.profile_e2ee_backup_state_missing)
+            // The server could not be asked: say what the feature is, never that the keys are safe.
+            BackupState.Unknown -> stringResource(Res.string.profile_e2ee_backup_subtitle)
+        }
+        MetoDisclosureRow(
+            title = stringResource(Res.string.profile_e2ee_backup_title),
+            onClick = onOpenKeyBackup,
+            icon = MetoIcons.Lock,
+            tint = MetoSettingColors.Privacy,
+            supportingText = backupSupportingText,
+            enabled = !state.isSigningOut && !state.isDeletingAccount,
+        )
+        if (backupState == BackupState.HasBackup) {
+            MetoDisclosureRow(
+                title = stringResource(Res.string.profile_e2ee_delete_backup_title),
+                onClick = onDeleteKeyBackup,
+                icon = MetoIcons.LockOpen,
+                tint = MetoSettingColors.Privacy,
+                enabled = !state.isSigningOut && !state.isDeletingAccount,
+            )
+        }
+        MetoDisclosureRow(
+            title = stringResource(Res.string.profile_e2ee_restore_title),
+            onClick = onOpenKeyRestore,
+            icon = MetoIcons.History,
+            tint = MetoSettingColors.Privacy,
+            supportingText = stringResource(Res.string.profile_e2ee_restore_subtitle),
             enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
         MetoDisclosureRow(

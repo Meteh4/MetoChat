@@ -30,6 +30,7 @@ function message(overrides: Partial<MessageRow> = {}): MessageRow {
     location_label: null,
     created_at: new Date().toISOString(),
     deleted_at: null,
+    is_encrypted: false,
     ...overrides,
   };
 }
@@ -159,6 +160,39 @@ Deno.test("a photo, a video poster and an uploaded sticker travel as the notific
   });
   assertEquals(uploaded?.preview, "Sticker");
   assertEquals(uploaded?.attachment, { path: "c/u/m/s.gif", mimeType: "image/gif" });
+});
+
+Deno.test("a sealed message never names a picture, not even a video's poster", () => {
+  // Its files are ciphertext (ADR 0048 §2.6): the panel would decode garbage and the app would
+  // copy an unreadable object into the notification cache, so the picture is simply absent.
+  const photo = attachment("c/u/m/a.jpg", "image/jpeg");
+  const image = messageNotification({
+    message: message({ kind: "image", body: null, is_encrypted: true }),
+    conversation: direct,
+    sender: ada,
+    previewEnabled: true,
+    attachment: photo,
+  });
+  assertEquals(image?.attachment, null);
+
+  const video: AttachmentRow = { ...attachment("c/u/m/v.mp4", "video/mp4"), thumbnail_path: "c/u/m/v.jpg" };
+  const poster = messageNotification({
+    message: message({ kind: "video", body: null, is_encrypted: true }),
+    conversation: direct,
+    sender: ada,
+    previewEnabled: true,
+    attachment: video,
+  });
+  assertEquals(poster?.attachment, null);
+
+  const sticker = messageNotification({
+    message: message({ kind: "sticker", body: null, is_encrypted: true }),
+    conversation: direct,
+    sender: ada,
+    previewEnabled: true,
+    attachment: attachment("c/u/m/s.gif", "image/gif"),
+  });
+  assertEquals(sticker?.attachment, null);
 });
 
 Deno.test("a bundled sticker says Sticker and names its id, never its body", () => {

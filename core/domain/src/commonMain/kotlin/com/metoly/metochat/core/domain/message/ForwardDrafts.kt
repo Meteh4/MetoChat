@@ -47,6 +47,9 @@ internal suspend fun forwardDraftOf(
     MessageContent.Unsupported,
     -> AppResult.Success(null)
 
+    // Only decrypted content can be forwarded: the forward RPC copies the plaintext body.
+    is MessageContent.Encrypted -> AppResult.Failure(MessageError.EncryptionFailed)
+
     is MessageContent.Sticker -> when (val art = content.art) {
         // A bundled sticker is an id, so the server copies it like text.
         is StickerArt.Bundled -> AppResult.Success(null)
@@ -66,6 +69,53 @@ internal suspend fun forwardDraftOf(
     is MessageContent.AudioFile -> content.audio.localCopy(downloadMedia).map { MessageDraft.AudioFile(it, content.caption) }
 
     is MessageContent.Document -> content.document.localCopy(downloadMedia).map { MessageDraft.Document(it, content.caption) }
+}
+
+/**
+ * The draft that sends [content] again from this device — what a forward becomes when the server
+ * cannot copy the stored row, which is every message of an end-to-end encrypted conversation: the
+ * row holds ciphertext, so the copy is made here from the plaintext this device can read and goes
+ * out through the ordinary send path, sealed again for whichever conversation it lands in
+ * (ADR 0048 §2.3).
+ *
+ * A kind that cannot be sent again — a poll (its votes live on the server), a tombstone, a
+ * membership event, or a row that has not been decrypted — fails instead of being forwarded as
+ * something else.
+ */
+internal suspend fun resentDraftOf(
+    content: MessageContent,
+    downloadMedia: DownloadMediaUseCase,
+): AppResult<MessageDraft, MessageError> = when (content) {
+    is MessageContent.Text -> AppResult.Success(MessageDraft.Text(content.body))
+
+    is MessageContent.Location -> AppResult.Success(MessageDraft.Location(content.point, content.label))
+
+    is MessageContent.Sticker -> when (val art = content.art) {
+        is StickerArt.Bundled -> AppResult.Success(MessageDraft.BundledSticker(art.id))
+        is StickerArt.Uploaded -> art.image.localCopy(downloadMedia).map { MessageDraft.UploadedSticker(it) }
+    }
+
+    is MessageContent.Image -> content.image.localCopy(downloadMedia).map { MessageDraft.Images(listOf(it), content.caption) }
+
+    is MessageContent.MultiImage -> content.images.localCopies(downloadMedia).map { MessageDraft.Images(it, content.caption) }
+
+    is MessageContent.Video -> content.video.localCopy(downloadMedia).map { MessageDraft.Video(it, content.caption) }
+
+    is MessageContent.Audio -> content.audio.localCopy(downloadMedia).map { audio ->
+        MessageDraft.VoiceNote(RecordedAudio(audio, content.audio.durationMillis, content.audio.waveform))
+    }
+
+    is MessageContent.AudioFile -> content.audio.localCopy(downloadMedia).map { MessageDraft.AudioFile(it, content.caption) }
+
+    is MessageContent.Document -> content.document.localCopy(downloadMedia).map { MessageDraft.Document(it, content.caption) }
+
+    // Nothing to send again: an undecrypted row, a poll whose votes the server counts, a tombstone.
+    is MessageContent.Encrypted -> AppResult.Failure(MessageError.EncryptionFailed)
+    is MessageContent.Poll,
+    is MessageContent.System,
+    MessageContent.Deleted,
+    MessageContent.Unsupported,
+    -> AppResult.Failure(MessageError.ActionNotAllowed)
 }
 
 private suspend fun ImageAttachment.localCopy(downloadMedia: DownloadMediaUseCase): AppResult<LocalFile, MessageError> =

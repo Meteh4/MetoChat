@@ -92,6 +92,8 @@ private fun kindLabel(kind: MessageKind, attachmentCount: Int): String = when (k
     MessageKind.Sticker -> stringResource(Res.string.ui_notification_sticker)
     MessageKind.Poll -> stringResource(Res.string.ui_notification_poll)
     MessageKind.Unsupported -> stringResource(Res.string.ui_notification_new_message)
+    // Nothing is readable in the notification until the device decrypts the row (ADR 0048).
+    MessageKind.Encrypted -> stringResource(Res.string.ui_notification_new_message)
 }
 
 private fun UserProfile?.displayNameOrNickname(): String {

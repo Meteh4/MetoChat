@@ -9,10 +9,14 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.onFailure
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
+import com.metoly.metochat.core.crypto.TrustDecision
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.domain.message.TypingTimings
+import com.metoly.metochat.core.domain.message.usecase.SealedTimelineOpener
+import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
+import com.metoly.metochat.core.domain.qrcode.QrCodeScannerCallback
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationError
@@ -172,6 +176,16 @@ private data class LocalState(
     val isDeleteChatDialogVisible: Boolean = false,
     val isDeletingChat: Boolean = false,
     val isMuteDialogVisible: Boolean = false,
+    /** This chat's safety number and the user's verification of it (ADR 0048 §2.2). */
+    val security: ChatSecurityUi? = null,
+    /** The chat is end-to-end encrypted, peer key or not: what the screen must not do in it. */
+    val isEncrypted: Boolean = false,
+    val isSecurityDialogVisible: Boolean = false,
+    val isSafetyNumberMismatch: Boolean = false,
+    /** The "safety number changed" dialog is open (a new peer key is waiting for an answer). */
+    val isPeerKeyChangeDialogVisible: Boolean = false,
+    /** The changed number the user already answered "not now" to, so it does not reopen. */
+    val dismissedPeerKeyChange: String? = null,
     val stickerAssets: ImmutableList<StickerAssetUi> = persistentListOf(),
     val activeStickerPackId: String? = null,
     val stickerEditor: StickerEditorUi? = null,
@@ -274,6 +288,12 @@ internal class ChatViewModel(
     mappingDispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** What another screen asked of this chat (the contact info's "search in chat"). */
     private val chatIntents: ChatOpenIntents = ChatOpenIntents(),
+    /**
+     * The camera, for reading the peer's safety number off their screen instead of typing thirty-two
+     * characters by hand (ADR 0048 §2.2). Platforms without a scanner UI bind an implementation
+     * that reports `isAvailable = false` and the dialog hides the action.
+     */
+    private val qrCodeScanner: QrCodeScanner = UnavailableQrCodeScanner,
 ) : ViewModel() {
 
     private val log = Logger.withTag("ChatViewModel")
@@ -286,6 +306,9 @@ internal class ChatViewModel(
     private val stickerAssetJobs = mutableMapOf<String, Job>()
     // The latest choice made on a poll while its earlier vote is still on its way (see votePoll).
     private val waitingVotes = mutableMapOf<String, List<String>>()
+
+    /** One camera session per tap: a second tap while the scanner opens does nothing (R-FB-6). */
+    private var scanActive: Boolean = false
     // Serializes reaction toggles per message so rapid consecutive taps never reorder over the network.
     private val reactionLocks = mutableMapOf<String, Mutex>()
     // Lazy list rows are disposed while scrolling; keep a small byte cache so revisiting a sticker
@@ -450,34 +473,60 @@ internal class ChatViewModel(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
     /**
+     * Opens the sealed rows of this chat (ADR 0048 §2.3). Decryption is stateless and repeatable
+     * — there is no ratchet state to burn — so the opener keeps what it opened and returns the
+     * same plaintext on every later emission of the timeline.
+     *
+     * A failure is reported once per row and the row stays sealed; the bubble says so instead of
+     * pretending the message is unreadable by this version.
+     */
+    private val sealedTimeline = SealedTimelineOpener(
+        decryptMessage = { messageId -> useCases.decryptMessage(messageId) },
+        onFailure = { messageId, error ->
+            _effects.trySend(ChatEffect.ShowDecryptionError(messageId.value, error))
+        },
+    )
+
+    /** Ticks whenever the timeline has to be opened again — see [refreshTicks] use in [messages]. */
+    private val refreshTicks = MutableStateFlow(0)
+
+    /**
      * A state flow rather than `onStart { emit(MessagesState()) }`. When the streams restart after
      * the screen was away (media viewer, app in the background), the chat keeps showing its
      * messages instead of flashing the loading placeholder, which would also recreate the list
      * and lose the reading position.
      */
-    private val messages: StateFlow<MessagesState> = combine(
-        timeline,
-        peerLastReadAt,
-        groupSenderNames,
-        groupMentionNames,
-        groupMembers,
-    ) { timeline, readAt, senderNames, mentionNames, members ->
-        val zone = timeZone()
-        MessagesState(
-            isLoaded = timeline.isLoaded,
-            items = buildChatItems(
-                timeline = timeline,
-                peerLastReadAt = readAt,
-                timeZone = zone,
-                today = MetoDateTimeFormatter.localDate(clock.now(), zone),
-                senderNames = senderNames,
-                mentionNames = mentionNames,
-                groupMembers = members,
-            ),
-            canLoadOlder = timeline.hasOlderMessages,
-            viewerId = timeline.viewerId.value,
-        )
-    }
+    private val messages: StateFlow<MessagesState> = timeline
+        .flatMapLatest { timeline ->
+            combine(
+                peerLastReadAt,
+                groupSenderNames,
+                groupMentionNames,
+                groupMembers,
+                // Bumped when the key a chat decrypts with changes: the rows that were sealed
+                // before have to be opened again (ADR 0048 §2.2).
+                refreshTicks,
+            ) { readAt, senderNames, mentionNames, members, _ ->
+                val zone = timeZone()
+                // Every sealed row this device can open, opened once per ciphertext (ADR 0048):
+                // the chat draws plaintext, and a row nobody can open stays visibly sealed.
+                val decrypted = sealedTimeline.open(timeline)
+                MessagesState(
+                    isLoaded = timeline.isLoaded,
+                    items = buildChatItems(
+                        timeline = decrypted,
+                        peerLastReadAt = readAt,
+                        timeZone = zone,
+                        today = MetoDateTimeFormatter.localDate(clock.now(), zone),
+                        senderNames = senderNames,
+                        mentionNames = mentionNames,
+                        groupMembers = members,
+                    ),
+                    canLoadOlder = timeline.hasOlderMessages,
+                    viewerId = timeline.viewerId.value,
+                )
+            }
+        }
         .flowOn(mappingDispatcher)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), MessagesState())
 
@@ -569,6 +618,12 @@ internal class ChatViewModel(
             search = searchUi(search = local.search, preview = loaded?.preview, viewerId = messages.viewerId),
             pendingJumpMessageId = local.pendingJumpMessageId,
             votingPollIds = local.votingPollIds,
+            isEncrypted = local.isEncrypted,
+            security = local.security?.copy(
+                isDialogVisible = local.isSecurityDialogVisible,
+                isMismatch = local.isSafetyNumberMismatch,
+                isKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible,
+            ),
         )
     }.stateIn(
         viewModelScope,
@@ -586,6 +641,7 @@ internal class ChatViewModel(
         trackActiveConversation()
         publishDownloadedFiles()
         followPeerRelationship()
+        followEncryption()
         restoreComposerDraft()
         answerOpenIntents()
         writeDraftWhileTyping()
@@ -649,6 +705,12 @@ internal class ChatViewModel(
                     composerUnfurlJob = null
                     val currentLocal = localState.value
                     if (
+                        // An encrypted chat keeps its links on the device: unfurling would hand the
+                        // URL to the server, which is exactly what the chat is sealed against
+                        // (ADR 0048 §2.6). Asked of the key state rather than of the screen, so a
+                        // URL typed before the conversation has loaded is not unfurled either.
+                        useCases.security?.isEndToEnd(conversationId) == true ||
+                        currentLocal.isEncrypted ||
                         candidateUrl == null ||
                         currentLocal.composerMode is ComposerModeUi.Editing ||
                         currentLocal.attachments.isNotEmpty()
@@ -856,6 +918,173 @@ internal class ChatViewModel(
         }
     }
 
+    /**
+     * Keeps what the chat says about its encryption current (ADR 0048 §2.2): the safety number
+     * follows the conversation (a new chat pins its peer key on the first send, and the number is
+     * there from then on) and disappears when the chat is not encrypted at all.
+     */
+    private fun followEncryption() {
+        viewModelScope.launch {
+            conversation
+                .map { state ->
+                    val preview = (state as? ConversationState.Loaded)?.preview
+                    // The newest message is watched too: a new chat pins its peer key on its first
+                    // send, and this is what makes the lock appear right after that send instead of
+                    // on the next visit.
+                    Triple(preview?.peer?.id, preview?.lastMessage?.id, preview?.kind)
+                }
+                .distinctUntilChanged()
+                .collect { (peerId, _, _) ->
+                    val security = securityOf(peerId)
+                    // Answered separately: a chat created as E2EE has no safety number until its
+                    // peer key is pinned, and it is already encrypted for all that.
+                    val isEncrypted = security != null || useCases.security?.isEndToEnd(conversationId) == true
+                    localState.update { local ->
+                        val changed = security?.changedSafetyNumber
+                        local.copy(
+                            security = security,
+                            isEncrypted = isEncrypted,
+                            // A new key opens the dialog by itself — the chat cannot be read until
+                            // the user decides — but answering "not now" is remembered for it.
+                            isPeerKeyChangeDialogVisible = local.isPeerKeyChangeDialogVisible ||
+                                (changed != null && changed != local.dismissedPeerKeyChange),
+                        )
+                    }
+                }
+        }
+    }
+
+    /**
+     * This chat's safety number, `null` while it is not end-to-end encrypted.
+     *
+     * Asks the key directory first (throttled inside it), so a peer that reinstalled shows up as a
+     * changed number instead of the chat going quietly dead (ADR 0048 §2.2).
+     */
+    private suspend fun securityOf(peerId: UserId?): ChatSecurityUi? {
+        val security = useCases.security ?: return null
+        val state = security.stateOf(conversationId, peerId) ?: return null
+        return ChatSecurityUi(
+            safetyNumber = state.safetyNumber,
+            isVerified = state.isVerified,
+            changedSafetyNumber = state.changedSafetyNumber,
+            canScanSafetyNumber = qrCodeScanner.isAvailable,
+        )
+    }
+
+    /**
+     * Compares what the user typed with this chat's safety number and, when it matches, records
+     * that they checked it: the peer's device becomes verified instead of merely trusted on first
+     * use (ADR 0048 §2.2). A number that does not match leaves the dialog open, saying so.
+     */
+    private fun verifySafetyNumber(entered: String) {
+        viewModelScope.launch {
+            val security = useCases.security ?: return@launch
+            val verify = useCases.verifySafetyNumber ?: return@launch
+            val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val fingerprint = security.fingerprintOf(conversationId, peerId) ?: return@launch
+            when (verify.verify(fingerprint, entered)) {
+                TrustDecision.Trusted -> {
+                    security.verify(fingerprint)
+                    val refreshed = securityOf(peerId)
+                    localState.update { local ->
+                        local.copy(
+                            security = refreshed,
+                            isSecurityDialogVisible = false,
+                            isSafetyNumberMismatch = false,
+                        )
+                    }
+                }
+                // Anything else is a number that did not match: the dialog says so and stays open.
+                TrustDecision.Untrusted, TrustDecision.Unknown ->
+                    localState.update { local -> local.copy(isSafetyNumberMismatch = true) }
+            }
+        }
+    }
+
+    /**
+     * Opens the camera to read the other phone's safety number, and compares what it read exactly
+     * as if it had been typed (ADR 0048 §2.2).
+     *
+     * A code is untrusted input like any other: it goes through the same whole-number comparison,
+     * so a code showing anything else — another chat's number, a truncated one, a QR of somebody's
+     * website — is simply a mismatch. Cancellation stays quiet; permission denial and a missing
+     * camera say so, and the field remains the fallback.
+     */
+    private fun scanSafetyNumber(action: ChatAction.ScanSafetyNumber) {
+        if (!qrCodeScanner.isAvailable) {
+            _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            return
+        }
+        if (scanActive) return
+        scanActive = true
+        val callback = object : QrCodeScannerCallback {
+            // Native scanner APIs can race success, dismissal and lifecycle callbacks; whichever
+            // terminal answer arrives first owns this scan.
+            private var finished: Boolean = false
+
+            private fun finish(block: () -> Unit = {}) {
+                if (finished) return
+                finished = true
+                scanActive = false
+                block()
+            }
+
+            override fun onCode(value: String) = finish { verifySafetyNumber(value) }
+
+            override fun onCancelled() = finish()
+
+            override fun onPermissionDenied() = finish {
+                _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            }
+
+            override fun onUnavailable() = finish {
+                _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+            }
+        }
+        try {
+            qrCodeScanner.startScan(
+                accentArgb = action.accentArgb,
+                title = action.title,
+                subtitle = action.subtitle,
+                cancelLabel = action.cancelLabel,
+                callback = callback,
+            )
+        } catch (error: Exception) {
+            // Service lookup and native presentation can both fail synchronously.
+            scanActive = false
+            log.w(error) { "Opening the scanner for a safety number failed" }
+            _effects.trySend(ChatEffect.SafetyNumberScanUnavailable)
+        }
+    }
+
+    /**
+     * Pins the new peer key and opens the chat again: the rows that were sealed against the retired
+     * key are retried, and the safety number on screen becomes the new one, unverified until the
+     * user compares it (ADR 0048 §2.2).
+     */
+    private fun acceptPeerKeyChange() {
+        viewModelScope.launch {
+            val security = useCases.security ?: return@launch
+            if (!security.acceptKeyChange(conversationId)) {
+                localState.update { it.copy(isPeerKeyChangeDialogVisible = false) }
+                return@launch
+            }
+            sealedTimeline.invalidate()
+            localState.update { local ->
+                local.copy(
+                    isPeerKeyChangeDialogVisible = false,
+                    dismissedPeerKeyChange = null,
+                    isSafetyNumberMismatch = false,
+                )
+            }
+            val peerId = (conversation.value as? ConversationState.Loaded)?.preview?.peer?.id
+            val refreshed = securityOf(peerId)
+            localState.update { local -> local.copy(security = refreshed) }
+            // Everything that was sealed is opened again with the key just pinned.
+            refreshTicks.update { it + 1 }
+        }
+    }
+
     /** What another screen asked of this chat, taken once and only while fresh. */
     private fun answerOpenIntents() {
         viewModelScope.launch {
@@ -984,6 +1213,21 @@ internal class ChatViewModel(
             ChatAction.DismissMessageDeletion -> localState.update { it.copy(messageDeletion = null) }
             ChatAction.OpenMuteDialog -> localState.update { it.copy(isMuteDialogVisible = true) }
             ChatAction.DismissMuteDialog -> localState.update { it.copy(isMuteDialogVisible = false) }
+            ChatAction.OpenSecurityDialog -> localState.update {
+                it.copy(isSecurityDialogVisible = true, isSafetyNumberMismatch = false)
+            }
+            ChatAction.DismissSecurityDialog -> localState.update {
+                it.copy(isSecurityDialogVisible = false, isSafetyNumberMismatch = false)
+            }
+            is ChatAction.VerifySafetyNumber -> verifySafetyNumber(action.entered)
+            is ChatAction.ScanSafetyNumber -> scanSafetyNumber(action)
+            ChatAction.AcceptPeerKeyChange -> acceptPeerKeyChange()
+            ChatAction.DismissPeerKeyChange -> localState.update { local ->
+                local.copy(
+                    isPeerKeyChangeDialogVisible = false,
+                    dismissedPeerKeyChange = local.security?.changedSafetyNumber,
+                )
+            }
             is ChatAction.MuteConversation -> setMuted(action.duration.endsAt(clock.now()))
             ChatAction.UnmuteConversation -> setMuted(null)
             ChatAction.UnarchiveConversation -> unarchive()
@@ -1971,6 +2215,9 @@ internal class ChatViewModel(
 
     /** Opens the search bar in place of the top bar, over a fresh (empty) search. */
     private fun openSearch() {
+        // A sealed chat has nothing to search *for* on the server (ADR 0048 §2.6): the row has no
+        // body to match, so the bar is not opened and no query leaves the device.
+        if (localState.value.isEncrypted) return
         cancelSearch()
         localState.update { it.copy(search = SearchState(isActive = true), pendingJumpMessageId = null) }
     }
@@ -2254,4 +2501,22 @@ private fun FriendError.toConversationError(): ConversationError = when (this) {
     FriendError.SessionExpired -> ConversationError.SessionExpired
     FriendError.Blocked -> ConversationError.Blocked
     else -> ConversationError.Unknown
+}
+
+/**
+ * The scanner a chat has when none was injected (previews, tests): this platform's camera is not
+ * offered, so the safety-number dialog keeps the typed comparison and shows no Scan action. The app
+ * wires the real one in [ChatFeatureModule].
+ */
+private object UnavailableQrCodeScanner : QrCodeScanner {
+
+    override val isAvailable: Boolean = false
+
+    override fun startScan(
+        accentArgb: Long,
+        title: String,
+        subtitle: String,
+        cancelLabel: String,
+        callback: QrCodeScannerCallback,
+    ) = callback.onUnavailable()
 }

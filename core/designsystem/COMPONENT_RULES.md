@@ -15,6 +15,10 @@
 > the circular press feedback with the tab bar's lens over it (`component/MetoPressLens.kt`)
 > and the API shape; they differ only in what forms inside the ring. When in doubt, copy
 > their shape, not their pixels.
+>
+> **Search before you write.** A new UI element is built from the components that already exist;
+> a new component is the exception that has to be argued for, never the default. This is the first
+> rule of this file and the gate every other rule sits behind (**R-COMP-55**).
 
 ---
 
@@ -43,6 +47,7 @@
 | **R-COMP-2** | A component used by exactly one screen lives in that feature's `component/` folder (PROJECT_RULES.md §4.2) with no `Meto` prefix obligation. When a second feature needs it, it is **promoted** to `core:designsystem` in the same PR that introduces the second use; the promoted version is the only one left. |
 | **R-COMP-3** | A design-system component MUST NOT depend on feature code, ViewModels, repositories, navigation, Coil models or Haze types leaking into its API. Platform/glass effects stay encapsulated behind the existing design-system wrappers (`MetoGlass*`, `glassFill()`, ADR 0010). |
 | **R-COMP-4** | Variants are parameters or state, not new components: one `MetoCheckbox`, not `MetoRoundCheckbox` + `MetoSquareCheckbox`. A genuinely different control (radio ring vs. checkbox) stays a different component. |
+| **R-COMP-55** | **Reuse before you author — a MUST, not a preference.** Nothing is written from scratch before the design system has been searched, and the search is reported in the PR. A new UI element (a dialog, a field, a tile, a chip, a button, an empty state, a sheet, a piece of chrome, a bubble) MUST first be expressed with the components that already exist — `MetoAlertDialog` (a question, a field, a short list of choices), `MetoTextField` / `MetoPasswordField` / `MetoMessageField`, `MetoPrimaryButton` / `MetoSecondaryButton`, `MetoSettingTile` / `MetoDisclosureRow`, `MetoSectionCaption`, `MetoIconDisc`, `MetoEmptyState`, `MetoGlassModalBottomSheet` / `MetoGlassSheet`, `MetoDropdownMenu`, `MetoFilterChip`, `MetoLabeledIconButton`, `MetoLoadingIndicator`, `MetoErrorBanner`, `MetoGlass*` — and with the slots those components already expose (`MetoAlertDialog`'s `content`, a sheet's body, a tile's trailing area, a caption's badge). A new component is added **only** when the PR answers "no" to all three questions: (a) does an existing component already mean this? — then it is a parameter or a state, not a new file (R-COMP-4); (b) can the existing components be **composed** — content slots, a caption, a disc, a sheet — into this? (c) is the missing piece a token, a color or a state (R-COMP-19/20) rather than a control? The PR names what was tried and why each fell short; "it looked different", "it was quicker" and "Material has it" are not answers, because the design system *is* the look of this app. Material's own widgets MUST NOT appear in a feature module — `AlertDialog`, `BasicAlertDialog`, `TextField` / `OutlinedTextField`, `TextButton` / `Button` / `FilledTonalButton` / `OutlinedButton`, `DropdownMenu` / `DropdownMenuItem`, `FilterChip` / `AssistChip`, `Slider` / `RangeSlider`, `Checkbox`, `RadioButton`, `Switch`, `Card`, `Snackbar`/`SnackbarHost`, and a `Scaffold`/`TopAppBar` used as the screen's chrome (it is `MetoBackTopBar` or the floating glass of R-COMP-53, and feedback is a typed toast, R-FB-3) — **not even wrapped in a feature-local composable**: the wrapper is the defect, not the mitigation, because it hides the violation and outlives the review. A screen-local helper that redraws the app's own look (a hand-built "card", a local "sheet", a local "pill", a local "dialog") is the same violation. Call sites that predate this rule are **debt, not precedent**: new code never adds one, and a file that is materially changed is brought up to the rule in the same PR — the touch-it-fix-it rule R-MOT-1 already applies to old motion specs. Found in review, the PR is changed to the design-system component; it is never merged with a TODO. The rule is checked, not remembered: `python3 tools/design-system-reuse-check.py` scans the features for those imports and fails on a new one, with the files that predate the rule listed inside it as counted debt — the list only ever shrinks. |
 
 ## 2. Naming & files
 
@@ -147,6 +152,10 @@
 ## 12. Component Definition of Done
 
 A component (new or materially changed) is done when every applicable box is ticked in the PR:
+
+**Reuse**
+- [ ] The design system was searched first and the PR says what was tried: the UI is built from existing components and their slots, and no Material widget (`AlertDialog`, `TextField`, `TextButton`, `DropdownMenu`, `FilterChip`, `Slider`, `Card`, `Scaffold`, `TopAppBar`…) is used directly or behind a feature-local wrapper (R-COMP-55)
+- [ ] If a component was genuinely added: the PR answers "no" to the three reuse questions of R-COMP-55, and says why composition fell short
 
 **Placement & API**
 - [ ] Lives in the right module (R-COMP-1/2), one public component per file (R-COMP-5), explicit visibility (R-COMP-7)

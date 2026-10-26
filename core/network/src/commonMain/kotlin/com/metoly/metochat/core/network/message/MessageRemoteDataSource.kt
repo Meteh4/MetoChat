@@ -7,6 +7,7 @@ import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
+import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
@@ -36,6 +37,26 @@ public interface MessageRemoteDataSource {
     public suspend fun sendMessage(conversationId: String, clientId: String, request: SendMessageRequestDto): MessageDto
 
     /**
+     * Stores an E2EE message (idempotent per [clientId]) and returns the stored row. Ciphertext
+     * material is produced client-side by CryptoPlatform; the server never sees plaintext.
+     */
+    public suspend fun sendEncryptedMessage(
+        conversationId: String,
+        clientId: String,
+        request: SendEncryptedMessageRequestDto,
+    ): MessageDto
+
+    /**
+     * Up to [limit] E2EE messages older than [before] (or the newest ones), newest first.
+     * Returns ciphertext; client decrypts locally via CryptoPlatform.
+     */
+    public suspend fun fetchEncryptedMessages(
+        conversationId: String,
+        before: MessageCursorDto?,
+        limit: Int,
+    ): List<MessageDto>
+
+    /**
      * What changed in [conversationId] after [since] (edits, deletions, reactions), at most [limit]
      * messages per call.
      */
@@ -43,6 +64,17 @@ public interface MessageRemoteDataSource {
 
     /** Replaces the text or caption (`null` removes a caption) of an own message; returns the stored row. */
     public suspend fun editMessage(messageId: String, body: String?): MessageDto
+
+    /**
+     * Replaces the ciphertext of an own *sealed* message — an edit made on the device and sealed
+     * again (ADR 0048 §2.3), since the row has no body the server could write into.
+     */
+    public suspend fun editEncryptedMessage(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+    ): MessageDto
 
     /**
      * Deletes an own message for everyone. Returns the Storage paths of its files, which the caller

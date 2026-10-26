@@ -4,7 +4,11 @@ package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.getOrNull
+import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.data.common.retryDelay
+import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeMetadataDao
@@ -12,6 +16,7 @@ import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
 import com.metoly.metochat.core.data.fake.FakePagingStateDao
 import com.metoly.metochat.core.data.fake.ImmediateTransactions
+import com.metoly.metochat.core.data.media.EncryptedFiles
 import com.metoly.metochat.core.data.media.ImageCompressor
 import com.metoly.metochat.core.data.media.NoVideoTranscoder
 import com.metoly.metochat.core.data.media.VideoDetails
@@ -32,17 +37,21 @@ import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
+import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessagePollOption
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.database.entity.MetadataEntity
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -60,6 +69,9 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.Buffer
+import kotlinx.io.RawSink
+import kotlinx.io.readByteArray
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class OfflineFirstMessageRepositoryTest {
@@ -74,6 +86,8 @@ class OfflineFirstMessageRepositoryTest {
     private val pagingStates = FakePagingStateDao()
     private val metadata = FakeMetadataDao()
     private val owner = FakeLocalDataOwner(ME)
+    private val cryptoPlatform = CryptoPlatform()
+    private val deviceKeys = FakeDeviceKeyRemoteDataSource()
     private val network = FakeNetworkMonitor()
     private val results = mutableListOf<AppResult<MessageTimeline, MessageError>>()
 
@@ -84,6 +98,20 @@ class OfflineFirstMessageRepositoryTest {
 
     /** A rejection that is not a network failure, so it is not retried. */
     private val rejected = IllegalStateException("Rejected by the server")
+
+    /**
+     * The E2EE manager of the test: a real [CryptoPlatform] over a device key store that is thrown
+     * away with the test, and a key directory that is never asked (these tests use plaintext
+     * conversations, which the manager leaves alone).
+     */
+    private fun e2eeManager(scope: CoroutineScope) = E2eeKeyManager(
+        crypto = cryptoPlatform,
+        deviceKeys = deviceKeys,
+        conversationOf = { null },
+        metadata = metadata,
+        owner = owner,
+        applicationScope = scope,
+    )
 
     /** [scope] is the "application": canceling it is like the app being killed. */
     private fun TestScope.repository(
@@ -96,6 +124,8 @@ class OfflineFirstMessageRepositoryTest {
         return OfflineFirstMessageRepository(
             remote = remote,
             media = media,
+            crypto = cryptoPlatform,
+            e2ee = e2eeManager(scope),
             preparer = MessagePreparer(
                 files = files,
                 imageCompressor = imageCompressor,
@@ -451,6 +481,128 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(listOf("0.jpg", "1.jpg", "2.jpg"), request.attachments.map { it.path.substringAfterLast('/') })
         assertEquals(3, (latest.messages.single().content as MessageContent.MultiImage).images.size)
         assertTrue(files.files.keys.none { it.startsWith(files.outboxDirectory("client-1")) })
+    }
+
+    /**
+     * The whole point of ADR 0048 §2.6: in an encrypted chat the photo does not go to Storage as a
+     * photo. The object is ciphertext under a neutral type, and the only thing that can open it —
+     * the key — travels inside the sealed message, which is verified here by decrypting the sent
+     * row as the peer would.
+     */
+    @Test
+    fun aPhotoInAnEncryptedChatIsUploadedAsCiphertextAndOpensWithTheSealedKey() = runTest {
+        val peerKeyPair = cryptoPlatform.generateIdentityKeyPair()
+        val peer = CryptoPlatform()
+        peer.importKeyBundle(
+            """{"version":1,"deviceId":"peer-device","publicKey":"${peerKeyPair.publicKey}",""" +
+                """"privateKey":"${peerKeyPair.privateKey}","createdAt":"2026-10-26T00:00:00Z"}""",
+        )
+        // A pinned peer key is what makes a conversation E2EE; no network is involved.
+        metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + conversationId.value, peerKeyPair.publicKey))
+
+        val repository = repository()
+        observe(repository)
+        val photo = ByteArray(200) { index -> index.toByte() }
+        files.files["picked/1.jpg"] = photo
+
+        repository.sendMessage(
+            conversationId,
+            MessageDraft.Images(listOf(LocalFile("picked/1.jpg", "1.jpg", photo.size.toLong(), "image/jpeg"))),
+        )
+        runCurrent()
+
+        // Storage holds something that is not the photo, under a type that names nothing.
+        val path = media.uploadedPaths.single()
+        assertEquals("application/octet-stream", media.uploadedTypes.single())
+        val stored = media.objects.getValue(path)
+        assertFalse(stored.contentEquals(photo))
+        // One GCM tag per chunk, and nothing else: the size gives away no more than that.
+        assertTrue(stored.size >= photo.size + 16)
+
+        // The row the server keeps is ciphertext.
+        val sent = remote.stored.single()
+        assertTrue(sent.isEncrypted)
+        assertNull(sent.body)
+
+        // The peer opens it exactly as the app would, and finds the object plus the key.
+        val plaintext = peer.decryptSession(
+            EncryptedMessage(
+                ciphertext = assertNotNull(sent.ciphertext),
+                nonce = assertNotNull(sent.nonce),
+                senderKeyId = assertNotNull(sent.senderKeyId),
+            ),
+            expectedSenderKeys = null,
+        )
+        val openedContent = assertIs<SealedContent.Opened.Content>(
+            SealedContent.open(plaintext, SealedContent.Context(conversationId.value, sent.clientId)),
+        )
+        val image = assertNotNull(openedContent.content as? MessageContent.Image)
+        val source = assertNotNull(image.image.source as? MediaSource.Remote)
+        assertEquals(path, source.path)
+        val fileKey = assertNotNull(source.key, "the key has to travel inside the sealed content")
+
+        // Only that key opens the stored object, and it yields the original bytes.
+        val opened = Buffer()
+        EncryptedFiles.open(
+            crypto = cryptoPlatform,
+            key = fileKey,
+            source = Buffer().apply { write(stored) },
+            sink = object : RawSink {
+                override fun write(source: Buffer, byteCount: Long) = opened.write(source, byteCount)
+                override fun flush() = Unit
+                override fun close() = Unit
+            },
+        )
+        assertTrue(opened.readByteArray().contentEquals(photo))
+
+        // The ciphertext scratch copy is gone; the picked file stays for the outgoing bubble only
+        // until the message is stored, and the work directory is cleaned with it.
+        assertTrue(files.files.keys.none { it.startsWith(files.outboxDirectory("client-1")) })
+    }
+
+    /**
+     * An edit of a message in an encrypted chat (ADR 0048 §2.3): the server has no body to write
+     * into, so the device opens the row, puts the new text in and seals the whole content again —
+     * same peer key, so the same two people can read it, and nobody else learns what changed.
+     */
+    @Test
+    fun editingAnEncryptedMessageSendsANewCiphertextInsteadOfABody() = runTest {
+        val peerKeyPair = cryptoPlatform.generateIdentityKeyPair()
+        val peer = CryptoPlatform()
+        peer.importKeyBundle(
+            """{"version":1,"deviceId":"peer-device","publicKey":"${peerKeyPair.publicKey}",""" +
+                """"privateKey":"${peerKeyPair.privateKey}","createdAt":"2026-10-26T00:00:00Z"}""",
+        )
+        metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + conversationId.value, peerKeyPair.publicKey))
+
+        val repository = repository()
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Text("eski metin"))
+        runCurrent()
+
+        val sent = remote.stored.single()
+        val before = assertNotNull(sent.ciphertext)
+
+        val result = repository.editMessage(MessageId(sent.id), "yeni metin")
+        runCurrent()
+        assertTrue(result is AppResult.Success)
+
+        // No body reached the server; a new ciphertext did, and it is not the old one.
+        val edited = remote.stored.single()
+        assertNull(edited.body)
+        val after = assertNotNull(edited.ciphertext)
+        assertNotEquals(before, after)
+        assertEquals(listOf(after), remote.editedCiphertexts)
+
+        // What the peer opens is the whole content again, with the new text in it.
+        val plaintext = peer.decryptSession(
+            EncryptedMessage(ciphertext = after, nonce = assertNotNull(edited.nonce), senderKeyId = assertNotNull(edited.senderKeyId)),
+            expectedSenderKeys = null,
+        )
+        val openedContent = assertIs<SealedContent.Opened.Content>(
+            SealedContent.open(plaintext, SealedContent.Context(conversationId.value, edited.clientId)),
+        )
+        assertEquals(MessageContent.Text("yeni metin"), openedContent.content)
     }
 
     @Test

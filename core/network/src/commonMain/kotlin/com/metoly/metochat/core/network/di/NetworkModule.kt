@@ -7,6 +7,10 @@ import com.metoly.metochat.core.network.OAuthClientIds
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
 import com.metoly.metochat.core.network.conversation.SupabaseConversationRemoteDataSource
 import com.metoly.metochat.core.network.createMetoSupabaseClient
+import com.metoly.metochat.core.network.e2ee.DeviceKeyRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.KeyBackupRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseDeviceKeyRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseKeyBackupRemoteDataSource
 import com.metoly.metochat.core.network.firebaseAndroidConfigFromBuildConfig
 import com.metoly.metochat.core.network.friend.FriendRemoteDataSource
 import com.metoly.metochat.core.network.friend.SupabaseFriendRemoteDataSource
@@ -51,6 +55,11 @@ public val networkModule: Module = module {
     single { RealtimeChannelSupervisor(supabase = get()) }
     single<RealtimeConnection> { get<RealtimeChannelSupervisor>() }
     single { SharedRealtimeChannels(supervisor = get()) }
+
+    // E2EE key exchange and key backup (ADR 0048). The crypto object itself is bound in core:data,
+    // where its device key store lives.
+    singleOf(::SupabaseDeviceKeyRemoteDataSource) { bind<DeviceKeyRemoteDataSource>() }
+    singleOf(::SupabaseKeyBackupRemoteDataSource) { bind<KeyBackupRemoteDataSource>() }
 
     singleOf(::SupabaseUserRemoteDataSource) { bind<UserRemoteDataSource>() }
     singleOf(::SupabaseDeviceSessionRemoteDataSource) { bind<DeviceSessionRemoteDataSource>() }

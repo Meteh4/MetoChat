@@ -18,8 +18,8 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.input.TextFieldState
-import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.clearText
+import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -48,6 +48,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -55,8 +56,8 @@ import androidx.navigationevent.NavigationEventInfo
 import androidx.navigationevent.compose.NavigationBackHandler
 import androidx.navigationevent.compose.rememberNavigationEventState
 import co.touchlab.kermit.Logger
-import com.metoly.metochat.core.designsystem.component.MetoGlassFab
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
+import com.metoly.metochat.core.designsystem.component.MetoGlassFab
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -82,41 +83,6 @@ import com.metoly.metochat.core.ui.permission.AppPermission
 import com.metoly.metochat.core.ui.permission.rememberPermissionRequest
 import com.metoly.metochat.feature.chat.api.LocationViewerRoute
 import com.metoly.metochat.feature.chat.impl.platform.showsHideKeyboardButton
-import com.metoly.metochat.feature.chat.impl.resources.Res
-import com.metoly.metochat.feature.chat.impl.resources.chat_action_hide_keyboard
-import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
-import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
-import com.metoly.metochat.feature.chat.impl.resources.chat_copied
-import com.metoly.metochat.feature.chat.impl.resources.chat_empty
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_found
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_no_app_for_file
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_failed
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_permission
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_too_short
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsupported
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
-import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
-import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_unmuted
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_animation_too_long
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_cutout_unavailable
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_file_too_large
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_file_unreadable
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_invalid_pack_name
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_pack_not_found
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_processing_failed
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_storage_failure
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_sticker_not_found
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_unsupported_file
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_added_to_pack
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_import_skipped
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_imported
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_removed
-import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_saved
-import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
-import com.metoly.metochat.feature.chat.impl.resources.chat_search_result_missing
-import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
 import com.metoly.metochat.feature.chat.impl.ui.attachment.AttachmentPickers
 import com.metoly.metochat.feature.chat.impl.ui.attachment.editor.MediaEditorScreen
 import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberAttachmentPickers
@@ -128,9 +94,9 @@ import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchResults
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageCallbacks
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageList
-import com.metoly.metochat.feature.chat.impl.ui.component.MessageSelectionTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListPlaceholder
+import com.metoly.metochat.feature.chat.impl.ui.component.MessageSelectionTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.SeenBySheet
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
@@ -139,6 +105,7 @@ import com.metoly.metochat.feature.chat.impl.ui.component.actions.MuteConversati
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.SelectedMessagesDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.BlockedPeerBar
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
+import com.metoly.metochat.feature.chat.impl.ui.component.composer.PlaintextNotice
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerActions
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerFloatingAction
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.composerFloatingAction
@@ -153,9 +120,51 @@ import com.metoly.metochat.feature.chat.impl.ui.poll.CreatePollSheet
 import com.metoly.metochat.feature.chat.impl.ui.sticker.ChatStickerSheets
 import com.metoly.metochat.feature.chat.impl.ui.sticker.OpenedSticker
 import com.metoly.metochat.feature.chat.impl.ui.sticker.editor.StickerEditorScreen
+import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_action_hide_keyboard
+import com.metoly.metochat.feature.chat.impl.resources.chat_action_scroll_to_bottom
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_toast_unblocked
+import com.metoly.metochat.feature.chat.impl.resources.chat_copied
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_cancel
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_subtitle
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_title
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_unavailable
+import com.metoly.metochat.feature.chat.impl.resources.chat_empty
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_decryption_failed
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_untrusted
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_found
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_no_app_for_file
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_failed
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_permission
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_too_short
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_recording_unsupported
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_session_expired
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
+import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
+import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_unmuted
+import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
+import com.metoly.metochat.feature.chat.impl.resources.chat_search_result_missing
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_animation_too_long
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_cutout_unavailable
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_file_too_large
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_file_unreadable
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_invalid_pack_name
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_pack_not_found
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_processing_failed
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_sticker_not_found
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_storage_failure
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_unsupported_file
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_added_to_pack
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_import_skipped
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_imported
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_removed
+import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_saved
+import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.openFileWithDefaultApplication
+import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getPluralString
@@ -164,7 +173,6 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
-import kotlin.time.Duration.Companion.milliseconds
 
 /** Shows the scroll-to-bottom button once the newest rows are this far out of view. */
 private const val SCROLL_TO_BOTTOM_THRESHOLD = 3
@@ -275,6 +283,13 @@ internal fun ChatDestination(
             }
             ChatEffect.StickerRemoved -> scope.launch {
                 stickerToastState.show(getString(Res.string.chat_sticker_toast_removed), MetoToastKind.Success)
+            }
+            // E2EE: decryption failure or untrusted device key.
+            is ChatEffect.ShowDecryptionError -> scope.launch {
+                toastState.show(getString(Res.string.chat_error_decryption_failed), MetoToastKind.Error)
+            }
+            is ChatEffect.KeyUntrusted -> scope.launch {
+                toastState.show(getString(Res.string.chat_error_key_untrusted), MetoToastKind.Info)
             }
             // Every other effect reports a failure.
             else -> scope.launch {
@@ -732,6 +747,12 @@ internal fun ChatScreen(
                                 onUnmute = { onAction(ChatAction.UnmuteConversation) },
                                 onDeleteChat = onDeleteChat,
                                 modifier = topBarModifier,
+                                isEncrypted = state.isEncrypted,
+                                isVerified = state.security?.isVerified == true,
+                                canSearch = !state.isEncrypted,
+                                onOpenSecurity = state.security?.let {
+                                    { onAction(ChatAction.OpenSecurityDialog) }
+                                },
                             )
                         }
                         Column(modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth()) {
@@ -781,6 +802,12 @@ internal fun ChatScreen(
                                         .onSizeChanged { size -> composerHeight = size.height },
                                 )
                             } else if (!state.isUnavailable && !state.search.isActive) {
+                                // A direct chat with no pinned peer key is still plaintext: say it,
+                                // because a chat that carries the lock and one that does not look
+                                // otherwise the same (ADR 0048 §2.2).
+                                if (!state.isEncrypted && state.peer != null) {
+                                    PlaintextNotice(modifier = Modifier.fillMaxWidth())
+                                }
                                 ChatComposer(
                                     state = composerState,
                                     attachments = state.attachments,
@@ -797,6 +824,7 @@ internal fun ChatScreen(
                                     actions = composerActions,
                                     isOffline = state.isOffline,
                                     composerLinkPreview = state.composerLinkPreview,
+                                    canPoll = !state.isEncrypted,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .onSizeChanged { size -> composerHeight = size.height },
@@ -919,6 +947,47 @@ internal fun ChatScreen(
             onDismiss = { onAction(ChatAction.DismissMuteDialog) },
         )
     }
+    state.security?.takeIf { security -> security.isDialogVisible }?.let { security ->
+        // The native camera sheet lives outside Compose: the theme and the copy cross into it.
+        val accentArgb = MaterialTheme.colorScheme.primary.toArgb().toLong()
+        val scanTitle = stringResource(Res.string.chat_e2ee_scan_title)
+        val scanSubtitle = stringResource(Res.string.chat_e2ee_scan_subtitle)
+        val scanCancel = stringResource(Res.string.chat_e2ee_scan_cancel)
+        val onScanSafetyNumber = remember(accentArgb, scanTitle, scanSubtitle, scanCancel, onAction) {
+            {
+                onAction(
+                    ChatAction.ScanSafetyNumber(
+                        accentArgb = accentArgb,
+                        title = scanTitle,
+                        subtitle = scanSubtitle,
+                        cancelLabel = scanCancel,
+                    ),
+                )
+            }
+        }
+        // The number and the comparison are the ViewModel's (ChatSecurityUi); verifying a wrong
+        // one keeps this open with the mismatch under the field.
+        SafetyNumberVerificationDialog(
+            safetyNumber = security.safetyNumber,
+            isMismatch = security.isMismatch,
+            onConfirm = { entered -> onAction(ChatAction.VerifySafetyNumber(entered)) },
+            onDismiss = { onAction(ChatAction.DismissSecurityDialog) },
+            canScan = security.canScanSafetyNumber,
+            onScan = onScanSafetyNumber,
+        )
+    }
+    // The peer reinstalled: the new number is shown, and nothing is pinned until the user says the
+    // two screens match (ADR 0048 §2.2).
+    val changedSafetyNumber = state.security
+        ?.takeIf { security -> security.isKeyChangeDialogVisible }
+        ?.changedSafetyNumber
+    if (changedSafetyNumber != null) {
+        PeerKeyChangedDialog(
+            newSafetyNumber = changedSafetyNumber,
+            onAccept = { onAction(ChatAction.AcceptPeerKeyChange) },
+            onDismiss = { onAction(ChatAction.DismissPeerKeyChange) },
+        )
+    }
     if (state.isDeleteChatDialogVisible) {
         ChatDeletionDialog(
             peerName = peerName,
@@ -937,7 +1006,7 @@ private fun MessageItemUi.copyableText(): String? = when (val messageBody = body
     is MessageBodyUi.Document -> messageBody.caption
     is MessageBodyUi.Location -> messageBody.label
     is MessageBodyUi.Audio, is MessageBodyUi.Sticker, is MessageBodyUi.Poll, is MessageBodyUi.System,
-    MessageBodyUi.Unsupported, MessageBodyUi.Deleted,
+    MessageBodyUi.Unsupported, MessageBodyUi.Deleted, MessageBodyUi.Encrypted,
     -> null
 }
 
@@ -1044,11 +1113,15 @@ private suspend fun ChatEffect.message(): String = when (this) {
         StickerLibraryError.StorageFailure -> getString(Res.string.chat_sticker_error_storage_failure)
         StickerLibraryError.AnimationTooLong -> getString(Res.string.chat_sticker_error_animation_too_long)
     }
+    // The camera could not be used to read their code; typing it in still works.
+    ChatEffect.SafetyNumberScanUnavailable -> getString(Res.string.chat_e2ee_scan_unavailable)
     // Handled by the screen, never shown as text.
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer,
     is ChatEffect.RestoreComposerDraft, ChatEffect.ChatDeleted, is ChatEffect.ConversationMuteChanged,
     is ChatEffect.StickerSaved, is ChatEffect.StickerAddedToPack, is ChatEffect.StickersImported,
     ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked, is ChatEffect.RequestForward,
+    // The E2EE effects are toasted by the screen (see the handler above), not reported as text.
+    is ChatEffect.ShowDecryptionError, is ChatEffect.KeyUntrusted,
     -> ""
 }
 

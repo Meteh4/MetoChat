@@ -318,6 +318,9 @@ class FakeMediaRepository : MediaRepository {
         loadedImages += source
         return imageBytesResult
     }
+
+    override suspend fun decryptedCopy(source: MediaSource.Remote): AppResult<String?, MediaError> =
+        AppResult.Success(if (source.isSealed) "/cache/decrypted" else null)
 }
 
 class FakeVoiceRecorder : VoiceRecorder {

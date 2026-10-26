@@ -84,6 +84,15 @@ internal fun ReplyPreviewDto.toDomain(): ReplyPreview = if (deleted) {
  * rows missing what their kind needs become [MessageContent.Unsupported] instead of failing the page.
  */
 internal fun MessageDto.toContent(): MessageContent {
+    // Encryption is orthogonal to `kind`: an E2EE row keeps the kind of its content but
+    // carries ciphertext instead of a body (ADR 0048), so it is decoded before the kind.
+    if (isEncrypted) {
+        return MessageContent.Encrypted(
+            ciphertext = ciphertext.orEmpty(),
+            nonce = nonce.orEmpty(),
+            senderKeyId = senderKeyId.orEmpty(),
+        )
+    }
     val caption = body?.takeIf { it.isNotBlank() }
     val files = attachments.sortedBy { it.position }
     val first = files.firstOrNull()

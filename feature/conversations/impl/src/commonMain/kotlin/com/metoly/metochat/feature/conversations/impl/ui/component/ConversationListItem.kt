@@ -42,6 +42,7 @@ import com.metoly.metochat.feature.conversations.impl.resources.conversations_pi
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_audio
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_deleted
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_document
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_encrypted
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_group_activity
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_location
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_photo
@@ -251,6 +252,9 @@ private fun lastMessageLabel(message: LastMessageUi): String {
         MessageKind.System -> stringResource(Res.string.conversations_preview_group_activity)
         MessageKind.Unsupported -> stringResource(Res.string.conversations_preview_unsupported)
         MessageKind.Deleted -> stringResource(Res.string.conversations_preview_deleted)
+        // The server holds ciphertext and no body for these (ADR 0048 §2.6): the list names the
+        // kind of message instead of showing an empty line.
+        MessageKind.Encrypted -> stringResource(Res.string.conversations_preview_encrypted)
     }
 }
 
@@ -265,7 +269,7 @@ private fun MessageKind.icon(): DrawableResource? = when (this) {
     MessageKind.Poll -> MetoIcons.CheckCircle
     MessageKind.System -> null
     MessageKind.Deleted -> MetoIcons.Block
-    MessageKind.Text, MessageKind.Unsupported -> null
+    MessageKind.Text, MessageKind.Unsupported, MessageKind.Encrypted -> null
 }
 
 private val PreviewIconSize = 16.dp

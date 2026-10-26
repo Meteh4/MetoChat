@@ -12,6 +12,9 @@ package com.metoly.metochat.core.data.common
  * `supabase/migrations/20261025120000_user_relationships.sql` (MC017), and
  * `supabase/migrations/20261016120000_notifications.sql` (MC020).
  * `supabase/migrations/20261101120000_device_sessions.sql` (MC028, MC029).
+ * `supabase/migrations/20261111120000_e2ee_messaging.sql` and
+ * `supabase/migrations/20261113120000_e2ee_key_exchange.sql` use their own `EE…` prefix
+ * (`E2EE_*` below); `RemoteFailure` accepts both as domain refusals.
  */
 internal object RemoteErrorCodes {
     const val USER_NOT_FOUND: String = "MC001"
@@ -75,4 +78,21 @@ internal object RemoteErrorCodes {
     const val RETENTION_NOT_AVAILABLE: String = "MC031"
 
     const val NOT_AUTHENTICATED: String = "MC401"
+
+    // E2EE (ADR 0048). Raised by the encrypted-message and key-directory RPCs.
+
+    /** `send_encrypted_message`: the conversation is not the caller's (EE007). */
+    const val E2EE_CONVERSATION_NOT_FOUND: String = "EE007"
+
+    /** `send_encrypted_message`: empty or oversized ciphertext / nonce / sender key id (EE008). */
+    const val E2EE_INVALID_MESSAGE: String = "EE008"
+
+    /** `publish_device_key` / `get_peer_device_key`: an unusable key or device id (EE009). */
+    const val E2EE_INVALID_DEVICE_KEY: String = "EE009"
+
+    /** `save_key_backup`: an empty or oversized backup bundle (EE010). */
+    const val E2EE_INVALID_KEY_BACKUP: String = "EE010"
+
+    /** An E2EE RPC was called without a session (EE401). */
+    const val E2EE_NOT_AUTHENTICATED: String = "EE401"
 }

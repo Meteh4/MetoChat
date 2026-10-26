@@ -4,6 +4,7 @@ package com.metoly.metochat.di
 
 import com.metoly.metochat.core.data.auth.nativesignin.NativeIdTokenSource
 import com.metoly.metochat.core.data.location.DeviceLocationProvider
+import com.metoly.metochat.core.data.media.excludeAppDataFromBackup
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.location.IosDeviceLocationProvider
@@ -28,6 +29,9 @@ fun initKoin(
     push: IosPushBridge,
     qrScanner: IosQrCodeScannerBridge,
 ) {
+    // Before the database is opened: what the device backup may copy is decided per path, and the
+    // key that opens every E2EE message lives in one of them (ADR 0048 §2.5).
+    excludeAppDataFromBackup()
     initKoin {
         modules(
             module {

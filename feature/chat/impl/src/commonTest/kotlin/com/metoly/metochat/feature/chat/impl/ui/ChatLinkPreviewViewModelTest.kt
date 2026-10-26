@@ -26,6 +26,8 @@ import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessageForEveryoneUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteMessagesForMeUseCase
 import com.metoly.metochat.core.domain.message.usecase.DiscardMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
+import com.metoly.metochat.core.domain.message.usecase.DeviceTrustUseCase
 import com.metoly.metochat.core.domain.message.usecase.EditMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.LoadOlderMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.ObserveMessagesUseCase
@@ -57,6 +59,7 @@ import com.metoly.metochat.core.domain.sticker.RemoveStickerUseCase
 import com.metoly.metochat.core.domain.sticker.RenameStickerPackUseCase
 import com.metoly.metochat.core.domain.sticker.RequestStickerBackupUseCase
 import com.metoly.metochat.core.domain.sticker.SaveStickerUseCase
+import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.message.ClientMessageId
@@ -113,6 +116,9 @@ import kotlinx.datetime.TimeZone
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatLinkPreviewViewModelTest {
 
+    /** A device with no identity yet: decryption fails, which is what the E2EE tests expect. */
+    private val cryptoPlatform = CryptoPlatform()
+
     private val dispatcher = StandardTestDispatcher()
     private val conversationId = ConversationId("conversation")
     private val jane = UserProfile(id = UserId("jane"), username = "jane", displayName = "Jane Doe")
@@ -159,6 +165,8 @@ class ChatLinkPreviewViewModelTest {
                 sendMessage = SendMessageUseCase(messages),
                 retryMessage = RetryMessageUseCase(messages),
                 discardMessage = DiscardMessageUseCase(messages),
+                decryptMessage = DecryptMessageUseCase(cryptoPlatform, messages),
+                deviceTrust = DeviceTrustUseCase(cryptoPlatform),
                 setTyping = SetTypingUseCase(FakeTypingRepository()),
                 markConversationRead = MarkConversationReadUseCase(conversations),
                 observeConnectivity = ObserveConnectivityUseCase(connectivity),

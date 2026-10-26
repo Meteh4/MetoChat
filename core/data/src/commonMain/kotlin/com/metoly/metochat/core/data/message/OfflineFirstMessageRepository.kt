@@ -31,6 +31,7 @@ import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.withVotes
+import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.LinkPreview
@@ -45,11 +46,20 @@ import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
+import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.message.isSealableEndToEnd
+import com.metoly.metochat.core.model.message.withEditedText
+import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.EncryptedMessage
+import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.media.EncryptedFiles
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
+import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -121,6 +131,8 @@ import kotlinx.io.buffered
 internal class OfflineFirstMessageRepository(
     private val remote: MessageRemoteDataSource,
     private val media: MediaRemoteDataSource,
+    private val crypto: CryptoPlatform,
+    private val e2ee: E2eeKeyManager,
     private val preparer: MessagePreparer,
     private val files: LocalFileStore,
     private val messages: MessageDao,
@@ -142,6 +154,12 @@ internal class OfflineFirstMessageRepository(
 
         /** Fair (FIFO) lock: one `send_message` at a time keeps the user's order on the server. */
         val sendMutex = Mutex()
+
+        /**
+         * The sealed copy of each outgoing message (ADR 0048), so a network retry re-sends the same
+         * ciphertext instead of re-sealing a message the peer already has.
+         */
+        val sealed = MutableStateFlow<Map<ClientMessageId, MessageContent.Encrypted>>(emptyMap())
 
         val deliveries = MutableStateFlow<Map<ClientMessageId, Delivery>>(emptyMap())
         val jobs = MutableStateFlow<Map<ClientMessageId, Job>>(emptyMap())
@@ -254,10 +272,14 @@ internal class OfflineFirstMessageRepository(
             ?.takeUnless { it.suppressLinkPreview }
             ?.linkPreview
             ?.let(MessageLinks::sanitizePreview)
+
+        // Shown optimistically as composed; an E2EE conversation is sealed at commit time
+        // (ADR 0048), where the peer key can be read — and never sent in the clear.
+        val outgoingContent: MessageContent = plan?.content ?: preparer.previewContent(draft)
         val message = OutgoingMessage(
             clientId = clientId,
             conversationId = conversationId,
-            content = plan?.content ?: preparer.previewContent(draft),
+            content = outgoingContent,
             createdAt = clock.now(),
             status = OutgoingMessageStatus.Sending,
             replyTo = replyTo,
@@ -269,6 +291,45 @@ internal class OfflineFirstMessageRepository(
         persist(store, clientId)
         deliver(store, clientId)
     }
+
+    /**
+     * Seals [content] — the whole message, not only its text — for the peer key the conversation
+     * is pinned to (ADR 0048).
+     *
+     * `null` when this content cannot be sealed end to end ([isSealableEndToEnd] — a poll, which
+     * the server has to tally, or a file that was uploaded in the clear), when there is no peer key,
+     * or when sealing fails: the caller then fails the message instead of sending it in the clear.
+     */
+    private fun seal(
+        content: MessageContent,
+        peerKey: String?,
+        conversationId: ConversationId,
+        clientId: ClientMessageId,
+    ): MessageContent.Encrypted? {
+        if (!content.isSealableEndToEnd) return null
+        val remotePublicKey = peerKey ?: return null
+        val context = SealedContent.Context(
+            conversationId = conversationId.value,
+            clientId = clientId.value,
+        )
+        return runCatching {
+            val encrypted = crypto.encryptSession(remotePublicKey, SealedContent.encode(content, context))
+            MessageContent.Encrypted(
+                ciphertext = encrypted.ciphertext,
+                nonce = encrypted.nonce,
+                senderKeyId = encrypted.senderKeyId,
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * The peer keys [conversationId] is pinned to (ADR 0048). Empty for a plaintext conversation.
+     *
+     * A ciphertext in the conversation is proof that it is encrypted, so this also pins the peer
+     * key when the conversation was created by the other side.
+     */
+    override suspend fun e2eePeerKeys(conversationId: ConversationId): List<String> =
+        e2ee.peerKeys(conversationId)
 
     override fun retryMessage(conversationId: ConversationId, clientId: ClientMessageId) {
         val store = existingStore(conversationId) ?: return
@@ -310,10 +371,67 @@ internal class OfflineFirstMessageRepository(
 
     override suspend fun editMessage(messageId: MessageId, text: String?): EmptyResult<MessageError> =
         runAction("Editing a message") {
+            val stored = storedMessage(messageId)
+            val content = stored?.content
+            if (stored != null && content is MessageContent.Encrypted) {
+                // A sealed row has no body the server could write into (ADR 0048 §2.3): the edit is
+                // applied inside the ciphertext, here, and only the new ciphertext is sent.
+                editEncrypted(stored, content, text)
+                return@runAction
+            }
             val updated = remote.editMessage(messageId.value, text).toDomain()
             storeIfPresent(updated)
             scheduleMessageUnfurlIfNeeded(updated, suppressLinkPreview = false)
         }
+
+    /**
+     * Opens a sealed message, puts [text] in place of the text or caption it has, and seals the
+     * whole content again for the same peer key — so the edit is readable by the same two people
+     * and by nobody else, and the row keeps the shape it was sent with.
+     *
+     * A failure is the message's failure, not a silent no-op: an edit that cannot be sealed is not
+     * sent at all, and one that cannot be opened is reported as a decryption failure.
+     */
+    private suspend fun editEncrypted(
+        message: Message,
+        content: MessageContent.Encrypted,
+        text: String?,
+    ) {
+        val peerKey = e2ee.pinnedPeerKey(message.conversationId)
+        if (peerKey == null) throw MessagePreparationException(MessageError.EncryptionFailed)
+        val peerKeys = e2ee.peerKeys(message.conversationId)
+        val plaintext = suspendRunCatching {
+            crypto.decryptSession(
+                EncryptedMessage(
+                    ciphertext = content.ciphertext,
+                    nonce = content.nonce,
+                    senderKeyId = content.senderKeyId,
+                ),
+                expectedSenderKeys = peerKeys,
+            )
+        }.getOrElse { error -> throw MessagePreparationException(MessageError.DecryptionFailed, error) }
+        // The payload names the message it was sealed for; an edit may only reuse it there.
+        val context = SealedContent.Context(
+            conversationId = message.conversationId.value,
+            clientId = message.clientId.value,
+        )
+        val opened = when (val result = SealedContent.open(plaintext, context)) {
+            is SealedContent.Opened.Content -> result.content
+            is SealedContent.Opened.RawText -> MessageContent.Text(result.text)
+            is SealedContent.Opened.Refused ->
+                throw MessagePreparationException(MessageError.DecryptionFailed)
+        }
+        val sealed = suspendRunCatching {
+            crypto.encryptSession(peerKey, SealedContent.encode(opened.withEditedText(text), context))
+        }.getOrElse { error -> throw MessagePreparationException(MessageError.EncryptionFailed, error) }
+        val updated = remote.editEncryptedMessage(
+            messageId = message.id.value,
+            ciphertext = sealed.ciphertext,
+            nonce = sealed.nonce,
+            senderKeyId = sealed.senderKeyId,
+        ).toDomain()
+        storeIfPresent(updated)
+    }
 
     override suspend fun deleteMessageForEveryone(messageId: MessageId): EmptyResult<MessageError> =
         runAction("Deleting a message for everyone") {
@@ -670,10 +788,14 @@ internal class OfflineFirstMessageRepository(
     private suspend fun runDelivery(store: ConversationStore, clientId: ClientMessageId) {
         val initial = store.deliveries.value[clientId] ?: return
         val plan = initial.plan ?: prepare(store, clientId, initial.draft) ?: return
+        // Resolved from local state only (a pinned peer key or a chat created as E2EE), so it works
+        // offline: an encrypted conversation must not upload a plain file and then fail the seal.
+        val sealed = e2ee.isEndToEnd(store.conversationId)
         repeat(MAX_COMMIT_ATTEMPTS) { attempt ->
-            upload(store, clientId, plan)
+            upload(store, clientId, plan, sealed)
             try {
-                commit(store, clientId, plan)
+                // The upload may have rewritten the plan (sealed files and their keys).
+                commit(store, clientId, store.deliveries.value[clientId]?.plan ?: plan)
                 return
             } catch (error: Exception) {
                 if (error is CancellationException || attempt == MAX_COMMIT_ATTEMPTS - 1 || !error.isAttachmentMissing()) throw error
@@ -705,13 +827,38 @@ internal class OfflineFirstMessageRepository(
         return plan
     }
 
-    private suspend fun upload(store: ConversationStore, clientId: ClientMessageId, plan: DeliveryPlan) {
-        val uploaded = store.deliveries.value[clientId]?.uploadedPaths ?: return
+    /**
+     * Uploads the files of [plan], sealing them first when [sealed] (an E2EE conversation).
+     *
+     * A sealed file is uploaded as ciphertext: the plain bytes never reach Storage, and the key that
+     * opens them is stored with the delivery *before* the object is uploaded — a crash in between
+     * leaves a file nobody could ever read again, which is the only outcome worth failing on. Once
+     * every object is in place, the content that will be sealed is rewritten to point at those
+     * objects with their keys ([withSealedFiles]).
+     */
+    private suspend fun upload(
+        store: ConversationStore,
+        clientId: ClientMessageId,
+        plan: DeliveryPlan,
+        sealed: Boolean,
+    ) {
+        val delivery = store.deliveries.value[clientId] ?: return
+        if (sealed) rememberFileKeys(store, clientId, plan)
+        val keys = store.deliveries.value[clientId]?.mediaKeys.orEmpty()
+        val uploaded = delivery.uploadedPaths
         val pending = plan.uploads.filterNot { it.remotePath in uploaded }
-        if (pending.isEmpty()) return
 
-        val total = plan.totalUploadBytes.coerceAtLeast(1L)
-        var done = plan.uploads.filter { it.remotePath in uploaded }.sumOf { it.sizeBytes }
+        if (pending.isEmpty()) {
+            if (sealed) sealContent(store, clientId, plan, keys)
+            return
+        }
+
+        val uploadSize = { file: PendingUpload ->
+            val fileKey = keys[file.remotePath].takeIf { sealed }
+            if (fileKey == null) file.sizeBytes else crypto.sealedFileSize(file.sizeBytes, fileKey)
+        }
+        val total = plan.uploads.sumOf(uploadSize).coerceAtLeast(1L)
+        var done = plan.uploads.filter { it.remotePath in uploaded }.sumOf(uploadSize)
         var reported = -1
         fun report(bytes: Long) {
             val percent = (bytes * PERCENT / total).toInt().coerceIn(0, PERCENT)
@@ -725,19 +872,90 @@ internal class OfflineFirstMessageRepository(
         uploadPermits.withPermit {
             for (file in pending) {
                 if (!files.exists(file.localUri)) throw MessagePreparationException(MessageError.FileUnreadable)
+                val fileKey = keys[file.remotePath].takeIf { sealed }
+                // Sealing adds a tag per chunk: a file that fits the limit can still be too large
+                // for the bucket once sealed. Refused here, before the file is sealed and uploaded,
+                // rather than by Storage after the whole object has crossed the network.
+                if (fileKey != null && crypto.sealedFileSize(file.sizeBytes, fileKey) > MessageLimits.MAX_SEALED_FILE_BYTES) {
+                    throw MessagePreparationException(MessageError.FileTooLarge(MessageLimits.MAX_FILE_BYTES))
+                }
+                // Sealing on every attempt is free of surprises: the chunk nonces are derived from
+                // the key, so the same key always produces the same object.
+                val source = if (fileKey == null) null else sealFile(clientId, file, fileKey)
+                val localPath = source ?: file.localUri
+                val sizeBytes = if (fileKey == null) file.sizeBytes else crypto.sealedFileSize(file.sizeBytes, fileKey)
+                val contentType = if (fileKey == null) file.contentType else SEALED_CONTENT_TYPE
                 val before = done
                 withNetworkRetry {
                     // Reopened on every attempt: an interrupted upload starts the file again.
-                    files.open(file.localUri).buffered().use { source ->
-                        media.upload(file.remotePath, source, file.sizeBytes, file.contentType) { sent -> report(before + sent) }
+                    files.open(localPath).buffered().use { opened ->
+                        media.upload(file.remotePath, opened, sizeBytes, contentType) { sent -> report(before + sent) }
                     }
                 }
-                done += file.sizeBytes
+                done += sizeBytes
                 store.updateDelivery(clientId) { it.copy(uploadedPaths = it.uploadedPaths + file.remotePath) }
                 persist(store, clientId)
+                // The ciphertext scratch copy has done its job; the plain file stays until the
+                // message is stored (the outgoing bubble shows it).
+                if (source != null) suspendRunCatching { files.delete(source) }
             }
         }
+        if (sealed) sealContent(store, clientId, plan, keys)
         store.updateOutgoing(clientId) { it.copy(status = OutgoingMessageStatus.Sending) }
+    }
+
+    /** Gives every file of [plan] a key of its own, once, and keeps it with the delivery. */
+    private suspend fun rememberFileKeys(store: ConversationStore, clientId: ClientMessageId, plan: DeliveryPlan) {
+        val missing = plan.uploads.map { it.remotePath }.filter { path ->
+            store.deliveries.value[clientId]?.mediaKeys?.containsKey(path) != true
+        }
+        if (missing.isEmpty()) return
+        val generated = missing.associateWith { crypto.newFileKey() }
+        // Persisted before the first byte is sealed: losing the key would make the object garbage.
+        store.updateDelivery(clientId) { it.copy(mediaKeys = it.mediaKeys + generated) }
+        persist(store, clientId)
+    }
+
+    /** Seals [file] into the message's work directory and returns the scratch path. */
+    private suspend fun sealFile(
+        clientId: ClientMessageId,
+        file: PendingUpload,
+        fileKey: FileKey,
+    ): String {
+        val scratch = files.child(
+            files.outboxDirectory(clientId.value),
+            "${file.remotePath.substringAfterLast('/')}$SEALED_SUFFIX",
+        )
+        files.open(file.localUri).buffered().use { source ->
+            files.create(scratch).use { sink -> EncryptedFiles.seal(crypto, fileKey, source, sink) }
+        }
+        return scratch
+    }
+
+    /**
+     * Replaces the plan's content with the one that describes the *stored* message: every local file
+     * becomes the sealed object it was uploaded to, carrying its key.
+     *
+     * That content is what `commit` seals, and it is what the recipient needs to render the message
+     * at all — a local path would name a file that only exists on this device.
+     */
+    private suspend fun sealContent(
+        store: ConversationStore,
+        clientId: ClientMessageId,
+        plan: DeliveryPlan,
+        keys: Map<String, FileKey>,
+    ) {
+        val remotePathOf = plan.uploads.associate { it.localUri to it.remotePath }
+        val content = plan.content.withSealedFiles(
+            remotePathOf = remotePathOf::get,
+            keyOf = keys::get,
+        )
+        if (content == plan.content) return
+        store.updateDelivery(clientId) { delivery ->
+            val storedPlan = delivery.plan ?: return@updateDelivery delivery
+            delivery.copy(plan = storedPlan.copy(content = content))
+        }
+        persist(store, clientId)
     }
 
     private suspend fun commit(store: ConversationStore, clientId: ClientMessageId, plan: DeliveryPlan) {
@@ -749,7 +967,35 @@ internal class OfflineFirstMessageRepository(
                 persist(store, clientId)
                 val replyToId = store.deliveries.value[clientId]?.replyTo?.messageId?.value
                 val poll = plan.poll
-                if (poll != null) {
+                // Resolved inside the retry: a conversation created as E2EE pins its peer key
+                // here, and a network failure has to wait for the connection instead of sending
+                // the text in the clear.
+                val e2eeState = e2ee.stateFor(store.conversationId)
+                if (e2eeState.isE2ee) {
+                    // An E2EE conversation never carries plaintext: only sealed content is sent,
+                    // and a kind that cannot be sealed (a poll, whose options the server has to
+                    // count) fails visibly rather than leaking its content to the server.
+                    val sealedContent = store.sealed.value[clientId]
+                        ?: seal(plan.content, e2eeState.peerKey, store.conversationId, clientId)
+                            ?.also { copy -> store.sealed.update { it + (clientId to copy) } }
+                    if (sealedContent == null) {
+                        log.w { "E2EE conversation: content could not be sealed, refusing to send" }
+                        fail(store, clientId, MessageError.EncryptionFailed)
+                        return
+                    }
+                    remote.sendEncryptedMessage(
+                        store.conversationId.value,
+                        clientId.value,
+                        SendEncryptedMessageRequestDto(
+                            ciphertext = sealedContent.ciphertext,
+                            nonce = sealedContent.nonce,
+                            senderKeyId = sealedContent.senderKeyId,
+                            // The row keeps its kind even though nobody can read its content: the
+                            // notification and the chat list name a sealed photo as a photo.
+                            kind = plan.request.kind,
+                        ),
+                    )
+                } else if (poll != null) {
                     remote.createPoll(store.conversationId.value, clientId.value, poll.copy(replyToId = replyToId))
                 } else {
                     remote.sendMessage(store.conversationId.value, clientId.value, plan.request.copy(replyToId = replyToId))
@@ -773,6 +1019,7 @@ internal class OfflineFirstMessageRepository(
             store.pager.insert(listOf(mergedLocal.toEntity()))
             store.outgoing.update { current -> current.filterNot { it.clientId == clientId } }
             store.deliveries.update { it - clientId }
+            store.sealed.update { it - clientId }
             outbox.remove(store.userId, clientId)
             scheduleMessageUnfurlIfNeeded(
                 message = storedDomain,
@@ -949,6 +1196,12 @@ internal class OfflineFirstMessageRepository(
         val CHANGES_OVERLAP: Duration = 10.seconds
 
         private const val MAX_CHANGE_PAGES_PER_SYNC = 5
+
+        /** Content type of a sealed object: nothing about what the file is may reach Storage. */
+        const val SEALED_CONTENT_TYPE: String = "application/octet-stream"
+
+        /** Suffix of the ciphertext copy of a file while it is being uploaded. */
+        private const val SEALED_SUFFIX: String = ".sealed"
 
         /** `delete_messages_for_me` takes at most this many ids per call. */
         private const val MAX_IDS_PER_DELETE = 100

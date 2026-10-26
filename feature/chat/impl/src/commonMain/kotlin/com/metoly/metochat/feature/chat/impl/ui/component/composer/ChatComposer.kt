@@ -130,6 +130,8 @@ internal fun ChatComposer(
     actions: ComposerActions,
     isOffline: Boolean = false,
     composerLinkPreview: ComposerLinkPreviewUi? = null,
+    /** The chat is end-to-end encrypted: a poll's options cannot be counted there (ADR 0048 §2.6). */
+    canPoll: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     val hasText by remember(state) { derivedStateOf { state.text.isNotBlank() } }
@@ -251,6 +253,7 @@ internal fun ChatComposer(
                             onPickLocation = actions.onPickLocation,
                             onPickSticker = actions.onPickSticker,
                             onPickPoll = actions.onPickPoll,
+                            canPoll = canPoll,
                         )
                     }
                     ComposerModeBar(

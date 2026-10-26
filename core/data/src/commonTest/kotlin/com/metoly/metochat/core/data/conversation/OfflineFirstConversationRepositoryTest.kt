@@ -6,7 +6,11 @@ import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.data.fake.FakeComposerDraftDao
 import com.metoly.metochat.core.data.fake.FakeConversationDao
 import com.metoly.metochat.core.data.fake.FakeConversationRemote
+import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.fake.FakeDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.data.fake.FakeMessageDao
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
 import com.metoly.metochat.core.data.fake.FakeOutboxDao
@@ -17,6 +21,7 @@ import com.metoly.metochat.core.data.fake.NoGroupRemote
 import com.metoly.metochat.core.database.entity.ComposerDraftEntity
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.user.UserId
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
@@ -24,6 +29,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Instant
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.TestScope
@@ -43,6 +50,17 @@ class OfflineFirstConversationRepositoryTest {
     private val remote = FakeConversationRemote(rows = { conversations.rows.value.values.toList() })
     private val isOnline = FakeNetworkMonitor(isOnline = true)
     private val pendingReads = FakePendingReadDao()
+    private val metadata = FakeMetadataDao()
+
+    private fun e2eeManager() = E2eeKeyManager(
+        crypto = CryptoPlatform(),
+        deviceKeys = FakeDeviceKeyRemoteDataSource(),
+        conversationOf = conversations::get,
+        metadata = metadata,
+        owner = FakeLocalDataOwner(USER_ID),
+        // The repository's own background loops live as long as the app, not as long as a test.
+        applicationScope = CoroutineScope(Dispatchers.Unconfined),
+    )
 
     /** A clock that stands still, so the optimistic instants are predictable. */
     private val clock = object : Clock {
@@ -51,6 +69,12 @@ class OfflineFirstConversationRepositoryTest {
 
     private fun TestScope.repository(): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
         remote = remote,
+        e2ee = e2eeManager(),
+        sealedPreviews = SealedPreviewOpener(
+            crypto = CryptoPlatform(),
+            e2ee = e2eeManager(),
+            owner = FakeLocalDataOwner(USER_ID),
+        ),
         groupRemote = NoGroupRemote(),
         conversations = conversations,
         messages = FakeMessageDao(),
@@ -65,6 +89,26 @@ class OfflineFirstConversationRepositoryTest {
         // The repository's own background loops live as long as the app, not as long as a test.
         applicationScope = backgroundScope,
     )
+
+    /**
+     * The migration rule of ADR 0048: a chat is E2EE from the moment it exists, so the very first
+     * message cannot go out in the clear. The designation is written before
+     * [OfflineFirstConversationRepository.createDirectConversation] returns — a send that starts
+     * right after the returned id exists already sees it.
+     */
+    @Test
+    fun aNewChatIsMarkedEndToEndEncryptedBeforeItCanBeUsed() = runTest {
+        val repository = repository()
+
+        val result = repository.createDirectConversation(UserId(PEER))
+
+        val created = assertIs<AppResult.Success<ConversationId>>(result).data
+        assertEquals(listOf(PEER), remote.createDirectCalls)
+        assertEquals(
+            PEER,
+            metadata.rows.value[E2eeKeyManager.DESIGNATED_PREFIX + created.value],
+        )
+    }
 
     @Test
     fun deletingAChatForgetsItsComposerDraft() = runTest {
@@ -170,6 +214,7 @@ class OfflineFirstConversationRepositoryTest {
     private companion object {
         const val USER_ID = "user-id"
         const val CHAT = "chat-id"
+        const val PEER = "peer-id"
         const val ARCHIVED = "archived-id"
         const val KIND = "direct"
         const val LIMIT = 50

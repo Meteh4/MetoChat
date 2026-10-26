@@ -3,11 +3,13 @@
 package com.metoly.metochat.feature.chat.impl.ui.forward
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.domain.connectivity.usecase.ObserveConnectivityUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.LoadMoreConversationsUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.ObserveConversationsUseCase
 import com.metoly.metochat.core.domain.conversation.usecase.SearchConversationsUseCase
 import com.metoly.metochat.core.domain.media.usecase.DownloadMediaUseCase
+import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.ForwardMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.model.conversation.ConversationCursor
@@ -17,6 +19,7 @@ import com.metoly.metochat.core.model.conversation.ConversationList
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
@@ -49,6 +52,7 @@ import kotlinx.coroutines.test.setMain
 class ForwardViewModelTest {
 
     private val dispatcher = StandardTestDispatcher()
+    private val cryptoPlatform = CryptoPlatform()
     private val source = storedTextMessage()
     private lateinit var conversations: FakeConversationRepository
     private lateinit var messages: FakeMessageRepository
@@ -87,6 +91,7 @@ class ForwardViewModelTest {
                 repository = messages,
                 sendMessage = SendMessageUseCase(messages),
                 downloadMedia = DownloadMediaUseCase(mediaFiles),
+                decryptMessage = DecryptMessageUseCase(cryptoPlatform, messages),
             ),
         )
         val effects = mutableListOf<ForwardEffect>()

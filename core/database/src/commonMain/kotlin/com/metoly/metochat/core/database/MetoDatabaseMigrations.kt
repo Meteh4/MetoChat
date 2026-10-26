@@ -287,6 +287,35 @@ internal object MetoDatabaseMigrations {
         connection.execSQL("ALTER TABLE `messages` ADD COLUMN `link_preview_json` TEXT")
     }
 
+    /**
+     * 18 → 19, E2EE messaging (ADR 0048): cached messages can carry ciphertext + nonce + the
+     * sender key id instead of a plaintext body. The columns are nullable, so stored legacy rows
+     * (and the outbox) stay in place and keep rendering as plaintext.
+     */
+    val MIGRATION_18_19: Migration = Migration(18, 19) { connection ->
+        connection.execAll(
+            "ALTER TABLE `messages` ADD COLUMN `ciphertext` TEXT",
+            "ALTER TABLE `messages` ADD COLUMN `nonce` TEXT",
+            "ALTER TABLE `messages` ADD COLUMN `sender_key_id` TEXT",
+            "ALTER TABLE `messages` ADD COLUMN `is_encrypted` INTEGER NOT NULL DEFAULT 0",
+        )
+    }
+
+    /**
+     * 19 → 20, the sealed chat-list preview (ADR 0048 §2.10): the cached conversation keeps the
+     * ciphertext of its newest message — never a plaintext preview — so the list can open it with
+     * the device key and show what was said. Plaintext rows keep their `last_message_text` and the
+     * new columns stay `null`/`0` for them.
+     */
+    val MIGRATION_19_20: Migration = Migration(19, 20) { connection ->
+        connection.execAll(
+            "ALTER TABLE `conversations` ADD COLUMN `last_message_ciphertext` TEXT",
+            "ALTER TABLE `conversations` ADD COLUMN `last_message_nonce` TEXT",
+            "ALTER TABLE `conversations` ADD COLUMN `last_message_sender_key_id` TEXT",
+            "ALTER TABLE `conversations` ADD COLUMN `last_message_is_encrypted` INTEGER NOT NULL DEFAULT 0",
+        )
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -305,6 +334,8 @@ internal object MetoDatabaseMigrations {
         MIGRATION_15_16,
         MIGRATION_16_17,
         MIGRATION_17_18,
+        MIGRATION_18_19,
+        MIGRATION_19_20,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

@@ -165,6 +165,34 @@ internal data class ChatSearchUi(
 )
 
 /**
+ * The encryption of the open chat, as the screen shows it (ADR 0048 §2.2).
+ *
+ * @property safetyNumber the number of this device and the peer's device; both people see the same
+ *   one, which is what makes reading it out to each other mean something.
+ * @property isVerified the user compared the numbers and the peer's device is no longer merely
+ *   trusted on first use.
+ * @property isDialogVisible the comparison dialog is open.
+ * @property isMismatch what the user entered was not this chat's number.
+ * @property canScanSafetyNumber this platform can read the other phone's code with the camera, so
+ *   the dialog offers to scan instead of asking for thirty-two characters typed by hand.
+ * @property changedSafetyNumber the number of a key the directory now publishes for the peer, when
+ *   it is not the pinned one: the peer reinstalled, and the chat stays sealed until the user reads
+ *   the new number to them and accepts it (ADR 0048 §2.2). `null` while the pin is current.
+ * @property isKeyChangeDialogVisible the "safety number changed" dialog is open.
+ */
+@Immutable
+@Serializable
+internal data class ChatSecurityUi(
+    val safetyNumber: String,
+    val isVerified: Boolean = false,
+    val isDialogVisible: Boolean = false,
+    val isMismatch: Boolean = false,
+    val changedSafetyNumber: String? = null,
+    val isKeyChangeDialogVisible: Boolean = false,
+    val canScanSafetyNumber: Boolean = false,
+)
+
+/**
  * @property peer `null` until the conversation is loaded; group chats carry a group title and member count.
  * @property isUnavailable the conversation does not exist or the user left it.
  * @property isLoading no messages to show yet (first load).
@@ -199,6 +227,10 @@ internal data class ChatSearchUi(
  * @property pendingJumpMessageId the message the timeline must scroll to after a search result was
  *   picked; `null` when there is nothing to jump to.
  * @property votingPollIds polls whose vote is on its way to the server (the answer already shows).
+ * @property security the safety number of this chat, `null` while it is not end-to-end encrypted
+ *   (a legacy plaintext chat, a group, or a new chat whose peer key is not pinned yet).
+ * @property isEncrypted the chat is end-to-end encrypted: no link unfurl, no server-side search
+ *   (ADR 0048 §2.6).
  */
 @Immutable
 @Serializable
@@ -247,6 +279,8 @@ internal data class ChatUiState(
     val search: ChatSearchUi = ChatSearchUi(),
     val pendingJumpMessageId: String? = null,
     val votingPollIds: ImmutableList<String> = persistentListOf(),
+    val security: ChatSecurityUi? = null,
+    val isEncrypted: Boolean = false,
 )
 
 @Serializable
@@ -500,6 +534,40 @@ internal sealed interface ChatAction {
     @Serializable
     data object DismissMuteDialog : ChatAction
 
+    /** Shows this chat's safety number, for comparing it with the peer (ADR 0048 §2.2). */
+    @Serializable
+    data object OpenSecurityDialog : ChatAction
+
+    @Serializable
+    data object DismissSecurityDialog : ChatAction
+
+    /** The number the user read off the peer's screen; trusted when it matches. */
+    @Serializable
+    data class VerifySafetyNumber(val entered: String) : ChatAction
+
+    /**
+     * The peer published a new key (a reinstall on their side) and the user read the new safety
+     * number off their screen: pin it, and open the rows that were sealed against the old one.
+     */
+    @Serializable
+    data object AcceptPeerKeyChange : ChatAction
+
+    /** Leaves the pin as it is: the chat stays sealed until the change is accepted. */
+    @Serializable
+    data object DismissPeerKeyChange : ChatAction
+
+    /**
+     * Opens the native camera sheet to read the other phone's safety number instead of typing it.
+     * The labels are resolved from Compose Resources before they cross into a native sheet.
+     */
+    @Serializable
+    data class ScanSafetyNumber(
+        val accentArgb: Long,
+        val title: String,
+        val subtitle: String,
+        val cancelLabel: String,
+    ) : ChatAction
+
     /** Silences notifications of this chat for [duration]. */
     @Serializable
     data class MuteConversation(val duration: MuteDuration) : ChatAction
@@ -580,6 +648,21 @@ internal sealed interface ChatEffect {
 
     @Serializable
     data class ShowConversationError(val error: ConversationError) : ChatEffect
+
+    /** E2EE: the ciphertext of this message could not be decrypted. */
+    @Serializable
+    data class ShowDecryptionError(val messageId: String, val error: MessageError) : ChatEffect
+
+    /** E2EE: the sender's device key is not yet trusted. */
+    @Serializable
+    data class KeyUntrusted(val messageId: String, val deviceId: String) : ChatEffect
+
+    /**
+     * E2EE: the camera could not be used to read the peer's safety number — no permission, no
+     * camera, or no scanner on this platform. The comparison can still be typed.
+     */
+    @Serializable
+    data object SafetyNumberScanUnavailable : ChatEffect
 
     /** Notifications of this chat were silenced ([isMuted]), or switched back on. */
     @Serializable

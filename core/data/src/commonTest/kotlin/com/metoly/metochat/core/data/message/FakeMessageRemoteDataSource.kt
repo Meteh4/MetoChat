@@ -19,6 +19,7 @@ import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import com.metoly.metochat.core.network.message.dto.PollDto
 import com.metoly.metochat.core.network.message.dto.PollOptionDto
 import com.metoly.metochat.core.network.message.dto.ReactionDto
+import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
@@ -55,6 +56,9 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
 
     /** Thrown by edit, delete and react. */
     var actionError: Throwable? = null
+
+    /** The ciphertexts `edit_encrypted_message` was called with, in order. */
+    val editedCiphertexts = mutableListOf<String>()
     val hiddenIds = mutableListOf<String>()
 
     /** When set, sends wait for it, to observe the in-flight state. */
@@ -85,6 +89,35 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
             },
         ),
     ).also { stored += it }
+
+    override suspend fun sendEncryptedMessage(
+        conversationId: String,
+        clientId: String,
+        request: SendEncryptedMessageRequestDto,
+    ): MessageDto {
+        sendGate?.await()
+        sendError?.let { throw it }
+        sentClientIds += clientId
+        stored.firstOrNull { it.clientId == clientId }?.let { return it }
+        return MessageDto(
+            id = uuid(stored.size + 1),
+            conversationId = conversationId,
+            senderId = ME,
+            clientId = clientId,
+            kind = request.kind,
+            ciphertext = request.ciphertext,
+            nonce = request.nonce,
+            senderKeyId = request.senderKeyId,
+            isEncrypted = true,
+            createdAt = Instant.fromEpochSeconds(clock++),
+        ).also { stored += it }
+    }
+
+    override suspend fun fetchEncryptedMessages(
+        conversationId: String,
+        before: MessageCursorDto?,
+        limit: Int,
+    ): List<MessageDto> = fetchMessages(conversationId, before, limit).filter { it.isEncrypted }
 
     override suspend fun fetchMessages(conversationId: String, before: MessageCursorDto?, limit: Int): List<MessageDto> {
         fetchCount++
@@ -142,6 +175,24 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     override suspend fun editMessage(messageId: String, body: String?): MessageDto {
         actionError?.let { throw it }
         return update(messageId) { it.copy(body = body, editedAt = Instant.fromEpochSeconds(clock++)) }
+    }
+
+    override suspend fun editEncryptedMessage(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+    ): MessageDto {
+        actionError?.let { throw it }
+        editedCiphertexts += ciphertext
+        return update(messageId) {
+            it.copy(
+                ciphertext = ciphertext,
+                nonce = nonce,
+                senderKeyId = senderKeyId,
+                editedAt = Instant.fromEpochSeconds(clock++),
+            )
+        }
     }
 
     override suspend fun deleteMessageForEveryone(messageId: String): List<String> {

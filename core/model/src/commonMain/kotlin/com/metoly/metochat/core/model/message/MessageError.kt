@@ -78,4 +78,16 @@ public sealed interface MessageError {
 
     @Serializable
     public data object Unknown : MessageError
+
+    /** E2EE: the content could not be encrypted, so nothing was sent (never send plaintext). */
+    @Serializable
+    public data object EncryptionFailed : MessageError
+
+    /** E2EE: the ciphertext could not be decrypted (corrupt, wrong key, or missing session). */
+    @Serializable
+    public data object DecryptionFailed : MessageError
+
+    /** E2EE: the sender's device key is not trusted (unverified device). */
+    @Serializable
+    public data object KeyUntrusted : MessageError
 }

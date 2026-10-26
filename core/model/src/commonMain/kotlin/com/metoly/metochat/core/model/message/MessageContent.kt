@@ -59,6 +59,15 @@ public sealed interface MessageContent {
     /** The sender deleted the message for everyone; only a placeholder remains. */
     @Serializable
     public data object Deleted : MessageContent
+
+    /** E2EE ciphertext (ADR 0048). Plaintext is never stored or transmitted; only ciphertext +
+     * nonce + sender key id travel to Supabase, decrypted client-side per conversation. */
+    @Serializable
+    public data class Encrypted(
+        val ciphertext: String,
+        val nonce: String,
+        val senderKeyId: String,
+    ) : MessageContent
 }
 
 /** The [MessageKind] of this content. */
@@ -77,4 +86,5 @@ public val MessageContent.kind: MessageKind
         is MessageContent.System -> MessageKind.System
         MessageContent.Unsupported -> MessageKind.Unsupported
         MessageContent.Deleted -> MessageKind.Deleted
+        is MessageContent.Encrypted -> MessageKind.Encrypted
     }

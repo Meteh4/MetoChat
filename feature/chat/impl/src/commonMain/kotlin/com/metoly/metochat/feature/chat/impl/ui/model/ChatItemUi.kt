@@ -236,6 +236,16 @@ internal sealed interface MessageBodyUi {
     @Serializable
     data object Unsupported : MessageBodyUi
 
+    /**
+     * A sealed message this device has not opened — yet, or at all (ADR 0048 §2.3).
+     *
+     * It is *not* [Unsupported]: the message is perfectly well understood, its plaintext just is
+     * not here. The bubble says that instead of claiming the app is out of date, which is what an
+     * E2EE chat used to say for a moment on every send.
+     */
+    @Serializable
+    data object Encrypted : MessageBodyUi
+
     /** Deleted for everyone by its sender. */
     @Serializable
     data object Deleted : MessageBodyUi

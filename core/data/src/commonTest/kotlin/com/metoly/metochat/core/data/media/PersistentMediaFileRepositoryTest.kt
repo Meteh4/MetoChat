@@ -3,9 +3,11 @@
 package com.metoly.metochat.core.data.media
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.fake.FakeMediaFileDao
 import com.metoly.metochat.core.data.message.FakeLocalFileStore
 import com.metoly.metochat.core.data.message.FakeMediaRemoteDataSource
+import com.metoly.metochat.core.model.media.FileKey
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.MediaFileKind
 import kotlin.test.Test
@@ -19,6 +21,9 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.runTest
+import kotlinx.io.Buffer
+import kotlinx.io.RawSink
+import kotlinx.io.readByteArray
 
 /**
  * The store of the message files a device downloaded and kept. What it promises is what is on
@@ -32,6 +37,7 @@ class PersistentMediaFileRepositoryTest {
     private val remote = FakeMediaRemoteDataSource()
     private val files = FakeLocalFileStore()
     private val records = FakeMediaFileDao()
+    private val crypto = CryptoPlatform()
     private val clock = object : Clock {
         override fun now(): Instant = Instant.fromEpochSeconds(DOWNLOADED_AT_SECONDS)
     }
@@ -41,6 +47,7 @@ class PersistentMediaFileRepositoryTest {
         files = files,
         records = records,
         clock = clock,
+        crypto = crypto,
         ioDispatcher = StandardTestDispatcher(testScheduler),
     )
 
@@ -165,6 +172,91 @@ class PersistentMediaFileRepositoryTest {
         assertNull(store.localFileFor(VOICE))
         assertNull(records.rows.value[VOICE])
         assertTrue(files.files.keys.none { it.startsWith(VOICE_DIRECTORY) })
+    }
+
+    @Test
+    fun aSealedFileIsDownloadedAsCiphertextAndKeptAsPlaintext() = runTest {
+        val store = store()
+        val key = crypto.newFileKey(chunkSizeBytes = 4)
+        val plaintext = "the bytes nobody else may read".encodeToByteArray()
+        // What Storage holds: chunked ciphertext, not the file.
+        remote.objects[VOICE] = sealForStorage(key, plaintext)
+        remote.downloadChunkSize = 3 // the reader may hand over less than a chunk at a time
+
+        val result = store.ensureDownloaded(
+            path = VOICE,
+            fileName = "voice.m4a",
+            kind = MediaFileKind.Audio,
+            // The plain file's size, as the sealed message declares it.
+            sizeBytes = plaintext.size.toLong(),
+            key = key,
+        )
+
+        val copy = (result as AppResult.Success).data
+        assertEquals(VOICE_COPY, copy)
+        // What the device keeps is the plaintext; the ciphertext copy is gone.
+        assertEquals(plaintext.decodeToString(), files.files.getValue(copy).decodeToString())
+        assertTrue(files.files.keys.none { it.endsWith(".sealed") })
+        assertTrue(files.files.keys.none { it.endsWith(".part") })
+        assertEquals(copy, store.localFileFor(VOICE))
+    }
+
+    @Test
+    fun aSealedFileWithTheWrongKeyLeavesNothingBehind() = runTest {
+        val store = store()
+        val key = crypto.newFileKey(chunkSizeBytes = 4)
+        val otherKey = crypto.newFileKey(chunkSizeBytes = 4)
+        remote.objects[VOICE] = sealForStorage(key, "hidden".encodeToByteArray())
+
+        val result = store.ensureDownloaded(VOICE, "voice.m4a", MediaFileKind.Audio, key = otherKey)
+
+        assertTrue(result is AppResult.Failure)
+        assertNull(store.localFileFor(VOICE))
+        assertTrue(files.files.keys.none { it.endsWith(".sealed") || it.endsWith(".part") })
+    }
+
+    /**
+     * A sealed object whose tail was cut on a chunk boundary: every chunk that is left authenticates,
+     * so only the declared plaintext size can tell that the file is not the one that was sent
+     * (review 2026-10-26, F-6).
+     */
+    @Test
+    fun aSealedFileTruncatedOnAChunkBoundaryIsRefused() = runTest {
+        val store = store()
+        val key = crypto.newFileKey(chunkSizeBytes = 4)
+        val plaintext = "0123456789abcdef".encodeToByteArray() // four chunks of four bytes
+        val sealed = sealForStorage(key, plaintext)
+        val sealedChunk = key.chunkSizeBytes + 16
+        // Drop the last chunk: a valid stream of three chunks.
+        remote.objects[VOICE] = sealed.copyOfRange(0, sealed.size - sealedChunk)
+
+        val result = store.ensureDownloaded(
+            path = VOICE,
+            fileName = "voice.m4a",
+            kind = MediaFileKind.Audio,
+            sizeBytes = plaintext.size.toLong(),
+            key = key,
+        )
+
+        assertTrue(result is AppResult.Failure)
+        assertNull(store.localFileFor(VOICE))
+        assertTrue(files.files.keys.none { it.endsWith(".sealed") || it.endsWith(".part") })
+    }
+
+    /** The bytes a sealed upload would put in the bucket, produced the way the sender does it. */
+    private fun sealForStorage(key: FileKey, plaintext: ByteArray): ByteArray {
+        val sealed = Buffer()
+        EncryptedFiles.seal(
+            crypto = crypto,
+            key = key,
+            source = Buffer().apply { write(plaintext) },
+            sink = object : RawSink {
+                override fun write(source: Buffer, byteCount: Long) = sealed.write(source, byteCount)
+                override fun flush() = Unit
+                override fun close() = Unit
+            },
+        )
+        return sealed.readByteArray()
     }
 
     @Test

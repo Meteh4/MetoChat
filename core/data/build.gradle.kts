@@ -11,6 +11,8 @@ kotlin {
     sourceSets {
         commonMain.dependencies {
             api(projects.core.domain)
+            // E2EE boundary (ADR 0048); the message repository seals outgoing content.
+            api(projects.core.crypto)
             implementation(projects.core.network)
             // Offline-first storage (PROJECT_RULES §8.8): every list is read from the device database.
             implementation(projects.core.database)
