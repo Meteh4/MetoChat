@@ -24,6 +24,9 @@ import com.metoly.metochat.core.data.settings.JvmDevicePreferencesDataSource
 import com.metoly.metochat.core.data.sticker.JvmStickerBackgroundRemover
 import com.metoly.metochat.core.data.user.DeviceIdentity
 import com.metoly.metochat.core.data.user.JvmDeviceIdentity
+import com.metoly.metochat.core.data.widget.NoOpWidgetReloader
+import com.metoly.metochat.core.data.widget.NoOpWidgetSnapshotSink
+import com.metoly.metochat.core.data.widget.WidgetSnapshotSink
 import com.metoly.metochat.core.domain.media.recording.VoiceRecorder
 import com.metoly.metochat.core.domain.media.video.NoVideoToolkit
 import com.metoly.metochat.core.domain.media.video.VideoToolkit
@@ -31,6 +34,7 @@ import com.metoly.metochat.core.domain.notification.DesktopNotificationService
 import com.metoly.metochat.core.domain.notification.PushMessaging
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.core.domain.sticker.StickerBackgroundRemover
+import com.metoly.metochat.core.domain.widget.WidgetReloader
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import org.koin.core.module.Module
@@ -63,4 +67,7 @@ internal actual val platformDataModule: Module = module {
     single<DeviceIdentity> { JvmDeviceIdentity(preferences = get()) }
     // No camera scanner on Desktop: the invite-link field and "Copy link" cover it (ADR 0047).
     single<QrCodeScanner> { UnsupportedQrCodeScanner }
+    // Desktop has no home-screen widgets, but the publisher still needs a sink in the Koin graph.
+    single<WidgetSnapshotSink> { NoOpWidgetSnapshotSink }
+    single<WidgetReloader> { NoOpWidgetReloader }
 }

@@ -344,7 +344,16 @@ none of which are shared between Android and iOS.
    ```
    A function deployed that way reads as minified code in the dashboard. The files under
    `supabase/functions/` stay the source of truth: the next `supabase functions deploy send-push`
-   replaces the pasted bundle with the CLI's own.
+   replaces the pasted bundle with the CLI's own. For a reproducible bundle with a pinned esbuild
+   and recorded SHA-256 hashes, run `scripts/bundle-send-push.sh [project-ref]`; it also writes the
+   exact body the Management API accepts and never deploys by itself. ADR 0050 §6 records the
+   deployed version and hashes.
+   **Never put message plaintext into this function or its payload.** A sealed row has `body = NULL`
+   and its attachments are ciphertext, so `send-push` deliberately sends a generic line and no
+   picture. Android opens the ciphertext on the device before posting the notification
+   ([ADR 0050](../docs/adr/0050-locally-decrypted-rich-notifications.md)); the iOS Notification
+   Service Extension is a separate phase and will additionally need `"mutable-content": 1` on APNs
+   message/mention alert pushes — do not add that header until the extension exists.
 3. **Function secrets** (`supabase secrets set NAME=value`, never in this repository — §5.1 says
    where each value comes from):
    ```bash

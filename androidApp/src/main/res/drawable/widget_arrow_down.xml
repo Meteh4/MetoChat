@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Down chevron: next (newer) message in the "Latest message" widget (ADR 0049 §4). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FF6A4CE2"
+        android:pathData="M12,16 L6,10 L7.41,8.59 L12,13.17 L16.59,8.59 L18,10 Z" />
+</vector>

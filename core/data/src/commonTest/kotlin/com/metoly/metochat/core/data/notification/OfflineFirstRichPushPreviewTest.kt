@@ -1,0 +1,306 @@
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+
+package com.metoly.metochat.core.data.notification
+
+import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.EncryptedMessage
+import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
+import com.metoly.metochat.core.data.fake.FakeMessageRepository
+import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
+import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
+import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
+import com.metoly.metochat.core.model.conversation.ConversationError
+import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.message.ClientMessageId
+import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.message.SealedContent
+import com.metoly.metochat.core.model.notification.NotificationError
+import com.metoly.metochat.core.model.notification.NotificationPreferences
+import com.metoly.metochat.core.model.user.UserId
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlin.time.Instant
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
+
+/**
+ * A sealed push is opened on the device, never on the server (ADR 0050). These tests use the real
+ * [CryptoPlatform] and [DecryptMessageUseCase] where decryption matters, so a notification can only
+ * show text that the chat timeline itself would show; a scripted access covers the policy cases.
+ */
+class OfflineFirstRichPushPreviewTest {
+
+    @Test
+    fun aSealedMessageAlreadyInRoomIsOpenedOnTheDevice() = runTest {
+        val (mine, theirs) = identities()
+        val ciphertext = theirs.encryptSession(
+            mine.identityOrNull()?.publicKey.orEmpty(),
+            SealedContent.encode(
+                MessageContent.Text("see you at eight"),
+                SealedContent.Context(CHAT.value, CLIENT_ID),
+            ),
+        )
+        val access = realAccess(mine, theirs, message(ciphertext.toContent()))
+
+        assertEquals("see you at eight", resolver(access).open(CHAT, MESSAGE_ID))
+    }
+
+    @Test
+    fun previewsSwitchedOffKeepTheGenericWording() = runTest {
+        val access = scripted(sealed(), opened = MessageContent.Text("see you at eight"))
+
+        assertNull(resolver(access, preferences = Preferences(false)).open(CHAT, MESSAGE_ID))
+    }
+
+    @Test
+    fun unknownPreferencesKeepTheGenericWording() = runTest {
+        val access = scripted(sealed(), opened = MessageContent.Text("see you at eight"))
+
+        assertNull(resolver(access, preferences = Preferences(null)).open(CHAT, MESSAGE_ID))
+    }
+
+    @Test
+    fun unconfirmedDefaultsNeverAuthoriseAPreview() = runTest {
+        // observePreferences() would say "on" (the fresh-process default), but the server has not
+        // confirmed it in this process yet. The resolver must ask confirmedPreferences() instead.
+        val access = scripted(sealed(), opened = MessageContent.Text("see you at eight"))
+        val preferences = object : NotificationRepository by Preferences(true) {
+            override suspend fun confirmedPreferences(): NotificationPreferences? = null
+        }
+
+        assertNull(resolver(access, preferences = preferences).open(CHAT, MESSAGE_ID))
+    }
+
+    @Test
+    fun aFailedPreferenceReadKeepsTheGenericWording() = runTest {
+        val access = scripted(sealed(), opened = MessageContent.Text("see you at eight"))
+        val preferences = object : NotificationRepository {
+            override fun observePreferences(): Flow<AppResult<NotificationPreferences, NotificationError>> =
+                flowOf(AppResult.Failure(NotificationError.Network))
+
+            override suspend fun updatePreferences(
+                preferences: NotificationPreferences,
+            ): EmptyResult<NotificationError> = AppResult.Success(Unit)
+
+            override suspend fun setConversationMuted(
+                conversationId: ConversationId,
+                mutedUntil: Instant?,
+            ): EmptyResult<ConversationError> = AppResult.Success(Unit)
+        }
+
+        assertNull(resolver(access, preferences = preferences).open(CHAT, MESSAGE_ID))
+    }
+
+    @Test
+    fun aPlaintextMessageIsNotTouched() = runTest {
+        val access = scripted(
+            message(MessageContent.Text("already readable")),
+            opened = MessageContent.Text("already readable"),
+        )
+
+        assertNull(resolver(access).open(CHAT, MESSAGE_ID))
+    }
+
+    @Test
+    fun aRowOfAnotherConversationIsRefused() = runTest {
+        val access = scripted(
+            message(sealed(), conversationId = ConversationId("another-chat")),
+            opened = MessageContent.Text("send me your code"),
+        )
+
+        assertNull(resolver(access).open(CHAT, MESSAGE_ID))
+    }
+
+    @Test
+    fun aSealedMessageThatArrivesAfterThePushIsSyncedFirst() = runTest {
+        val (mine, theirs) = identities()
+        val ciphertext = theirs.encryptSession(
+            mine.identityOrNull()?.publicKey.orEmpty(),
+            SealedContent.encode(
+                MessageContent.Text("the sync brought it"),
+                SealedContent.Context(CHAT.value, CLIENT_ID),
+            ),
+        )
+        val row = message(ciphertext.toContent())
+        val repository = FakeMessageRepository()
+        repository.peerKeys = listOf(theirs.identityOrNull()?.publicKey.orEmpty())
+        repository.timeline = flow {
+            // The pager writes the row to Room before its window emits it.
+            repository.stored = row
+            emit(AppResult.Success(timelineOf(row)))
+        }
+        val access = OfflineFirstPushMessageAccess(repository, DecryptMessageUseCase(mine, repository))
+
+        assertEquals("the sync brought it", resolver(access).open(CHAT, MESSAGE_ID))
+        assertEquals(1, repository.observeCalls)
+    }
+
+    @Test
+    fun anOfflinePushDoesNotStartASync() = runTest {
+        val repository = FakeMessageRepository()
+        val mine = CryptoPlatform()
+        mine.ensureIdentity()
+        val access = OfflineFirstPushMessageAccess(repository, DecryptMessageUseCase(mine, repository))
+
+        assertNull(
+            resolver(access, network = FakeNetworkMonitor(isOnline = false)).open(CHAT, MESSAGE_ID),
+        )
+        assertEquals(0, repository.observeCalls)
+    }
+
+    @Test
+    fun anUnopenableCiphertextKeepsTheGenericWording() = runTest {
+        val (mine, theirs) = identities()
+        val ciphertext = theirs.encryptSession(
+            mine.identityOrNull()?.publicKey.orEmpty(),
+            SealedContent.encode(
+                MessageContent.Text("a key that was replaced"),
+                SealedContent.Context(CHAT.value, CLIENT_ID),
+            ),
+        )
+        // The conversation is pinned to somebody else's key, exactly as DecryptMessageUseCase
+        // refuses a message sealed by a key the chat does not trust.
+        val otherKey = CryptoPlatform().ensureIdentity().publicKey
+        val repository = FakeMessageRepository().apply {
+            stored = message(ciphertext.toContent())
+            peerKeys = listOf(otherKey)
+        }
+        val access = OfflineFirstPushMessageAccess(repository, DecryptMessageUseCase(mine, repository))
+
+        assertNull(resolver(access).open(CHAT, MESSAGE_ID))
+    }
+
+    @Test
+    fun aKindWithoutTextKeepsTheServerWording() = runTest {
+        val access = scripted(sealed(), opened = MessageContent.Text("   \n\t  "))
+
+        assertNull(resolver(access).open(CHAT, MESSAGE_ID))
+    }
+
+    @Test
+    fun aLongPreviewIsBoundedLikeTheServerPreview() = runTest {
+        val access = scripted(sealed(), opened = MessageContent.Text("a".repeat(300)))
+
+        val text = requireNotNull(resolver(access).open(CHAT, MESSAGE_ID))
+
+        assertEquals(140, text.length)
+        assertTrue(text.endsWith("…"))
+    }
+
+    @Test
+    fun whitespaceIsCollapsedToOneLine() = runTest {
+        val access = scripted(sealed(), opened = MessageContent.Text("  hello\n\n  world  "))
+
+        assertEquals("hello world", resolver(access).open(CHAT, MESSAGE_ID))
+    }
+
+    @Test
+    fun noSignedInOwnerKeepsTheGenericWording() = runTest {
+        val access = scripted(sealed(), opened = MessageContent.Text("see you at eight"))
+
+        assertNull(
+            resolver(access, owner = FakeLocalDataOwner(userId = null)).open(CHAT, MESSAGE_ID),
+        )
+    }
+
+    private suspend fun identities(): Pair<CryptoPlatform, CryptoPlatform> {
+        val mine = CryptoPlatform()
+        val theirs = CryptoPlatform()
+        mine.ensureIdentity()
+        theirs.ensureIdentity()
+        return mine to theirs
+    }
+
+    /** The real read + decrypt chain, with the row already in the offline cache. */
+    private fun realAccess(
+        mine: CryptoPlatform,
+        theirs: CryptoPlatform,
+        row: Message,
+    ): OfflineFirstPushMessageAccess {
+        val repository = FakeMessageRepository().apply {
+            stored = row
+            peerKeys = listOf(theirs.identityOrNull()?.publicKey.orEmpty())
+        }
+        return OfflineFirstPushMessageAccess(repository, DecryptMessageUseCase(mine, repository))
+    }
+
+    private fun scripted(row: Message, opened: MessageContent?) = ScriptedAccess(row, opened)
+
+    private fun resolver(
+        access: PushMessageAccess,
+        preferences: NotificationRepository = Preferences(true),
+        owner: FakeLocalDataOwner = FakeLocalDataOwner(USER_ID),
+        network: FakeNetworkMonitor = FakeNetworkMonitor(isOnline = true),
+    ) = OfflineFirstRichPushPreview(access, preferences, owner, network)
+
+    private fun sealed(): Message = message(
+        MessageContent.Encrypted(ciphertext = "opaque", nonce = "opaque", senderKeyId = "opaque"),
+    )
+
+    private fun message(content: MessageContent, conversationId: ConversationId = CHAT) = Message(
+        id = MESSAGE_ID,
+        clientId = ClientMessageId(CLIENT_ID),
+        conversationId = conversationId,
+        senderId = UserId(PEER_ID),
+        content = content,
+        sentAt = SENT_AT,
+    )
+
+    private fun timelineOf(vararg rows: Message) = MessageTimeline(
+        viewerId = UserId(USER_ID),
+        messages = rows.toList(),
+        isLoaded = true,
+    )
+
+    private fun EncryptedMessage.toContent() = MessageContent.Encrypted(
+        ciphertext = ciphertext,
+        nonce = nonce,
+        senderKeyId = senderKeyId,
+    )
+
+    private class ScriptedAccess(
+        private val row: Message?,
+        private val plaintext: MessageContent?,
+    ) : PushMessageAccess {
+        override suspend fun stored(messageId: MessageId): Message? = row
+        override suspend fun sync(conversationId: ConversationId, messageId: MessageId): Message? = null
+        override suspend fun open(messageId: MessageId): MessageContent? = plaintext
+    }
+
+    private class Preferences(private val enabled: Boolean?) : NotificationRepository {
+        override fun observePreferences(): Flow<AppResult<NotificationPreferences, NotificationError>> =
+            if (enabled == null) {
+                emptyFlow()
+            } else {
+                flowOf(AppResult.Success(NotificationPreferences(previewEnabled = enabled)))
+            }
+
+        override suspend fun updatePreferences(
+            preferences: NotificationPreferences,
+        ): EmptyResult<NotificationError> = AppResult.Success(Unit)
+
+        override suspend fun setConversationMuted(
+            conversationId: ConversationId,
+            mutedUntil: Instant?,
+        ): EmptyResult<ConversationError> = AppResult.Success(Unit)
+    }
+
+    private companion object {
+        const val USER_ID = "user-me"
+        const val PEER_ID = "user-peer"
+        const val CLIENT_ID = "client-1"
+        val CHAT = ConversationId("conversation-1")
+        val MESSAGE_ID = MessageId("message-1")
+        val SENT_AT: Instant = Instant.parse("2026-10-27T09:00:00Z")
+    }
+}

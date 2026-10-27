@@ -7,7 +7,12 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
 
-/** Messages of one conversation. */
+/**
+ * Messages of one conversation. Carries only the conversation id (R-NAV-3): "open at a specific
+ * message" requests never live in a route, because routes are persisted in the saved back stack — a
+ * restored app would otherwise replay a stale widget jump. They travel through the ephemeral
+ * `PendingMessageJump` port instead (ADR 0049 §5).
+ */
 @Serializable
 public data class ChatRoute(val conversationId: String) : NavKey
 

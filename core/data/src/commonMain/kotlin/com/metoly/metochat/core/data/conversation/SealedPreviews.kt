@@ -8,6 +8,7 @@ import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
+import com.metoly.metochat.core.data.message.previewText
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.LastMessagePreview
@@ -149,25 +150,6 @@ internal class SealedPreviewOpener(
             const val MAX_ENTRIES = 128
         }
     }
-}
-
-/** The text the chat list shows for [this] content: a body, a caption or a place name. */
-private fun MessageContent.previewText(): String = when (this) {
-    is MessageContent.Text -> body
-    is MessageContent.Image -> caption.orEmpty()
-    is MessageContent.MultiImage -> caption.orEmpty()
-    is MessageContent.Video -> caption.orEmpty()
-    is MessageContent.AudioFile -> caption.orEmpty()
-    is MessageContent.Document -> caption.orEmpty()
-    is MessageContent.Location -> label.orEmpty()
-    is MessageContent.Audio,
-    is MessageContent.Sticker,
-    is MessageContent.Poll,
-    is MessageContent.System,
-    is MessageContent.Encrypted,
-    MessageContent.Deleted,
-    MessageContent.Unsupported,
-    -> ""
 }
 
 /** How many files [this] content carries — what a plaintext row would have as attachment rows. */

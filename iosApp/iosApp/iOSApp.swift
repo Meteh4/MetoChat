@@ -1,6 +1,7 @@
 import GoogleSignIn
 import Shared
 import SwiftUI
+import WidgetKit
 
 @main
 struct iOSApp: App {
@@ -16,7 +17,8 @@ struct iOSApp: App {
             nativeSignIn: NativeSignInBridge(),
             location: LocationBridge(),
             push: PushBridge.shared,
-            qrScanner: QrCodeScannerBridge()
+            qrScanner: QrCodeScannerBridge(),
+            widget: WidgetBridge()
         )
     }
 
@@ -31,6 +33,9 @@ struct iOSApp: App {
                         consumePendingShare()
                         return
                     }
+                    // A widget's "open the app" shortcut (no host) only needs to bring the app to
+                    // the front; it is not a navigation or auth deep link (ADR 0049 §5).
+                    if url.scheme == "metochat", url.host == nil { return }
                     // Google Sign-In redirect (com.googleusercontent.apps.<id>:/...), if it ever arrives as a URL.
                     if GIDSignIn.sharedInstance.handle(url) { return }
                     // Supabase auth callbacks (browser OAuth fallback, email links): metochat://auth-callback
@@ -38,6 +43,13 @@ struct iOSApp: App {
                 }
                 .onChange(of: scenePhase) { _, phase in
                     if phase == .active { consumePendingShare() }
+                    // The Kotlin publisher writes the widget snapshot into the App Group while the
+                    // app runs; WidgetKit cannot be reached from Kotlin/Native, so ask it to re-read
+                    // that file whenever the app is shown or the user goes home to look at a widget
+                    // (ADR 0049 §2). WidgetKit also reloads on its own 15-minute timeline.
+                    if phase == .active || phase == .background {
+                        WidgetCenter.shared.reloadAllTimelines()
+                    }
                 }
         }
     }

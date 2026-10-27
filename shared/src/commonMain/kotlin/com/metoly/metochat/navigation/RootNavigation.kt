@@ -69,7 +69,10 @@ internal fun RootNavigation(root: RootState, appViewModel: AppViewModel) {
     LaunchedEffect(pendingDeepLink, root) {
         val stack = pendingDeepLink ?: return@LaunchedEffect
         if (root != RootState.Main) return@LaunchedEffect
-        navigator.replaceAll(stack)
+        // A widget message tapped while that very chat is open (ADR 0049 §5) must not replace the
+        // stack: the live chat view model then keeps the "jump to message" request instead of a
+        // freshly created one racing it. A different target still gets the synthetic back stack.
+        if (navigator.currentKey != stack.lastOrNull()) navigator.replaceAll(stack)
         deepLinkRoutes.consume(stack)
     }
 

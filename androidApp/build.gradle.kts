@@ -23,6 +23,9 @@ dependencies {
     implementation(libs.androidx.core.ktx)
     implementation(libs.koin.android)
     implementation(libs.firebase.messaging)
+    // Home-screen widgets: Jetpack Glance AppWidget (ADR 0049). Android-only, so it is declared on
+    // the app shell rather than in commonMain.
+    implementation(libs.androidx.glance.appwidget)
     // Logging: the push service reports what FCM delivered, so a missing notification can be traced
     // with `adb logcat` (R-*: logging uses Kermit, never println).
     implementation(libs.kermit)

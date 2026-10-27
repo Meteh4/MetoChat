@@ -39,6 +39,9 @@ import com.metoly.metochat.core.data.message.SupabaseTypingRepository
 import com.metoly.metochat.core.data.notification.DefaultPushRegistrationRepository
 import com.metoly.metochat.core.data.notification.InAppNotificationDecider
 import com.metoly.metochat.core.data.notification.OfflineFirstNotificationRepository
+import com.metoly.metochat.core.data.notification.OfflineFirstPushMessageAccess
+import com.metoly.metochat.core.data.notification.OfflineFirstRichPushPreview
+import com.metoly.metochat.core.data.notification.PushMessageAccess
 import com.metoly.metochat.core.data.notification.RealtimeInAppNotificationCenter
 import com.metoly.metochat.core.data.presence.SupabasePresenceRepository
 import com.metoly.metochat.core.data.settings.DefaultThemePreferencesRepository
@@ -50,7 +53,14 @@ import com.metoly.metochat.core.data.user.OfflineFirstProfileRepository
 import com.metoly.metochat.core.data.user.OfflineFirstUserRepository
 import com.metoly.metochat.core.data.user.SupabaseDataExportRepository
 import com.metoly.metochat.core.data.user.SupabaseDeviceSessionRepository
+import com.metoly.metochat.core.data.widget.DefaultPendingMessageJump
+import com.metoly.metochat.core.data.widget.RoomWidgetDataSources
+import com.metoly.metochat.core.data.widget.WidgetAvatarLoader
+import com.metoly.metochat.core.data.widget.WidgetAvatarProvider
+import com.metoly.metochat.core.data.widget.WidgetDataSources
+import com.metoly.metochat.core.data.widget.WidgetSnapshotPublisher
 import com.metoly.metochat.core.database.dao.ConversationDao
+import com.metoly.metochat.core.database.dao.MessageDao
 import com.metoly.metochat.core.database.di.databaseModule
 import com.metoly.metochat.core.domain.auth.AuthCallbackHandler
 import com.metoly.metochat.core.domain.auth.repository.EmailAuthRepository
@@ -74,6 +84,7 @@ import com.metoly.metochat.core.domain.message.repository.KeyBackupRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
 import com.metoly.metochat.core.domain.message.repository.RetentionJobRepository
 import com.metoly.metochat.core.domain.message.repository.TypingRepository
+import com.metoly.metochat.core.domain.notification.RichPushPreview
 import com.metoly.metochat.core.domain.notification.repository.InAppNotificationCenter
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
 import com.metoly.metochat.core.domain.notification.repository.PushRegistrationRepository
@@ -85,6 +96,8 @@ import com.metoly.metochat.core.domain.user.repository.DataExportRepository
 import com.metoly.metochat.core.domain.user.repository.DeviceSessionRepository
 import com.metoly.metochat.core.domain.user.repository.ProfileRepository
 import com.metoly.metochat.core.domain.user.repository.UserRepository
+import com.metoly.metochat.core.domain.widget.PendingMessageJump
+import com.metoly.metochat.core.domain.widget.WidgetReloader
 import com.metoly.metochat.core.network.di.networkModule
 import com.metoly.metochat.core.network.sticker.StickerLibraryBackupRemoteDataSource
 import kotlin.time.Clock
@@ -359,6 +372,20 @@ public val dataModule: Module = module {
             applicationScope = get(named(APPLICATION_SCOPE)),
         )
     }
+    // Locally decrypted rich push previews (ADR 0050). The port is common, but only a platform that
+    // receives data-only pushes — Android in phase 1 — calls it, before the OS notification is
+    // posted. Nothing here is eager: a push-only process resolves it on demand with a short budget.
+    single<PushMessageAccess> {
+        OfflineFirstPushMessageAccess(messages = get(), decrypt = get())
+    }
+    single<RichPushPreview> {
+        OfflineFirstRichPushPreview(
+            access = get(),
+            preferences = get(),
+            owner = get(),
+            network = get(),
+        )
+    }
     single<InAppNotificationCenter>(createdAtStart = true) {
         RealtimeInAppNotificationCenter(
             remote = get(),
@@ -390,6 +417,34 @@ public val dataModule: Module = module {
         DefaultThemePreferencesRepository(
             store = get(),
             ioDispatcher = get(named(IO_DISPATCHER)),
+        )
+    }
+
+    // Home-screen widgets (ADR 0049). Eager and application-scoped: it observes the offline Room
+    // cache and re-publishes a snapshot to the native widgets whenever chat data, preview or theme
+    // preferences change. Sign-out writes an explicit signed-out snapshot (K2); the platform sink
+    // and the OS reloader are bound in `platformDataModule` / the platform entry point.
+    single<PendingMessageJump> { DefaultPendingMessageJump() }
+    single<WidgetDataSources> {
+        RoomWidgetDataSources(
+            conversations = get<ConversationDao>(),
+            messages = get<MessageDao>(),
+        )
+    }
+    single<WidgetAvatarProvider> { WidgetAvatarLoader(media = get(), ioDispatcher = get(named(IO_DISPATCHER))) }
+    single<WidgetSnapshotPublisher>(createdAtStart = true) {
+        WidgetSnapshotPublisher(
+            dataSources = get(),
+            notifications = get<NotificationRepository>(),
+            themePreferences = get<ThemePreferencesRepository>(),
+            sessions = get<SessionRepository>(),
+            owner = get<LocalDataOwner>(),
+            sink = get(),
+            avatars = get(),
+            reloader = get<WidgetReloader>(),
+            ioDispatcher = get(named(IO_DISPATCHER)),
+            clock = get(),
+            applicationScope = get(named(APPLICATION_SCOPE)),
         )
     }
 }

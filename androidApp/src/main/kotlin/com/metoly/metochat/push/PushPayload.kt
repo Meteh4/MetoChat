@@ -48,7 +48,14 @@ internal class PushPayload(private val data: Map<String, String>) {
      * older function only sends the body, which in a group starts with the sender's name.
      */
     val preview: String
-        get() = text("preview") ?: body.removePrefix("$senderName: ").ifEmpty { body }
+        get() = text(KEY_PREVIEW) ?: body.removePrefix("$senderName: ").ifEmpty { body }
+
+    /**
+     * A copy whose preview is [text], opened from the ciphertext on this device (ADR 0050). The
+     * copy lives only in memory for the two posts of this notification: neither the FCM map nor the
+     * database, the shortcut or the notification extras are written with plaintext.
+     */
+    fun withPreview(text: String): PushPayload = PushPayload(data + (KEY_PREVIEW to text))
 
     /**
      * When the message was sent, in epoch milliseconds; now, when the function did not say — read
@@ -79,5 +86,6 @@ internal class PushPayload(private val data: Map<String, String>) {
         private const val KEY_TITLE: String = "title"
         private const val KEY_BODY: String = "body"
         private const val KEY_CONVERSATION_ID: String = "conversation_id"
+        private const val KEY_PREVIEW: String = "preview"
     }
 }

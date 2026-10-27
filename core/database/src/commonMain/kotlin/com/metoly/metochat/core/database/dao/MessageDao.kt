@@ -19,6 +19,32 @@ public interface MessageDao {
     )
     public fun observeNewest(conversationId: String, limit: Int): Flow<List<MessageEntity>>
 
+    /**
+     * The newest incoming, plaintext messages for the home-screen widget (ADR 0049 §4), **balanced
+     * across conversations**: at most [perChat] from any one chat, [limit] in total, newest first.
+     * Without the per-chat cap a single busy group would fill the whole widget and "previous
+     * message" could never reach another chat. Own messages and sealed E2EE rows are left out: the
+     * widget shows what arrived from other people and can never open ciphertext.
+     *
+     * The rank is a correlated count of newer messages of the same conversation instead of a
+     * window function, so it also works on the older SQLite versions some Android devices ship.
+     * `messages` is bounded by the offline cache (R-OFF-8) and indexed by conversation and time.
+     */
+    @Query(
+        "SELECT m.* FROM messages AS m " +
+            "WHERE m.sender_id != :viewerId AND m.is_encrypted = 0 " +
+            "AND (SELECT COUNT(*) FROM messages AS n WHERE n.conversation_id = m.conversation_id " +
+            "AND n.sender_id != :viewerId AND n.is_encrypted = 0 " +
+            "AND (n.sent_at_micros > m.sent_at_micros " +
+            "OR (n.sent_at_micros = m.sent_at_micros AND n.id > m.id))) < :perChat " +
+            "ORDER BY m.sent_at_micros DESC, m.id DESC LIMIT :limit",
+    )
+    public fun observeRecentIncomingBalanced(
+        viewerId: String,
+        perChat: Int,
+        limit: Int,
+    ): Flow<List<MessageEntity>>
+
     @Query("SELECT id, sent_at_micros AS micros FROM messages WHERE conversation_id = :conversationId")
     public suspend fun sortKeys(conversationId: String): List<TimeKeyRow>
 

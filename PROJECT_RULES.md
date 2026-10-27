@@ -41,7 +41,7 @@
 | --- | --- |
 | **R-LANG-1** | **Source code:** all identifiers (packages, modules, classes, functions, variables, parameters, constants, enum entries, resource keys) MUST be English. |
 | **R-LANG-2** | **Comments & KDoc:** all code comments, KDoc, and `TODO`/`FIXME` notes MUST be English. |
-| **R-LANG-3** | **User-facing text:** all UI strings (labels, buttons, errors, notifications, empty states, accessibility `contentDescription`s) MUST be English and live in `composeResources/values/strings.xml`. English is the only supported UI language; adding another locale requires an approved ADR. |
+| **R-LANG-3** | **User-facing text:** all UI strings (labels, buttons, errors, notifications, empty states, accessibility `contentDescription`s) MUST be English and live in `composeResources/values/strings.xml`. English is the only supported UI language; adding another locale requires an approved ADR. **Native-only surfaces** (Jetpack Glance widgets, `WidgetConfigActivity`, notification channels, WidgetKit extension) cannot read Compose Resources from their process: they use `androidApp/src/main/res/values/strings.xml` or English Swift literals in `iosApp/WidgetExtension` instead. No user-facing literal is allowed anywhere else. |
 | **R-LANG-4** | **Logs & errors:** log messages, exception messages, and error codes MUST be English. |
 | **R-LANG-5** | **Git:** branch names, commit messages, PR titles, PR descriptions, and code review comments MUST be English. |
 | **R-LANG-6** | **Issues & docs:** GitHub issues, ADRs, READMEs, CHANGELOG entries, and all Markdown files MUST be English. |
@@ -100,6 +100,7 @@ MetoChat is a real-time chat application built with **Kotlin Multiplatform + Com
 | Zoomable photos and videos | **Telephoto** `zoomable` (KMP) — the media viewer's `ZoomablePhoto` and `VideoPage` (through `rememberMediaZoom`), which the media editor's previews reuse ([ADR 0008](docs/adr/0008-media-viewer.md), [ADR 0024](docs/adr/0024-media-editor.md), [ADR 0031](docs/adr/0031-video-zoom-and-ios-media-playback.md)) | `me.saket.telephoto:zoomable` |
 | Maps & geocoding | **OpenStreetMap** tiles + Nominatim (free, no SDK — see §8.7) | — |
 | Local database (offline first) | **Room 3** (KMP) on the bundled SQLite driver — `core:database` only (§8.8) | `androidx.room3:*`, `androidx.sqlite:sqlite-bundled` |
+| Home-screen widgets (ADR 0049) | **Jetpack Glance AppWidget** — Android only, `:androidApp`/`core:data/androidMain`; **WidgetKit + AppIntents** — SwiftUI app extension in `iosApp/WidgetExtension`. Both render a JSON `WidgetSnapshot` published by `core:data` into shared app-private storage; never in `commonMain` UI. Each widget instance has native configuration (scope, previews, unread filter, theme). | `androidx.glance:glance-appwidget` |
 | Glass / blur effects | Haze (`haze`, `haze-glass`, `haze-glass-material3`, `haze-blur`, `haze-blur-materials`) — `core:designsystem` only ([ADR 0010](docs/adr/0010-liquid-glass.md)) | `dev.chrisbanes.haze:*` |
 | Serialization | kotlinx.serialization | `org.jetbrains.kotlinx:kotlinx-serialization-json` |
 | Concurrency | kotlinx.coroutines | `org.jetbrains.kotlinx:kotlinx-coroutines-*` |
@@ -791,7 +792,7 @@ val dataModule = module {
 
 - All UI code is written in **`commonMain`**. Platform-specific UI is written only when unavoidable, via `expect/actual`, in the narrowest scope.
 - Only **JetBrains multiplatform artifacts** are used: `org.jetbrains.compose.*`, `org.jetbrains.androidx.lifecycle.*`, `org.jetbrains.androidx.navigation3.*`, `org.jetbrains.compose.material3.*`.
-- Resources (strings, images, fonts) are managed through **Compose Resources** (`composeResources/`); Android `res/` is used only for the launcher icon and manifest.
+- Resources (strings, images, fonts) are managed through **Compose Resources** (`composeResources/`); Android `res/` is used only for the launcher icon, manifest, notification channels, and the native-only widget surface (R-LANG-3, §11.9).
 - No user-facing text is hard-coded; use `stringResource(Res.string.xxx)`. All strings are English (see [R-LANG-3](#0-language-policy-english-only)).
 - Compose Resources strings are **not Android strings**: the converter only unescapes `\n`, `\t`, `\uXXXX` and `\\`, and only positional `%1$s` / `%1$d` placeholders are replaced. Write apostrophes plainly (`can't`, never `can\'t`), a literal percent sign as `%` (never `%%`), and no `%s` / `%d` without a position — anything else shows up verbatim in the UI.
 - Every `…Content` composable has `@Preview`s (light + dark theme).
@@ -803,7 +804,7 @@ val dataModule = module {
 - Typography uses **Manrope** (Google Fonts, SIL OFL 1.1), bundled as static weights in `core:designsystem` `composeResources/font` (license in `core/designsystem/licenses/`). Downloadable/platform font providers are not used, so text renders identically on every target.
 - **Dynamic color** is supported on Android 12+ (`expect fun dynamicColorScheme()`).
 - Material 3 Expressive APIs are used only inside `core:designsystem`, wrapped with `@OptIn(ExperimentalMaterial3ExpressiveApi::class)`; features use the wrapped components.
-- Colors, dimensions, and corner radii MUST NOT be hard-coded; use `MaterialTheme.colorScheme`, `MaterialTheme.typography`, `MaterialTheme.shapes`, and the `Spacing` tokens in `core:designsystem`.
+- Colors, dimensions, and corner radii MUST NOT be hard-coded; use `MaterialTheme.colorScheme`, `MaterialTheme.typography`, `MaterialTheme.shapes`, and the `Spacing` tokens in `core:designsystem`. **Exception:** a Glance `RemoteViews` widget has no `MaterialTheme`; its palette is resolved once in `WidgetTheme.kt` from `core:designsystem`'s seed colours and the app theme preference (§11.9).
 - Adaptive layouts use `material3-adaptive` (`currentWindowAdaptiveInfo()`, `NavigationSuiteScaffold`).
 - Glass effects are built with Haze and encapsulated in `core:designsystem` (`MetoStarBackdrop`, `MetoGlassSheet`, `MetoGlassSurface`, `MetoGlassNavigationBar`, `MetoDropdownMenu`, `MetoMessageField`, `MetoGlassFab`, `MetoGlassIconButton`, `MetoGlassDefaults`, `MetoBackdropState`). Feature modules MUST NOT depend on Haze directly. Every glass surface is filled through the internal `glassFill()` ([ADR 0010](docs/adr/0010-liquid-glass.md)), which is the only place that opts in to `ExperimentalHazeApi`. With a backdrop it uses Material 3 liquid glass (`GlassStyle.regular.material3()`, `haze-glass-material3`) where runtime shaders exist, and frosted blur (`HazeMaterials.thin`) on Android below 13. Without a backdrop it uses an opaque container. Glass has no outline: Glass's lit rim is turned off in `glassFill()` and components draw no borders on glass. The only exception is the bottom bar (`MetoGlassNavigationBar`), which keeps its rim (`withRim = true`) or, on frosted and opaque glass, its 2dp border. Glass follows iOS Liquid Glass ([ADR 0010](docs/adr/0010-liquid-glass.md)): it is untinted except on prominent controls, glass holding text over busy content is `fullyBlurred`, and interactive glass passes its `InteractionSource` (light under the finger) and swells with `glassPressScale`. Menu rows do not swell.
 - Overflow and context menus use `MetoDropdownMenu` (`core:designsystem`): a stack of frosted-glass pills, `MetoSpacing.xxs` apart, that springs out of its anchor one pill after another. Material `DropdownMenu` / `DropdownMenuItem` MUST NOT be used in feature modules. Items are declared with the builder (`item(label, icon, isDestructive, enabled) { … }`); choosing one closes the menu first, so callers do not close it themselves. Menus live in their own window, so they blur `LocalMetoOverlayBackdropState`: the app shell captures the whole screen of every non-auth graph as that backdrop (`RootNavigation`), and a menu without any backdrop is opaque.
@@ -894,6 +895,39 @@ section; where the two disagree, this document wins.
 | **R-NOTIF-6** | The desktop tray offers **Open** and **Quit**; its labels are UI strings from `composeResources` (resolved by the shell, because the menu is drawn outside a composition), and the quit action is handed in by `:desktopApp`, which owns the window and the process. |
 
 ---
+
+
+### 11.9 Home-screen widgets
+
+> A widget is a **separate process**. It never reaches Koin, Room, Supabase, Compose Resources or
+> the shared image loader; it only reads a small, app-private snapshot (ADR 0049).
+
+| ID | Rule |
+| --- | --- |
+| **R-WIDGET-1** | `WidgetSnapshot` is the only payload. `core:data` publishes it from Room (R-OFF-1) through `WidgetSnapshotSink`; `WidgetReloader` asks the OS to redraw **after** a successful write. No `println`, no `!!`, no swallowed `CancellationException`. |
+| **R-WIDGET-2** | Sign-out writes the explicit `WidgetSnapshot.SignedOut`; it must never delete `snapshot.json`. A missing file means "never published" — a different native empty state. |
+| **R-WIDGET-3** | A message id is **never** part of a `NavKey`. Widget deep links hand it to the ephemeral `PendingMessageJump` port, consumed once by `feature:chat:impl` through `ChatOpenIntents` (R-NAV-3). |
+| **R-WIDGET-4** | The snapshot honours the notification "show previews" switch and the device `ThemePreference`; archived chats, own messages and sealed rows are never published. A widget instance may hide more, never show more. |
+| **R-WIDGET-5** | Deep-link shape, file names, App Group id, refresh action and all limits live in `WidgetContract`. Native Swift/Android literals mirror them with a cross-reference comment; `scripts/verify-widgets.sh` enforces the agreement. |
+| **R-WIDGET-6** | Avatar downloads are HTTPS-only, size-capped and streamed; file names are validated before reading. JSON/bitmap decoding happens on an IO dispatcher, and decoded avatars are downsampled and cached. |
+| **R-WIDGET-7** | Options (scope, previews, unread-only, theme) belong to the **widget instance**, not to the snapshot. Android uses a configuration Activity + per-id `SharedPreferences`; iOS uses `AppIntentConfiguration`. Deleting a widget removes its settings and page index. |
+| **R-WIDGET-8** | Native widgets ship real picker previews (`previewImage`, `previewLayout` on API 31+, SwiftUI placeholders), content descriptions, and the release checklist at `docs/qa/home-screen-widgets-release-checklist.md`. |
+
+### 11.10 Locally decrypted push previews (ADR 0050)
+
+`send-push` cannot read an E2EE row, so its OS notification is generic. A data-only push may be
+opened **on the device** before it is posted; the server is never given the plaintext. These rules
+apply to every platform that implements that step (Android in phase 1, an iOS Notification Service
+Extension in the separate phase 2).
+
+| Rule | Requirement |
+|---|---|
+| **R-PUSH-1** | Plaintext never goes to the server: no new RPC, Edge Function field, analytics event or log line carries the opened text. The server keeps its generic sealed-row wording and never attaches a sealed file. |
+| **R-PUSH-2** | Plaintext is never persisted: not in Room, a file, a `PendingIntent` extra, a shortcut or a `Bundle`. It lives only in the string handed to the notification poster; sign-out/dismissal keep existing cleanup. |
+| **R-PUSH-3** | `preview_enabled` is honoured on the server **and** on the device. The device uses `NotificationRepository.confirmedPreferences()` — a fresh server answer — not the in-memory defaults of a freshly started push process or a mirror changed on another device. An unconfirmed, failed or timed-out read means off. |
+| **R-PUSH-4** | Opening a pushed row reuses the chat's own path: pinned peer keys, the `SealedContent` v2 conversation/client-id binding, and a check that the row's conversation equals the push's conversation. A tampered or moved row cannot inject text. |
+| **R-PUSH-5** | Every wait is bounded and every failure is a fallback to the server's wording, not an error: unsigned-in, offline, Koin missing, stale preference, missing row, sync timeout, wrong key, unsupported kind. No `!!`, no `println`, no swallowed `CancellationException`, no PII in Kermit lines. |
+| **R-PUSH-6** | Redeploying `send-push` uses `scripts/bundle-send-push.sh` (pinned esbuild, recorded hashes); the live version and its E2EE markers are verified after every deploy. iOS `mutable-content` and the NSE target belong to phase 2, never to an Android change. |
 
 ## 12. Performance & Recomposition Rules
 

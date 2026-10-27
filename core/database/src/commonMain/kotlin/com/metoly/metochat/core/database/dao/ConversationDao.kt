@@ -42,6 +42,18 @@ public interface ConversationDao {
     )
     public fun observeFirstArchived(kind: String, limit: Int): Flow<List<ConversationEntity>>
 
+    /**
+     * Every stored conversation in the chat list's order (ADR 0032/0033), including the archived
+     * ones. The home-screen widget publisher reads this once per change to build both its chat rows
+     * (non-archived, first page) and the index it resolves message senders against (ADR 0049 §2).
+     * The table is bounded (R-OFF-8), so a full observation is cheap and needs no cursor.
+     */
+    @Query(
+        "SELECT * FROM conversations " +
+            "ORDER BY (pinned_at_micros IS NOT NULL) DESC, last_activity_micros DESC, id DESC",
+    )
+    public fun observeWidgetConversations(): Flow<List<ConversationEntity>>
+
     @Query("SELECT * FROM conversations WHERE id = :id")
     public fun observe(id: String): Flow<ConversationEntity?>
 

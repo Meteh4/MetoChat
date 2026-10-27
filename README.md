@@ -41,6 +41,18 @@ Navigation 3, Koin and Supabase.
   - Chats, messages, friends and friend requests load page by page (keyset cursors) as you scroll
   - Everything loaded before is stored on the device (Room) and shown instantly, also offline
   - Messages written offline are queued and sent when the connection returns, even after a restart
+- **Home-screen widgets** ([ADR 0049](./docs/adr/0049-home-screen-widgets.md)) — quick access from
+  the launcher on Android (Jetpack Glance) and iOS (WidgetKit):
+  - **Chats**: profile photo, name and, on the right, how many messages arrived; a tap opens the chat.
+  - **Latest message**: the newest incoming message and who sent it, **one message at a time** with
+    previous/next controls to walk through the recent messages of any direct chat or group; a tap
+    opens that chat **scrolled to that message** (`metochat://chat/<id>?message=<id>`).
+  - Both are an offline view of a signed-in snapshot, honour the app's "show previews" switch and
+    theme preference, and switch to a clear signed-in prompt immediately on sign-out.
+  - **Per-widget settings** on both platforms: all chats / direct chats / groups / one selected
+    chat, show or hide message previews on this instance, unread conversations only, and follow-app
+    / light / dark colour scheme. Android shows real previews in the widget picker and supports
+    reconfiguration; iOS uses Edit Widget and also offers compact lock-screen accessory layouts.
 - **Notifications** ([ADR 0013](./docs/adr/0013-notifications.md))
   - Push on Android (FCM) and iOS (APNs), sent by the `send-push` Edge Function that the database
     triggers feed — the client never sends anything and never sees a secret
@@ -52,6 +64,13 @@ Navigation 3, Koin and Supabase.
     in the chat list is still the record
   - Notification settings: direct messages, groups, friend requests, whether the text is shown, and
     a per-chat mute (1 hour, 8 hours, 1 week, or until switched back on)
+  - **E2EE messages still show their text on Android** ([ADR 0050](./docs/adr/0050-locally-decrypted-rich-notifications.md)):
+    the server can only send a generic "New message" line, so the app opens the ciphertext from its
+    own offline cache before posting the notification. Plaintext never reaches the server, is never
+    written back to the database and is never logged. Previews off, a missing key, an offline
+    device or any other failure keeps the generic wording; sealed photos still have no picture.
+    iOS needs a separate Notification Service Extension phase, and Desktop already opens previews
+    locally
   - A tap opens the conversation itself (`metochat://chat/<id>`), with the app's own back stack
     behind it
   - On Android, notifications are conversations ([ADR 0023](./docs/adr/0023-conversation-notifications.md)):
@@ -127,6 +146,12 @@ The app handles these URLs of the `metochat` scheme:
   localhost callback server, no URL scheme needed)
 - `metochat://chat/<conversation_id>` and `metochat://friend-requests` — notification taps, turned
   into a back stack by `DeepLinkRoutes` ([ADR 0013](./docs/adr/0013-notifications.md), R-NAV-13)
+- `metochat://chat/<conversation_id>?message=<message_id>` — a home-screen widget tap; opens the
+  chat at exactly that message. The message id travels through an ephemeral one-shot hand-off,
+  never through the saved navigation route ([ADR 0049](./docs/adr/0049-home-screen-widgets.md)).
+  Native release validation follows the
+  [home-screen widgets QA checklist](./docs/qa/home-screen-widgets-release-checklist.md); run
+  `bash scripts/verify-widgets.sh` for toolchain-free structural checks.
 - `metochat://user/<handle>` — friend invites shared as links or QR codes. On Android/iOS, a valid
   invite opens a profile confirmation before any request is sent; malformed invites open an
   explanatory state instead of reaching auth. Desktop does not register a custom URL scheme and

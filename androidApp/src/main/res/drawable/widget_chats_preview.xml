@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- previewImage for launchers older than Android 12 (ADR 0049 §7). No text: a vector stays crisp. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="240dp"
+    android:height="120dp"
+    android:viewportWidth="240"
+    android:viewportHeight="120">
+    <path android:fillColor="#FFF6F3FF" android:pathData="M0,0h240v120h-240z" />
+    <path android:fillColor="#FF6A4CE2" android:pathData="M14,16h52v5h-52z" />
+    <path android:fillColor="#FFE3DCF7" android:pathData="M14,38a14,14 0 1,0 28,0a14,14 0 1,0 -28,0z" />
+    <path android:fillColor="#FF1B1924" android:pathData="M52,35h90v6h-90z" />
+    <path android:fillColor="#FFBEB7D0" android:pathData="M52,46h120v5h-120z" />
+    <path android:fillColor="#FF6A4CE2" android:pathData="M198,32a13,13 0 1,0 26,0a13,13 0 1,0 -26,0z" />
+    <path android:fillColor="#FFE3DCF7" android:pathData="M14,78a14,14 0 1,0 28,0a14,14 0 1,0 -28,0z" />
+    <path android:fillColor="#FF1B1924" android:pathData="M52,75h100v6h-100z" />
+    <path android:fillColor="#FFBEB7D0" android:pathData="M52,86h110v5h-110z" />
+</vector>

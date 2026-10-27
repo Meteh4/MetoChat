@@ -2,12 +2,15 @@
 
 package com.metoly.metochat.feature.chat.impl.navigation
 
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.core.navigation.Navigator
 import com.metoly.metochat.core.navigation.SceneMetadata
+import com.metoly.metochat.core.domain.widget.PendingMessageJump
+import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.feature.chat.api.ChatRoute
 import com.metoly.metochat.feature.chat.api.ContactInfoRoute
 import com.metoly.metochat.feature.chat.api.ConversationMediaRoute
@@ -19,6 +22,7 @@ import com.metoly.metochat.feature.chat.api.StarredMessagesRoute
 import com.metoly.metochat.feature.groups.api.GroupInfoRoute
 import com.metoly.metochat.feature.chat.impl.ui.ChatDestination
 import com.metoly.metochat.feature.chat.impl.ui.ChatNavigation
+import com.metoly.metochat.feature.chat.impl.ui.ChatOpenIntents
 import com.metoly.metochat.feature.chat.impl.ui.contact.ContactInfoDestination
 import com.metoly.metochat.feature.chat.impl.ui.contact.ContactInfoNavigation
 import com.metoly.metochat.feature.chat.impl.ui.forward.ForwardMessagesDestination
@@ -27,8 +31,19 @@ import com.metoly.metochat.feature.chat.impl.ui.location.LocationViewerScreen
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerDestination
 import com.metoly.metochat.feature.chat.impl.ui.media.gallery.ConversationMediaDestination
 import com.metoly.metochat.feature.chat.impl.ui.starred.StarredMessagesDestination
+import kotlin.time.Clock
+import kotlinx.coroutines.flow.collect
 
-internal class ChatEntryProviderInstaller : EntryProviderInstaller {
+/**
+ * @param chatOpenIntents the app-wide holder the chat's view model reads "jump to this message"
+ *   requests from; a widget deep link hands its message id through it (ADR 0049 §5).
+ * @param pendingJump the ephemeral handoff from the deep-link parser to the chat that is opening.
+ */
+internal class ChatEntryProviderInstaller(
+    private val chatOpenIntents: ChatOpenIntents,
+    private val pendingJump: PendingMessageJump,
+    private val clock: Clock,
+) : EntryProviderInstaller {
 
     override fun EntryProviderScope<NavKey>.install(navigator: Navigator) {
         val goBack: () -> Unit = { navigator.goBack() }
@@ -54,6 +69,21 @@ internal class ChatEntryProviderInstaller : EntryProviderInstaller {
                 )
             }
             ChatDestination(conversationId = route.conversationId, navigation = navigation)
+            // A widget opened this chat at one specific message (ADR 0049 §5). The message id is
+            // deliberately NOT part of the route: routes are saved in the back stack, so a restored
+            // app would replay a stale jump. The ephemeral handoff is taken once here and passed to
+            // the view model through ChatOpenIntents — the same path a starred message or a search
+            // result uses to scroll to and highlight a message.
+            LaunchedEffect(route.conversationId) {
+                pendingJump.observe(route.conversationId).collect { messageId ->
+                    chatOpenIntents.requestJumpToMessage(
+                        conversationId = ConversationId(route.conversationId),
+                        messageId = messageId,
+                        now = clock.now(),
+                    )
+                    pendingJump.consume(route.conversationId)
+                }
+            }
         }
         entry<ContactInfoRoute> { route ->
             val navigation = remember(route) { contactInfoNavigation(navigator, showConversation) }

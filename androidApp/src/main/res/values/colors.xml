@@ -5,4 +5,12 @@
     <!-- Matches LightColorScheme.background / DarkColorScheme.background in Color.kt (ADR 0035). -->
     <color name="window_background_light">#FFFBF8FF</color>
     <color name="window_background_dark">#FF131318</color>
+    <!-- Home-screen widget placeholder (ADR 0049): the very first launcher frame, before Glance. -->
+    <color name="widget_initial_background">#FFF6F3FF</color>
+    <color name="widget_initial_text">#FF6A4CE2</color>
+    <!-- Static widget-picker previews (ADR 0049 §7). -->
+    <color name="widget_preview_text">#FF1B1924</color>
+    <color name="widget_preview_secondary">#FF605B70</color>
+    <color name="widget_preview_avatar">#FFE3DCF7</color>
+    <color name="widget_preview_badge">#FF6A4CE2</color>
 </resources>
