@@ -13,7 +13,6 @@ import kotlin.math.roundToInt
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.cinterop.CValue
 import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.readValue
 import kotlinx.cinterop.useContents
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.coroutineScope
@@ -58,7 +57,7 @@ internal class IosVideoTranscoder(private val ioDispatcher: CoroutineDispatcher)
         val composition = AVMutableComposition()
         val video = composition.addMutableTrackWithMediaType(AVMediaTypeVideo ?: "vide", kCMPersistentTrackID_Invalid)
             ?: throw IllegalStateException("No composition video track")
-        val zeroTime = CMTimeMake(value = 0, timescale = 1).asCValue()
+        val zeroTime = CMTimeMake(value = 0, timescale = 1)
         video.insertTimeRange(range, ofTrack = videoTrack, atTime = zeroTime, error = null)
         if (!edits.muted && audioTrack != null) {
             composition.addMutableTrackWithMediaType(AVMediaTypeAudio ?: "soun", kCMPersistentTrackID_Invalid)
@@ -68,17 +67,15 @@ internal class IosVideoTranscoder(private val ioDispatcher: CoroutineDispatcher)
             // The video composition turns the frames; the track must not turn them again.
             AVAssetExportSession(asset = composition, presetName = AVAssetExportPresetHighestQuality).apply {
                 val shortSide = VideoCompressionPolicy.shortSide(edits.quality)
-                setVideoComposition(
-                    scaledComposition(video, videoTrack, composition.duration.asCValue(), shortSide),
-                )
+                videoComposition = scaledComposition(video, videoTrack, composition.duration, shortSide)
             }
         } else {
-            video.setPreferredTransform(videoTrack.preferredTransform)
+            video.preferredTransform = videoTrack.preferredTransform
             AVAssetExportSession(asset = composition, presetName = AVAssetExportPresetPassthrough)
         }
-        session.setOutputURL(NSURL.fileURLWithPath(outputPath))
-        session.setOutputFileType(AVFileTypeMPEG4)
-        session.setShouldOptimizeForNetworkUse(true)
+        session.outputURL = NSURL.fileURLWithPath(outputPath)
+        session.outputFileType = AVFileTypeMPEG4
+        session.shouldOptimizeForNetworkUse = true
         coroutineScope {
             val progress = launch { reportProgress(session, onProgress) }
             try {
@@ -91,10 +88,8 @@ internal class IosVideoTranscoder(private val ioDispatcher: CoroutineDispatcher)
     }
 
     private fun keptRange(asset: AVURLAsset, edits: VideoEdits) = CMTimeRangeFromTimeToTime(
-        CMTimeMakeWithSeconds(edits.trimStartMillis / MILLIS_PER_SECOND, TIMESCALE).asCValue(),
-        edits.trimEndMillis
-            ?.let { CMTimeMakeWithSeconds(it / MILLIS_PER_SECOND, TIMESCALE).asCValue() }
-            ?: asset.duration.asCValue(),
+        CMTimeMakeWithSeconds(edits.trimStartMillis / MILLIS_PER_SECOND, TIMESCALE),
+        edits.trimEndMillis?.let { CMTimeMakeWithSeconds(it / MILLIS_PER_SECOND, TIMESCALE) } ?: asset.duration,
     )
 
     /**
@@ -112,7 +107,7 @@ internal class IosVideoTranscoder(private val ioDispatcher: CoroutineDispatcher)
         val (displayWidth, displayHeight) = CGSizeApplyAffineTransform(source.naturalSize, transform)
             .useContents { abs(width) to abs(height) }
         val scale = min(1.0, shortSide / min(displayWidth, displayHeight).coerceAtLeast(1.0))
-        val zeroTime = CMTimeMake(value = 0, timescale = 1).asCValue()
+        val zeroTime = CMTimeMake(value = 0, timescale = 1)
         val layer = AVMutableVideoCompositionLayerInstruction.videoCompositionLayerInstructionWithAssetTrack(track).apply {
             val scaled = CGAffineTransformConcat(transform, CGAffineTransformMakeScale(scale, scale))
             setTransform(scaled, atTime = zeroTime)
@@ -124,7 +119,7 @@ internal class IosVideoTranscoder(private val ioDispatcher: CoroutineDispatcher)
         val frameRate = source.nominalFrameRate.roundToInt().coerceIn(1, MAX_FRAME_RATE)
         return AVMutableVideoComposition.videoComposition().apply {
             setRenderSize(CGSizeMake(even(displayWidth * scale), even(displayHeight * scale)))
-            setFrameDuration(CMTimeMake(value = 1, timescale = frameRate).asCValue())
+            setFrameDuration(CMTimeMake(value = 1, timescale = frameRate))
             setInstructions(listOf(instruction))
         }
     }
@@ -151,9 +146,6 @@ internal class IosVideoTranscoder(private val ioDispatcher: CoroutineDispatcher)
             delay(PROGRESS_INTERVAL_MS.milliseconds)
         }
     }
-
-    /** Converts Kotlin/Native's CMTime lvalue to the by-value form expected by Objective-C APIs. */
-    private fun CMTime.asCValue(): CValue<CMTime> = readValue()
 
     /** Encoders want even dimensions. */
     private fun even(value: Double): Double = ((value / 2).roundToInt() * 2).coerceAtLeast(2).toDouble()
