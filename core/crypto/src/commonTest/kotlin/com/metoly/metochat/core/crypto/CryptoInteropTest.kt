@@ -35,6 +35,16 @@ public class CryptoInteropTest {
         assertEquals(32, first.keyId.length)
     }
 
+    @Test
+    public fun differentInstallationsCreateIndependentIdentities() = runTest {
+        val first = device().identityOrNull()!!
+        val second = device().identityOrNull()!!
+
+        assertNotEquals(first.deviceId, second.deviceId)
+        assertNotEquals(first.publicKey, second.publicKey)
+        assertNotEquals(first.keyId, second.keyId)
+    }
+
     /**
      * The whole point of a safety number is that both people read out the *same* string; a key
      * substituted by the server has to make them differ (ADR 0048 §2.2).
@@ -200,34 +210,6 @@ public class CryptoInteropTest {
 
         val wrong = assertFailsWith<CryptoException> { source.openBackup("wrong password", backup) }
         assertEquals(CryptoError.DecryptionFailed, wrong.error)
-    }
-
-    @Test
-    public fun linkedDeviceSharesHistoryWithoutReplacingTheOriginalDevice() = runTest {
-        val original = device()
-        val originalIdentity = original.identityOrNull()!!
-        val peer = device()
-        val oldMessage = peer.encryptSession(originalIdentity.publicKey, "before linking".encodeToByteArray())
-        val backup = original.sealBackup("backup-password", original.exportKeyBundle())
-
-        val linked = CryptoPlatform()
-        val linkedIdentity = linked.importKeyBundleAsLinkedDevice(
-            linked.openBackup("backup-password", backup),
-        )
-
-        // The account cryptographic identity is shared, but each installation remains distinct.
-        assertEquals(originalIdentity.publicKey, linkedIdentity.publicKey)
-        assertEquals(originalIdentity.keyId, linkedIdentity.keyId)
-        assertNotEquals(originalIdentity.deviceId, linkedIdentity.deviceId)
-
-        // History opens on both installations at once; linking did not replace or disable the first.
-        assertEquals("before linking", original.decryptSession(oldMessage).decodeToString())
-        assertEquals("before linking", linked.decryptSession(oldMessage).decodeToString())
-
-        // Future messages addressed to the account identity work on either installation as well.
-        val future = peer.encryptSession(linkedIdentity.publicKey, "after linking".encodeToByteArray())
-        assertEquals("after linking", original.decryptSession(future).decodeToString())
-        assertEquals("after linking", linked.decryptSession(future).decodeToString())
     }
 
     @Test

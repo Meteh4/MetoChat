@@ -5,7 +5,7 @@ package com.metoly.metochat.core.crypto
 import kotlinx.serialization.Serializable
 
 /**
- * Encrypted export of the user's account identity key + prekeys, protected by a
+ * Encrypted export of the user's device identity key + prekeys, protected by a
  * user-chosen backup password. Stored in Supabase (`key_backups` table) so the
  * user can restore message history on a new device.
  *

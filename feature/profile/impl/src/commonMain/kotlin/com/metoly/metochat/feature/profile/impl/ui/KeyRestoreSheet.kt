@@ -52,14 +52,14 @@ import org.jetbrains.compose.resources.stringResource
 /**
  * Key restore, as a glass sheet (ADR 0048 §2.9) — the other half of the backup.
  *
- * Opening the backup links this installation to the account identity, making existing and future
- * encrypted messages readable on it alongside the other linked devices. The password is only ever
- * used on the device (PBKDF2-SHA256(600 000) → AES-256-GCM in `core:crypto`); the server hands back
- * opaque ciphertext and cannot help or hinder here.
+ * Opening the backup is what makes the encrypted history of this account readable again after a
+ * reinstall or on a second device: the restored identity is the key the stored ciphertexts were
+ * sealed for. The password is only ever used on the device (PBKDF2-SHA256(600 000) → AES-256-GCM
+ * in `core:crypto`); the server hands back opaque ciphertext and cannot help or hinder here.
  *
- * A fresh installation id is assigned, so linking does not replace the source device's directory
- * entry. The target's temporary identity is replaced, and all linked devices hold a copy of the
- * account's full-history key. [RestoreKeysUseCase] publishes the linked installation.
+ * Restoring *replaces* the identity this device has now, which is worth saying before the tap: the
+ * messages sealed for the current key do not open with the restored one. The restored key is
+ * published to the key directory by [RestoreKeysUseCase], so peers seal for it immediately.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable

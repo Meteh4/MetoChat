@@ -18,10 +18,9 @@ import kotlinx.serialization.serializer
  *
  * The protocol is deliberately small enough to review in one sitting:
  *
- * 1. **Identity.** An account's linked installations share one P-256 key pair ([DeviceIdentity]);
- *    each installation has its own directory id. The public half is published to `device_keys`;
- *    the private half is installed locally on another device only by opening the password-protected
- *    [KeyBackup].
+ * 1. **Identity.** Every installation owns one P-256 key pair ([DeviceIdentity]). The public half
+ *    is published to `device_keys`; the private half stays on the device and travels only inside
+ *    the password-protected [KeyBackup].
  *
  * 2. **Sealing a message** — a *static-ephemeral* Diffie-Hellman, the same construction Signal's
  *    X3DH derives its initial shared secret from:
@@ -51,9 +50,7 @@ import kotlinx.serialization.serializer
  *    of every message I *sent* (it is sealed to `ECDH(my private, my public)`). There is no
  *    post-compromise healing: a later message is not protected by an earlier one having been
  *    compromised. This is why the identity key is excluded from platform backups and only ever
- *    leaves a device only inside the password-sealed backup. Opening that backup on another
- *    installation links it to the same identity: every linked device can read the full history,
- *    and unlinking a device cannot revoke a key it already received. No wording, here or in the UI,
+ *    leaves the device inside the password-sealed backup, and why no wording, here or in the UI,
  *    may describe the conversation as forward secret. ADR 0048 §2.1 records the trade-off and the
  *    alternative that was rejected.
  *
@@ -364,30 +361,14 @@ public class CryptoPlatform(
      * Replaces this device's identity with the one in [bundle] — the restore after a reinstall.
      * Later messages sealed for the old key become readable again.
      */
-    public suspend fun importKeyBundle(bundle: String): DeviceIdentity =
-        installKeyBundle(bundle, deviceId = null)
-
-    /**
-     * Installs the account identity on another signed-in installation while giving that
-     * installation its own directory/device-session id. The cryptographic key pair is deliberately
-     * shared: both installations can read existing history and messages addressed to this account.
-     *
-     * This is the multi-device behavior for the current v1 envelope (which encrypts to one account
-     * identity, not a list of independently ratcheted devices). Every linked installation is
-     * therefore equally trusted and can read the account's full E2EE history. See ADR 0048 §2.2.
-     */
-    public suspend fun importKeyBundleAsLinkedDevice(bundle: String): DeviceIdentity =
-        installKeyBundle(bundle, deviceId = randomDeviceId())
-
-    private suspend fun installKeyBundle(bundle: String, deviceId: String?): DeviceIdentity {
+    public suspend fun importKeyBundle(bundle: String): DeviceIdentity {
         val decoded = try {
             json.decodeFromString(KeyBundle.serializer(), bundle)
         } catch (error: Exception) {
             throw CryptoException(CryptoError.KeyNotFound)
         }
         val identity = DeviceIdentity(
-            // A linked installation must not overwrite the source device's directory row.
-            deviceId = deviceId ?: decoded.deviceId,
+            deviceId = decoded.deviceId,
             publicKey = decoded.publicKey,
             privateKey = decoded.privateKey,
             keyId = fingerprintOf(decoded.publicKey),
@@ -395,8 +376,6 @@ public class CryptoPlatform(
         )
         identityMutex.withLock {
             keyStore.write(IDENTITY_KEY, json.encodeToString(DeviceIdentity.serializer(), identity))
-            keyStore.delete(TRUSTED_KEY)
-            trustedFingerprints = emptySet()
             cachedIdentity = identity
         }
         return identity
