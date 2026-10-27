@@ -5,9 +5,10 @@ package com.metoly.metochat.core.crypto
 /**
  * Where the device's E2EE secrets are kept (ADR 0048 §2.7).
  *
- * The device holds exactly one identity key pair: its private half never leaves the device and
- * never travels to Supabase. The implementation lives in `core:data` and stores the values in the
- * device-local key/value table, so they are erased with the database when the account changes.
+ * Each installation holds one account identity key pair locally. Its private half is never sent to
+ * Supabase; cross-device linking transfers it only inside the password-encrypted key backup. The
+ * implementation lives in `core:data` and stores values in the device-local key/value table, so
+ * they are erased with the database when the account changes.
  */
 public interface CryptoKeyStore {
 

@@ -7,9 +7,8 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 /**
  * This device's E2EE public key in the server's key directory (`device_keys`, ADR 0048 §2.2).
  *
- * Publishing happens automatically when a conversation is activated; it has to be repeated after
- * a key restore, because the account must advertise the restored key instead of the one of the
- * installation it replaced.
+ * Publishing happens automatically when a conversation is activated; it is repeated after linking
+ * a device so that installation's new directory id is registered for the shared account key.
  */
 public interface E2eeDeviceKeys {
 

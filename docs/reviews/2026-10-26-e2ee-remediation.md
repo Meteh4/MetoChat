@@ -73,8 +73,10 @@ Ordered by who can close it.
 
 - A **ratchet** (post-compromise healing) — ADR §2.1 explains why the replayable-history
   requirement wins, and what it costs.
-- **Multi-device fan-out**, sealed-media **range requests**, **local search** in an encrypted chat:
-  ADR §4.
+- **Independent per-device keys/fan-out** — linked devices instead share the account identity via
+  the password-sealed key backup, so all of them can read the same history without message fan-out.
+  The trade-off is full-history trust in every linked device (ADR §2.2, §4).
+- Sealed-media **range requests** and **local search** in an encrypted chat: ADR §4.
 - **Group E2EE**: out of scope for this slice; the schema stays inert.
 
 ---

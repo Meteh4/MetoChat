@@ -14,12 +14,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
- * Restores this device's E2EE identity from the account's encrypted backup (ADR 0048 §2.9).
+ * Links this installation to the account's E2EE identity using its encrypted backup (ADR 0048 §2.9).
  *
- * Called after signing in on a new device (or after a reinstall): the restored key is what the
- * messages already on the server were sealed for, so the history becomes readable again. The
- * restored key is published to the key directory immediately — the account must advertise it
- * before a peer can write to this device.
+ * Called after signing in on another device (or after a reinstall): the account key pair is
+ * installed locally with a fresh installation id, so old history and future messages addressed to
+ * the account open on both devices. The linked key is published immediately. Because v1 encrypts to
+ * one shared account identity, every linked installation can read the account's full history.
  *
  * Fails with [KeyBackupError.NoBackupFound] when the account has no backup and
  * [KeyBackupError.WrongPassword] when the password does not open it.
@@ -39,7 +39,7 @@ public class RestoreKeysUseCase(
         // Opening the backup runs PBKDF2 with 600 000 rounds: never on the caller's dispatcher.
         val restored = try {
             withContext(Dispatchers.Default) {
-                crypto.importKeyBundle(crypto.openBackup(backupPassword, backup))
+                crypto.importKeyBundleAsLinkedDevice(crypto.openBackup(backupPassword, backup))
             }
         } catch (error: CryptoException) {
             return AppResult.Failure(

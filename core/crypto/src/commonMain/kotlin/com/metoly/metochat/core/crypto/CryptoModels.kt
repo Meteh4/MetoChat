@@ -26,8 +26,9 @@ public data class PreKey(
 )
 
 /**
- * This device's E2EE identity: the key pair every message of this device is sealed with, plus the
- * id it is published under (ADR 0048 §2.2).
+ * This installation's E2EE account identity: the key pair messages for this account are sealed
+ * with, plus this installation's independent id in the directory (ADR 0048 §2.2). Linked devices
+ * intentionally share the key pair but use distinct [deviceId] values.
  *
  * [privateKey] never leaves the device — it is stored through [CryptoKeyStore] and only ever
  * travels inside the password-protected [KeyBackup]. [publicKey] is published to `device_keys` so

@@ -203,6 +203,34 @@ public class CryptoInteropTest {
     }
 
     @Test
+    public fun linkedDeviceSharesHistoryWithoutReplacingTheOriginalDevice() = runTest {
+        val original = device()
+        val originalIdentity = original.identityOrNull()!!
+        val peer = device()
+        val oldMessage = peer.encryptSession(originalIdentity.publicKey, "before linking".encodeToByteArray())
+        val backup = original.sealBackup("backup-password", original.exportKeyBundle())
+
+        val linked = CryptoPlatform()
+        val linkedIdentity = linked.importKeyBundleAsLinkedDevice(
+            linked.openBackup("backup-password", backup),
+        )
+
+        // The account cryptographic identity is shared, but each installation remains distinct.
+        assertEquals(originalIdentity.publicKey, linkedIdentity.publicKey)
+        assertEquals(originalIdentity.keyId, linkedIdentity.keyId)
+        assertNotEquals(originalIdentity.deviceId, linkedIdentity.deviceId)
+
+        // History opens on both installations at once; linking did not replace or disable the first.
+        assertEquals("before linking", original.decryptSession(oldMessage).decodeToString())
+        assertEquals("before linking", linked.decryptSession(oldMessage).decodeToString())
+
+        // Future messages addressed to the account identity work on either installation as well.
+        val future = peer.encryptSession(linkedIdentity.publicKey, "after linking".encodeToByteArray())
+        assertEquals("after linking", original.decryptSession(future).decodeToString())
+        assertEquals("after linking", linked.decryptSession(future).decodeToString())
+    }
+
+    @Test
     public fun restoreBringsBackTheIdentity() = runTest {
         val original = device()
         val identity = original.identityOrNull()!!

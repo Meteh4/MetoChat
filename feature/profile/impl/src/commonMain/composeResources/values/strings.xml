@@ -328,8 +328,8 @@
         <item quantity="other">%1$d accounts</item>
     </plurals>
     <!-- E2EE key backup (ADR 0048) -->
-    <string name="profile_e2ee_backup_title">E2EE key backup</string>
-    <string name="profile_e2ee_backup_subtitle">Back up your device key so you can read your encrypted messages on a new device.</string>
+    <string name="profile_e2ee_backup_title">E2EE account-key backup</string>
+    <string name="profile_e2ee_backup_subtitle">Back up your account key to link another device and keep encrypted history available.</string>
     <string name="profile_e2ee_backup_password_label">Password</string>
     <string name="profile_e2ee_backup_password_placeholder">At least 12 characters</string>
     <string name="profile_e2ee_confirm_password_label">Confirm password</string>
@@ -337,18 +337,18 @@
     <string name="profile_e2ee_create_backup">Create backup</string>
     <string name="profile_e2ee_backup_created_toast">Key backup saved</string>
     <string name="profile_e2ee_backup_warning">If you lose the backup password you lose access to your encrypted messages. MetoChat does not store your password.</string>
-    <string name="profile_e2ee_restore_title">Restore encrypted keys</string>
-    <string name="profile_e2ee_restore_subtitle">Read your encrypted messages again after a reinstall or on a new device.</string>
+    <string name="profile_e2ee_restore_title">Link device &amp; restore history</string>
+    <string name="profile_e2ee_restore_subtitle">Use your account-key backup so this device can open existing and future encrypted messages.</string>
     <string name="profile_e2ee_restore_password_label">Backup password</string>
-    <string name="profile_e2ee_restore_action">Restore keys</string>
+    <string name="profile_e2ee_restore_action">Link and restore history</string>
     <string name="profile_e2ee_restore_wrong_password">That password does not open the backup.</string>
     <string name="profile_e2ee_restore_no_backup">This account has no key backup yet.</string>
-    <string name="profile_e2ee_restore_success_toast">Keys restored</string>
+    <string name="profile_e2ee_restore_success_toast">Device linked; encrypted history is available</string>
     <string name="profile_e2ee_backup_failed">The key backup could not be saved. Check your connection and try again.</string>
     <string name="profile_e2ee_restore_failed">The keys could not be restored. Check your connection and try again.</string>
-    <string name="profile_e2ee_restore_warning">Restoring replaces the key this device uses now. Messages sealed for the current key will not open with the restored one.</string>
-    <string name="profile_e2ee_backup_state_backed_up">Backed up — recover your history on a new device</string>
-    <string name="profile_e2ee_backup_state_missing">Not backed up — a reinstall loses your history</string>
+    <string name="profile_e2ee_restore_warning">This links this installation to your account's E2EE identity; your other devices are unchanged. Any messages sealed locally for this device's temporary key may stop opening. Every linked device can read your full encrypted history, and signing out or revoking a login cannot erase key copies from a device you no longer control.</string>
+    <string name="profile_e2ee_backup_state_backed_up">Ready — link another device or recover your history</string>
+    <string name="profile_e2ee_backup_state_missing">No backup — another device cannot open your encrypted history</string>
     <string name="profile_e2ee_delete_backup_title">Delete key backup</string>
     <string name="profile_e2ee_delete_backup_body">The backup is removed from your account. This device keeps its key and its messages, but a reinstall or a new device will no longer be able to read your encrypted history, and nobody — including MetoChat — can restore it.</string>
     <string name="profile_e2ee_delete_backup_confirm">Delete backup</string>

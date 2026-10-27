@@ -72,7 +72,7 @@ received, in every conversation.*
 | A message already sealed cannot be read by someone who later steals the **sender's** key | **Yes** | `ss₂` is computed from an ephemeral private half that is destroyed after one message. |
 | A message already **received** cannot be read by someone who later steals **my** key | **No** | Both DH terms are recomputable from my static private key and the public keys in the header. |
 | A message I already **sent** cannot be read by someone who later steals my key | **No** | The self-copy is `HKDF(ECDH(my private, my public))` — derivable from the identity key. |
-| The identity private key never leaves the device | **Yes, since this ADR's F-1 work** | It lives in the device-local `metadata` table, excluded from Android cloud backup/device transfer and from iOS app-data backup (§2.5). |
+| The identity private key is not exposed to the server or platform backups | **Yes** | It lives in each linked device's local `metadata` table, excluded from Android cloud backup/device transfer and from iOS app-data backup (§2.5). Cross-device transfer is only inside the user-password-encrypted backup (§2.8). |
 | Post-compromise healing (a later message stays secret after a compromise) | **No** | That is what a ratchet would add, and it is the price of replayable history. |
 
 **This is a deliberate, recorded trade-off, not an oversight.** The alternative — a real double
@@ -95,11 +95,16 @@ changed safety number, §2.2) and treat everything previously exchanged as discl
 
 ### 2.2 Key model
 
-- **One identity key pair per installation** (`DeviceIdentity`: P-256 key pair + a device id).
-  Created on first sign-in, stored through `CryptoKeyStore` in the device-local `metadata` table —
-  so signing out, or another account signing in, erases it with the rest of the database.
-- The **public** half is published to `device_keys`; the private half never leaves the device
-  except inside the password-sealed `key_backups` row.
+- **One account identity key pair, shared by linked installations** (`DeviceIdentity`: P-256 key
+  pair + an installation id). The first installation creates it on sign-in. A second installation
+  can link by opening the account's password-sealed key backup; it installs the same P-256 pair but
+  gets a fresh installation id, so it does not overwrite the source device's directory/session row.
+  Each installation stores the identity in its local `metadata` table, and signing out erases that
+  local copy.
+- The **public** half is published to `device_keys`; the private half leaves a device only inside
+  the password-sealed `key_backups` blob. Opening that backup intentionally copies the account
+  identity to the authorized installation. All linked devices can decrypt the account's existing
+  history and future messages because v1 encrypts to one account key.
 - Trust: **TOFU plus pinning**. The first peer key a conversation is activated with is pinned in
   that conversation's metadata; `decryptSession` refuses a message whose sender key is not the
   pinned one (`KeyUntrusted`), so a server cannot substitute a key of its own.
@@ -122,9 +127,9 @@ changed safety number, §2.2) and treat everything previously exchanged as discl
   to scan theirs instead of asking for the characters. The scanned text is untrusted input and goes
   through the same whole-number comparison as typed text, so a code showing anything else is simply
   a mismatch. The number block carries a grouped `contentDescription`, so a screen reader reads it
-  in fours rather than spelling a 32-character token. A verification belongs to *that pair of keys*: when either
-  device gets a new identity (a reinstall, a restore from a different backup), the number changes
-  and the chat reads unverified again, which is exactly the moment to compare it again.
+  in fours rather than spelling a 32-character token. A verification belongs to *that pair of account keys*: linking another installation from the same
+  backup does not change the number; replacing the account identity with a different key does, and
+  the chat reads unverified again, which is exactly the moment to compare it again.
 - **A pin can go stale, and that is a first-class flow.** A reinstall, a restore from a different
   backup or an account switch on the peer's side publishes a *new* key while this chat still pins
   the old one — which used to leave the conversation dead in both directions (their messages come
@@ -135,8 +140,13 @@ changed safety number, §2.2) and treat everything previously exchanged as discl
   user reads the new safety number off the peer's screen and accepts it: accepting re-pins, drops
   the opened-message cache and re-renders the timeline. A key the server hands over is never
   trusted on its own — that is exactly what the pin is for.
-- One device per user is assumed: a message sealed for a peer's newest device key is not readable
-  on that user's other devices. Multi-device fan-out is a follow-up (§4).
+- Linked installations share the account key, so a message sealed for the peer's published key is
+  readable on every linked device without per-device ciphertext fan-out. This is intentionally
+  simpler than WhatsApp's independent per-device key model, and has a security cost: every linked
+  device is an equally trusted copy of the account identity. Revoking a login session does not
+  erase an identity-key copy from a device that is offline or already compromised. A future
+  per-device-key protocol can add independent device revocation, but must preserve the history
+  transfer and replay guarantees users expect.
 
 ### 2.3 Message flow (new E2EE conversations)
 
@@ -301,11 +311,11 @@ That is the whole of the "at rest it is ciphertext" claim, and it is worth being
 
 | On the device | Plaintext? | Why | What protects it |
 |---|---|---|---|
-| Received/sent message content in Room | **No** | The row keeps the ciphertext; the opened content lives in memory only. | AES-256-GCM; the identity key never leaves the device (`§2.5`). |
+| Received/sent message content in Room | **No** | The row keeps the ciphertext; the opened content lives in memory only. | AES-256-GCM; each linked device holds the account identity locally, and the server never gets it (`§2.5`, `§2.8`). |
 | Files the device downloaded (photos, video, voice, documents) | **Yes** | Sealed objects are opened into the media directory, because players and image loaders need a real file. | The app sandbox, plus exclusion from platform backups (below). Deleted with the message or from Settings → storage. |
 | Composer drafts (`composer_drafts`) | **Yes** | A draft is written on every keystroke, before there is a message to seal; sealing it would only move the key onto the same device. | App sandbox; the row is dropped when the chat is deleted and when the account signs out. |
 | The outbox payload of an unsent message (`outbox.content`) | **Yes**, until the send commits | The optimistic copy is what the user sees while it is in flight; sealing it in place would make a failed send unreadable. Cleared as soon as the server row exists. | App sandbox; cleared with the chat and on sign-out. |
-| The identity private key (`metadata`, `crypto:e2ee_identity`) | **Yes** | It is what decrypts everything; it has to be readable on the device. | App sandbox, Android Keystore-backed storage if the platform offers it, and **excluded from platform backups** (below). Only export is the password-sealed backup (`§2.8`). |
+| The identity private key (`metadata`, `crypto:e2ee_identity`) | **Yes** | It is what decrypts everything; it has to be readable on each linked device. | App sandbox, Android Keystore-backed storage if the platform offers it, and **excluded from platform backups** (below). It is copied to another authorized installation only through the password-sealed backup (`§2.8`). |
 | Room itself | Not encrypted (no SQLCipher) | Adding SQLCipher would not change any row above: the identity key would then be sealed by a key that has to live on the same device. | The rows that matter are ciphertext; the plaintext rows are the four above, on purpose. |
 
 **Platform backups are off for this app's data** (2026-10-26 review, F-1). The identity key used to
@@ -325,21 +335,24 @@ password-sealed key backup, which the user chose and can revoke (`§2.8`).
 
 ### 2.8 Key backup / recovery
 
-`BackupKeysUseCase` exports the identity bundle (the identity key pair, JSON), seals it on the
-device with PBKDF2-SHA256(600 000) → AES-256-GCM under the user's backup password, and stores the
-ciphertext in `key_backups`. `RestoreKeysUseCase` opens it, installs the identity and re-publishes
-the public key. The password is never stored, never sent and never logged: a wrong password simply
-fails the GCM tag check. Losing the password loses the history — the UI says so before the user
-picks one.
+`BackupKeysUseCase` exports the account identity bundle (the identity key pair, JSON), seals it on
+the device with PBKDF2-SHA256(600 000) → AES-256-GCM under the user's backup password, and stores the
+ciphertext in `key_backups`. `RestoreKeysUseCase` opens it, installs the same account key pair on the
+new installation under a fresh installation id, and publishes that installation. This restores old
+history while leaving the source device's identity and directory row intact; both devices can then
+read messages addressed to the account. The password is never stored, never sent and never logged:
+a wrong password simply fails the GCM tag check. Losing the password loses the history — the UI says
+so before the user picks one.
 
 Both halves live in the profile's security section as **glass sheets**, not as full-screen forms
 (`KeyBackupSheet`, `KeyRestoreSheet`): the same disc header, design-system password fields with
 show/hide and autofill hints, a raised notice card, and one primary action that carries a loading
-state. Two things the sheets say that a form usually does not: the consequence of losing the
-password sits directly above the button that commits to it, and the restore states that it
-*replaces* the key this device holds, so messages sealed for the current key will not open with the
-restored one. Both refuse to dismiss while their work is in flight, and a failure is reported on the
-sheet rather than in a toast that would outlive it.
+state. The link sheet warns that a target installation's temporary key is replaced (so anything
+sealed locally for that temporary key may no longer open), while the original device is unchanged.
+It also makes the security trade-off explicit: every linked device holds the same account key and
+can read the full history; revoking a login session cannot remotely erase a copied key. Both sheets
+refuse to dismiss while work is in flight, and a failure is reported on the sheet rather than in a
+toast that would outlive it.
 
 ### 2.9 DSAR / export-user-data
 
@@ -435,7 +448,10 @@ The chat and the media gallery open sealed rows through one `SealedTimelineOpene
 
 - **Post-compromise security**: a per-conversation symmetric ratchet on top of the current
   construction, with persisted chain keys, if the history-replay constraint can be solved.
-- **Multi-device fan-out**: seal one message per recipient device instead of per user.
+- **Independent per-device keys and fan-out**: the current linked-device behavior intentionally copies
+  one account identity from the password-sealed backup, so all linked devices read history without
+  fan-out. A future protocol may give each installation an independent key and seal per device, but
+  it must preserve secure history transfer and make unlink/revocation semantics honest.
 - **Streaming sealed media**: the sealed object is downloaded whole before it plays; range requests
   over a chunked AEAD would need a chunk index and a per-chunk URL.
 - **Group chats**: sender keys for the group session, currently groups stay plaintext. The schema
