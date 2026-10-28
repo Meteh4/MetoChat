@@ -71,6 +71,20 @@ private fun ChatConversationLightPreview() {
 
 @Preview
 @Composable
+private fun ChatEncryptedConversationPreview() {
+    ChatPreview(
+        ChatUiState(
+            peer = PreviewPeer,
+            isLoading = false,
+            items = persistentListOf(previewMessage(1, "See you soon!", isMine = false)),
+            isEncrypted = true,
+        ),
+        darkTheme = false,
+    )
+}
+
+@Preview
+@Composable
 private fun ChatLastSeenYesterdayDarkPreview() {
     ChatPreview(
         ChatUiState(

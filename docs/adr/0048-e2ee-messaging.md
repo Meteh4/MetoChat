@@ -115,6 +115,11 @@ changed safety number, §2.2) and treat everything previously exchanged as discl
   app's own field under it with the mismatch in its error text, and the stack of app buttons —
   never Material's `AlertDialog` with a `TextField`, which is what shipped first and is exactly the
   kind of local re-invention R-COMP-55 now forbids.
+- **Chat encryption indicator:** the top bar shows a lock when the chat is end-to-end encrypted;
+  its colour distinguishes verified from unverified keys. There is no persistent plaintext notice
+  above the composer, so it does not cover messages. This is a presentation decision, not a change
+  to encryption: legacy direct chats and groups can still be read by the server, and the absence of
+  a lock is not an explicit warning about that risk.
 - **The number is also a code, and can be scanned.** Thirty-two characters typed by hand are the
   very transcription the number exists to make unnecessary (2026-10-26 review, F-19), so the dialog
   draws the number as a QR code (`MetoQrCode`, shared with the invite screen) for the other phone
