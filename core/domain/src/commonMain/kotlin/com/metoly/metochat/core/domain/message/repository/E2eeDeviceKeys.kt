@@ -13,7 +13,12 @@ import com.metoly.metochat.core.model.conversation.ConversationId
  */
 public interface E2eeDeviceKeys {
 
-    /** Publishes (or replaces) this device's public key for the signed-in account. */
+    /**
+     * Publishes (or replaces) this device's public key for the signed-in account.
+     *
+     * Unlike best-effort startup preparation, this explicit operation throws when the directory
+     * cannot accept the key so a restore/link flow does not report completion prematurely.
+     */
     public suspend fun publishDeviceKey()
 
     /**

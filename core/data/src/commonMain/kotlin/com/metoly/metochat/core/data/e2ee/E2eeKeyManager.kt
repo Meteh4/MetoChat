@@ -5,6 +5,7 @@ package com.metoly.metochat.core.data.e2ee
 import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.CryptoPlatform
+import com.metoly.metochat.core.crypto.DeviceIdentity
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.domain.message.repository.E2eeDeviceKeys
 import com.metoly.metochat.core.database.dao.MetadataDao
@@ -257,26 +258,17 @@ internal class E2eeKeyManager(
     override suspend fun publishDeviceKey() {
         mutex.withLock {
             val userId = owner.userId.value ?: return
-            // A restored key replaced the one the directory knows: publish it unconditionally.
-            publishedKey = null
-            ensureReady(userId)
+            val identity = prepareIdentity(userId)
+            // This explicit operation is used after key restore/linking: surface a failed publish so
+            // the caller does not report that a key change is complete before peers can find it.
+            deviceKeys.publishDeviceKey(identity.deviceId, identity.publicKey, identity.keyId)
+            publishedKey = identity.publicKey
         }
     }
 
     /** Must be called with [mutex] held. */
     private suspend fun ensureReady(userId: String) {
-        if (publishedFor != userId) {
-            // The database may have belonged to another account: that account's key is gone with
-            // it, so this device gets a key of its own.
-            if (metadata.get(IDENTITY_OWNER_KEY) != userId) {
-                crypto.forgetIdentity()
-                metadata.put(MetadataEntity(IDENTITY_OWNER_KEY, userId))
-                publishedKey = null
-            }
-            publishedFor = userId
-        }
-
-        val identity = crypto.ensureIdentity()
+        val identity = prepareIdentity(userId)
         // Publishing is only repeated until the directory accepted this key: it is a network call
         // on every conversation activation otherwise.
         if (publishedKey == identity.publicKey) return
@@ -287,6 +279,21 @@ internal class E2eeKeyManager(
         }.onFailure { error ->
             log.w(error) { "Publishing the device key failed; retrying on next use" }
         }
+    }
+
+    /** Must be called with [mutex] held. */
+    private suspend fun prepareIdentity(userId: String): DeviceIdentity {
+        if (publishedFor != userId) {
+            // The database may have belonged to another account: that account's key is gone with
+            // it, so this device gets a key of its own.
+            if (metadata.get(IDENTITY_OWNER_KEY) != userId) {
+                crypto.forgetIdentity()
+                metadata.put(MetadataEntity(IDENTITY_OWNER_KEY, userId))
+                publishedKey = null
+            }
+            publishedFor = userId
+        }
+        return crypto.ensureIdentity()
     }
 
     internal companion object {

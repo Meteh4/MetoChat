@@ -357,18 +357,32 @@ public class CryptoPlatform(
         return json.encodeToString(KeyBundle.serializer(), bundle)
     }
 
+    /** Generates a high-entropy one-time secret for a short-lived device-link QR request. */
+    public fun generateDeviceLinkToken(): String = Bytes.encode(CryptoPrimitives.randomBytes(32))
+
     /**
-     * Replaces this device's identity with the one in [bundle] — the restore after a reinstall.
+     * Replaces this installation's identity with the one in [bundle] — recovery after reinstall.
      * Later messages sealed for the old key become readable again.
      */
-    public suspend fun importKeyBundle(bundle: String): DeviceIdentity {
+    public suspend fun importKeyBundle(bundle: String): DeviceIdentity =
+        installKeyBundle(bundle, deviceId = null)
+
+    /**
+     * Links a fresh installation to the existing account identity while retaining a distinct
+     * installation id. The private key is shared across the user's linked installations, so each
+     * linked installation can open the account's full history. See ADR 0052.
+     */
+    public suspend fun importKeyBundleAsLinkedDevice(bundle: String): DeviceIdentity =
+        installKeyBundle(bundle, deviceId = randomDeviceId())
+
+    private suspend fun installKeyBundle(bundle: String, deviceId: String?): DeviceIdentity {
         val decoded = try {
             json.decodeFromString(KeyBundle.serializer(), bundle)
         } catch (error: Exception) {
             throw CryptoException(CryptoError.KeyNotFound)
         }
         val identity = DeviceIdentity(
-            deviceId = decoded.deviceId,
+            deviceId = deviceId ?: decoded.deviceId,
             publicKey = decoded.publicKey,
             privateKey = decoded.privateKey,
             keyId = fingerprintOf(decoded.publicKey),

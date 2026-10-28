@@ -13,6 +13,7 @@ import com.metoly.metochat.core.data.connectivity.RealtimeLiveUpdatesRepository
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
+import com.metoly.metochat.core.data.e2ee.SupabaseDeviceLinkRepository
 import com.metoly.metochat.core.data.e2ee.SupabaseKeyBackupRepository
 import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
 import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
@@ -79,6 +80,7 @@ import com.metoly.metochat.core.domain.media.repository.MediaFileRepository
 import com.metoly.metochat.core.domain.media.repository.MediaRepository
 import com.metoly.metochat.core.domain.media.video.VideoCompressor
 import com.metoly.metochat.core.domain.message.repository.ComposerDraftRepository
+import com.metoly.metochat.core.domain.message.repository.DeviceLinkRepository
 import com.metoly.metochat.core.domain.message.repository.E2eeDeviceKeys
 import com.metoly.metochat.core.domain.message.repository.KeyBackupRepository
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
@@ -162,6 +164,7 @@ public val dataModule: Module = module {
         )
     } binds arrayOf(E2eeDeviceKeys::class)
     single<KeyBackupRepository> { SupabaseKeyBackupRepository(remote = get()) }
+    single<DeviceLinkRepository> { SupabaseDeviceLinkRepository(remote = get()) }
     // The chat list shows what a sealed message says without the server reading it: the newest
     // message's ciphertext is opened here, in memory, with the same primitive the timeline uses.
     single { SealedPreviewOpener(crypto = get(), e2ee = get(), owner = get()) }

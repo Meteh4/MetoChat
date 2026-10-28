@@ -1,88 +1,68 @@
-# E2EE Multi-device Review — WhatsApp-like Linked Devices
+# E2EE Cross-device Readability Review
 
-- **Date:** 2026-10-27
-- **Scope:** Make an iPhone-authored encrypted history readable on an explicitly linked Desktop/Android/iOS installation, and deliver future E2EE messages to every linked installation without giving the server plaintext.
+- **Original review:** 2026-10-27
+- **Updated:** 2026-10-28
+- **Scope:** Make iPhone-authored encrypted history readable on a signed-in Desktop, and make future E2EE messages work on both, without exposing plaintext to Supabase.
 - **Review lenses:** Senior UI Designer, Senior UX Designer, Senior Compose Multiplatform Developer, Senior Kotlin/Security Developer.
-- **Decision:** The current single-key-per-account shortcut and password-backup restore are not the requested multi-device feature. Implement a distinct key per installation, QR-authorized history transfer, and per-device ciphertext delivery. Do not label password restoration as device linking.
+- **Current decision:** Use the smallest compatible solution the owner accepts: explicit QR linking that transfers the existing shared account identity inside an encrypted one-use relay. This supersedes the earlier per-installation fan-out preference in ADR 0051; see [ADR 0052](../adr/0052-shared-key-device-linking.md).
+- **Status:** Code and migration added, but the feature is **not yet verified end-to-end**. The current environment has no Java/JDK, so Gradle compile/tests could not run; no staging Supabase or physical iPhone/Desktop pairing test has been performed.
 
-## Current failure, stated plainly
+## Symptom and cause
 
-The iPhone and Desktop create different P-256 identities. A message row contains one ciphertext for the recipient's current key and a sender self-copy for the sending installation. The iPhone can open its local self-copy; Desktop has neither that private key nor an envelope addressed to its own key, so it correctly shows the encrypted placeholder. Supabase cannot repair this: it must never receive plaintext or private identity keys.
+An iPhone and a newly signed-in Desktop create distinct P-256 identities. Existing message ciphertext is addressed to the iPhone identity; authentication alone does not transfer its private key. Desktop therefore cannot open those messages and displays an encrypted placeholder. Supabase cannot fix this without violating the E2EE boundary.
 
-The already-shipped key-backup flow is recovery for a reinstall, not device pairing. Copying its private identity onto another live installation can make old rows open, but it is a shared-key shortcut: a session revoke cannot erase the copied key, and it does not model independent device keys. That is explicitly rejected for the requested product behavior.
+The existing password-protected key backup is manual recovery, not automatic device linking. It is not evidence that Desktop has the iPhone key. The new flow requires explicit QR linking before claiming cross-device readability.
 
-## 1. Senior UI Designer
+## Four-perspective assessment
 
-### Findings
+### 1. Senior UI Designer
 
-- “Encrypted message” is technically honest but, without an explanation/action, looks like a rendering defect. Keep the sealed placeholder for genuinely unavailable keys, and explain a new installation's state in the Devices/E2EE setup UI rather than turning each bubble into a warning.
-- Device linking belongs with **Profile → Security → Devices**, beside the existing signed-in-session inventory. It should use the existing MetoChat visual language (`MetoDisclosureRow`, `MetoGlassModalBottomSheet`, `MetoAlertDialog`, `MetoQrCode`) and must not introduce a bespoke Material dialog or camera preview.
-- The linking UI must distinguish a QR being displayed, a phone authorization received, history transfer in progress, successful completion, expiry, and failure. A spinner alone cannot explain a large history transfer.
+**Assessment:** The action belongs in Profile → Security beside the signed-in device list and existing key-backup controls. Reuse `MetoDisclosureRow`, the profile glass bottom sheet, `KeySheetHeader`/`KeySheetNotice`, and the common `MetoQrCode`; do not add a platform-specific preview or a custom dialog.
 
-### Design decision
+**Implementation review:** A Desktop opens the sheet and displays a QR with a visible three-minute, one-use explanation and waiting state. A signed-in phone opens the same action, uses the existing native scanner, and receives a source-side confirmation before key transfer. The privacy warning stays visible: linked installations can read account history, and signing out cannot erase a copied key.
 
-Desktop presents one short-lived QR and a clear waiting state. Mobile scans it using the existing platform scanner. The QR is a pairing request, not an invitation URL and not a portable key backup. Show the target device's reported name/platform before approval; after approval, show a transfer progress state and a completion result. The primary action is disabled while a transfer is committing; cancel/expiry remains available where safe.
+**Remaining UI check:** Verify the sheet at narrow and wide sizes, in light/dark themes, and with large text; confirm native scanner strings and state transitions on iOS and Android.
 
-## 2. Senior UX Designer
+### 2. Senior UX Designer
 
-### Happy path
+**Assessment:** Scanning must not silently authorize private-key transfer. A QR is untrusted input and can be spoofed; require an explicit **Share account key** action after scanning. Explain why a sign-in is insufficient and describe the irreversible key-copy limitation before the user commits.
 
-1. On Desktop, the signed-in user chooses **Link a device**. The app creates a short-lived, single-use pairing request and displays its QR.
-2. On iPhone, the user opens **Profile → Security → Devices → Link a device**, scans the QR, and sees the target device identity and a confirmation that its history will become readable there.
-3. After explicit approval, the devices establish an authenticated encrypted transfer. The iPhone transfers the decryptable history by re-sealing content for the Desktop's device key; the server relays ciphertext only.
-4. Desktop verifies and installs only envelopes addressed to its own device key, catches up the conversation timeline, and reports completion. New messages are subsequently sealed for all active devices.
-5. Both installations show the new device in the existing session list. The user can revoke its login; that stops future delivery but cannot erase plaintext already viewed or keys already copied.
+**Implemented path:** Desktop creates a bounded one-use request and waits. The phone scans and explicitly confirms. The source encrypts its existing account identity for the target public key. Supabase relays ciphertext; the target consumes it once, installs the shared identity with its own installation id, and republishes its public-key directory entry.
 
-### Required edge states
+**Required edge checks:** QR malformed/expired/replayed; source network failure; wrong account; target closed or offline; camera permission denied/cancelled/unavailable; failed AEAD verification; publication failure; repeated taps; existing target messages sealed for its replaced pre-link key. Error copy must not imply a successful link before target import and key publication complete.
 
-- QR/request expired or already consumed; retry creates a new request, never reuses the token.
-- Camera permission denied/unavailable/cancelled; use the existing `QrCodeScanner` callback contract.
-- Source offline, target offline, account/session changed, wrong account, bad MAC/tag, partial history, or transfer cancellation.
-- No history exists; complete without a fake progress delay.
-- A transfer interrupted after some pages; resume idempotently by stable message cursor/envelope id, without duplicating messages or leaving partially accepted keys trusted.
-- Destructive sign-out/revoke semantics remain honest: server-side revoke cannot remotely wipe a device that is offline.
+### 3. Senior Compose Multiplatform Developer
 
-## 3. Senior Compose Multiplatform Developer
+**Assessment:** The cross-platform structure follows the project boundary: `core:domain` use case and repository port, `core:network` Supabase RPC adapter, `core:data` repository binding, and an MVI view model in `feature:profile:impl`. QR encoding is common and Desktop displays without camera support; source scanning uses the existing `QrCodeScanner` port. UI strings are Compose resources and English-only.
 
-### Architecture constraints
+**Implementation review:** The UI separates request preparation, QR waiting, scan prompt, explicit confirmation, authorization, success, expiry, and failure. Cancelling a sheet cancels the local polling job. The target polls at a fixed interval with a three-minute timeout; no server plaintext or private key enters Compose state.
 
-- Keep presentation in `feature:profile:impl`; feature modules must not depend on `core:data` or `core:network` (R-MOD-3).
-- Expose pairing and transfer through `core:domain` use cases/repository ports. Put Supabase DTO/RPC code in `core:network`, persistence/crypto orchestration in `core:data`, and platform scanning behind the existing `QrCodeScanner` port.
-- Desktop needs QR **display**, not a camera API. Android/iOS keep their current scanner implementations; no new platform-specific Compose screen or camera permission is justified.
-- Use an MVI state/effect contract with stable state for QR expiry, authorization, progress, and failure. Collect effects with the existing `ObserveAsEvents` convention. Heavy PBKDF/ECDH and history re-sealing run off the UI dispatcher; progress is throttled and cancellation is structured.
-- QR payloads must be bounded and encoded with the common QR encoder; never put user IDs, plaintext, or reusable private-key material in a QR.
+**Remaining compile/runtime checks:** Compile Android, iOS, and Desktop; verify the Koin graph and generated resource accessors; test native scanner callbacks and app lifecycle cancellation; ensure Desktop reports scanner unavailable but still displays the QR. The repository environment used for this update had no Java executable, so these checks are still outstanding.
 
-### Performance and offline
+### 4. Senior Kotlin / Security Developer
 
-History is paginated. Do not load an entire conversation/account into Compose state or heap. Transfer per page with a cursor and bounded batches; persist transfer progress as ciphertext-only metadata. Cancel work when the user cancels or the owning session changes. Respect existing offline-first message caches and use the server's answer as the commit point.
+**Assessment:** Shared identity is a compatibility shortcut, not independent-device cryptographic isolation. It satisfies the user's accepted goal only if key transfer is explicit, encrypted, owner-scoped, one-use, and tested against existing message ciphertext.
 
-## 4. Senior Kotlin / Security Developer
+**Implementation review:** The client generates a high-entropy token; Supabase stores its SHA-256 hash, target public key, and at most one encrypted envelope for three minutes. RPCs derive ownership from `auth.uid()`, serialize access with row locks, validate bounded values, grant only `authenticated`, and have no direct table policy. The sender verifies its published key id; the target locally verifies/decrypts before importing. A crypto interoperability test was added for linked identity and opening existing history.
 
-### Protocol requirements
+**Risks and remaining checks:**
 
-- One independent identity key pair per installation. Device directory lookup must return **all active** peer device keys and the sender's own other-device keys; a single “newest key” is insufficient.
-- Seal one recipient envelope per active receiving device, including the sender's other devices. Keep the existing idempotent `client_id` behavior: retries reuse the exact persisted ciphertext bundle, never generate a new envelope for the same outbox row.
-- Store envelopes as explicit recipient-device ciphertext (or a versioned, bounded bundle) and bind each envelope to conversation id, message id/client id, sender device key id, and recipient device key id in authenticated data. Reject unknown versions and mismatched bindings; never guess a recipient envelope.
-- Pairing authorization is account- and session-scoped, one-use, short-lived, and rate-limited. A QR token is a public locator, not a bearer authorization by itself. The source installation must authenticate the response and the target must prove possession of the QR's ephemeral private key.
-- The relay stores only AEAD ciphertext. The source decrypts historical rows locally and re-seals the history envelope for the new public key. Sealed media keys travel only inside those envelopes; encrypted Storage objects remain unchanged.
-- Device revocation must also make that device key ineligible for future fan-out. Bind directory records to the signed-in device session or provide an owner-authorized key revocation path; do not merely leave stale public keys in the fan-out set.
-- The current static-ephemeral protocol has no post-compromise healing. This review does not claim WhatsApp's proprietary protocol or Signal's ratchet. The user-visible behavior can be matched, but the protocol's remaining limitations must stay documented. Replacing the cipher suite/ratchet is a separate security-reviewed ADR.
-
-### Migration and compatibility
-
-- Preserve reads of existing v1 single-recipient rows. A newly linked device will not be able to open old v1 rows until the source transfers/re-seals them; never make the server fall back to plaintext.
-- Add migrations/RPCs for pairing state, device-key enumeration/revocation, and recipient envelopes/history-transfer checkpoints. Keep all definer RPCs owner-scoped, with `search_path = ''`, explicit grants, payload bounds, and concurrency-safe single-use consumption.
-- Update DSAR export/delete, delete-for-everyone, edits, push preview, conversation previews, Room mapping, offline outbox, media/gallery/starred/forward flows, and tests. A protocol change is incomplete if it only changes the chat bubble.
+- A key copy cannot be revoked by deleting a login session. The UI and ADR disclose this.
+- The target's pre-link messages addressed to its temporary key may become unreadable after replacing that key; the UI/docs should set that expectation where appropriate.
+- Apply the SQL migration to a disposable/staging Supabase database and test owner checks, token mismatch, expiry, one-use completion/consumption, direct table denial, concurrent consume, and deletion behavior.
+- Test source authorization, AEAD failure, account mismatch, and device-key publication in an integration test. Verify any exception/error mapping from the Kotlin Supabase client.
+- Run the crypto/domain/network/data/profile Gradle checks and all existing E2EE regressions. Then perform an iPhone→Desktop test with already-sent history and new messages in both directions.
+- Do not describe the reported issue as resolved until those end-to-end checks pass.
 
 ## Definition of done
 
-- A real iPhone→Desktop linking test opens the five already-sent messages on Desktop while the iPhone remains able to read them.
-- Messages sent after linking open on both installations; the ciphertext has an envelope addressed to each active recipient device and each sender device.
-- Revoke Desktop: it receives no future envelopes after revocation; the UI states that already delivered history cannot be erased remotely.
-- QR expiry/replay, wrong account, tampering, partial transfer/retry, offline source/target, account switch, and bounded pagination are tested.
-- Android, iOS and Desktop compile; SQL migration/RPC checks pass on a staging Supabase project; all existing E2EE interoperability and regression tests remain green.
-- The UI follows PROJECT_RULES (English resources, MVI, design-system components, no UI→data/network dependency) and the relevant ADR/review is updated.
+- An already signed-in Desktop displays a short-lived QR; an already signed-in iPhone scans it and explicitly authorizes sharing.
+- Desktop imports the iPhone account identity only after receiving and opening the AEAD envelope. Its local installation id remains distinct.
+- The iPhone and Desktop can both open the account's previously encrypted messages and messages sent after linking in both directions.
+- Invalid, wrong-account, expired, replayed, tampered, cancelled, offline, and concurrent requests fail safely; Supabase never stores plaintext/private keys.
+- The user sees the full-history and non-erasable-key-copy warning before authorization; session revocation is never described as cryptographic erasure.
+- Android, iOS, and Desktop compile; relevant unit/integration tests pass; the migration is tested on staging Supabase; the real-device flow passes.
 
-## Reviewer verdict
+## Verdict
 
-**Approve the direction; do not ship the prior shared-identity shortcut as “WhatsApp-like linking.”** This is a cross-layer security feature, not a one-line key restore. The implementation should be delivered only when the Definition of Done above is met. In particular, a QR screen without history re-sealing and future per-device fan-out would leave the reported bug only partially fixed.
+The shared-key QR approach is a deliberately smaller and user-approved alternative to ADR 0051's independent keys, ciphertext fan-out, and re-sealed history. It can address the cause of the symptom without altering the message wire format, but the current patch is not yet verified. Until the Definition of Done passes, call this an implementation candidate—not a confirmed fix.
