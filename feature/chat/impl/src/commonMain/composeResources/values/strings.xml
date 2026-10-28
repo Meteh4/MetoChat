@@ -625,7 +625,6 @@
     <string name="chat_e2ee_verified">Verified</string>
     <string name="chat_e2ee_unverified">Unverified device</string>
     <!-- E2EE safety number verification (ADR 0048) -->
-    <string name="chat_plaintext_notice">Not end-to-end encrypted — the server can read this chat</string>
     <string name="chat_e2ee_verify_title">Verify the safety number</string>
     <string name="chat_e2ee_verify_hint">Read this number to the other person and compare it with theirs. Both screens show the same one while nobody is in the middle.</string>
     <string name="chat_e2ee_verify_mismatch">That is not this chat's number. One character is enough to tell two keys apart, so check again before you carry on.</string>

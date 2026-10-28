@@ -105,7 +105,6 @@ import com.metoly.metochat.feature.chat.impl.ui.component.actions.MuteConversati
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.SelectedMessagesDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.BlockedPeerBar
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ChatComposer
-import com.metoly.metochat.feature.chat.impl.ui.component.composer.PlaintextNotice
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerActions
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.ComposerFloatingAction
 import com.metoly.metochat.feature.chat.impl.ui.component.composer.composerFloatingAction
@@ -802,12 +801,6 @@ internal fun ChatScreen(
                                         .onSizeChanged { size -> composerHeight = size.height },
                                 )
                             } else if (!state.isUnavailable && !state.search.isActive) {
-                                // A direct chat with no pinned peer key is still plaintext: say it,
-                                // because a chat that carries the lock and one that does not look
-                                // otherwise the same (ADR 0048 §2.2).
-                                if (!state.isEncrypted && state.peer != null) {
-                                    PlaintextNotice(modifier = Modifier.fillMaxWidth())
-                                }
                                 ChatComposer(
                                     state = composerState,
                                     attachments = state.attachments,
