@@ -435,7 +435,7 @@ The chat and the media gallery open sealed rows through one `SealedTimelineOpene
 
 - **Post-compromise security**: a per-conversation symmetric ratchet on top of the current
   construction, with persisted chain keys, if the history-replay constraint can be solved.
-- **Multi-device fan-out**: seal one message per recipient device instead of per user.
+- **Multi-device E2EE**: the current accepted direction is ADR 0052 (explicit QR linking that transfers the shared account identity inside a ciphertext-only relay). Linked installations can decrypt the account's encrypted history; revoking a login session cannot erase an identity-key copy already transferred. The independent-key/fan-out proposal in ADR 0051 is superseded, and key-backup restore remains distinct from device linking.
 - **Streaming sealed media**: the sealed object is downloaded whole before it plays; range requests
   over a chunked AEAD would need a chunk index and a per-chunk URL.
 - **Group chats**: sender keys for the group session, currently groups stay plaintext. The schema

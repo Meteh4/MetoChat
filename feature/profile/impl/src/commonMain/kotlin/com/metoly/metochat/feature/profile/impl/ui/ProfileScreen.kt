@@ -70,6 +70,9 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_sa
 import com.metoly.metochat.feature.profile.impl.resources.profile_delete_account_code_sent
 import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_backup_created_toast
 import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_restore_success_toast
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_link_source_success
+import com.metoly.metochat.feature.profile.impl.resources.profile_e2ee_link_target_success
+import com.metoly.metochat.feature.profile.impl.ui.devices.DeviceLinkCompletion
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_photo_too_large
 import com.metoly.metochat.feature.profile.impl.resources.profile_error_sign_out
 import com.metoly.metochat.feature.profile.impl.resources.profile_notifications_hidden_by_system
@@ -101,6 +104,7 @@ internal fun ProfileDestination(
     val deleteKeyBackup = koinInject<DeleteKeyBackupUseCase>()
     var showKeyBackup by rememberSaveable { mutableStateOf(false) }
     var showKeyRestore by rememberSaveable { mutableStateOf(false) }
+    var showDeviceLink by rememberSaveable { mutableStateOf(false) }
     var showDeleteKeyBackup by rememberSaveable { mutableStateOf(false) }
     // The security section says whether a backup exists, not only that one can be made (ADR 0048 §2.9).
     // The check is repeated whenever this device changes the answer (a new backup, a restore, a
@@ -219,6 +223,7 @@ internal fun ProfileDestination(
             blockedUsersViewModel = koinViewModel<BlockedUsersViewModel>(),
             onOpenKeyBackup = { showKeyBackup = true },
             onOpenKeyRestore = { showKeyRestore = true },
+            onOpenDeviceLink = { showDeviceLink = true },
             backupState = backupState,
             onDeleteKeyBackup = { showDeleteKeyBackup = true },
         )
@@ -282,6 +287,22 @@ internal fun ProfileDestination(
             onDismiss = { showKeyRestore = false },
         )
     }
+
+    if (showDeviceLink) {
+        DeviceLinkSheet(
+            onLinked = { completion ->
+                showDeviceLink = false
+                scope.launch {
+                    val message = when (completion) {
+                        DeviceLinkCompletion.Target -> Res.string.profile_e2ee_link_target_success
+                        DeviceLinkCompletion.Source -> Res.string.profile_e2ee_link_source_success
+                    }
+                    toastState.show(getString(message), MetoToastKind.Success)
+                }
+            },
+            onDismiss = { showDeviceLink = false },
+        )
+    }
 }
 
 /**
@@ -304,6 +325,7 @@ internal fun ProfileScreen(
     blockedUsersViewModel: BlockedUsersViewModel,
     onOpenKeyBackup: () -> Unit = {},
     onOpenKeyRestore: () -> Unit = {},
+    onOpenDeviceLink: () -> Unit = {},
     backupState: BackupState = BackupState.Unknown,
     onDeleteKeyBackup: () -> Unit = {},
     modifier: Modifier = Modifier,
@@ -328,6 +350,7 @@ internal fun ProfileScreen(
             onOpenRetention = { onAction(ProfileAction.OpenRetentionClicked) },
             onOpenKeyBackup = onOpenKeyBackup,
             onOpenKeyRestore = onOpenKeyRestore,
+            onOpenDeviceLink = onOpenDeviceLink,
             backupState = backupState,
             onDeleteKeyBackup = onDeleteKeyBackup,
             bottomBarInset = bottomBarInset,
@@ -378,6 +401,7 @@ private fun ProfilePage(
     onOpenRetention: () -> Unit,
     onOpenKeyBackup: () -> Unit,
     onOpenKeyRestore: () -> Unit = {},
+    onOpenDeviceLink: () -> Unit = {},
     backupState: BackupState = BackupState.Unknown,
     onDeleteKeyBackup: () -> Unit = {},
     bottomBarInset: Dp,
@@ -405,6 +429,7 @@ private fun ProfilePage(
                 onOpenRetention = { onAction(ProfileAction.OpenRetentionClicked) },
                 onOpenKeyBackup = onOpenKeyBackup,
                 onOpenKeyRestore = onOpenKeyRestore,
+                onOpenDeviceLink = onOpenDeviceLink,
                 backupState = backupState,
                 onDeleteKeyBackup = onDeleteKeyBackup,
             )

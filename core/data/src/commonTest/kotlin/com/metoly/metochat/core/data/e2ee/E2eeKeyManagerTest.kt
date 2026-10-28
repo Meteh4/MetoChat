@@ -10,6 +10,7 @@ import com.metoly.metochat.core.data.fake.FakeMetadataDao
 import com.metoly.metochat.core.model.conversation.ConversationId
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -114,6 +115,20 @@ class E2eeKeyManagerTest {
         val theirs = requireNotNull(crypto.identityOrNull())
         assertTrue(mine.publicKey != theirs.publicKey, "the previous account's key must not be reused")
         assertEquals(theirs.publicKey, deviceKeys.published[theirs.deviceId])
+    }
+
+    @Test
+    fun explicitKeyPublicationSurfacesFailureAndCanBeRetried() = runTest {
+        val manager = manager()
+        manager.prepare(ME)
+        deviceKeys.offline = true
+
+        assertFailsWith<IllegalStateException> { manager.publishDeviceKey() }
+
+        deviceKeys.offline = false
+        manager.publishDeviceKey()
+        val identity = requireNotNull(crypto.identityOrNull())
+        assertEquals(identity.publicKey, deviceKeys.published[identity.deviceId])
     }
 
     @Test

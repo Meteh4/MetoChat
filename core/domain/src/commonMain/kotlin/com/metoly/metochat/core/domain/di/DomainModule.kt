@@ -75,6 +75,7 @@ import com.metoly.metochat.core.domain.notification.usecase.SyncPushRegistration
 import com.metoly.metochat.core.domain.notification.usecase.UpdateNotificationPreferencesUseCase
 import com.metoly.metochat.core.domain.message.usecase.BackupKeysUseCase
 import com.metoly.metochat.core.domain.message.usecase.DeleteKeyBackupUseCase
+import com.metoly.metochat.core.domain.message.usecase.DeviceLinkUseCase
 import com.metoly.metochat.core.domain.message.usecase.KeyBackupStatusUseCase
 import com.metoly.metochat.core.domain.message.usecase.ClearComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.ConversationSecurityUseCase
@@ -250,6 +251,7 @@ public val domainModule: Module = module {
     factoryOf(::RestoreKeysUseCase)
     factoryOf(::KeyBackupStatusUseCase)
     factoryOf(::DeleteKeyBackupUseCase)
+    factoryOf(::DeviceLinkUseCase)
     factoryOf(::VerifySafetyNumberUseCase)
 
     factoryOf(::DownloadMediaUseCase)

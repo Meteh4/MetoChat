@@ -2,6 +2,7 @@
 
 plugins {
     alias(libs.plugins.metochat.kmp.library)
+    alias(libs.plugins.kotlinSerialization)
 }
 
 kotlin {

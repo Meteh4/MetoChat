@@ -12,8 +12,9 @@ package com.metoly.metochat.core.data.common
  * `supabase/migrations/20261025120000_user_relationships.sql` (MC017), and
  * `supabase/migrations/20261016120000_notifications.sql` (MC020).
  * `supabase/migrations/20261101120000_device_sessions.sql` (MC028, MC029).
- * `supabase/migrations/20261111120000_e2ee_messaging.sql` and
- * `supabase/migrations/20261113120000_e2ee_key_exchange.sql` use their own `EE…` prefix
+ * `supabase/migrations/20261111120000_e2ee_messaging.sql`,
+ * `supabase/migrations/20261113120000_e2ee_key_exchange.sql`, and
+ * `supabase/migrations/20261118120000_e2ee_device_link.sql` use their own `EE…` prefix
  * (`E2EE_*` below); `RemoteFailure` accepts both as domain refusals.
  */
 internal object RemoteErrorCodes {
@@ -92,6 +93,15 @@ internal object RemoteErrorCodes {
 
     /** `save_key_backup`: an empty or oversized backup bundle (EE010). */
     const val E2EE_INVALID_KEY_BACKUP: String = "EE010"
+
+    /** Device-link request is malformed or its one-time token does not match (EE011). */
+    const val E2EE_INVALID_DEVICE_LINK: String = "EE011"
+
+    /** Device-link request expired before it was approved/consumed (EE012). */
+    const val E2EE_DEVICE_LINK_EXPIRED: String = "EE012"
+
+    /** Device-link request has already been completed or consumed (EE013). */
+    const val E2EE_DEVICE_LINK_CONSUMED: String = "EE013"
 
     /** An E2EE RPC was called without a session (EE401). */
     const val E2EE_NOT_AUTHENTICATED: String = "EE401"

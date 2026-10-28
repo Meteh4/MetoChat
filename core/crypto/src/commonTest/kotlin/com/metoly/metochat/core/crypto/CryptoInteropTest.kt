@@ -35,6 +35,16 @@ public class CryptoInteropTest {
         assertEquals(32, first.keyId.length)
     }
 
+    @Test
+    public fun differentInstallationsCreateIndependentIdentities() = runTest {
+        val first = device().identityOrNull()!!
+        val second = device().identityOrNull()!!
+
+        assertNotEquals(first.deviceId, second.deviceId)
+        assertNotEquals(first.publicKey, second.publicKey)
+        assertNotEquals(first.keyId, second.keyId)
+    }
+
     /**
      * The whole point of a safety number is that both people read out the *same* string; a key
      * substituted by the server has to make them differ (ADR 0048 §2.2).
@@ -219,6 +229,41 @@ public class CryptoInteropTest {
         val peer = device()
         val sealed = peer.encryptSession(identity.publicKey, "history".encodeToByteArray())
         assertEquals("history", reinstalled.decryptSession(sealed).decodeToString())
+    }
+
+    @Test
+    public fun linkedInstallationSharesAccountIdentityAndOpensExistingHistory() = runTest {
+        val phone = device()
+        val desktop = device()
+        val desktopBeforeLink = desktop.identityOrNull()!!
+        val phoneIdentity = phone.identityOrNull()!!
+
+        // The phone seals the exported identity to the Desktop's freshly generated public key.
+        val sealedBundle = phone.encryptSession(
+            desktopBeforeLink.publicKey,
+            phone.exportKeyBundle().encodeToByteArray(),
+        )
+        val openedBundle = desktop.decryptSession(sealedBundle).decodeToString()
+        val linkedIdentity = desktop.importKeyBundleAsLinkedDevice(openedBundle)
+
+        assertEquals(phoneIdentity.publicKey, linkedIdentity.publicKey)
+        assertEquals(phoneIdentity.privateKey, linkedIdentity.privateKey)
+        assertEquals(phoneIdentity.keyId, linkedIdentity.keyId)
+        assertNotEquals(desktopBeforeLink.deviceId, linkedIdentity.deviceId)
+        assertNotEquals(phoneIdentity.deviceId, linkedIdentity.deviceId)
+
+        // Existing account history addressed to the phone key now opens on the linked Desktop.
+        val friend = device()
+        val history = friend.encryptSession(phoneIdentity.publicKey, "old encrypted history".encodeToByteArray())
+        assertEquals(
+            "old encrypted history",
+            desktop.decryptSession(history, expectedSenderKeys = listOf(friend.identityOrNull()!!.publicKey))
+                .decodeToString(),
+        )
+
+        // Either installation can send under the shared account identity and the peer can open it.
+        val messageFromDesktop = desktop.encryptSession(friend.identityOrNull()!!.publicKey, "hello".encodeToByteArray())
+        assertEquals("hello", friend.decryptSession(messageFromDesktop).decodeToString())
     }
 
     @Test
