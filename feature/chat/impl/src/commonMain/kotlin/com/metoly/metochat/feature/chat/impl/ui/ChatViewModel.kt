@@ -13,6 +13,7 @@ import com.metoly.metochat.core.crypto.TrustDecision
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.MessageMentions
+import com.metoly.metochat.core.domain.message.MessageSearchText
 import com.metoly.metochat.core.domain.message.TypingTimings
 import com.metoly.metochat.core.domain.message.usecase.SealedTimelineOpener
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
@@ -47,6 +48,7 @@ import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.message.isDeleted
 import com.metoly.metochat.core.model.message.toReplyPreview
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
@@ -64,6 +66,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerLinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
+import com.metoly.metochat.feature.chat.impl.ui.model.LocalMessageSearch
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MentionCandidateUi
@@ -116,6 +119,7 @@ import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flow
@@ -131,6 +135,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.Instant
 import kotlinx.datetime.LocalDate
@@ -213,6 +218,8 @@ private data class LocalState(
 @Serializable
 private data class SearchState(
     val isActive: Boolean = false,
+    /** Encrypted chats search the opened timeline on this device; plaintext chats ask the server. */
+    val isLocal: Boolean = false,
     val query: String = "",
     val results: ImmutableList<Message> = persistentListOf(),
     val cursor: MessageCursor? = null,
@@ -253,6 +260,8 @@ internal data class MessagesState(
     val items: ImmutableList<ChatItemUi> = persistentListOf(),
     val canLoadOlder: Boolean = false,
     val viewerId: String? = null,
+    /** Decrypted stored messages, kept in memory only for the encrypted chat's device search. */
+    val searchableMessages: ImmutableList<Message> = persistentListOf(),
 )
 
 /**
@@ -534,6 +543,7 @@ internal class ChatViewModel(
                     ),
                     canLoadOlder = timeline.hasOlderMessages,
                     viewerId = timeline.viewerId.value,
+                    searchableMessages = decrypted.messages.toImmutableList(),
                 )
                 openingCache.put(conversationId, opened)
                 opened
@@ -631,7 +641,12 @@ internal class ChatViewModel(
             activeStickerPackId = local.activeStickerPackId,
             stickerEditor = local.stickerEditor,
             mediaEditor = local.mediaEditor,
-            search = searchUi(search = local.search, preview = loaded?.preview, viewerId = messages.viewerId),
+            search = searchUi(
+                search = local.search,
+                preview = loaded?.preview,
+                viewerId = messages.viewerId,
+                localHistoryLimited = messages.canLoadOlder,
+            ),
             pendingJumpMessageId = local.pendingJumpMessageId,
             votingPollIds = local.votingPollIds,
             isEncrypted = local.isEncrypted,
@@ -2235,11 +2250,10 @@ internal class ChatViewModel(
 
     /** Opens the search bar in place of the top bar, over a fresh (empty) search. */
     private fun openSearch() {
-        // A sealed chat has nothing to search *for* on the server (ADR 0048 §2.6): the row has no
-        // body to match, so the bar is not opened and no query leaves the device.
-        if (localState.value.isEncrypted) return
         cancelSearch()
-        localState.update { it.copy(search = SearchState(isActive = true), pendingJumpMessageId = null) }
+        // An encrypted chat searches locally; the query is never handed to `search_messages`.
+        val isLocal = localState.value.isEncrypted
+        localState.update { it.copy(search = SearchState(isActive = true, isLocal = isLocal), pendingJumpMessageId = null) }
     }
 
     /** Closes the search and drops what it found: the chat comes back as it was. */
@@ -2254,14 +2268,15 @@ internal class ChatViewModel(
      * arrives late: the results shown always belong to the term in the box.
      */
     private fun searchMessages(query: String) {
-        val term = query.trim().take(SEARCH_QUERY_MAX_LENGTH)
+        val term = MessageSearchText.normalizeQuery(query)
         val current = localState.value.search
-        if (current.query == term) return
+        if (current.query == term && current.isLocal == localState.value.isEncrypted) return
         cancelSearch()
         localState.update { local ->
             local.copy(
                 search = local.search.copy(
                     query = term,
+                    isLocal = local.isEncrypted,
                     results = persistentListOf(),
                     cursor = null,
                     hasMore = false,
@@ -2271,27 +2286,37 @@ internal class ChatViewModel(
                 ),
             )
         }
-        if (term.isNotEmpty()) loadSearchPage(term, after = null)
+        if (term.isNotEmpty()) loadSearchPage(term, after = null, isLocal = localState.value.isEncrypted)
     }
 
     /** The next page of matches, unless one is already running or the last one failed (R-PAGE-6). */
     private fun loadMoreSearchResults() {
         val search = localState.value.search
         if (search.status != LoadMoreStatus.Idle || !search.hasMore) return
-        loadSearchPage(search.query, after = search.cursor)
+        loadSearchPage(search.query, after = search.cursor, isLocal = search.isLocal)
     }
 
     /** Asks again for the page that failed: the first one when nothing arrived, else the next. */
     private fun retrySearch() {
         val search = localState.value.search
         if (search.query.isEmpty() || search.status == LoadMoreStatus.Loading) return
-        loadSearchPage(search.query, after = search.cursor)
+        loadSearchPage(search.query, after = search.cursor, isLocal = search.isLocal)
     }
 
-    private fun loadSearchPage(query: String, after: MessageCursor?) {
+    private fun loadSearchPage(query: String, after: MessageCursor?, isLocal: Boolean) {
         localState.update { it.copy(search = it.search.copy(status = LoadMoreStatus.Loading, failure = null)) }
         searchJob = viewModelScope.launch {
-            when (val result = useCases.searchMessages(conversationId, query, after)) {
+            val result: AppResult<SearchPage<Message, MessageCursor>, MessageError> = if (isLocal) {
+                // Wait for the opened timeline rather than searching an empty cold snapshot. The
+                // filter runs off the main thread and reads only plaintext already in memory.
+                val snapshot = messages.first { it.isLoaded }
+                withContext(mappingDispatcher) {
+                    AppResult.Success(SearchPage<Message, MessageCursor>(items = LocalMessageSearch.search(snapshot.searchableMessages, query)))
+                }
+            } else {
+                useCases.searchMessages(conversationId, query, after)
+            }
+            when (result) {
                 is AppResult.Success -> localState.update { local ->
                     // The term (or the whole search) changed while this page was on its way.
                     if (local.search.query != query) local else local.copy(
@@ -2344,6 +2369,7 @@ internal class ChatViewModel(
         search: SearchState,
         preview: ConversationPreview?,
         viewerId: String?,
+        localHistoryLimited: Boolean,
     ): ChatSearchUi {
         val zone = timeZone()
         val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
@@ -2355,6 +2381,8 @@ internal class ChatViewModel(
         }
         return ChatSearchUi(
             isActive = search.isActive,
+            isLocal = search.isLocal,
+            localHistoryLimited = search.isLocal && localHistoryLimited,
             query = search.query,
             results = search.results.map { message ->
                 message.toSearchResultUi(
@@ -2423,24 +2451,7 @@ internal class ChatViewModel(
      * The text of a match the way the chat shows it: the body of a text message (enriched with its
      * unfurled link title when present), the caption of an attachment, or the question of a poll.
      */
-    private fun Message.searchSnippet(): String? = when (val content = content) {
-        is MessageContent.Text -> {
-            val previewTitle = linkPreview?.title?.trim()?.takeIf { it.isNotEmpty() }
-            if (previewTitle != null && !content.body.contains(previewTitle, ignoreCase = true)) {
-                "$previewTitle · ${content.body}"
-            } else {
-                content.body
-            }
-        }
-        is MessageContent.Image -> content.caption
-        is MessageContent.MultiImage -> content.caption
-        is MessageContent.Video -> content.caption
-        is MessageContent.AudioFile -> content.caption
-        is MessageContent.Document -> content.caption
-        is MessageContent.Location -> content.label
-        is MessageContent.Poll -> content.poll.question
-        else -> null
-    }
+    private fun Message.searchSnippet(): String? = MessageSearchText.snippet(this)
 
     private fun emit(effect: ChatEffect) {
         _effects.trySend(effect)
@@ -2496,9 +2507,6 @@ internal class ChatViewModel(
 
         /** Typing pause before asking `unfurl-link` for a live composer link preview (ADR 0045). */
         private const val COMPOSER_UNFURL_DEBOUNCE_MILLIS = 450L
-
-        /** The server searches at most this much of a term; the box is capped the same way. */
-        private const val SEARCH_QUERY_MAX_LENGTH = 64
 
         /** Level bars of the live recording meter. */
         const val RECORDING_LEVELS = 32

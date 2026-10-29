@@ -186,3 +186,26 @@ private fun ChatSearchPreview() {
         darkTheme = true,
     )
 }
+
+@Preview
+@Composable
+private fun ChatEncryptedDeviceSearchPreview() {
+    ChatPreview(
+        ChatUiState(
+            peer = PreviewPeer,
+            isLoading = false,
+            items = PreviewItems,
+            isEncrypted = true,
+            canLoadOlder = true,
+            search = ChatSearchUi(
+                isActive = true,
+                isLocal = true,
+                localHistoryLimited = true,
+                query = "there",
+                results = PreviewSearchResults,
+                isLoaded = true,
+            ),
+        ),
+        darkTheme = false,
+    )
+}

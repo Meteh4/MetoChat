@@ -74,8 +74,9 @@ private const val COUNT_BADGE_ALPHA = 0.72f
 private const val CountCap = 99
 
 /**
- * How long typing pauses before the term reaches the server: the same pause the friend search
- * uses, and the keystrokes stay in the field (R-PERF-10).
+ * How long typing pauses before the term reaches the search: the same pause the friend search
+ * uses, and the keystrokes stay in the field (R-PERF-10). Plaintext chats ask the server; encrypted
+ * chats search the opened timeline on the device (ADR 0054).
  */
 private const val SearchDebounceMillis = MetoUserSearch.DEBOUNCE_MILLIS
 
@@ -87,11 +88,11 @@ private const val SearchDebounceMillis = MetoUserSearch.DEBOUNCE_MILLIS
  *
  * @param resultCount the matches found so far, `null` while they are not known (the field is then
  *   empty after the term).
- * @param hasMoreResults the server has more matches than the ones listed; the count is then shown
+ * @param hasMoreResults more matches are waiting than the ones listed; the count is then shown
  *   as "30+", because it counts what arrived, not what exists.
  * @param isSearching a page of matches is on its way; the field shows a spinner for it.
  * @param fieldState the text of the box. Only the term the typing settled on is reported through
- *   [onQueryChange], so the server hears one query per pause.
+ *   [onQueryChange], so the search hears one query per pause.
  * @param focusRequester focused as the bar appears, so the keyboard comes up with it.
  */
 @OptIn(FlowPreview::class)

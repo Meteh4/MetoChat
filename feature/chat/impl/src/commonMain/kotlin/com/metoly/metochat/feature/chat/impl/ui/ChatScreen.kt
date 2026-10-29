@@ -751,7 +751,6 @@ internal fun ChatScreen(
                                 modifier = topBarModifier,
                                 isEncrypted = state.isEncrypted,
                                 isVerified = state.security?.isVerified == true,
-                                canSearch = !state.isEncrypted,
                                 onOpenSecurity = state.security?.let {
                                     { onAction(ChatAction.OpenSecurityDialog) }
                                 },

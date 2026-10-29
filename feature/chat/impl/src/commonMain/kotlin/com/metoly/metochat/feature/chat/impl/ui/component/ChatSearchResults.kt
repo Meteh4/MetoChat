@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicator
 import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
+import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.message.MessageError
@@ -56,6 +57,10 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_search_empty_subtitl
 import com.metoly.metochat.feature.chat.impl.resources.chat_search_failed
 import com.metoly.metochat.feature.chat.impl.resources.chat_search_hint
 import com.metoly.metochat.feature.chat.impl.resources.chat_search_hint_subtitle
+import com.metoly.metochat.feature.chat.impl.resources.chat_search_local_caption
+import com.metoly.metochat.feature.chat.impl.resources.chat_search_local_caption_limited
+import com.metoly.metochat.feature.chat.impl.resources.chat_search_local_empty_subtitle
+import com.metoly.metochat.feature.chat.impl.resources.chat_search_local_hint_subtitle
 import com.metoly.metochat.feature.chat.impl.resources.chat_search_no_text
 import com.metoly.metochat.feature.chat.impl.resources.chat_search_offline
 import com.metoly.metochat.feature.chat.impl.resources.chat_search_retry
@@ -85,7 +90,8 @@ private const val SNIPPET_CONTEXT_BEFORE = 36
 /**
  * The matches of the chat search, newest first, in place of the messages: themed cards showing the
  * matched snippet with highlighted terms, media badges/thumbnails, and who wrote it, when. Tapping
- * one opens and highlights it in the chat timeline.
+ * one opens and highlights it in the chat timeline. An encrypted chat's device search carries a
+ * quiet scope caption so loaded-only results are not mistaken for the whole server history.
  */
 @Composable
 internal fun ChatSearchResults(
@@ -105,6 +111,19 @@ internal fun ChatSearchResults(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
         ) {
+            if (state.isLocal) {
+                item(key = "search_local_scope", contentType = "search_scope") {
+                    MetoSectionCaption(
+                        title = stringResource(
+                            if (state.localHistoryLimited) {
+                                Res.string.chat_search_local_caption_limited
+                            } else {
+                                Res.string.chat_search_local_caption
+                            },
+                        ),
+                    )
+                }
+            }
             items(items = state.results, key = { it.messageId }, contentType = { "search_result" }) { result ->
                 ChatSearchResultCard(
                     result = result,
@@ -124,6 +143,8 @@ internal fun ChatSearchResults(
                 query = state.query,
                 isSearching = state.isSearching,
                 isLoaded = state.isLoaded,
+                isLocal = state.isLocal,
+                localHistoryLimited = state.localHistoryLimited,
                 failure = state.failure,
                 onRetry = onRetry,
                 modifier = Modifier.fillMaxSize(),
@@ -284,6 +305,8 @@ private fun SearchPlaceholder(
     query: String,
     isSearching: Boolean,
     isLoaded: Boolean,
+    isLocal: Boolean,
+    localHistoryLimited: Boolean,
     failure: MessageError?,
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
@@ -293,7 +316,9 @@ private fun SearchPlaceholder(
             query.isEmpty() -> SearchHeroState(
                 icon = MetoIcons.Search,
                 title = stringResource(Res.string.chat_search_hint),
-                subtitle = stringResource(Res.string.chat_search_hint_subtitle),
+                subtitle = stringResource(
+                    if (isLocal) Res.string.chat_search_local_hint_subtitle else Res.string.chat_search_hint_subtitle,
+                ),
             )
             isSearching || !isLoaded -> MetoLoadingIndicator()
             failure != null -> SearchHeroState(
@@ -307,7 +332,13 @@ private fun SearchPlaceholder(
             else -> SearchHeroState(
                 icon = MetoIcons.Search,
                 title = stringResource(Res.string.chat_search_empty),
-                subtitle = stringResource(Res.string.chat_search_empty_subtitle),
+                subtitle = stringResource(
+                    if (isLocal && localHistoryLimited) {
+                        Res.string.chat_search_local_empty_subtitle
+                    } else {
+                        Res.string.chat_search_empty_subtitle
+                    },
+                ),
             )
         }
     }

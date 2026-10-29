@@ -435,8 +435,12 @@
     <string name="chat_search_clear">Clear the search</string>
     <string name="chat_search_hint">Type to search in this chat.</string>
     <string name="chat_search_hint_subtitle">Find messages, photo and video captions, documents, polls, and shared places.</string>
+    <string name="chat_search_local_hint_subtitle">Encrypted chats are searched on this device. Only messages already loaded in this chat are included.</string>
     <string name="chat_search_empty">No messages found.</string>
     <string name="chat_search_empty_subtitle">Try searching with a different word or phrase.</string>
+    <string name="chat_search_local_empty_subtitle">No matches in the loaded messages. Load older messages in the chat, then search again.</string>
+    <string name="chat_search_local_caption">On this device</string>
+    <string name="chat_search_local_caption_limited">On this device — loaded messages only</string>
     <string name="chat_search_count_capped">%1$d+</string>
     <string name="chat_search_no_text">Tap to open</string>
     <string name="chat_search_failed">The search could not be completed.</string>

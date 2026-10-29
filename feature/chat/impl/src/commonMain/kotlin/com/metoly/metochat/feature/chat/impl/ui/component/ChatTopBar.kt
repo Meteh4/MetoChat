@@ -154,12 +154,6 @@ internal fun ChatTopBar(
     isVerified: Boolean = false,
     /** Opens the safety-number dialog; `null` while the chat is not encrypted. */
     onOpenSecurity: (() -> Unit)? = null,
-    /**
-     * Whether the menu offers the chat search. `false` in an encrypted chat: the server matches on
-     * the body, which a sealed row does not have, so the entry would only ever find nothing
-     * (ADR 0048 §2.6).
-     */
-    canSearch: Boolean = true,
 ) {
     Row(
         modifier = modifier
@@ -199,7 +193,6 @@ internal fun ChatTopBar(
                 onUnmute = onUnmute,
                 onDeleteChat = onDeleteChat,
                 onOpenSecurity = onOpenSecurity,
-                canSearch = canSearch,
             )
         }
     }
@@ -449,7 +442,6 @@ private fun ChatOptionsMenu(
     onUnmute: () -> Unit,
     onDeleteChat: () -> Unit,
     onOpenSecurity: (() -> Unit)?,
-    canSearch: Boolean,
 ) {
     var isMenuOpen by remember { mutableStateOf(false) }
     Box {
@@ -460,9 +452,7 @@ private fun ChatOptionsMenu(
             )
         }
         MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {
-            if (canSearch) {
-                item(Res.string.chat_search_menu, icon = MetoIcons.Search, onClick = onOpenSearch)
-            }
+            item(Res.string.chat_search_menu, icon = MetoIcons.Search, onClick = onOpenSearch)
             item(Res.string.chat_menu_starred, icon = MetoIcons.Star, onClick = onOpenStarred)
             if (onOpenSecurity != null) {
                 item(Res.string.chat_menu_security, icon = MetoIcons.Lock, onClick = onOpenSecurity)

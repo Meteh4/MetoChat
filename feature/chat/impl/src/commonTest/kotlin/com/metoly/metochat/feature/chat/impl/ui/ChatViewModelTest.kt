@@ -38,6 +38,8 @@ import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.ReadComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SaveComposerDraftUseCase
+import com.metoly.metochat.core.domain.message.usecase.ConversationSecurityUseCase
+import com.metoly.metochat.core.domain.message.repository.E2eeDeviceKeys
 import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
@@ -261,7 +263,13 @@ class ChatViewModelTest {
         collectState: Boolean = true,
         compressor: VideoCompressor = NoVideoCompressor,
         openingCache: ChatOpeningCache = ChatOpeningCache(currentUserId = { null }),
+        encrypted: Boolean = false,
     ): Pair<ChatViewModel, List<ChatEffect>> {
+        val security = if (encrypted) {
+            ConversationSecurityUseCase(FakeChatDeviceKeys(), DeviceTrustUseCase(cryptoPlatform))
+        } else {
+            null
+        }
         val viewModel = ChatViewModel(
             conversationId = conversationId,
             useCases = ChatUseCases(
@@ -328,6 +336,7 @@ class ChatViewModelTest {
                 ),
                 unfurlLink = UnfurlLinkUseCase(messages),
                 observeRecentReactions = ObserveRecentReactionsUseCase(messages),
+                security = security,
             ),
             clock = object : Clock {
                 override fun now(): Instant = now
@@ -1948,6 +1957,47 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun encryptedChatSearchStaysOnTheDeviceAndFindsTheOpenedTimeline() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(encrypted = true)
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline(message(2), message(1), hasOlder = true))
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenSearch)
+        viewModel.onAction(ChatAction.SearchQueryChanged("Message 1"))
+        advanceUntilIdle()
+
+        val search = viewModel.state.value.search
+        assertTrue(viewModel.state.value.isEncrypted)
+        assertTrue(search.isActive)
+        assertTrue(search.isLocal)
+        assertTrue(search.localHistoryLimited)
+        assertTrue(search.isLoaded)
+        assertEquals(listOf(message(1).id.value), search.results.map { it.messageId })
+        assertTrue(messages.searches.isEmpty(), "An encrypted chat never sends the query to search_messages")
+    }
+
+    @Test
+    fun encryptedChatSearchWorksOfflineAndClearsWithoutARemoteRequest() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel(encrypted = true)
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline(message(1)))
+        connectivity.isOnline.value = false
+        advanceUntilIdle()
+
+        viewModel.onAction(ChatAction.OpenSearch)
+        viewModel.onAction(ChatAction.SearchQueryChanged("Message"))
+        advanceUntilIdle()
+        assertEquals(1, viewModel.state.value.search.results.size)
+        assertNull(viewModel.state.value.search.failure)
+
+        viewModel.onAction(ChatAction.SearchQueryChanged(" "))
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.search.results.isEmpty())
+        assertTrue(messages.searches.isEmpty())
+    }
+
+    @Test
     fun peerPresenceReflectsOnlineLastSeenAndHiddenPrivacyStates() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
         conversations.conversation.value = AppResult.Success(preview())
@@ -1975,4 +2025,14 @@ class ChatViewModelTest {
         advanceUntilIdle()
         assertNull(viewModel.state.value.peerPresenceStatus)
     }
+}
+
+/** Local-only E2EE flag for chat tests: no pinned key, but the chat is meant to be encrypted. */
+private class FakeChatDeviceKeys : E2eeDeviceKeys {
+    override suspend fun publishDeviceKey() = Unit
+    override suspend fun pinnedPeerKey(conversationId: ConversationId): String? = null
+    override suspend fun isEndToEnd(conversationId: ConversationId): Boolean = true
+    override suspend fun pendingPeerKey(conversationId: ConversationId): String? = null
+    override suspend fun refreshPeerKey(conversationId: ConversationId): String? = null
+    override suspend fun acceptPeerKeyChange(conversationId: ConversationId): String? = null
 }

@@ -143,11 +143,16 @@ internal data class ChatSearchResultUi(
  *   the messages.
  * @property query the term the results belong to; it follows the box after the typing pause
  *   (R-PERF-10).
- * @property results the matches the server returned for [query], newest first.
+ * @property results the matches returned for [query], newest first (server for plaintext chats,
+ *   the opened timeline for encrypted chats).
+ * @property isLocal the search runs on this device because the chat is end-to-end encrypted; the
+ *   query is not sent to the server (ADR 0054).
+ * @property localHistoryLimited a local search only covers the messages already loaded in the
+ *   chat; older history must be loaded there before it can be searched.
  * @property isSearching a page of results is on its way.
  * @property isLoaded a page arrived (or its request failed): until then the results are not known
  *   and the bar shows a spinner instead of "no results".
- * @property hasMore more matches are waiting on the server.
+ * @property hasMore more matches are waiting (the next server page, when the search is remote).
  * @property loadMoreStatus the "next page of results" state: a spinner or a retry under the list.
  * @property failure why the last page failed, `null` when it did not.
  */
@@ -155,6 +160,8 @@ internal data class ChatSearchResultUi(
 @Serializable
 internal data class ChatSearchUi(
     val isActive: Boolean = false,
+    val isLocal: Boolean = false,
+    val localHistoryLimited: Boolean = false,
     val query: String = "",
     val results: ImmutableList<ChatSearchResultUi> = persistentListOf(),
     val isSearching: Boolean = false,
@@ -229,8 +236,9 @@ internal data class ChatSecurityUi(
  * @property votingPollIds polls whose vote is on its way to the server (the answer already shows).
  * @property security the safety number of this chat, `null` while it is not end-to-end encrypted
  *   (a legacy plaintext chat, a group, or a new chat whose peer key is not pinned yet).
- * @property isEncrypted the chat is end-to-end encrypted: no link unfurl, no server-side search
- *   (ADR 0048 §2.6).
+ * @property isEncrypted the chat is end-to-end encrypted: no link unfurl and no server-side
+ *   search; its message search runs on the opened timeline on this device (ADR 0048 §2.6,
+ *   ADR 0054).
  */
 @Immutable
 @Serializable
