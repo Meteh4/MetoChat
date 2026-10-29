@@ -3,6 +3,8 @@
 package com.metoly.metochat.feature.chat.impl.di
 
 import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
+import com.metoly.metochat.core.domain.auth.repository.SessionRepository
+import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
@@ -10,6 +12,7 @@ import com.metoly.metochat.feature.chat.impl.navigation.ChatEntryProviderInstall
 import com.metoly.metochat.feature.chat.impl.ui.ChatComposerDraftUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatMediaUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatOpenIntents
+import com.metoly.metochat.feature.chat.impl.ui.ChatOpeningCache
 import com.metoly.metochat.feature.chat.impl.ui.ChatPeerUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatStickerUseCases
 import com.metoly.metochat.feature.chat.impl.ui.ChatUseCases
@@ -34,6 +37,12 @@ val chatFeatureModule: Module = module {
     // Where a file is for this device outlives the screen showing it: leaving a chat does not
     // forget what its downloads achieved, and coming back does not ask for them again.
     single { MediaDownloads() }
+    single {
+        val session = get<SessionRepository>()
+        ChatOpeningCache(
+            currentUserId = { (session.authState.value as? AuthState.SignedIn)?.user?.id },
+        )
+    }
     factoryOf(::ChatStickerUseCases)
     // The chat gathers 25 dependencies, more than Koin's `factoryOf` overloads reach, so the call
     // is spelled out: every parameter is still resolved from the module graph by its type.
@@ -85,6 +94,7 @@ val chatFeatureModule: Module = module {
             clock = get(),
             downloads = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
+            openingCache = get(),
             chatIntents = get(),
             qrCodeScanner = get(),
         )
