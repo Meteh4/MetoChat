@@ -619,6 +619,7 @@
     <string name="chat_seen_by_section_not_seen">Not seen yet</string>
     <!-- E2EE (ADR 0048) -->
     <string name="chat_error_decryption_failed">This message could not be decrypted.</string>
+    <string name="chat_error_decryption_failed_some">Some messages could not be decrypted.</string>
     <string name="chat_error_encryption_failed">This message could not be encrypted, so it was not sent.</string>
     <string name="chat_error_key_untrusted">This message is from an unverified device.</string>
     <string name="chat_e2ee_encrypted">Encrypted</string>
