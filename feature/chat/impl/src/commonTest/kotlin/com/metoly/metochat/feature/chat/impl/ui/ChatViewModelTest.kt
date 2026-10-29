@@ -386,6 +386,26 @@ class ChatViewModelTest {
     }
 
     @Test
+    fun severalUndecryptableMessagesProduceOneAggregateEffect() = runTest(dispatcher) {
+        val sealed = (1..3).map { n ->
+            message(n).copy(
+                content = MessageContent.Encrypted(
+                    ciphertext = "ciphertext-$n",
+                    nonce = "nonce-$n",
+                    senderKeyId = "key-$n",
+                ),
+            )
+        }
+        sealed.forEach { messages.stored[it.id] = it }
+        val (_, effects) = createViewModel()
+
+        messages.timeline.emit(timeline(*sealed.toTypedArray()))
+        advanceUntilIdle()
+
+        assertEquals(listOf<ChatEffect>(ChatEffect.ShowDecryptionError), effects)
+    }
+
+    @Test
     fun missingConversationIsUnavailable() = runTest(dispatcher) {
         val (viewModel, _) = createViewModel()
 

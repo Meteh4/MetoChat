@@ -472,18 +472,24 @@ internal class ChatViewModel(
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), emptyMap())
 
+    /** One aggregate warning per chat, however many sealed rows cannot be opened. */
+    private var decryptionFailureReported = false
+
     /**
      * Opens the sealed rows of this chat (ADR 0048 §2.3). Decryption is stateless and repeatable
      * — there is no ratchet state to burn — so the opener keeps what it opened and returns the
      * same plaintext on every later emission of the timeline.
      *
-     * A failure is reported once per row and the row stays sealed; the bubble says so instead of
-     * pretending the message is unreadable by this version.
+     * Every failed row stays visibly sealed, but one aggregate effect reports all of them instead
+     * of filling the toast queue with an identical warning for every message.
      */
     private val sealedTimeline = SealedTimelineOpener(
         decryptMessage = { messageId -> useCases.decryptMessage(messageId) },
-        onFailure = { messageId, error ->
-            _effects.trySend(ChatEffect.ShowDecryptionError(messageId.value, error))
+        onFailure = { _, _ ->
+            if (!decryptionFailureReported) {
+                decryptionFailureReported = true
+                _effects.trySend(ChatEffect.ShowDecryptionError)
+            }
         },
     )
 

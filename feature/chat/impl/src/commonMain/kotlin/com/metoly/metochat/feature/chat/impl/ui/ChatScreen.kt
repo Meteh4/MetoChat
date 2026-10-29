@@ -129,7 +129,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_subtitle
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_scan_unavailable
 import com.metoly.metochat.feature.chat.impl.resources.chat_empty
-import com.metoly.metochat.feature.chat.impl.resources.chat_error_decryption_failed
+import com.metoly.metochat.feature.chat.impl.resources.chat_error_decryption_failed_some
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_key_untrusted
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_media_not_found
 import com.metoly.metochat.feature.chat.impl.resources.chat_error_network
@@ -284,8 +284,8 @@ internal fun ChatDestination(
                 stickerToastState.show(getString(Res.string.chat_sticker_toast_removed), MetoToastKind.Success)
             }
             // E2EE: decryption failure or untrusted device key.
-            is ChatEffect.ShowDecryptionError -> scope.launch {
-                toastState.show(getString(Res.string.chat_error_decryption_failed), MetoToastKind.Error)
+            ChatEffect.ShowDecryptionError -> scope.launch {
+                toastState.show(getString(Res.string.chat_error_decryption_failed_some), MetoToastKind.Error)
             }
             is ChatEffect.KeyUntrusted -> scope.launch {
                 toastState.show(getString(Res.string.chat_error_key_untrusted), MetoToastKind.Info)
@@ -1114,7 +1114,7 @@ private suspend fun ChatEffect.message(): String = when (this) {
     is ChatEffect.StickerSaved, is ChatEffect.StickerAddedToPack, is ChatEffect.StickersImported,
     ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked, is ChatEffect.RequestForward,
     // The E2EE effects are toasted by the screen (see the handler above), not reported as text.
-    is ChatEffect.ShowDecryptionError, is ChatEffect.KeyUntrusted,
+    ChatEffect.ShowDecryptionError, is ChatEffect.KeyUntrusted,
     -> ""
 }
 
