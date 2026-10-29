@@ -260,6 +260,7 @@ class ChatViewModelTest {
     private fun TestScope.createViewModel(
         collectState: Boolean = true,
         compressor: VideoCompressor = NoVideoCompressor,
+        openingCache: ChatOpeningCache = ChatOpeningCache(currentUserId = { null }),
     ): Pair<ChatViewModel, List<ChatEffect>> {
         val viewModel = ChatViewModel(
             conversationId = conversationId,
@@ -335,6 +336,7 @@ class ChatViewModelTest {
             applicationScope = backgroundScope,
             timeZone = { TimeZone.UTC },
             mappingDispatcher = dispatcher,
+            openingCache = openingCache,
         )
         val collectorDispatcher = UnconfinedTestDispatcher(testScheduler)
         val effects = mutableListOf<ChatEffect>()
@@ -364,6 +366,24 @@ class ChatViewModelTest {
         // Never the placeholder: it would recreate the list and lose the reading position.
         assertTrue(seen.none { it.isLoading || it.items.isEmpty() || it.peer == null || !it.isPeerOnline })
         assertEquals(before.items, viewModel.state.value.items)
+    }
+
+    @Test
+    fun reopeningChatStartsWithCachedMessagesBeforeAnyFlowEmits() = runTest(dispatcher) {
+        val openingCache = ChatOpeningCache(currentUserId = { "me" })
+        val (first, _) = createViewModel(openingCache = openingCache)
+        conversations.conversation.value = AppResult.Success(preview())
+        messages.timeline.emit(timeline(message(2), message(1, sender = "me")))
+        advanceUntilIdle()
+        val expected = first.state.value.items
+        assertTrue(expected.isNotEmpty())
+
+        // A route that was popped gets a new ViewModel. Its very first public state must already
+        // contain the warm messages; no scheduler turn or repository emission is needed first.
+        val (reopened, _) = createViewModel(openingCache = openingCache)
+
+        assertFalse(reopened.state.value.isLoading)
+        assertEquals(expected, reopened.state.value.items)
     }
 
     @Test

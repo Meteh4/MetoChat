@@ -13,7 +13,8 @@ import kotlinx.serialization.Serializable
  * @property outgoing own messages not confirmed by the server yet, newest first. Never contains a
  * message that is already in [messages].
  * @property hasOlderMessages whether older messages can still be loaded.
- * @property isLoaded false until the newest messages have been fetched once.
+ * @property isLoaded false until a device or remote snapshot is known. Stored messages are shown
+ * while the newest page refreshes, so a refresh never makes an already-known timeline loading again.
  */
 @Serializable
 public data class MessageTimeline(

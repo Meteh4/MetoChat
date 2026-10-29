@@ -664,7 +664,10 @@ internal fun ChatScreen(
                                 topInset = topBarInset,
                             )
                             state.isUnavailable -> CenteredMessage(stringResource(Res.string.chat_unavailable))
-                            state.isLoading -> MessageListPlaceholder()
+                            state.isLoading -> MessageListPlaceholder(
+                                topInset = topBarInset,
+                                bottomInset = composerInset,
+                            )
                             else -> {
                                 MessageList(
                                     items = state.items,

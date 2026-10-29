@@ -7,15 +7,19 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -330,27 +334,101 @@ private fun AutoScrollToNewest(
     }
 }
 
-/** Placeholder bubbles while the first page loads. */
+/**
+ * Message-shaped loading rows in the same newest-first layout as the real conversation. Sharing
+ * its padding keeps the newest placeholder above the composer and the oldest below the top bar.
+ */
 @Composable
-internal fun MessageListPlaceholder(modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.fillMaxSize().padding(MetoSpacing.lg),
-        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm, Alignment.Bottom),
+internal fun MessageListPlaceholder(
+    modifier: Modifier = Modifier,
+    topInset: () -> Dp = { 0.dp },
+    bottomInset: () -> Dp = { 0.dp },
+) {
+    val contentPadding = remember(topInset, bottomInset) { MessageListPadding(topInset, bottomInset) }
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        reverseLayout = true,
+        contentPadding = contentPadding,
+        userScrollEnabled = false,
     ) {
-        PlaceholderWidths.forEachIndexed { index, fraction ->
-            val isMine = index % 2 == 1
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = if (isMine) Alignment.CenterEnd else Alignment.CenterStart,
+        items(items = PlaceholderMessages) { message ->
+            MessageBubblePlaceholder(message)
+        }
+    }
+}
+
+@Composable
+private fun MessageBubblePlaceholder(message: MessagePlaceholder) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = if (message.isFirstInGroup) MetoSpacing.sm else MetoSpacing.xxs),
+        horizontalArrangement = if (message.isMine) Arrangement.End else Arrangement.Start,
+    ) {
+        Surface(
+            modifier = Modifier.fillMaxWidth(message.widthFraction),
+            shape = PlaceholderBubbleShape,
+            color = if (message.isMine) {
+                MaterialTheme.colorScheme.primaryContainer
+            } else {
+                MaterialTheme.colorScheme.surfaceContainerHigh
+            },
+        ) {
+            Column(
+                modifier = Modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm),
+                verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
             ) {
+                message.lineWidths.forEach { lineWidth ->
+                    MetoShimmer(
+                        modifier = Modifier.fillMaxWidth(lineWidth).height(PlaceholderTextHeight),
+                        shape = PlaceholderLineShape,
+                    )
+                }
+                // The time and delivery state sit at the bottom end of a real text bubble too.
                 MetoShimmer(
-                    modifier = Modifier.fillMaxWidth(fraction).height(PlaceholderHeight),
-                    shape = MaterialTheme.shapes.large,
+                    modifier = Modifier
+                        .align(Alignment.End)
+                        .width(PlaceholderMetaWidth)
+                        .height(PlaceholderMetaHeight),
+                    shape = PlaceholderLineShape,
                 )
             }
         }
     }
 }
 
-private val PlaceholderWidths = listOf(0.55f, 0.4f, 0.7f, 0.35f, 0.6f, 0.45f)
-private val PlaceholderHeight = 40.dp
+/** The visual shape of one text bubble, without inventing message content. */
+private data class MessagePlaceholder(
+    val isMine: Boolean,
+    val widthFraction: Float,
+    val lineWidths: List<Float>,
+    val isFirstInGroup: Boolean = true,
+)
+
+/** Newest first, matching index 0 at the bottom of the reversed message list. */
+private val PlaceholderMessages = listOf(
+    MessagePlaceholder(isMine = true, widthFraction = 0.38f, lineWidths = listOf(0.82f)),
+    MessagePlaceholder(isMine = false, widthFraction = 0.62f, lineWidths = listOf(0.96f, 0.58f)),
+    MessagePlaceholder(isMine = true, widthFraction = 0.52f, lineWidths = listOf(0.90f)),
+    MessagePlaceholder(
+        isMine = true,
+        widthFraction = 0.70f,
+        lineWidths = listOf(0.96f, 0.82f, 0.46f),
+        isFirstInGroup = false,
+    ),
+    MessagePlaceholder(isMine = false, widthFraction = 0.44f, lineWidths = listOf(0.76f)),
+    MessagePlaceholder(
+        isMine = false,
+        widthFraction = 0.64f,
+        lineWidths = listOf(0.94f, 0.63f),
+        isFirstInGroup = false,
+    ),
+    MessagePlaceholder(isMine = true, widthFraction = 0.56f, lineWidths = listOf(0.88f, 0.52f)),
+    MessagePlaceholder(isMine = false, widthFraction = 0.48f, lineWidths = listOf(0.86f)),
+)
+
+private val PlaceholderBubbleShape = RoundedCornerShape(MetoSpacing.xl)
+private val PlaceholderLineShape = RoundedCornerShape(MetoSpacing.xs)
+private val PlaceholderTextHeight = 18.dp
+private val PlaceholderMetaWidth = 36.dp
+private val PlaceholderMetaHeight = 10.dp

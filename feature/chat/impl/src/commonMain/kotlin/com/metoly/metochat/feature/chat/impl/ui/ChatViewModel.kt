@@ -248,7 +248,7 @@ private data class StickerLibraryState(
  * @property viewerId the signed-in user, which tells an own message from someone else's.
  */
 @Serializable
-private data class MessagesState(
+internal data class MessagesState(
     val isLoaded: Boolean = false,
     val items: ImmutableList<ChatItemUi> = persistentListOf(),
     val canLoadOlder: Boolean = false,
@@ -258,7 +258,7 @@ private data class MessagesState(
 /**
  * One conversation (MVI): every source is a live stream (conversation, messages, typing, presence)
  * combined into a single [state]. The streams stop shortly after the screen goes away and the
- * message cache in the repository makes a return instant.
+ * repository and the account's opening snapshot make a return instant.
  *
  * Messages are marked as read only while the screen is visible, and the composer text never
  * enters the state (R-PERF-10): its edits arrive to drive the typing indicator and are written to
@@ -286,6 +286,8 @@ internal class ChatViewModel(
     private val applicationScope: CoroutineScope,
     private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
     mappingDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Recent renderable timelines of this account, shared with the next opening of the route. */
+    private val openingCache: ChatOpeningCache = ChatOpeningCache(currentUserId = { null }),
     /** What another screen asked of this chat (the contact info's "search in chat"). */
     private val chatIntents: ChatOpenIntents = ChatOpenIntents(),
     /**
@@ -496,11 +498,13 @@ internal class ChatViewModel(
     /** Ticks whenever the timeline has to be opened again — see [refreshTicks] use in [messages]. */
     private val refreshTicks = MutableStateFlow(0)
 
+    /** A warm snapshot for a returning chat, or the empty state before a cold chat's first read. */
+    private val initialMessages = openingCache.initialMessages(conversationId) ?: MessagesState()
+
     /**
-     * A state flow rather than `onStart { emit(MessagesState()) }`. When the streams restart after
-     * the screen was away (media viewer, app in the background), the chat keeps showing its
-     * messages instead of flashing the loading placeholder, which would also recreate the list
-     * and lose the reading position.
+     * Starts with the last renderable state of this account's chat when the route is opened again.
+     * The live flows still refresh it, but neither a new ViewModel nor a stream restart after the
+     * media viewer or another app replaces known messages with the loading placeholder.
      */
     private val messages: StateFlow<MessagesState> = timeline
         .flatMapLatest { timeline ->
@@ -517,7 +521,7 @@ internal class ChatViewModel(
                 // Every sealed row this device can open, opened once per ciphertext (ADR 0048):
                 // the chat draws plaintext, and a row nobody can open stays visibly sealed.
                 val decrypted = sealedTimeline.open(timeline)
-                MessagesState(
+                val opened = MessagesState(
                     isLoaded = timeline.isLoaded,
                     items = buildChatItems(
                         timeline = decrypted,
@@ -531,10 +535,16 @@ internal class ChatViewModel(
                     canLoadOlder = timeline.hasOlderMessages,
                     viewerId = timeline.viewerId.value,
                 )
+                openingCache.put(conversationId, opened)
+                opened
             }
         }
         .flowOn(mappingDispatcher)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), MessagesState())
+        .stateIn(
+            viewModelScope,
+            SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialMessages,
+        )
 
     private val peerId: Flow<UserId?> = conversation
         .map { (it as? ConversationState.Loaded)?.preview?.peer?.id }
@@ -635,6 +645,9 @@ internal class ChatViewModel(
         viewModelScope,
         SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
         ChatUiState(
+            isLoading = !initialMessages.isLoaded && initialMessages.items.isEmpty(),
+            items = initialMessages.items,
+            canLoadOlder = initialMessages.canLoadOlder,
             canRecordVoice = useCases.media.startVoiceRecording.isSupported,
             canEditVideos = useCases.media.previewVideo.isSupported,
             canCompressVideos = useCases.media.compressVideo.isSupported,
@@ -1076,6 +1089,7 @@ internal class ChatViewModel(
                 return@launch
             }
             sealedTimeline.invalidate()
+            openingCache.remove(conversationId)
             localState.update { local ->
                 local.copy(
                     isPeerKeyChangeDialogVisible = false,

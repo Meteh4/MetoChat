@@ -55,6 +55,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNotEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.seconds
@@ -63,6 +64,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -396,6 +398,30 @@ class OfflineFirstMessageRepositoryTest {
         assertEquals(listOf("Hi"), timelines.first().texts())
         assertTrue(timelines.first().isLoaded)
         assertTrue(results.none { it is AppResult.Failure }, "Being offline is not an error")
+    }
+
+    @Test
+    fun reopeningAConversationReplaysItsCachedMessagesBeforeReadingAgain() = runTest {
+        remote.storeFromPeer("Hi")
+        val repository = repository()
+        var cachedMessage: Message? = null
+        val firstOpen = backgroundScope.launch {
+            repository.observeMessages(conversationId).collect { result ->
+                cachedMessage = result.getOrNull()?.messages?.single()
+            }
+        }
+        runCurrent()
+        val expected = assertNotNull(cachedMessage)
+        firstOpen.cancel()
+        runCurrent()
+
+        val reopened = assertNotNull(repository.observeMessages(conversationId).first().getOrNull())
+
+        // The first emission reuses the previously decoded row: no Room read or refresh stands
+        // between opening an already-known chat and showing its messages again.
+        assertSame(expected, reopened.messages.single())
+        assertTrue(reopened.isLoaded)
+        assertEquals(listOf("Hi"), reopened.texts())
     }
 
     @Test
