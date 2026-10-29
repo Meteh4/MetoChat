@@ -294,7 +294,8 @@ internal class ChatViewModel(
      */
     private val applicationScope: CoroutineScope,
     private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
-    mappingDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Timeline mapping and on-device search run here, off the UI thread. */
+    private val mappingDispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** Recent renderable timelines of this account, shared with the next opening of the route. */
     private val openingCache: ChatOpeningCache = ChatOpeningCache(currentUserId = { null }),
     /** What another screen asked of this chat (the contact info's "search in chat"). */
