@@ -83,6 +83,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.getAndUpdate
+import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
@@ -151,6 +152,9 @@ internal class OfflineFirstMessageRepository(
 
         /** Unconfirmed messages, newest first. */
         val outgoing = MutableStateFlow<List<OutgoingMessage>>(emptyList())
+
+        /** Last decoded device window, replayed immediately when this chat is opened again. */
+        val stored = MutableStateFlow<PagedList<Message>?>(null)
 
         /** Fair (FIFO) lock: one `send_message` at a time keeps the user's order on the server. */
         val sendMutex = Mutex()
@@ -710,9 +714,10 @@ internal class OfflineFirstMessageRepository(
 
     private fun watch(store: ConversationStore): Flow<AppResult<MessageTimeline, MessageError>> =
         channelFlow {
-            val stored = MutableStateFlow<PagedList<Message>?>(null)
             launch {
-                combine(stored.filterNotNull(), store.outgoing) { list, outgoing -> timelineOf(store.userId, list, outgoing) }
+                combine(store.stored.filterNotNull(), store.outgoing) { list, outgoing ->
+                    timelineOf(store.userId, list, outgoing)
+                }
                     .distinctUntilChanged()
                     .collect { timeline -> send(AppResult.Success(timeline)) }
             }
@@ -722,7 +727,7 @@ internal class OfflineFirstMessageRepository(
                 .collect { event ->
                     when (event) {
                         is PagerEvent.Loaded -> {
-                            stored.value = event.list
+                            store.stored.value = event.list
                             event.list.items.take(RECENT_UNFURL_HEAL_WINDOW).forEach { message ->
                                 scheduleMessageUnfurlIfNeeded(message, suppressLinkPreview = false)
                             }
@@ -730,7 +735,13 @@ internal class OfflineFirstMessageRepository(
                         is PagerEvent.RefreshFailed -> send(AppResult.Failure(event.error.toMessageError()))
                     }
                 }
-        }
+        }.onStart {
+            // A return to an already-open chat starts with what this repository decoded last time.
+            // Room and the newest-page refresh keep running and replace it if anything changed.
+            store.stored.value?.let { cached ->
+                emit(AppResult.Success(timelineOf(store.userId, cached, store.outgoing.value)))
+            }
+        }.distinctUntilChanged()
 
     /**
      * Decodes the stored rows. Rows that did not change since the previous emission reuse their
