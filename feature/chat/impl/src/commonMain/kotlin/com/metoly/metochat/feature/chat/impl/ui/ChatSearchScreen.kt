@@ -1,5 +1,7 @@
 package com.metoly.metochat.feature.chat.impl.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -58,7 +60,13 @@ internal fun ChatSearchScreen(
     val density = LocalDensity.current
     val inset = remember(density) { { with(density) { topBarHeight.toDp() } } }
     LaunchedEffect(Unit) { focus.requestFocus() }
-    Box(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).imePadding()) {
+    Box(
+        Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .windowInsetsPadding(WindowInsets.safeDrawing)
+            .imePadding(),
+    ) {
         Box(Modifier.fillMaxSize()) {
             Box(Modifier.fillMaxSize().metoBackdropSource(backdrop)) {
                 ChatSearchResults(
