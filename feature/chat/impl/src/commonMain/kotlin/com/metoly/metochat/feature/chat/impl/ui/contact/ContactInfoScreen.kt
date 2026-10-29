@@ -64,7 +64,7 @@ import org.koin.core.parameter.parametersOf
 internal class ContactInfoNavigation(
     val onBack: () -> Unit,
     val onOpenConversation: (conversationId: String) -> Unit,
-    /** The chat, with its search open: back to it when it is under this screen, else opened. */
+    /** Opens the conversation-scoped search destination. */
     val onSearchConversation: (conversationId: String) -> Unit,
     /** The chat was deleted: leaves this screen and the chat under it. */
     val onConversationDeleted: (conversationId: String) -> Unit,

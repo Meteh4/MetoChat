@@ -16,8 +16,7 @@ import kotlinx.coroutines.flow.merge
 
 /**
  * What another screen asks of a chat that is, or is about to be, on screen (ADR 0029). The
- * contact info screen's "search in chat" hands the chat back to the user with its search open, and
- * the starred messages screen jumps the chat straight to the chosen starred message.
+ * search and starred-message screens jump the chat straight to the chosen message.
  * One request waits at a time for the chat it names, and is taken once by that chat's view
  * model whether the chat is under the asking screen or opened right after. It is dropped when it
  * is older than [MAX_AGE], so a request no chat took never acts on a later visit.
@@ -30,10 +29,6 @@ internal class ChatOpenIntents {
     private val completedShare = MutableStateFlow<Set<String>>(emptySet())
     val delivered: kotlinx.coroutines.flow.StateFlow<String?> = acknowledged
     val completed: kotlinx.coroutines.flow.StateFlow<Set<String>> = completedShare
-
-    fun requestSearch(conversationId: ConversationId, now: Instant) {
-        pending.value = ChatOpenIntent.Search(conversationId, now)
-    }
 
     fun requestJumpToMessage(conversationId: ConversationId, messageId: String, now: Instant) {
         pending.value = ChatOpenIntent.JumpToMessage(conversationId, messageId, now)
@@ -84,9 +79,6 @@ internal sealed interface ChatOpenIntent {
         val documents: List<LocalFile>,
         override val at: Instant,
     ) : ChatOpenIntent
-
-    /** Open the chat's search. */
-    data class Search(override val conversationId: ConversationId, override val at: Instant) : ChatOpenIntent
 
     /** Scroll to and highlight [messageId] in the chat timeline. */
     data class JumpToMessage(

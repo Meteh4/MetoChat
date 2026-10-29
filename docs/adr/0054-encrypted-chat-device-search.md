@@ -1,7 +1,7 @@
 <!--suppress SpellCheckingInspection -->
 # ADR 0054: Restore chat search with an on-device path for encrypted chats
 
-- **Status:** Accepted
+- **Status:** Accepted; embedded-screen decision superseded by [ADR 0055](0055-conversation-search-destination.md)
 - **Date:** 2026-10-29
 - **Supersedes:** The hidden-search-entry decision in ADR 0048 §2.6 and the encrypted-chat part of R-PAGE-8. Plaintext chat search is unchanged.
 

@@ -279,7 +279,6 @@ class ChatViewModelTest {
                 observeOnlineUsers = ObserveOnlineUsersUseCase(presence),
                 observeUserPresence = ObserveUserPresenceUseCase(presence),
                 loadOlderMessages = LoadOlderMessagesUseCase(messages),
-                searchMessages = SearchMessagesUseCase(messages),
                 sendMessage = SendMessageUseCase(messages),
                 retryMessage = RetryMessageUseCase(messages),
                 discardMessage = DiscardMessageUseCase(messages),
@@ -1843,9 +1842,39 @@ class ChatViewModelTest {
         )
     }
 
+    private fun TestScope.createSearchViewModel(encrypted: Boolean = false): ChatSearchViewModel {
+        if (messages.timeline.replayCache.isEmpty()) messages.timeline.tryEmit(timeline())
+        val vm = ChatSearchViewModel(
+            conversationId = conversationId,
+            observeMessages = ObserveMessagesUseCase(messages),
+            observeConversation = ObserveConversationUseCase(conversations),
+            searchMessages = SearchMessagesUseCase(messages),
+            decryptMessage = DecryptMessageUseCase(cryptoPlatform, messages),
+            security = ConversationSecurityUseCase(FakeChatDeviceKeys(encrypted), DeviceTrustUseCase(cryptoPlatform)),
+            openingCache = ChatOpeningCache(currentUserId = { null }),
+            clock = object : Clock { override fun now(): Instant = now },
+            mappingDispatcher = dispatcher,
+            timeZone = { TimeZone.UTC },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { vm.state.collect {} }
+        return vm
+    }
+
+    @Test
+    fun openingSearchEmitsNavigationWithoutChangingTheChatTimeline() = runTest(dispatcher) {
+        val (vm, effects) = createViewModel()
+        advanceUntilIdle()
+        val before = vm.state.value.items
+        vm.onAction(ChatAction.OpenSearch)
+        advanceUntilIdle()
+        assertEquals(listOf(ChatEffect.OpenSearch), effects)
+        assertEquals(before, vm.state.value.items)
+        assertTrue(messages.searches.isEmpty())
+    }
+
     @Test
     fun searchingTheChatAsksTheServerAndListsTheMatches() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel()
+        val viewModel = createSearchViewModel()
         conversations.conversation.value = AppResult.Success(preview())
         val match = message(1)
         val cursor = MessageCursor(sentAt = match.sentAt, messageId = match.id)
@@ -1854,12 +1883,10 @@ class ChatViewModelTest {
         )
         advanceUntilIdle()
 
-        viewModel.onAction(ChatAction.OpenSearch)
-        viewModel.onAction(ChatAction.SearchQueryChanged("  Message 1  "))
+        viewModel.onAction(ChatSearchAction.QueryChanged("  Message 1  "))
         advanceUntilIdle()
 
-        val search = viewModel.state.value.search
-        assertTrue(search.isActive)
+        val search = viewModel.state.value
         assertEquals("Message 1", search.query)
         // The term travels to the server, not through the pages the device happens to store.
         assertEquals(listOf<Pair<String, MessageCursor?>>("Message 1" to null), messages.searches)
@@ -1874,32 +1901,31 @@ class ChatViewModelTest {
         messages.searchPages = mutableListOf(
             AppResult.Success(SearchPage(items = listOf(older), hasMore = false)),
         )
-        viewModel.onAction(ChatAction.LoadMoreSearchResults)
+        viewModel.onAction(ChatSearchAction.LoadMore)
         advanceUntilIdle()
 
         assertEquals(
             listOf("Message 1" to null, "Message 1" to cursor),
             messages.searches,
         )
-        assertEquals(listOf(match.id.value, older.id.value), viewModel.state.value.search.results.map { it.messageId })
-        assertFalse(viewModel.state.value.search.hasMore)
+        assertEquals(listOf(match.id.value, older.id.value), viewModel.state.value.results.map { it.messageId })
+        assertFalse(viewModel.state.value.hasMore)
     }
 
     @Test
     fun anEmptySearchBoxDropsTheMatchesWithoutAskingAgain() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel()
+        val viewModel = createSearchViewModel()
         conversations.conversation.value = AppResult.Success(preview())
         messages.searchPages = mutableListOf(AppResult.Success(SearchPage(items = listOf(message(1)))))
         advanceUntilIdle()
-        viewModel.onAction(ChatAction.OpenSearch)
-        viewModel.onAction(ChatAction.SearchQueryChanged("Message"))
+        viewModel.onAction(ChatSearchAction.QueryChanged("Message"))
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.search.results.isNotEmpty())
+        assertTrue(viewModel.state.value.results.isNotEmpty())
 
-        viewModel.onAction(ChatAction.SearchQueryChanged("   "))
+        viewModel.onAction(ChatSearchAction.QueryChanged("   "))
         advanceUntilIdle()
 
-        val search = viewModel.state.value.search
+        val search = viewModel.state.value
         assertEquals("", search.query)
         assertTrue(search.results.isEmpty())
         assertFalse(search.isLoaded)
@@ -1908,68 +1934,41 @@ class ChatViewModelTest {
 
     @Test
     fun aFailedSearchWaitsForTheRetryInsteadOfAskingAgain() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel()
+        val viewModel = createSearchViewModel()
         conversations.conversation.value = AppResult.Success(preview())
         messages.searchPages = mutableListOf(AppResult.Failure(MessageError.Network))
         advanceUntilIdle()
 
-        viewModel.onAction(ChatAction.OpenSearch)
-        viewModel.onAction(ChatAction.SearchQueryChanged("Message"))
+        viewModel.onAction(ChatSearchAction.QueryChanged("Message"))
         advanceUntilIdle()
 
-        val search = viewModel.state.value.search
+        val search = viewModel.state.value
         assertEquals(MessageError.Network, search.failure)
         assertEquals(LoadMoreStatus.Failed, search.loadMoreStatus)
 
         // Nothing asks again on its own, so a search never spins while the server is unreachable (R-PAGE-6).
-        viewModel.onAction(ChatAction.LoadMoreSearchResults)
+        viewModel.onAction(ChatSearchAction.LoadMore)
         advanceUntilIdle()
         assertEquals(1, messages.searches.size)
 
         messages.searchPages = mutableListOf(AppResult.Success(SearchPage(items = listOf(message(1)))))
-        viewModel.onAction(ChatAction.RetrySearch)
+        viewModel.onAction(ChatSearchAction.Retry)
         advanceUntilIdle()
         assertEquals(2, messages.searches.size)
-        assertEquals(listOf(message(1).id.value), viewModel.state.value.search.results.map { it.messageId })
-    }
-
-    @Test
-    fun pickingAMatchClosesTheSearchAndAsksTheTimelineToJumpToIt() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel()
-        conversations.conversation.value = AppResult.Success(preview())
-        messages.searchPages = mutableListOf(AppResult.Success(SearchPage(items = listOf(message(1)))))
-        advanceUntilIdle()
-        viewModel.onAction(ChatAction.OpenSearch)
-        viewModel.onAction(ChatAction.SearchQueryChanged("Message"))
-        advanceUntilIdle()
-
-        viewModel.onAction(ChatAction.OpenSearchResult(message(1).id.value))
-        advanceUntilIdle()
-
-        val state = viewModel.state.value
-        assertFalse(state.search.isActive, "The chat comes back in full")
-        assertTrue(state.search.results.isEmpty())
-        assertEquals(message(1).id.value, state.pendingJumpMessageId)
-
-        viewModel.onAction(ChatAction.SearchJumpHandled)
-        advanceUntilIdle()
-        assertNull(viewModel.state.value.pendingJumpMessageId)
+        assertEquals(listOf(message(1).id.value), viewModel.state.value.results.map { it.messageId })
     }
 
     @Test
     fun encryptedChatSearchStaysOnTheDeviceAndFindsTheOpenedTimeline() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel(encrypted = true)
+        val viewModel = createSearchViewModel(encrypted = true)
         conversations.conversation.value = AppResult.Success(preview())
         messages.timeline.emit(timeline(message(2), message(1), hasOlder = true))
         advanceUntilIdle()
 
-        viewModel.onAction(ChatAction.OpenSearch)
-        viewModel.onAction(ChatAction.SearchQueryChanged("Message 1"))
+        viewModel.onAction(ChatSearchAction.QueryChanged("Message 1"))
         advanceUntilIdle()
 
-        val search = viewModel.state.value.search
-        assertTrue(viewModel.state.value.isEncrypted)
-        assertTrue(search.isActive)
+        val search = viewModel.state.value
         assertTrue(search.isLocal)
         assertTrue(search.localHistoryLimited)
         assertTrue(search.isLoaded)
@@ -1979,22 +1978,67 @@ class ChatViewModelTest {
 
     @Test
     fun encryptedChatSearchWorksOfflineAndClearsWithoutARemoteRequest() = runTest(dispatcher) {
-        val (viewModel, _) = createViewModel(encrypted = true)
+        val viewModel = createSearchViewModel(encrypted = true)
         conversations.conversation.value = AppResult.Success(preview())
         messages.timeline.emit(timeline(message(1)))
         connectivity.isOnline.value = false
         advanceUntilIdle()
 
-        viewModel.onAction(ChatAction.OpenSearch)
-        viewModel.onAction(ChatAction.SearchQueryChanged("Message"))
+        viewModel.onAction(ChatSearchAction.QueryChanged("Message"))
         advanceUntilIdle()
-        assertEquals(1, viewModel.state.value.search.results.size)
-        assertNull(viewModel.state.value.search.failure)
+        assertEquals(1, viewModel.state.value.results.size)
+        assertNull(viewModel.state.value.failure)
 
-        viewModel.onAction(ChatAction.SearchQueryChanged(" "))
+        viewModel.onAction(ChatSearchAction.QueryChanged(" "))
         advanceUntilIdle()
-        assertTrue(viewModel.state.value.search.results.isEmpty())
+        assertTrue(viewModel.state.value.results.isEmpty())
         assertTrue(messages.searches.isEmpty())
+    }
+
+    @Test
+    fun localSearchUpdatesWhenLoadedMessagesAreEditedOrDeleted() = runTest(dispatcher) {
+        val vm = createSearchViewModel(encrypted = true)
+        messages.timeline.emit(timeline(message(1)))
+        advanceUntilIdle()
+        vm.onAction(ChatSearchAction.QueryChanged("Message"))
+        advanceUntilIdle()
+        assertEquals(1, vm.state.value.results.size)
+
+        messages.timeline.emit(timeline(message(1).copy(content = MessageContent.Deleted)))
+        advanceUntilIdle()
+        assertTrue(vm.state.value.results.isEmpty())
+        assertTrue(messages.searches.isEmpty())
+    }
+
+    @Test
+    fun aColdEncryptedTimelineFailureIsRetryableAndNeverSentToTheServer() = runTest(dispatcher) {
+        messages.timeline.emit(AppResult.Failure(MessageError.Network))
+        val vm = createSearchViewModel(encrypted = true)
+        vm.onAction(ChatSearchAction.QueryChanged("Message"))
+        advanceUntilIdle()
+        assertEquals(MessageError.Network, vm.state.value.failure)
+        assertFalse(vm.state.value.isSearching)
+        assertTrue(messages.searches.isEmpty())
+
+        messages.timeline.emit(timeline(message(1)))
+        advanceUntilIdle()
+        vm.onAction(ChatSearchAction.Retry)
+        advanceUntilIdle()
+        assertNull(vm.state.value.failure)
+        assertEquals(1, vm.state.value.results.size)
+    }
+
+    @Test
+    fun pickingAMatchClosesTheSearchAndAsksTheTimelineToJumpToIt() = runTest(dispatcher) {
+        val (viewModel, _) = createViewModel()
+        conversations.conversation.value = AppResult.Success(preview())
+        advanceUntilIdle()
+        viewModel.onAction(ChatAction.OpenSearchResult(message(1).id.value))
+        advanceUntilIdle()
+        assertEquals(message(1).id.value, viewModel.state.value.pendingJumpMessageId)
+        viewModel.onAction(ChatAction.SearchJumpHandled)
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.pendingJumpMessageId)
     }
 
     @Test
@@ -2028,10 +2072,10 @@ class ChatViewModelTest {
 }
 
 /** Local-only E2EE flag for chat tests: no pinned key, but the chat is meant to be encrypted. */
-private class FakeChatDeviceKeys : E2eeDeviceKeys {
+internal class FakeChatDeviceKeys(private val encrypted: Boolean = true) : E2eeDeviceKeys {
     override suspend fun publishDeviceKey() = Unit
     override suspend fun pinnedPeerKey(conversationId: ConversationId): String? = null
-    override suspend fun isEndToEnd(conversationId: ConversationId): Boolean = true
+    override suspend fun isEndToEnd(conversationId: ConversationId): Boolean = encrypted
     override suspend fun pendingPeerKey(conversationId: ConversationId): String? = null
     override suspend fun refreshPeerKey(conversationId: ConversationId): String? = null
     override suspend fun acceptPeerKeyChange(conversationId: ConversationId): String? = null

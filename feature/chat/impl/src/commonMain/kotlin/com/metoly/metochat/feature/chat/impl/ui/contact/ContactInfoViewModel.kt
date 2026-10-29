@@ -16,7 +16,6 @@ import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.time.PresenceStatusLabel
 import com.metoly.metochat.core.ui.time.presenceStatusFlow
-import com.metoly.metochat.feature.chat.impl.ui.ChatOpenIntents
 import kotlin.time.Clock
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.channels.Channel
@@ -47,7 +46,6 @@ internal class ContactInfoViewModel(
     initialConversationId: ConversationId?,
     private val useCases: ContactInfoUseCases,
     private val clock: Clock,
-    private val chatIntents: ChatOpenIntents,
 ) : ViewModel() {
 
     private val _effects = Channel<ContactInfoEffect>(Channel.BUFFERED)
@@ -178,10 +176,9 @@ internal class ContactInfoViewModel(
         }
     }
 
-    /** Hands the chat back with its search open: the chat's view model takes the request (ChatOpenIntents). */
+    /** Opens the independent conversation search destination. */
     private fun searchInChat() {
         val id = conversationId.value ?: return
-        chatIntents.requestSearch(id, clock.now())
         emit(ContactInfoEffect.SearchConversation(id.value))
     }
 

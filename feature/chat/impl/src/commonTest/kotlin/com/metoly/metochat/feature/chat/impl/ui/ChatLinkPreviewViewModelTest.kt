@@ -161,7 +161,6 @@ class ChatLinkPreviewViewModelTest {
                 observeOnlineUsers = ObserveOnlineUsersUseCase(FakePresenceRepository()),
                 observeUserPresence = ObserveUserPresenceUseCase(FakePresenceRepository()),
                 loadOlderMessages = LoadOlderMessagesUseCase(messages),
-                searchMessages = SearchMessagesUseCase(messages),
                 sendMessage = SendMessageUseCase(messages),
                 retryMessage = RetryMessageUseCase(messages),
                 discardMessage = DiscardMessageUseCase(messages),
@@ -366,11 +365,23 @@ class ChatLinkPreviewViewModelTest {
         assertNull(vm.state.value.messageActions?.primaryLinkUrl)
 
         // Searching "Tame Impala" displays the unfurled title & domain in `ChatSearchResultUi`:
-        vm.onAction(ChatAction.OpenSearch)
-        vm.onAction(ChatAction.SearchQueryChanged("Tame Impala"))
+        val searchVm = ChatSearchViewModel(
+            conversationId = conversationId, observeMessages = ObserveMessagesUseCase(messages),
+            observeConversation = ObserveConversationUseCase(conversations), searchMessages = SearchMessagesUseCase(messages),
+            decryptMessage = DecryptMessageUseCase(cryptoPlatform, messages),
+            security = com.metoly.metochat.core.domain.message.usecase.ConversationSecurityUseCase(
+                FakeChatDeviceKeys(encrypted = false), DeviceTrustUseCase(cryptoPlatform)),
+            openingCache = ChatOpeningCache(currentUserId = { null }), mappingDispatcher = dispatcher,
+            clock = object : Clock {
+                override fun now(): Instant = now
+            },
+            timeZone = { TimeZone.UTC },
+        )
+        backgroundScope.launch(UnconfinedTestDispatcher(testScheduler)) { searchVm.state.collect {} }
+        searchVm.onAction(ChatSearchAction.QueryChanged("Tame Impala"))
         advanceUntilIdle()
 
-        val resultRow = vm.state.value.search.results.single()
+        val resultRow = searchVm.state.value.results.single()
         assertEquals("youtu.be", resultRow.detail)
         assertTrue(resultRow.text?.contains("Tame Impala - Loser (Official Video)") == true)
     }
