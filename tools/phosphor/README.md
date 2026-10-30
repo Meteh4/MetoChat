@@ -1,8 +1,9 @@
 # Phosphor icons
 
 The app uses Phosphor Icons 2.1.1 in **duotone** weight, retaining the original 20% translucent
-layer. The vertical kebab menu uses regular weight without a background. Android system notification and widget glyphs remain monochrome for OS legibility. Existing `MetoIcons` names remain the stable
-app-facing API. The explicit name mapping is in `icons.json`; the new-chat icon combines
+layer. Navigation carets, kebab menus, download, close/cancel, plus and minus use regular
+weight without a shaded background. Android system notification and widget glyphs remain
+monochrome for OS legibility. Existing `MetoIcons` names remain the stable app-facing API. The explicit name mapping is in `icons.json`; the new-chat icon combines
 Phosphor's chat circle and plus. The app launcher and sticker artwork are not UI icon assets.
 
 Phosphor Icons is MIT licensed; attribution and license are in
