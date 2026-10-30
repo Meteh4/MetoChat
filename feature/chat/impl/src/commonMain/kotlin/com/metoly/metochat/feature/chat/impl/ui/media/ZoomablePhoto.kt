@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.toSize
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import com.metoly.metochat.core.designsystem.motion.metoSharedElement
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_photo
@@ -47,6 +48,8 @@ internal fun ZoomablePhoto(
     quarterTurns: Int,
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The media viewer's page key: the photo grows out of the bubble that carried it (P5). */
+    sharedKey: Any? = null,
 ) {
     // Known up front for sent photos; otherwise read from the decoded image.
     var photoSize by remember(photo.source) {
@@ -67,6 +70,7 @@ internal fun ZoomablePhoto(
     }
     Box(
         modifier = modifier
+            .metoSharedElement(sharedKey)
             .fillMaxSize()
             .onSizeChanged { viewport = it.toSize() }
             .zoomable(state = zoomState, onClick = { onTap() }),

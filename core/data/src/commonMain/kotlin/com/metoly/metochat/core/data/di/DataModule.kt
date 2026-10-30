@@ -3,6 +3,8 @@
 package com.metoly.metochat.core.data.di
 
 import com.metoly.metochat.core.common.di.APPLICATION_SCOPE
+import com.metoly.metochat.core.crypto.CryptoKeyStore
+import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.data.auth.ExternalAuthErrorBus
 import com.metoly.metochat.core.data.auth.SupabaseAuthCallbackHandler
 import com.metoly.metochat.core.data.auth.SupabaseAuthRepository
@@ -10,13 +12,17 @@ import com.metoly.metochat.core.data.common.deviceLanguageTag
 import com.metoly.metochat.core.data.connectivity.NetworkConnectivityRepository
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.connectivity.RealtimeLiveUpdatesRepository
-import com.metoly.metochat.core.crypto.CryptoPlatform
-import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
-import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
-import com.metoly.metochat.core.data.e2ee.SupabaseDeviceLinkRepository
-import com.metoly.metochat.core.data.e2ee.SupabaseKeyBackupRepository
 import com.metoly.metochat.core.data.conversation.OfflineFirstConversationRepository
 import com.metoly.metochat.core.data.conversation.SealedPreviewOpener
+import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
+import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
+import com.metoly.metochat.core.data.e2ee.GroupSenderKeyDistributor
+import com.metoly.metochat.core.data.e2ee.MetadataCryptoKeyStore
+import com.metoly.metochat.core.data.e2ee.PersistentGroupKeySessionStore
+import com.metoly.metochat.core.data.e2ee.PersistentGroupMemberKeyPins
+import com.metoly.metochat.core.data.e2ee.SupabaseDeviceLinkRepository
+import com.metoly.metochat.core.data.e2ee.SupabaseKeyBackupRepository
 import com.metoly.metochat.core.data.friend.BlockedUsersRepositoryImpl
 import com.metoly.metochat.core.data.friend.OfflineFirstFriendRepository
 import com.metoly.metochat.core.data.group.OfflineFirstGroupRepository
@@ -31,11 +37,11 @@ import com.metoly.metochat.core.data.media.LocalFileStore
 import com.metoly.metochat.core.data.media.PersistentMediaFileRepository
 import com.metoly.metochat.core.data.media.SupabaseMediaRepository
 import com.metoly.metochat.core.data.media.VideoTranscoder
-import com.metoly.metochat.core.data.message.RetentionJobRepositoryImpl
 import com.metoly.metochat.core.data.message.MessagePreparer
 import com.metoly.metochat.core.data.message.OfflineFirstComposerDraftRepository
 import com.metoly.metochat.core.data.message.OfflineFirstMessageRepository
 import com.metoly.metochat.core.data.message.OutboxWriter
+import com.metoly.metochat.core.data.message.RetentionJobRepositoryImpl
 import com.metoly.metochat.core.data.message.SupabaseTypingRepository
 import com.metoly.metochat.core.data.notification.DefaultPushRegistrationRepository
 import com.metoly.metochat.core.data.notification.InAppNotificationDecider
@@ -73,6 +79,10 @@ import com.metoly.metochat.core.domain.connectivity.repository.LiveUpdatesReposi
 import com.metoly.metochat.core.domain.conversation.repository.ConversationRepository
 import com.metoly.metochat.core.domain.friend.repository.BlockedUsersRepository
 import com.metoly.metochat.core.domain.friend.repository.FriendRepository
+import com.metoly.metochat.core.domain.group.GroupKeySessionStore
+import com.metoly.metochat.core.domain.group.GroupMemberKeyPins
+import com.metoly.metochat.core.domain.group.GroupSenderKeyEnvelopeCodec
+import com.metoly.metochat.core.domain.group.GroupSenderKeyEnvelopes
 import com.metoly.metochat.core.domain.group.repository.GroupRepository
 import com.metoly.metochat.core.domain.location.repository.LocationRepository
 import com.metoly.metochat.core.domain.media.library.DeviceMediaSaver
@@ -151,7 +161,34 @@ public val dataModule: Module = module {
     }
     // E2EE (ADR 0048): the device key lives in the local database, so it is erased with the
     // account it belongs to; the manager publishes it and pins conversation peer keys.
-    single { CryptoPlatform(keyStore = MetadataCryptoKeyStore(metadata = get())) }
+    single<CryptoKeyStore> { MetadataCryptoKeyStore(metadata = get()) }
+    single { CryptoPlatform(keyStore = get()) }
+    // Group sender keys (ADR 0057): stored beside the identity key, distributed per member, and
+    // used only for a group the server has switched on.
+    single<GroupKeySessionStore> { PersistentGroupKeySessionStore(keyStore = get()) }
+    single<GroupMemberKeyPins> { PersistentGroupMemberKeyPins(keyStore = get()) }
+    single<GroupSenderKeyEnvelopes> { GroupSenderKeyEnvelopeCodec(crypto = get()) }
+    single {
+        // The owner is resolved here, in the definition, and only read later: a `get()` inside the
+        // callback would run outside the module's scope.
+        val owner = get<LocalDataOwner>()
+        GroupSenderKeyDistributor(
+            crypto = get(),
+            remote = get(),
+            store = get(),
+            pins = get(),
+            envelopes = get(),
+            selfUserId = { owner.userId.value },
+        )
+    }
+    single {
+        val owner = get<LocalDataOwner>()
+        GroupMessageCipherSession(
+            distributor = get(),
+            selfUserId = { owner.userId.value },
+        )
+    }
+    single { GroupEncryptionGate(remote = get()) }
     single {
         val conversations = get<ConversationDao>()
         E2eeKeyManager(
@@ -167,7 +204,7 @@ public val dataModule: Module = module {
     single<DeviceLinkRepository> { SupabaseDeviceLinkRepository(remote = get()) }
     // The chat list shows what a sealed message says without the server reading it: the newest
     // message's ciphertext is opened here, in memory, with the same primitive the timeline uses.
-    single { SealedPreviewOpener(crypto = get(), e2ee = get(), owner = get()) }
+    single { SealedPreviewOpener(crypto = get(), e2ee = get(), owner = get(), groupSession = get()) }
 
     single<ConnectivityRepository> { NetworkConnectivityRepository(monitor = get()) }
     single<LiveUpdatesRepository>(createdAtStart = true) {
@@ -354,6 +391,8 @@ public val dataModule: Module = module {
             network = get(),
             applicationScope = get(named(APPLICATION_SCOPE)),
             clock = get(),
+            groupSession = get(),
+            groupGate = get(),
         )
     }
     // The composer's unsent text (ADR 0034): device-local, written when typing pauses.

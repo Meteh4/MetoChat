@@ -39,6 +39,7 @@ import kotlinx.serialization.Serializable
 @Immutable
 @Serializable
 internal data class ProfileUiState(
+    val userId: String? = null,
     val username: String? = null,
     val nickname: String? = null,
     val fullName: String? = null,

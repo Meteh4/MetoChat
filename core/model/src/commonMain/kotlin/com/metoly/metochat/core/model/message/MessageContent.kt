@@ -67,6 +67,15 @@ public sealed interface MessageContent {
         val ciphertext: String,
         val nonce: String,
         val senderKeyId: String,
+        /** Untrusted public kind metadata; content must still be authenticated after opening. */
+        val kindHint: MessageKind? = null,
+        /**
+         * The independent group-message signature (ADR 0057); `null` for a direct sealed message.
+         * A group ciphertext without it must never be shown as authentic.
+         */
+        val signature: String? = null,
+        /** The membership epoch the group key belonged to; `null` for a direct sealed message. */
+        val groupEpoch: Long? = null,
     ) : MessageContent
 }
 

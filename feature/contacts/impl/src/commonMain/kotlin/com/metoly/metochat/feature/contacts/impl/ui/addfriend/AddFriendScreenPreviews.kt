@@ -11,6 +11,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
+import com.metoly.metochat.core.model.validation.UsernameValidationError
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.feature.contacts.impl.ui.model.ContactUi
 import kotlinx.collections.immutable.persistentListOf
 
@@ -83,3 +85,87 @@ private val addFriendPreviewState = AddFriendUiState(
         ),
     ),
 )
+
+@Preview(name = "Add friend · empty · light")
+@Composable
+private fun AddFriendEmptyPreview() {
+    AddFriendStatePreview(
+        state = AddFriendUiState(
+            me = addFriendPreviewState.me,
+            canScanQrCode = true,
+            incomingRequests = IncomingRequestsUiState(isLoading = false),
+        ),
+        query = "",
+        darkTheme = false,
+    )
+}
+
+@Preview(name = "Add friend · invalid handle · dark")
+@Composable
+private fun AddFriendInvalidPreview() {
+    AddFriendStatePreview(
+        state = addFriendPreviewState.copy(search = UserSearchUiState(nicknameError = UsernameValidationError.Invalid)),
+        query = "bad handle!",
+        darkTheme = true,
+    )
+}
+
+@Preview(name = "Add friend · sending and responding")
+@Composable
+private fun AddFriendBusyPreview() {
+    AddFriendStatePreview(
+        state = addFriendPreviewState.copy(
+            search = addFriendPreviewState.search.copy(
+                foundUser = addFriendPreviewState.search.foundUser?.copy(requestStatus = OutgoingRequestStatus.Sending),
+            ),
+            incomingRequests = IncomingRequestsUiState(
+                isLoading = false,
+                requests = persistentListOf(
+                    IncomingRequestUi(
+                        id = "request-long",
+                        requester = ContactUi(
+                            id = "long-name",
+                            nickname = "@alexandriamontgomery",
+                            fullName = "Alexandria Catherine Montgomery-Wellington",
+                            avatarUrl = null,
+                        ),
+                        isResponding = true,
+                    ),
+                ),
+            ),
+        ),
+        query = "@janedoe",
+        darkTheme = false,
+    )
+}
+
+@Preview(name = "Add friend · older requests")
+@Composable
+private fun AddFriendMoreRequestsPreview() {
+    AddFriendStatePreview(
+        state = AddFriendUiState(
+            incomingRequests = IncomingRequestsUiState(
+                isLoading = false,
+                canLoadMore = true,
+                loadMoreStatus = LoadMoreStatus.Idle,
+            ),
+        ),
+        query = "",
+        darkTheme = false,
+    )
+}
+
+@Composable
+private fun AddFriendStatePreview(state: AddFriendUiState, query: String, darkTheme: Boolean) {
+    MetoChatTheme(darkTheme = darkTheme) {
+        Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
+            AddFriendScreen(
+                state = state,
+                nicknameState = rememberTextFieldState(initialText = query),
+                toastState = rememberMetoToastState(),
+                onAction = {},
+                onMyQrCodeClick = {},
+            )
+        }
+    }
+}

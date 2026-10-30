@@ -10,6 +10,7 @@ import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.auth.AuthUser
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
+import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
@@ -20,6 +21,7 @@ import com.metoly.metochat.core.network.message.dto.PollDto
 import com.metoly.metochat.core.network.message.dto.PollOptionDto
 import com.metoly.metochat.core.network.message.dto.ReactionDto
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
+import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
@@ -113,6 +115,35 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         ).also { stored += it }
     }
 
+    /** Group sends the fake accepted, in order, so a test can inspect epoch/signature transport. */
+    val sentGroupRequests = mutableListOf<SendGroupEncryptedMessageRequestDto>()
+
+    override suspend fun sendGroupEncryptedMessage(
+        conversationId: String,
+        clientId: String,
+        request: SendGroupEncryptedMessageRequestDto,
+    ): MessageDto {
+        sendGate?.await()
+        sendError?.let { throw it }
+        sentClientIds += clientId
+        sentGroupRequests += request
+        stored.firstOrNull { it.clientId == clientId }?.let { return it }
+        return MessageDto(
+            id = uuid(stored.size + 1),
+            conversationId = conversationId,
+            senderId = ME,
+            clientId = clientId,
+            kind = request.kind,
+            ciphertext = request.ciphertext,
+            nonce = request.nonce,
+            senderKeyId = request.senderKeyId,
+            isEncrypted = true,
+            signature = request.signature,
+            groupEpoch = request.epoch.toInt(),
+            createdAt = Instant.fromEpochSeconds(clock++),
+        ).also { stored += it }
+    }
+
     override suspend fun fetchEncryptedMessages(
         conversationId: String,
         before: MessageCursorDto?,
@@ -195,6 +226,29 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         }
     }
 
+    override suspend fun editGroupEncryptedMessage(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+        signature: String,
+        epoch: Int,
+    ): MessageDto {
+        actionError?.let { throw it }
+        editedCiphertexts += ciphertext
+        return update(messageId) {
+            it.copy(
+                ciphertext = ciphertext,
+                nonce = nonce,
+                senderKeyId = senderKeyId,
+                signature = signature,
+                groupEpoch = epoch,
+                isEncrypted = true,
+                editedAt = Instant.fromEpochSeconds(clock++),
+            )
+        }
+    }
+
     override suspend fun deleteMessageForEveryone(messageId: String): List<String> {
         actionError?.let { throw it }
         val paths = stored.first { it.id == messageId }.attachments.flatMap { listOfNotNull(it.storagePath, it.thumbnailPath) }
@@ -232,6 +286,27 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     override suspend fun votePoll(messageId: String, optionIds: List<String>) {
         actionError?.let { throw it }
         votes += messageId to optionIds
+    }
+
+    val encryptedBallots = mutableListOf<EncryptedPollBallotDto>()
+    var ballotFetchError: Throwable? = null
+
+    override suspend fun fetchEncryptedPollBallots(conversationId: String, messageIds: List<String>): List<EncryptedPollBallotDto> {
+        ballotFetchError?.let { throw it }
+        return encryptedBallots.filter { it.messageId in messageIds }
+    }
+
+    override suspend fun setEncryptedPollBallot(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+        signature: String?,
+        epoch: Int?,
+    ) {
+        actionError?.let { throw it }
+        encryptedBallots.removeAll { it.messageId == messageId && it.voterId == ME }
+        encryptedBallots += EncryptedPollBallotDto(messageId, ME, ciphertext, nonce, senderKeyId, signature, epoch)
     }
 
     override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> = emptyList()

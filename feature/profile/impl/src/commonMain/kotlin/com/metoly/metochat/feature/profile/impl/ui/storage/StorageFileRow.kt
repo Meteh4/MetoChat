@@ -19,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.style.TextOverflow
 import com.metoly.metochat.core.designsystem.component.MetoCheckbox
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -33,7 +32,7 @@ import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
 private val DiscSize = MetoSpacing.xxl
-private val KindIconSize = MetoSpacing.md
+private val KindIconSize = MetoSpacing.lg
 private val SavedIconSize = MetoSpacing.lg
 
 /**
@@ -58,10 +57,10 @@ internal fun StorageFileRow(
         modifier = modifier
             .fillMaxWidth()
             .clip(MaterialTheme.shapes.large)
-            .background(if (isSelected) colors.secondaryContainer else Color.Transparent)
+            .background(if (isSelected) colors.secondaryContainer else colors.surfaceContainerLow)
             .combinedClickable(
                 onClick = { if (isSelectionMode) onToggle() else onStartSelection() },
-                onLongClick = onStartSelection,
+                onLongClick = { if (isSelectionMode) onToggle() else onStartSelection() },
                 onLongClickLabel = stringResource(Res.string.storage_select),
             )
             .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm),
@@ -106,21 +105,14 @@ internal fun StorageFileRow(
 @Composable
 private fun KindBadge(kind: MediaFileKind) {
     Box(
-        modifier = Modifier.size(DiscSize).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape),
+        modifier = Modifier.size(DiscSize).background(kind.storageColor().copy(alpha = 0.14f), CircleShape),
         contentAlignment = Alignment.Center,
     ) {
         Icon(
-            painter = painterResource(kind.icon()),
+            painter = painterResource(kind.storageIcon()),
             contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
+            tint = kind.storageColor(),
             modifier = Modifier.size(KindIconSize),
         )
     }
-}
-
-private fun MediaFileKind.icon() = when (this) {
-    MediaFileKind.Image -> MetoIcons.Image
-    MediaFileKind.Video -> MetoIcons.Videocam
-    MediaFileKind.Audio -> MetoIcons.Audiotrack
-    MediaFileKind.Document -> MetoIcons.Description
 }

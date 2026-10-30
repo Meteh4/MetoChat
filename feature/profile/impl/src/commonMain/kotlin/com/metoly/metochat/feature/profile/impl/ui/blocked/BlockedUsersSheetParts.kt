@@ -156,6 +156,7 @@ private fun BlockedUserRow(
     UserTile(
         title = user.name,
         avatarUrl = user.avatarUrl,
+        userId = user.userId.value,
         supportingText = user.handle.takeIf { user.name != user.handle },
         enabled = enabled,
         trailing = {

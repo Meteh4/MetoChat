@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.expandVertically
@@ -33,6 +34,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +49,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onLongClick
@@ -63,10 +67,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntRect
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_link_open_domain
@@ -104,6 +110,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.LinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.painterResource
@@ -122,6 +129,9 @@ private const val MENTION_VIEWER_ALPHA = 0.18f
 private const val SENDING_ALPHA = 0.7f
 private const val HIGHLIGHT_ALPHA = 0.18f
 
+/** How long a jumped-to message pulses its tint before the chat lets it go (P8). */
+private const val JUMP_PULSE_MILLIS = 640
+
 /** A long-pressed bubble dips to this scale and springs back. */
 private const val PRESSED_SCALE = 0.96f
 private const val REACTIONS_ENTER_SCALE = 0.5f
@@ -131,7 +141,12 @@ private val DeletedIconSize = MetoSpacing.lg
 
 /** The lock of a sealed row, sized like the tombstone's icon beside it. */
 private val SealedIconSize = MetoSpacing.lg
-private val BubbleShape = RoundedCornerShape(MetoSpacing.xl)
+/**
+ * The bubble's corner radius. The delete burst reads it too, so the pieces it cuts tile the bubble
+ * the row drew instead of an approximation of it (R-MOT-7).
+ */
+internal val BubbleCornerRadius = MetoSpacing.xl
+private val BubbleShape = RoundedCornerShape(BubbleCornerRadius)
 
 /** Space between the bubble edge and media and attachment cards. */
 private val MediaInset = MetoSpacing.xxs
@@ -151,15 +166,20 @@ private val MediaInset = MetoSpacing.xxs
  * when a row merely scrolls into view.
  *
  * @param peerName fallback label shown when a quoted sender name is unavailable.
- * @param isHighlighted tinted while its actions are open, and briefly after jumping to it from a quote.
+ * @param isHighlighted tinted while its actions are open.
+ * @param isJumpedTo briefly after the chat scrolled to it from a quote or a search result: the tint
+ *   pulses instead of resting, because the eye has just been moved and needs a target (P8).
  * @param isSelected whether this message is in the current multi-selection.
  * @param isSelectionMode whether taps select messages instead of activating their content.
+ * @param onBubbleBounds where the bubble itself was laid out, in root coordinates — the burst that
+ *   pops a deleted bubble starts from the bubble, not from the full-width row it sits in.
  */
 @Composable
 internal fun MessageBubble(
     message: MessageItemUi,
     peerName: String,
     isHighlighted: Boolean,
+    isJumpedTo: Boolean,
     isSelected: Boolean,
     isSelectionMode: Boolean,
     callbacks: MessageCallbacks,
@@ -168,6 +188,7 @@ internal fun MessageBubble(
     listState: LazyListState,
     isOpeningDocument: Boolean,
     modifier: Modifier = Modifier,
+    onBubbleBounds: (IntRect) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -216,17 +237,48 @@ internal fun MessageBubble(
     // the reader by name, say so once, as a state of the bubble (F-19).
     val mentionsViewer = textBody?.mentions?.any { it.isViewer } == true
     val mentionDescription = stringResource(Res.string.chat_message_mentions_you)
-    val highlight by animateColorAsState(
+    // Read in the draw phase; the row is not recomposed while a tint moves.
+    val restingHighlight = animateColorAsState(
         targetValue = if (isHighlighted) colors.primary.copy(alpha = HIGHLIGHT_ALPHA) else Color.Transparent,
         animationSpec = motion.defaultEffectsSpec(),
         label = "highlight",
     )
+    // A jump moves the whole screen first: a tint that faded in at the same moment would be lost in
+    // the scroll, so it pulses twice and rests on the second beat (P8). Under reduce motion it
+    // pulses once — the information stays, the repetition does not.
+    val reduceMotion = rememberMetoReduceMotion()
+    val pulse = remember { Animatable(0f) }
+    LaunchedEffect(isJumpedTo) {
+        if (!isJumpedTo) return@LaunchedEffect
+        pulse.snapTo(0f)
+        pulse.animateTo(
+            targetValue = 0f,
+            animationSpec = keyframes {
+                durationMillis = if (reduceMotion) JUMP_PULSE_MILLIS / 2 else JUMP_PULSE_MILLIS
+                if (reduceMotion) {
+                    1f at JUMP_PULSE_MILLIS / 6
+                    0f at JUMP_PULSE_MILLIS / 3
+                } else {
+                    1f at JUMP_PULSE_MILLIS / 6
+                    0f at JUMP_PULSE_MILLIS / 3
+                    1f at JUMP_PULSE_MILLIS / 2
+                    0f at JUMP_PULSE_MILLIS * 4 / 5
+                }
+            },
+        )
+    }
 
     Row(
         // The tint is read while drawing: the highlight animation does not recompose the row.
         modifier = modifier
             .fillMaxWidth()
-            .drawBehind { drawRect(highlight) }
+            .drawBehind {
+                if (isJumpedTo) {
+                    drawRect(colors.primary.copy(alpha = HIGHLIGHT_ALPHA * pulse.value))
+                } else {
+                    drawRect(restingHighlight.value)
+                }
+            }
             .padding(top = if (message.isFirstInGroup) MetoSpacing.sm else MetoSpacing.xxs),
         horizontalArrangement = if (message.isMine) Arrangement.End else Arrangement.Start,
     ) {
@@ -271,6 +323,20 @@ internal fun MessageBubble(
                         .graphicsLayer {
                             scaleX = pressScale.value
                             scaleY = pressScale.value
+                        }
+                        // The bubble's own bounds, not the row's: the row is full width and carries
+                        // the sender name and the delivery note, so a burst from those bounds would
+                        // paint a rectangle around the message instead of the message.
+                        .onGloballyPositioned { coordinates ->
+                            val bounds = coordinates.boundsInRoot()
+                            onBubbleBounds(
+                                IntRect(
+                                    left = bounds.left.roundToInt(),
+                                    top = bounds.top.roundToInt(),
+                                    right = bounds.right.roundToInt(),
+                                    bottom = bounds.bottom.roundToInt(),
+                                ),
+                            )
                         }
                         .longPressAnywhere(enabled = isActive, onLongPress = onLongPress)
                         .semantics {
@@ -603,6 +669,9 @@ private fun BubbleBody(
                         onOpen = { index -> callbacks.onOpenMedia(message.clientId, index) },
                         onDownload = { image, automatic -> callbacks.onDownloadMedia(image.source, image.file, automatic) },
                         modifier = Modifier.mediaContentOutline(mediaShape).clip(mediaShape),
+                        // The tiles carry the viewer's own page keys, so the photo the user taps is
+                        // the element the viewer opens with (P5).
+                        sharedKeyPrefix = message.clientId,
                     )
                     uploadOverlay?.invoke()
                 }

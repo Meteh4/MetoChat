@@ -119,7 +119,7 @@ internal fun ContactConfirmDialog(
             confirm = Res.string.chat_contact_remove_friend_confirm,
             isDestructive = true,
         )
-        ContactDialog.ConfirmDeleteChat, ContactDialog.MuteDuration, ContactDialog.Report -> return
+        ContactDialog.ConfirmDeleteChat, ContactDialog.Report -> return
     }
     MetoAlertDialog(
         onDismissRequest = onDismiss,

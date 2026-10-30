@@ -94,7 +94,7 @@ internal class ChatSearchViewModel(
 
     init {
         viewModelScope.launch {
-            val local = security.isEndToEnd(conversationId)
+            val local = security.isEndToEnd(conversationId) || searchMessages.isLocalOnly(conversationId)
             search.update { it.copy(isLocal = local || it.isLocal) }
         }
     }
@@ -121,7 +121,8 @@ internal class ChatSearchViewModel(
             val endToEnd = security.isEndToEnd(conversationId)
             // A warm plaintext snapshot cannot prove the current timeline has no ciphertext.
             val snapshot = messages.first { it.failure != null || (it.isLoaded && (endToEnd || it.isFresh)) }
-            val local = endToEnd || snapshot.isEncrypted
+            // A group whose messages are sealed has no searchable text on the server either.
+            val local = endToEnd || snapshot.isEncrypted || searchMessages.isLocalOnly(conversationId)
             search.update { it.copy(isLocal = local) }
             val result: AppResult<SearchPage<Message, MessageCursor>, MessageError> = if (snapshot.failure != null) {
                 AppResult.Failure(snapshot.failure)

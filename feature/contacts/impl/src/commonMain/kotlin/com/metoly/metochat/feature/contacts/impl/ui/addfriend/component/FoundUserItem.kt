@@ -12,11 +12,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.user.UserTile
@@ -48,6 +48,7 @@ internal fun FoundUserItem(
     UserTile(
         title = foundUser.user.displayName,
         avatarUrl = foundUser.user.avatarUrl,
+        userId = foundUser.user.id,
         modifier = modifier,
         supportingText = foundUser.user.handle,
         onClick = onSendRequestClick.takeIf { canSend },
@@ -63,7 +64,7 @@ internal fun FoundUserItem(
             ) { status ->
                 Box(modifier = Modifier.size(ActionSize), contentAlignment = Alignment.Center) {
                     when (status) {
-                        OutgoingRequestStatus.NotSent -> IconButton(onClick = onSendRequestClick, enabled = canSend) {
+                        OutgoingRequestStatus.NotSent -> MetoGlassIconButton(onClick = onSendRequestClick, enabled = canSend) {
                             Icon(
                                 painter = painterResource(MetoIcons.Send),
                                 contentDescription = stringResource(Res.string.add_friend_action_send_request),

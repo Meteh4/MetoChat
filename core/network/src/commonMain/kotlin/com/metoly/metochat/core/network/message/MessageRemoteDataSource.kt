@@ -2,12 +2,14 @@
 
 package com.metoly.metochat.core.network.message
 
+import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
+import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
@@ -47,6 +49,17 @@ public interface MessageRemoteDataSource {
     ): MessageDto
 
     /**
+     * Stores a signed group ciphertext for the current membership epoch (idempotent per
+     * [clientId]) and returns the stored row. The server refuses a stale epoch and, once the group
+     * is switched on, any plaintext or unsigned row (ADR 0057).
+     */
+    public suspend fun sendGroupEncryptedMessage(
+        conversationId: String,
+        clientId: String,
+        request: SendGroupEncryptedMessageRequestDto,
+    ): MessageDto
+
+    /**
      * Up to [limit] E2EE messages older than [before] (or the newest ones), newest first.
      * Returns ciphertext; client decrypts locally via CryptoPlatform.
      */
@@ -77,6 +90,19 @@ public interface MessageRemoteDataSource {
     ): MessageDto
 
     /**
+     * Replaces the ciphertext of an own *group* sealed message — re-sealed for the group's current
+     * epoch and signed again (ADR 0057). The server refuses it outside an enabled group.
+     */
+    public suspend fun editGroupEncryptedMessage(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+        signature: String,
+        epoch: Int,
+    ): MessageDto
+
+    /**
      * Deletes an own message for everyone. Returns the Storage paths of its files, which the caller
      * deletes (empty when it had none or was already deleted).
      */
@@ -96,6 +122,20 @@ public interface MessageRemoteDataSource {
 
     /** Replaces the signed-in user's votes on a poll (`vote_poll`). */
     public suspend fun votePoll(messageId: String, optionIds: List<String>)
+
+    /** Opaque ballots for the requested encrypted polls. */
+    public suspend fun fetchEncryptedPollBallots(conversationId: String, messageIds: List<String>): List<EncryptedPollBallotDto> =
+        throw UnsupportedOperationException("Encrypted polls are not supported")
+
+    /** Replaces this participant's encrypted ballot, including an encrypted withdrawal. */
+    public suspend fun setEncryptedPollBallot(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+        signature: String? = null,
+        epoch: Int? = null,
+    ): Unit = throw UnsupportedOperationException("Encrypted polls are not supported")
 
     /**
      * Forwards a stored message into another conversation with a fresh `client_id`.

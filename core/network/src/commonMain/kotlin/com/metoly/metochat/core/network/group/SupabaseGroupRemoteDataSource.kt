@@ -30,6 +30,17 @@ internal class SupabaseGroupRemoteDataSource(
             )
             .decodeList<ConversationPreviewDto>()
 
+    override suspend fun searchMyGroups(query: String, before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto> =
+        supabase.postgrest.rpc(
+            "search_my_group_conversations",
+            buildJsonObject {
+                put("p_query", query)
+                put("p_before_activity_at", before?.lastActivityAt?.toString())
+                put("p_before_id", before?.id)
+                put("p_limit", limit)
+            },
+        ).decodeList<ConversationPreviewDto>()
+
     override suspend fun fetchGroup(conversationId: String): ConversationPreviewDto? =
         supabase.postgrest
             .rpc(

@@ -218,6 +218,7 @@ private fun StarredCardHeader(
                 contentDescription = null,
                 size = HeaderAvatarSize,
                 imageSource = item.groupPhotoPath?.let(MediaSource::Remote),
+                groupId = item.conversationId,
                 placeholderPainter = painterResource(MetoIcons.Groups),
             )
         } else {

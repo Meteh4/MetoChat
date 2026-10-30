@@ -112,6 +112,34 @@ private fun DevicesSingleDeviceLightPreview() {
     }
 }
 
+/** A failed refresh keeps the previous sessions visible and offers a retry. */
+@Preview(name = "Devices — stale list — dark")
+@Composable
+private fun DevicesStaleListPreview() {
+    MetoChatTheme(darkTheme = true) {
+        DevicesContent(
+            state = previewState().copy(isRefreshing = false, loadError = DevicesLoadError.Network),
+            toastState = rememberMetoToastState(),
+            onAction = {},
+            onBack = {},
+        )
+    }
+}
+
+/** A pending revocation disables the other destructive actions. */
+@Preview(name = "Devices — signing out — light")
+@Composable
+private fun DevicesRevokingPreview() {
+    MetoChatTheme(darkTheme = false) {
+        DevicesContent(
+            state = previewState().copy(isRefreshing = false, revokingDeviceId = "laptop"),
+            toastState = rememberMetoToastState(),
+            onAction = {},
+            onBack = {},
+        )
+    }
+}
+
 private fun previewState(): DevicesUiState = DevicesUiState(
     isRefreshing = true,
     devices = (listOf(previewCurrentDevice) + previewOtherDevices).toImmutableList(),

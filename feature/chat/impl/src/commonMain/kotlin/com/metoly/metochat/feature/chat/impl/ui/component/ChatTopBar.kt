@@ -334,11 +334,13 @@ private fun PeerPill(
                     contentDescription = null,
                     size = AvatarSize,
                     imageSource = peer.groupPhotoPath?.let(MediaSource::Remote),
+                    groupId = peer.groupId,
                     placeholderPainter = painterResource(MetoIcons.Groups),
                 )
             } else {
                 MetoAvatar(
                     imageUrl = peer?.avatarUrl,
+                    userId = peer?.userId,
                     contentDescription = null,
                     size = AvatarSize,
                     isOnline = if (peer == null) null else isPeerOnline,

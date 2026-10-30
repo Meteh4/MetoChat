@@ -18,12 +18,17 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -34,11 +39,13 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.sp
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_fewer_reactions
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_more_reactions
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_react
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_remove_reaction
+import com.metoly.metochat.feature.chat.impl.ui.component.LocalReactionFlights
 import kotlin.time.Duration.Companion.milliseconds
 import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.painterResource
@@ -70,6 +77,13 @@ internal fun ReactionEmojiCell(
         else -> Color.Transparent
     }
     val glyphSize = clampedEmojiFontSize()
+    // The tapped emoji is where the reaction comes from: its place on screen is handed to a
+    // flight, which the chip on the bubble then lands (R-MOT-9).
+    val flights = LocalReactionFlights.current
+    // With reduce motion on the reaction does not travel: the chip shows up where it belongs
+    // (R-MOT-8).
+    val reduceMotion = rememberMetoReduceMotion()
+    var origin by remember { mutableStateOf<Offset?>(null) }
 
     CircularReactionTarget(
         isSelected = isSelected,
@@ -77,9 +91,17 @@ internal fun ReactionEmojiCell(
         restingScale = if (isSelected) EMOJI_SELECTED_SCALE else 1f,
         containerColor = containerColor,
         contentDescription = description,
-        onClick = onClick,
+        onClick = {
+            // Launched before the action: the sheet closes on the tap, and the flight has to
+            // outlive it.
+            val from = origin
+            if (flights != null && !reduceMotion && from != null) flights.launch(emoji, from)
+            onClick()
+        },
         entranceIndex = entranceIndex,
-        modifier = modifier,
+        modifier = modifier.onGloballyPositioned { coordinates ->
+            origin = coordinates.boundsInWindow().center
+        },
     ) {
         Text(text = emoji, fontSize = glyphSize, lineHeight = glyphSize, softWrap = false)
     }

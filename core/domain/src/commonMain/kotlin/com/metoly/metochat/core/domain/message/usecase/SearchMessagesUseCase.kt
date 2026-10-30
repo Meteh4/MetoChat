@@ -13,8 +13,19 @@ import com.metoly.metochat.core.model.paging.SearchPage
 /**
  * One page of the messages of a conversation whose text matches [query], newest first; the server
  * answers it (R-PAGE-8). [after] continues after the oldest match of the previous page.
+ *
+ * A conversation whose messages are sealed has nothing the server could match — its rows carry
+ * ciphertext only — so the screen searches what this device has already opened
+ * ([isLocalOnly]). Asking the server there would answer "no results" for a chat full of messages.
  */
 public class SearchMessagesUseCase(private val repository: MessageRepository) {
+
+    /**
+     * Whether [conversationId] can only be searched on this device: an E2EE chat or a group the
+     * server has switched on (ADR 0048, ADR 0057).
+     */
+    public suspend fun isLocalOnly(conversationId: ConversationId): Boolean =
+        repository.requiresSealedSend(conversationId)
 
     public suspend operator fun invoke(
         conversationId: ConversationId,

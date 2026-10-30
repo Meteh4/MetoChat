@@ -247,6 +247,9 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
                     photo = content,
                     quarterTurns = rotations[page.key] ?: 0,
                     onTap = toggleChrome,
+                    // The same key the bubble's tile carries: the photo the user tapped becomes
+                    // the photo they are looking at, one element (P5).
+                    sharedKey = page.key,
                 )
                 is MediaContentUi.Video -> VideoPage(
                     video = content,

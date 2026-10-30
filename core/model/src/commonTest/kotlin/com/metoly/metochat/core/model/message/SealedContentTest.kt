@@ -138,9 +138,9 @@ class SealedContentTest {
     }
 
     @Test
-    fun aPollOrAPlaceholderIsNeverSealed() {
-        // A poll is counted by the server, which cannot read a ciphertext.
-        assertFalse(
+    fun pollsCanBeSealedButPlaceholdersCannot() {
+        // The poll definition travels inside the sealed message.
+        assertTrue(
             MessageContent.Poll(
                 poll = MessagePoll(
                     question = "Lunch?",

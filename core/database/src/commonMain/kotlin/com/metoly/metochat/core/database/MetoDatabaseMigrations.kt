@@ -316,6 +316,20 @@ internal object MetoDatabaseMigrations {
         )
     }
 
+    /**
+     * 20 -> 21, group previews (ADR 0057): the cached chat-list row also remembers the message a
+     * sealed preview was bound to, its group signature and its membership epoch. Nothing is
+     * dropped: a conversation cached before this step simply has no group preview until the next
+     * refresh, and every other column keeps its meaning.
+     */
+    val MIGRATION_20_21: Migration = Migration(20, 21) { connection ->
+        connection.execAll(
+            "ALTER TABLE `conversations` ADD COLUMN `last_message_client_id` TEXT",
+            "ALTER TABLE `conversations` ADD COLUMN `last_message_signature` TEXT",
+            "ALTER TABLE `conversations` ADD COLUMN `last_message_group_epoch` INTEGER",
+        )
+    }
+
     val ALL: Array<Migration> = arrayOf(
         MIGRATION_1_2,
         MIGRATION_2_3,
@@ -336,6 +350,7 @@ internal object MetoDatabaseMigrations {
         MIGRATION_17_18,
         MIGRATION_18_19,
         MIGRATION_19_20,
+        MIGRATION_20_21,
     )
 
     private fun SQLiteConnection.execAll(vararg statements: String) {

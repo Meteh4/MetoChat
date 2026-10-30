@@ -3,6 +3,9 @@
 package com.metoly.metochat.feature.contacts.impl.ui.addfriend
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,23 +15,29 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
+import com.metoly.metochat.core.designsystem.component.MetoIconDisc
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoToastAction
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
+import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.domain.invite.UserInviteLink
 import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
@@ -67,6 +76,7 @@ import com.metoly.metochat.feature.contacts.impl.ui.component.ContactsSheetLayou
 import com.metoly.metochat.feature.contacts.impl.ui.message.message
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getString
+import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 
@@ -75,18 +85,17 @@ private const val CONTENT_TYPE_CAPTION = "caption"
 private const val CONTENT_TYPE_USER = "user"
 private const val CONTENT_TYPE_ACTIONS = "actions"
 private const val CONTENT_TYPE_FIELD = "field"
-private const val CONTENT_TYPE_BUTTON = "button"
 private const val CONTENT_TYPE_EMPTY = "empty"
 private const val CONTENT_TYPE_PLACEHOLDER = "placeholder"
 private const val CONTENT_TYPE_REQUEST = "request"
 private const val CONTENT_TYPE_LOAD_MORE = "load_more"
+private const val KEY_INTRO = "intro"
 private const val KEY_ME_CAPTION = "me_caption"
 private const val KEY_ME = "me"
 private const val KEY_QR_CAPTION = "qr_caption"
 private const val KEY_QR_ACTIONS = "qr_actions"
 private const val KEY_SEARCH_CAPTION = "search_caption"
 private const val KEY_SEARCH_FIELD = "search_field"
-private const val KEY_SEARCH_BUTTON = "search_button"
 private const val KEY_FOUND = "found"
 private const val KEY_INCOMING_CAPTION = "incoming_caption"
 private const val KEY_INCOMING_EMPTY = "incoming_empty"
@@ -149,9 +158,8 @@ internal fun AddFriendDestination(
 }
 
 /**
- * The sheet that makes friends, in the group sheets' language — one scrolling column of captioned
- * parts: the signed-in user's own username, the show/scan QR actions, exact username or pasted-link
- * search with the person it found, and incoming requests as tiles with their answers.
+ * The sheet that makes friends: search and the found person, the user's own handle and QR actions,
+ * then incoming requests with their answers. All sections share one scrollable sheet.
  */
 @Composable
 internal fun AddFriendScreen(
@@ -218,8 +226,6 @@ internal fun AddFriendScreen(
     )
 
     ContactsSheetLayout(
-        title = stringResource(Res.string.add_friend_title),
-        subtitle = stringResource(Res.string.add_friend_subtitle),
         toastState = toastState,
         modifier = modifier,
     ) {
@@ -237,7 +243,7 @@ internal fun AddFriendScreen(
     }
 }
 
-/** The sheet's one column: captioned parts first, then the incoming requests with their pager. */
+/** One scrollable column: search, sharing and incoming requests with their pager. */
 @Composable
 private fun AddFriendList(
     state: AddFriendUiState,
@@ -258,42 +264,27 @@ private fun AddFriendList(
         contentPadding = PaddingValues(bottom = MetoSpacing.xxxl),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {
-        val me = state.me
-        if (me != null) {
-            item(key = KEY_ME_CAPTION, contentType = CONTENT_TYPE_CAPTION) {
-                ContactsSectionHeader(stringResource(Res.string.add_friend_me_section_title))
-            }
-            item(key = KEY_ME, contentType = CONTENT_TYPE_USER) {
-                MyUsernameTile(me = me, onCopy = { onCopyUsername(me.nickname) }, modifier = Modifier.animateItem())
-            }
-        }
-        // A QR code says the username without anyone spelling it: show mine, or read theirs.
-        item(key = KEY_QR_CAPTION, contentType = CONTENT_TYPE_CAPTION) {
-            ContactsSectionHeader(
-                title = stringResource(Res.string.add_friend_qr_section_title),
-                modifier = Modifier.animateItem(),
-            )
-        }
-        item(key = KEY_QR_ACTIONS, contentType = CONTENT_TYPE_ACTIONS) {
-            InviteActionsRow(
-                canScan = state.canScanQrCode,
-                onMyCodeClick = onMyQrCodeClick,
-                onScanClick = onScanQrCodeClick,
-                modifier = Modifier.animateItem(),
-            )
+        item(key = KEY_INTRO, contentType = CONTENT_TYPE_CAPTION) {
+            AddFriendIntro()
         }
         item(key = KEY_SEARCH_CAPTION, contentType = CONTENT_TYPE_CAPTION) {
             ContactsSectionHeader(stringResource(Res.string.add_friend_search_section_title))
         }
         item(key = KEY_SEARCH_FIELD, contentType = CONTENT_TYPE_FIELD) {
-            UsernameSearchField(state = nicknameState, error = search.nicknameError, onSearch = onSearch)
-        }
-        item(key = KEY_SEARCH_BUTTON, contentType = CONTENT_TYPE_BUTTON) {
-            MetoPrimaryButton(
-                text = stringResource(Res.string.add_friend_action_search),
-                onClick = onSearch,
-                loading = search.isSearching,
-            )
+            MetoGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(MetoSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(MetoSpacing.md),
+                ) {
+                    UsernameSearchField(state = nicknameState, error = search.nicknameError, onSearch = onSearch)
+                    MetoPrimaryButton(
+                        text = stringResource(Res.string.add_friend_action_search),
+                        onClick = onSearch,
+                        loading = search.isSearching,
+                        icon = { Icon(painterResource(MetoIcons.Search), contentDescription = null) },
+                    )
+                }
+            }
         }
         if (foundUser != null) {
             item(key = KEY_FOUND, contentType = CONTENT_TYPE_USER) {
@@ -305,14 +296,66 @@ private fun AddFriendList(
                 )
             }
         }
+        val me = state.me
+        if (me != null) {
+            item(key = KEY_ME_CAPTION, contentType = CONTENT_TYPE_CAPTION) {
+                ContactsSectionHeader(stringResource(Res.string.add_friend_me_section_title))
+            }
+            item(key = KEY_ME, contentType = CONTENT_TYPE_USER) {
+                MyUsernameTile(me = me, onCopy = { onCopyUsername(me.nickname) }, modifier = Modifier.animateItem())
+            }
+        }
+        item(key = KEY_QR_CAPTION, contentType = CONTENT_TYPE_CAPTION) {
+            ContactsSectionHeader(
+                title = stringResource(Res.string.add_friend_qr_section_title),
+                modifier = Modifier.animateItem(),
+            )
+        }
+        item(key = KEY_QR_ACTIONS, contentType = CONTENT_TYPE_ACTIONS) {
+            MetoGlassSurface(modifier = Modifier.fillMaxWidth().animateItem()) {
+                InviteActionsRow(
+                    canScan = state.canScanQrCode,
+                    onMyCodeClick = onMyQrCodeClick,
+                    onScanClick = onScanQrCodeClick,
+                    modifier = Modifier.padding(vertical = MetoSpacing.md),
+                )
+            }
+        }
         item(key = KEY_INCOMING_CAPTION, contentType = CONTENT_TYPE_CAPTION) {
             ContactsSectionHeader(
                 title = stringResource(Res.string.add_friend_incoming_title),
                 modifier = Modifier.animateItem(),
-                count = incoming.requests.size.takeUnless { incoming.isLoading },
+                count = incoming.requests.size.takeUnless {
+                    incoming.isLoading ||
+                        (incoming.requests.isEmpty() && (incoming.canLoadMore || incoming.loadMoreStatus != LoadMoreStatus.Idle))
+                },
             )
         }
         incomingRequests(incoming = incoming, onAction = onAction)
+    }
+}
+
+/** The sheet's subject is visible while scrolling, alongside the first action. */
+@Composable
+private fun AddFriendIntro() {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(top = MetoSpacing.xs, bottom = MetoSpacing.sm),
+        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MetoIconDisc(
+            icon = MetoIcons.PersonAdd,
+            tint = MaterialTheme.colorScheme.primary,
+            size = MetoSpacing.floatingActionButtonSize,
+        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs)) {
+            Text(stringResource(Res.string.add_friend_title), style = MaterialTheme.typography.titleLarge)
+            Text(
+                stringResource(Res.string.add_friend_subtitle),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
     }
 }
 

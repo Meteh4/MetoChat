@@ -11,10 +11,9 @@ import com.metoly.metochat.core.database.entity.MetadataEntity
  *
  * Putting them there — rather than in a file or the platform keystore alone — is what makes
  * "sign out" and "another account signs in" also delete the private key: [LocalDataOwner] erases
- * the database, and the key goes with it. The values are encrypted at rest by the platform
- * keystore's database encryption (SQLCipher-derived key on Android, the Data Protection API on
- * iOS, the user's session on Desktop); the naming prefix keeps them apart from the app's own
- * bookkeeping rows.
+ * the database, and the key goes with it. Room itself is not encrypted (ADR 0048 §2.7): these
+ * values are protected by the app sandbox and exclusion from platform backups, not SQLCipher.
+ * The naming prefix keeps them apart from the app's own bookkeeping rows.
  */
 internal class MetadataCryptoKeyStore(
     private val metadata: MetadataDao,

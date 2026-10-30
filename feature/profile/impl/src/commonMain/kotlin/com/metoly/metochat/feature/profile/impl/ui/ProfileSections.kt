@@ -4,6 +4,7 @@ package com.metoly.metochat.feature.profile.impl.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -13,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
@@ -20,6 +22,9 @@ import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoDisclosureRow
 import com.metoly.metochat.core.domain.message.repository.BackupState
 import com.metoly.metochat.core.designsystem.component.MetoEditableAvatar
+import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
+import com.metoly.metochat.core.designsystem.component.MetoLabeledIconButton
+import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -63,6 +68,9 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_section_bio_em
 import com.metoly.metochat.feature.profile.impl.resources.profile_section_details
 import com.metoly.metochat.feature.profile.impl.resources.profile_section_details_description
 import com.metoly.metochat.feature.profile.impl.resources.profile_section_notifications_description
+import com.metoly.metochat.feature.profile.impl.resources.profile_shortcut_bio
+import com.metoly.metochat.feature.profile.impl.resources.profile_shortcut_edit
+import com.metoly.metochat.feature.profile.impl.resources.profile_shortcut_notifications
 import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_body
 import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_sticker_warning
@@ -81,47 +89,93 @@ import kotlin.time.Clock
  */
 @Composable
 internal fun ProfileHeader(state: ProfileUiState, onAction: (ProfileAction) -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
-    ) {
-        MetoEditableAvatar(
-            onEditClick = { onAction(ProfileAction.EditPhotoClicked) },
-            editContentDescription = stringResource(Res.string.profile_avatar_edit),
-            isBusy = state.isAvatarUpdating,
-        ) { size ->
-            MetoAvatar(imageUrl = state.avatarUrl, contentDescription = null, size = size)
-        }
-        Spacer(Modifier.height(MetoSpacing.sm))
-        state.nickname?.let { Text(text = it, style = MaterialTheme.typography.titleLarge) }
-        state.fullName?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-        }
-        state.email?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    val accent = MetoSettingColors.Profile
+    val fullName = state.fullName?.takeIf { it.isNotBlank() }
+    val nickname = state.nickname?.takeIf { it.isNotBlank() }
+    val canEdit = !state.isSigningOut && !state.isDeletingAccount
+    MetoGlassSurface(modifier = modifier.fillMaxWidth(), tint = accent.copy(alpha = 0.035f)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.xl),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+        ) {
+            MetoEditableAvatar(
+                onEditClick = { onAction(ProfileAction.EditPhotoClicked) },
+                editContentDescription = stringResource(Res.string.profile_avatar_edit),
+                enabled = canEdit,
+                isBusy = state.isAvatarUpdating,
+            ) { size ->
+                MetoAvatar(imageUrl = state.avatarUrl, contentDescription = null, size = size, userId = state.userId)
+            }
+            Spacer(Modifier.height(MetoSpacing.sm))
+            (fullName ?: nickname)?.let { name ->
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (fullName != null && nickname != null) {
+                Text(
+                    text = nickname,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            state.email?.takeIf { it.isNotBlank() }?.let { email ->
+                Text(
+                    text = email,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(MetoSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+                verticalAlignment = Alignment.Top,
+            ) {
+                MetoLabeledIconButton(
+                    icon = MetoIcons.Badge,
+                    label = stringResource(Res.string.profile_shortcut_edit),
+                    tint = accent,
+                    onClick = { onAction(ProfileAction.OpenDetailsClicked) },
+                    enabled = canEdit,
+                    modifier = Modifier.weight(1f),
+                )
+                MetoLabeledIconButton(
+                    icon = MetoIcons.Notes,
+                    label = stringResource(Res.string.profile_shortcut_bio),
+                    tint = accent,
+                    onClick = { onAction(ProfileAction.OpenBioClicked) },
+                    enabled = canEdit,
+                    modifier = Modifier.weight(1f),
+                )
+                MetoLabeledIconButton(
+                    icon = MetoIcons.Notifications,
+                    label = stringResource(Res.string.profile_shortcut_notifications),
+                    tint = MetoSettingColors.Storage,
+                    onClick = { onAction(ProfileAction.OpenNotificationsClicked) },
+                    enabled = canEdit,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
 
 /**
- * The settings of the profile as the app's tiles (R-COMP-47), each lit in its subject's color, in
- * two groups. The account group holds the profile information, the bio, personal data export
- * (ADR 0037), and permanent account deletion (ADR 0036); the settings group holds the device theme
- * (ADR 0035), the notifications (a sheet with the switches, ADR 0013), and the storage (a screen
- * of its own, ADR 0014). The bio, personal data export, and theme tiles preview their current state
- * directly on the row.
+ * Profile settings use one existing design-system color per section: account, security and app
+ * settings. Account deletion retains the error color as a destructive action.
  */
 @Composable
 internal fun ProfileSettingsGroup(
@@ -138,6 +192,9 @@ internal fun ProfileSettingsGroup(
     onDeleteKeyBackup: () -> Unit = {},
     modifier: Modifier = Modifier,
 ) {
+    val accountColor = MetoSettingColors.Profile
+    val securityColor = MetoSettingColors.Privacy
+    val settingsColor = MetoSettingColors.Storage
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
@@ -147,14 +204,14 @@ internal fun ProfileSettingsGroup(
             title = stringResource(Res.string.profile_section_details),
             onClick = { onAction(ProfileAction.OpenDetailsClicked) },
             icon = MetoIcons.Badge,
-            tint = MetoSettingColors.Profile,
+            tint = accountColor,
             supportingText = stringResource(Res.string.profile_section_details_description),
         )
         MetoDisclosureRow(
             title = stringResource(Res.string.profile_section_bio),
             onClick = { onAction(ProfileAction.OpenBioClicked) },
             icon = MetoIcons.Notes,
-            tint = MetoSettingColors.Bio,
+            tint = accountColor,
             supportingText = state.bio?.takeIf { it.isNotBlank() } ?: stringResource(Res.string.profile_section_bio_empty),
         )
         val exportSupportingText = when {
@@ -168,7 +225,7 @@ internal fun ProfileSettingsGroup(
             title = stringResource(Res.string.profile_export_data),
             onClick = { onAction(ProfileAction.OpenDataExportClicked) },
             icon = MetoIcons.Download,
-            tint = MetoSettingColors.DataExport,
+            tint = accountColor,
             supportingText = exportSupportingText,
             enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
@@ -195,7 +252,7 @@ internal fun ProfileSettingsGroup(
             title = stringResource(Res.string.profile_devices_title),
             onClick = onOpenDevices,
             icon = MetoIcons.Devices,
-            tint = MetoSettingColors.Sessions,
+            tint = securityColor,
             supportingText = devicesSupportingText,
             enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
@@ -203,7 +260,7 @@ internal fun ProfileSettingsGroup(
             title = stringResource(Res.string.profile_e2ee_link_device_title),
             onClick = onOpenDeviceLink,
             icon = MetoIcons.Devices,
-            tint = MetoSettingColors.Privacy,
+            tint = securityColor,
             supportingText = stringResource(Res.string.profile_e2ee_link_device_subtitle),
             enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
@@ -220,7 +277,7 @@ internal fun ProfileSettingsGroup(
             title = stringResource(Res.string.profile_e2ee_backup_title),
             onClick = onOpenKeyBackup,
             icon = MetoIcons.Lock,
-            tint = MetoSettingColors.Privacy,
+            tint = securityColor,
             supportingText = backupSupportingText,
             enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
@@ -229,7 +286,7 @@ internal fun ProfileSettingsGroup(
                 title = stringResource(Res.string.profile_e2ee_delete_backup_title),
                 onClick = onDeleteKeyBackup,
                 icon = MetoIcons.LockOpen,
-                tint = MetoSettingColors.Privacy,
+                tint = securityColor,
                 enabled = !state.isSigningOut && !state.isDeletingAccount,
             )
         }
@@ -237,7 +294,7 @@ internal fun ProfileSettingsGroup(
             title = stringResource(Res.string.profile_e2ee_restore_title),
             onClick = onOpenKeyRestore,
             icon = MetoIcons.History,
-            tint = MetoSettingColors.Privacy,
+            tint = securityColor,
             supportingText = stringResource(Res.string.profile_e2ee_restore_subtitle),
             enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
@@ -245,7 +302,7 @@ internal fun ProfileSettingsGroup(
             title = stringResource(Res.string.profile_presence_privacy_title),
             onClick = { onAction(ProfileAction.OpenPresencePrivacyClicked) },
             icon = state.presenceVisibility.iconResource(),
-            tint = MetoSettingColors.Privacy,
+            tint = securityColor,
             supportingText = stringResource(state.presenceVisibility.labelResource()),
             enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
@@ -253,7 +310,7 @@ internal fun ProfileSettingsGroup(
             title = stringResource(Res.string.profile_blocked_row_title),
             onClick = { onAction(ProfileAction.OpenBlockedUsersClicked) },
             icon = MetoIcons.Block,
-            tint = MetoSettingColors.Privacy,
+            tint = securityColor,
             supportingText = stringResource(Res.string.profile_blocked_row_description),
             enabled = !state.isSigningOut && !state.isDeletingAccount,
         )
@@ -263,42 +320,37 @@ internal fun ProfileSettingsGroup(
             title = stringResource(Res.string.profile_theme_title),
             onClick = { onAction(ProfileAction.OpenThemeClicked) },
             icon = state.theme.iconResource(),
-            tint = MetoSettingColors.Appearance,
+            tint = settingsColor,
             supportingText = stringResource(state.theme.labelResource()),
         )
         MetoDisclosureRow(
             title = stringResource(Res.string.profile_notifications_title),
             onClick = { onAction(ProfileAction.OpenNotificationsClicked) },
             icon = MetoIcons.Notifications,
-            tint = MetoSettingColors.Notifications,
+            tint = settingsColor,
             supportingText = stringResource(Res.string.profile_section_notifications_description),
         )
         MetoDisclosureRow(
             title = stringResource(Res.string.profile_storage_row),
             onClick = onOpenStorage,
             icon = MetoIcons.Storage,
-            tint = MetoSettingColors.Storage,
+            tint = settingsColor,
             supportingText = stringResource(Res.string.profile_storage_row_description),
         )
         MetoDisclosureRow(
             title = stringResource(Res.string.retention_row_title),
             onClick = onOpenRetention,
             icon = MetoIcons.Storage,
-            tint = MetoSettingColors.Storage,
+            tint = settingsColor,
             supportingText = stringResource(Res.string.retention_row_subtitle),
         )
     }
 }
 
-/** The quiet label over a group of tiles, as the notification settings were labeled before. */
+/** The same section heading used by the rest of the settings surfaces. */
 @Composable
 private fun ProfileGroupCaption(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = MetoSpacing.xs),
-    )
+    MetoSectionCaption(title = text)
 }
 
 /** The title and the one line under it that every profile sheet opens with. */

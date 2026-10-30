@@ -8,24 +8,31 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.LocalMetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
@@ -43,7 +50,6 @@ import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_group
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_create_photo
-import com.metoly.metochat.feature.groups.impl.resources.groups_title
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
@@ -104,7 +110,6 @@ internal fun GroupsDestination(
  * @param toastState The feedback of the open sheet, drawn inside it (a modal sheet covers the
  * screen; a toast drawn here would not be seen).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun GroupsScreen(
     state: GroupsUiState,
@@ -116,54 +121,58 @@ internal fun GroupsScreen(
 ) {
     val bottomBarInset = LocalMetoBottomBarInset.current
     val backdrop = rememberMetoBackdropState()
+    val searchField = rememberTextFieldState()
+    val searchFocus = remember { FocusRequester() }
     Scaffold(
         modifier = modifier,
-        topBar = {
-            Column {
-                TopAppBar(title = { Text(stringResource(Res.string.groups_title)) })
-                OfflineBanner(isOffline = state.isOffline)
-            }
-        },
-        // Home's navigation bar covers the bottom inset.
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(
             WindowInsetsSides.Horizontal + WindowInsetsSides.Top,
         ),
     ) { innerPadding ->
-        val layoutDirection = LocalLayoutDirection.current
-        val contentPadding = PaddingValues(
-            start = innerPadding.calculateStartPadding(layoutDirection) + MetoSpacing.lg,
-            top = innerPadding.calculateTopPadding() + MetoSpacing.sm,
-            end = innerPadding.calculateEndPadding(layoutDirection) + MetoSpacing.lg,
-            bottom = bottomBarInset + MetoSpacing.lg,
-        )
-        Box(modifier = Modifier.fillMaxSize()) {
-            Box(modifier = Modifier.fillMaxSize().metoBackdropSource(backdrop)) {
-                GroupList(
-                    state = state,
-                    contentPadding = contentPadding,
-                    onOpenChat = onOpenChat,
-                    onAction = onAction,
+        Column(modifier = Modifier.fillMaxSize().padding(innerPadding).consumeWindowInsets(innerPadding)) {
+            OfflineBanner(isOffline = state.isOffline)
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                var topBarHeight by remember { mutableIntStateOf(0) }
+                val density = LocalDensity.current
+                val layoutDirection = LocalLayoutDirection.current
+                val contentPadding = PaddingValues(
+                    start = innerPadding.calculateStartPadding(layoutDirection) + MetoSpacing.lg,
+                    top = with(density) { topBarHeight.toDp() } + MetoSpacing.sm,
+                    end = innerPadding.calculateEndPadding(layoutDirection) + MetoSpacing.lg,
+                    bottom = bottomBarInset + MetoSpacing.lg,
                 )
-            }
-            // Glass blurs what is drawn behind it, so the button sits here beside the list, as
-            // ChatScreen draws its glass, instead of in the Scaffold's FAB slot. That slot is a
-            // separate subcomposition outside the backdrop source's subtree.
-            CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
-                MetoGlassFab(
-                    onClick = { onAction(GroupsAction.CreateClicked) },
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = MetoSpacing.lg, bottom = bottomBarInset + MetoSpacing.lg),
-                    shape = CircleShape,
-                    size = MetoSpacing.floatingActionButtonSize,
-                    // MetoGlassFab's glass is the message field's by default; only the icon
-                    // color is the brand accent here.
-                    contentColor = MaterialTheme.colorScheme.primary,
-                ) {
-                    Icon(
-                        painter = painterResource(MetoIcons.Add),
-                        contentDescription = stringResource(Res.string.groups_create_group),
+                Box(modifier = Modifier.fillMaxSize().metoBackdropSource(backdrop)) {
+                    GroupList(
+                        state = state,
+                        contentPadding = contentPadding,
+                        onOpenChat = onOpenChat,
+                        onAction = onAction,
                     )
+                }
+                CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
+                    GroupsSearchChrome(
+                        isSearching = state.isSearchOpen,
+                        field = searchField,
+                        focusRequester = searchFocus,
+                        onOpen = { onAction(GroupsAction.OpenSearch) },
+                        onClose = { searchField.clearText(); onAction(GroupsAction.CloseSearch) },
+                        onQuery = { onAction(GroupsAction.SearchQueryChanged(it)) },
+                        modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topBarHeight = it.height },
+                    )
+                    MetoGlassFab(
+                        onClick = { onAction(GroupsAction.CreateClicked) },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = MetoSpacing.lg, bottom = bottomBarInset + MetoSpacing.lg),
+                        shape = CircleShape,
+                        size = MetoSpacing.floatingActionButtonSize,
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ) {
+                        Icon(
+                            painter = painterResource(MetoIcons.Add),
+                            contentDescription = stringResource(Res.string.groups_create_group),
+                        )
+                    }
                 }
             }
         }

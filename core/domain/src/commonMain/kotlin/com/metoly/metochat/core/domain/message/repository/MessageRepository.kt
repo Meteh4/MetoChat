@@ -8,6 +8,7 @@ import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.Message
+import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
@@ -91,6 +92,27 @@ public interface MessageRepository {
      * the conversation was not pinned to.
      */
     public suspend fun e2eePeerKeys(conversationId: ConversationId): List<String> = emptyList()
+
+    /**
+     * Opens the group ciphertext of [message] (ADR 0057): the sender's epoch key must be pinned,
+     * its independent signature must verify and its epoch must be one this device holds.
+     *
+     * Returns `null` when any of that fails — a group message this device cannot authenticate is
+     * never shown, and a group message is never opened with the direct-chat key path. The default
+     * returns `null`, so an implementation without group support refuses instead of guessing.
+     */
+    public suspend fun openGroupContent(message: Message): MessageContent? = null
+
+    /**
+     * Whether anything sent to [conversationId] has to travel sealed (ADR 0048, ADR 0057).
+     *
+     * The send path decides this for itself; the answer is needed by the actions that would
+     * otherwise let the server make the row — forwarding copies a stored row server-side, which in
+     * a sealed conversation would store a plaintext copy. The default answers `false`, which only
+     * means "this implementation does not know": a plaintext row in an encrypted group is still
+     * refused by the server (EG013), so the worst case is a visible failure, never a downgrade.
+     */
+    public suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = false
 
     public suspend fun storedMessage(messageId: MessageId): Message?
 

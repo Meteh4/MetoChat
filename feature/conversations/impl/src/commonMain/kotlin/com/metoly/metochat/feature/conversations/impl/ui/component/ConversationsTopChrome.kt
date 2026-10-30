@@ -50,6 +50,7 @@ import com.metoly.metochat.core.designsystem.component.MetoFilterChip
 import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
 import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
 import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
+import com.metoly.metochat.core.designsystem.component.MetoGlassTitlePill
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.user.MetoUserSearch
@@ -138,7 +139,7 @@ internal fun ConversationsTopChrome(
                 }
             } else {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    ConversationsTitlePill(
+                    MetoGlassTitlePill(
                         title = stringResource(Res.string.conversations_title),
                         modifier = Modifier.weight(1f).padding(end = MetoSpacing.sm),
                     )
@@ -163,32 +164,6 @@ internal fun ConversationsTopChrome(
             onSelect = onFilterSelect,
             modifier = Modifier.padding(horizontal = MetoSpacing.xs),
         )
-    }
-}
-
-/** A title in a tinted glass pill, as tall as the round buttons beside it. */
-@Composable
-private fun ConversationsTitlePill(title: String, modifier: Modifier = Modifier) {
-    MetoGlassSurface(
-        modifier = modifier,
-        shape = CircleShape,
-        tint = MetoGlassDefaults.chromeTint,
-        fullyBlurred = true,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = MetoSpacing.touchTarget)
-                .padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm),
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleMedium,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
     }
 }
 

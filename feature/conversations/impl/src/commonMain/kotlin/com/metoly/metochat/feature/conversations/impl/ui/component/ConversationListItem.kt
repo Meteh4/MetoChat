@@ -3,6 +3,7 @@
 package com.metoly.metochat.feature.conversations.impl.ui.component
 
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,7 @@ import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.core.ui.user.UserListItem
+import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.feature.conversations.impl.resources.Res
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_archive_chat
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_delete_chat
@@ -55,6 +57,7 @@ import com.metoly.metochat.feature.conversations.impl.resources.conversations_pr
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_voice
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_preview_voice_duration
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_row_actions
+import com.metoly.metochat.feature.conversations.impl.resources.conversations_open_contact
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_unarchive_chat
 import com.metoly.metochat.feature.conversations.impl.resources.conversations_unpin
 import com.metoly.metochat.feature.conversations.impl.ui.model.ConversationItemUi
@@ -77,6 +80,7 @@ internal fun ConversationListItem(
     onSetArchived: (archived: Boolean) -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier,
+    onAvatarClick: (() -> Unit)? = null,
 ) {
     val isUnread = conversation.unreadBadge != null
     val lastMessage = conversation.lastMessage
@@ -92,6 +96,23 @@ internal fun ConversationListItem(
         } else {
             { ActivityInfo(conversation = conversation, isUnread = isUnread) }
         }
+
+    val avatarContent: (@Composable () -> Unit)? = if (onAvatarClick == null) {
+        null
+    } else {
+        {
+            MetoAvatar(
+                imageUrl = conversation.avatarUrl,
+                userId = conversation.peerId,
+                contentDescription = null,
+                isOnline = conversation.isOnline,
+                modifier = Modifier.clickable(
+                    onClickLabel = stringResource(Res.string.conversations_open_contact),
+                    onClick = onAvatarClick,
+                ),
+            )
+        }
+    }
 
     // The menu is the row's own: it opens over the row that was pressed, and closes on its own.
     var isMenuOpen by remember(conversation.id) { mutableStateOf(false) }
@@ -112,9 +133,11 @@ internal fun ConversationListItem(
                 nickname = conversation.nickname,
                 fullName = conversation.fullName,
                 avatarUrl = conversation.avatarUrl,
+                userId = conversation.peerId,
                 isOnline = conversation.isOnline,
                 supportingContent = supportingContent,
                 trailingContent = trailingContent,
+                avatar = avatarContent,
             )
         }
         MetoDropdownMenu(expanded = isMenuOpen, onDismissRequest = { isMenuOpen = false }) {

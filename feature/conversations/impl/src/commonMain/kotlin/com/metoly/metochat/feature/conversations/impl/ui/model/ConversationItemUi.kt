@@ -34,6 +34,7 @@ internal data class ConversationItemUi(
     val isPinned: Boolean = false,
     /** The user archived this chat, so it lives in the Archive (ADR 0033). */
     val isArchived: Boolean = false,
+    val peerId: String? = null,
 )
 
 /**

@@ -156,8 +156,9 @@ changed safety number, §2.2) and treat everything previously exchanged as discl
    (`SealedContent`, `encryptSession`) and stored with `send_encrypted_message`; a sealed copy is
    cached per client id so a retry re-sends the same ciphertext. Files are sealed before they are
    uploaded (§2.6). If the conversation is not E2EE, the legacy `send_message` path runs unchanged.
-   **An E2EE conversation never falls back to plaintext**: content that cannot be sealed (a poll,
-   a file that was uploaded in the clear) fails visibly with `MessageError.EncryptionFailed`.
+   **An E2EE conversation never falls back to plaintext**: content that cannot be sealed (such as
+   a file uploaded in the clear) fails visibly with `MessageError.EncryptionFailed`. Encrypted polls
+   and ballots use the client-side tally described in ADR 0056.
    The ciphertext also carries a copy sealed with a key derived from the sender's own key pair, so
    the sender — and only the sender — can read the message back from the stored row, including
    after restoring the identity on another installation; the conversation's peer pin does not
@@ -252,8 +253,8 @@ the plaintext file. Consequences worth stating:
   every retry — a key lost after the upload would leave an object nobody can read;
 - a file has no streaming URL: playback and image loading go through the decrypted local copy;
 - a poster/thumbnail is sealed like any other file;
-- **polls stay plaintext-only** (the server tallies the options, which a ciphertext does not allow),
-  and so does anything that would leave part of a message readable.
+- encrypted direct-chat polls and their ballots are sealed and tallied on-device (ADR 0056);
+  anything else that would leave part of a message readable remains refused.
 
 **The `kind` of a sealed row is still the client's to set.** `send_encrypted_message` takes the same
 `message_kind` a plaintext send would (`p_kind`), so a sealed photo is stored as `image` and a

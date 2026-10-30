@@ -8,6 +8,7 @@ import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.model.conversation.LastMessagePreview
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.group.GroupError
 import com.metoly.metochat.core.model.media.LocalFile
@@ -28,6 +29,9 @@ internal data class GroupsUiState(
     val canLoadMore: Boolean = false,
     val loadMoreStatus: LoadMoreStatus = LoadMoreStatus.Idle,
     val dialog: GroupDialogUi? = null,
+    val isSearchOpen: Boolean = false,
+    val query: String = "",
+    val isSearchFailed: Boolean = false,
 )
 
 @Immutable
@@ -38,6 +42,11 @@ internal data class GroupRowUi(
     val memberCount: Int,
     val unreadCount: Int,
     val photoPath: String? = null,
+    val lastMessage: LastMessagePreview? = null,
+    val senderName: String? = null,
+    val senderAvatarUrl: String? = null,
+    val isLastMessageMine: Boolean = false,
+    val timestamp: DateLabel? = null,
 )
 
 @Immutable
@@ -160,6 +169,16 @@ internal sealed interface MuteEndUi {
 
 @Serializable
 internal sealed interface GroupsAction {
+
+    @Serializable
+    data object OpenSearch : GroupsAction
+
+    @Serializable
+    data object CloseSearch : GroupsAction
+
+    @Serializable
+    data class SearchQueryChanged(val query: String) : GroupsAction
+
 
     @Serializable
     data object CreateClicked : GroupsAction

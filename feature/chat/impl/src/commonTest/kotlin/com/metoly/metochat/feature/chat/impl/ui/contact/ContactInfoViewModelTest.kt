@@ -34,6 +34,7 @@ import com.metoly.metochat.core.model.friend.UserRelationship
 import com.metoly.metochat.core.model.group.GroupError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.message.MessageTimeline
+import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.presence.PresenceVisibility
 import com.metoly.metochat.core.model.user.UserId
@@ -154,6 +155,25 @@ class ContactInfoViewModelTest {
             advanceUntilIdle()
             assertNull(viewModel.state.value.ownPresenceRestriction)
         }
+
+    @Test
+    fun `duration selection mutes and unmute restores notifications`() = runTest(dispatcher) {
+        val viewModel = createViewModel()
+        advanceUntilIdle()
+
+        viewModel.onAction(ContactInfoAction.MuteFor(MuteDuration.OneHour))
+        advanceUntilIdle()
+        assertEquals(conversationId to MuteDuration.OneHour.endsAt(now), notifications.mutes.last())
+        assertNull(viewModel.state.value.dialog)
+
+        viewModel.onAction(ContactInfoAction.MuteFor(MuteDuration.Always))
+        advanceUntilIdle()
+        assertEquals(conversationId to MuteDuration.Always.endsAt(now), notifications.mutes.last())
+
+        viewModel.onAction(ContactInfoAction.Unmute)
+        advanceUntilIdle()
+        assertEquals(conversationId to null, notifications.mutes.last())
+    }
 
     private fun createViewModel(): ContactInfoViewModel {
         val userRepository = object : UserRepository {

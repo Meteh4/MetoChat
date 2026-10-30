@@ -4,7 +4,6 @@ package com.metoly.metochat.feature.chat.impl.ui.contact
 
 import androidx.compose.runtime.Composable
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
-import com.metoly.metochat.feature.chat.impl.ui.component.actions.MuteConversationDialog
 
 /** The dialog or sheet that is open, if any, and the photo full screen. */
 @Composable
@@ -12,10 +11,6 @@ internal fun ContactInfoOverlays(state: ContactInfoUi, onAction: (ContactInfoAct
     val handle = state.profile?.handle.orEmpty()
     val dismiss = { onAction(ContactInfoAction.DismissDialog) }
     when (val dialog = state.dialog) {
-        ContactDialog.MuteDuration -> MuteConversationDialog(
-            onSelect = { duration -> onAction(ContactInfoAction.MuteFor(duration)) },
-            onDismiss = dismiss,
-        )
         ContactDialog.ConfirmDeleteChat -> ChatDeletionDialog(
             peerName = state.profile?.title ?: handle,
             isDeleting = state.busy == ContactBusy.DeleteChat,

@@ -200,6 +200,7 @@ private fun InviteConfirmation(
         UserTile(
             title = user.displayName,
             avatarUrl = user.avatarUrl,
+            userId = user.id,
             supportingText = user.handle,
         )
         val motion = MaterialTheme.motionScheme

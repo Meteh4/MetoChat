@@ -26,6 +26,7 @@ internal fun FriendOptionItem(
     UserTile(
         title = friend.contact.displayName,
         avatarUrl = friend.contact.avatarUrl,
+        userId = friend.contact.id,
         modifier = modifier,
         supportingText = friend.contact.handle,
         isOnline = friend.isOnline,

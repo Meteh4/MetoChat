@@ -2,18 +2,27 @@
 
 package com.metoly.metochat.feature.chat.impl.ui
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboard
@@ -49,7 +59,9 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigationevent.NavigationEventInfo
@@ -68,7 +80,9 @@ import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropStat
 import com.metoly.metochat.core.designsystem.haptics.HapticOnNewValue
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
+import com.metoly.metochat.core.designsystem.theme.MetoBorder
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.model.media.MediaError
 import com.metoly.metochat.core.model.media.RecordingError
@@ -90,12 +104,15 @@ import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.audio.rememberAudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.ArchivedChatBanner
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
+import com.metoly.metochat.feature.chat.impl.ui.component.LocalReactionFlights
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageCallbacks
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageList
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListPlaceholder
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageSelectionTopBar
+import com.metoly.metochat.feature.chat.impl.ui.component.ReactionFlights
 import com.metoly.metochat.feature.chat.impl.ui.component.SeenBySheet
+import com.metoly.metochat.feature.chat.impl.ui.component.unseenMessageCount
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageActionsSheet
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.MessageDeletionDialog
@@ -158,6 +175,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_import
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_removed
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_toast_saved
 import com.metoly.metochat.feature.chat.impl.resources.chat_unavailable
+import com.metoly.metochat.feature.chat.impl.resources.chat_unread_badge_overflow
 import io.github.vinceglb.filekit.FileKit
 import io.github.vinceglb.filekit.PlatformFile
 import io.github.vinceglb.filekit.dialogs.openFileWithDefaultApplication
@@ -167,6 +185,7 @@ import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.getPluralString
 import org.jetbrains.compose.resources.getString
 import org.jetbrains.compose.resources.painterResource
+import org.jetbrains.compose.resources.pluralStringResource
 import org.jetbrains.compose.resources.stringResource
 import org.koin.compose.viewmodel.koinViewModel
 import org.koin.core.parameter.parametersOf
@@ -175,7 +194,8 @@ import org.koin.core.parameter.parametersOf
 private const val SCROLL_TO_BOTTOM_THRESHOLD = 3
 
 /** How long a message stays tinted after jumping to it from a quote. */
-private const val HIGHLIGHT_MILLIS = 1_500L
+// Long enough for the jump's two tint pulses (P8), not long enough to sit on the message.
+private const val HIGHLIGHT_MILLIS = 700L
 
 /** Where the chat screen leads. */
 @Immutable
@@ -373,6 +393,9 @@ internal fun ChatScreen(
     var isAttachMenuOpen by rememberSaveable { mutableStateOf(false) }
     // Whether the message field holds focus (the software keyboard is up with it).
     var isComposerFocused by remember { mutableStateOf(false) }
+    // Reactions travel from the picker to their bubble: one holder per screen, shared by the sheet
+    // that launches a flight and the list that lands it (R-MOT-9).
+    val reactionFlights = remember { ReactionFlights() }
     var isStickerSheetOpen by stickerSheetState
     var isPollSheetOpen by rememberSaveable { mutableStateOf(false) }
     var openedSticker by remember { mutableStateOf<OpenedSticker?>(null) }
@@ -638,6 +661,21 @@ internal fun ChatScreen(
                 val density = LocalDensity.current
                 val topBarInset = remember(density) { { with(density) { topBarHeight.toDp() } } }
                 val composerInset = remember(density) { { with(density) { composerHeight.toDp() } } }
+                // Derived: recomposes only when visibility flips, not on every scroll pixel
+                // (R-PERF-6).
+                val isScrolledUp by remember(listState) {
+                    derivedStateOf { listState.firstVisibleItemIndex > SCROLL_TO_BOTTOM_THRESHOLD }
+                }
+                // The newest row the reader last had at the bottom: everything above it arrived
+                // while they were reading further up, and both the jump-to-latest button and the
+                // line in the list count from it. The anchor follows the list while they are at the
+                // newest edge, so the auto-scroll that follows a new message never leaves a count —
+                // or a line — behind.
+                val newestKey = state.items.firstOrNull()?.key
+                var seenNewestKey by rememberSaveable { mutableStateOf<String?>(null) }
+                LaunchedEffect(newestKey, isScrolledUp) {
+                    if (!isScrolledUp) seenNewestKey = newestKey
+                }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     Box(modifier = Modifier.fillMaxSize().metoBackdropSource(chatBackdrop)) {
                         when {
@@ -647,26 +685,31 @@ internal fun ChatScreen(
                                 bottomInset = composerInset,
                             )
                             else -> {
-                                MessageList(
-                                    items = state.items,
-                                    isPeerTyping = state.isPeerTyping,
-                                    canLoadOlder = state.canLoadOlder,
-                                    loadOlderStatus = state.loadOlderStatus,
-                                    listState = listState,
-                                    followState = followState,
-                                    onLoadOlder = onLoadOlder,
-                                    onRetryLoadOlder = onRetryLoadOlder,
-                                    callbacks = callbacks,
-                                    playback = playback,
-                                    downloads = downloads,
-                                    openingDocumentKey = state.openingDocumentKey,
-                                    peerName = peerName,
-                                    // The message whose overflow sheet is open stays tinted.
-                                    highlightedKey = highlightedKey ?: state.messageActions?.key,
-                                    selectedMessageKeys = selectedMessageKeys,
-                                    topInset = topBarInset,
-                                    bottomInset = composerInset,
-                                )
+                                CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
+                                    MessageList(
+                                        items = state.items,
+                                        isPeerTyping = state.isPeerTyping,
+                                        canLoadOlder = state.canLoadOlder,
+                                        loadOlderStatus = state.loadOlderStatus,
+                                        listState = listState,
+                                        followState = followState,
+                                        onLoadOlder = onLoadOlder,
+                                        onRetryLoadOlder = onRetryLoadOlder,
+                                        callbacks = callbacks,
+                                        playback = playback,
+                                        downloads = downloads,
+                                        openingDocumentKey = state.openingDocumentKey,
+                                        peerName = peerName,
+                                        // The message whose overflow sheet is open stays tinted.
+                                        highlightedKey = highlightedKey ?: state.messageActions?.key,
+                                        selectedMessageKeys = selectedMessageKeys,
+                                        jumpedKey = highlightedKey,
+                                        unreadAnchorKey = seenNewestKey,
+                                        showUnreadDivider = isScrolledUp,
+                                        topInset = topBarInset,
+                                        bottomInset = composerInset,
+                                    )
+                                }
                                 if (state.items.isEmpty() && !state.isPeerTyping) {
                                     CenteredMessage(stringResource(Res.string.chat_empty))
                                 }
@@ -727,11 +770,9 @@ internal fun ChatScreen(
                                 // while the field is being typed in (iOS), the jump to the latest
                                 // message otherwise (composerFloatingAction keeps them exclusive).
                                 if (!state.isUnavailable && !state.isLoading) {
-                                    // Derived: recomposes only when visibility flips, not on every
-                                    // scroll pixel (R-PERF-6).
-                                    val isScrolledUp by remember(listState) {
-                                        derivedStateOf { listState.firstVisibleItemIndex > SCROLL_TO_BOTTOM_THRESHOLD }
-                                    }
+                                    // A handful of rows, counted on recomposition rather than
+                                    // stored: the list is the only source of truth for what is new.
+                                    val unseenCount = unseenMessageCount(state.items, isScrolledUp, seenNewestKey)
                                     val floatingAction = composerFloatingAction(
                                         isFieldFocused = isComposerFocused && !isRecording,
                                         canHideKeyboard = showsHideKeyboardButton,
@@ -748,6 +789,7 @@ internal fun ChatScreen(
                                     ScrollToBottomButton(
                                         listState = listState,
                                         isVisible = floatingAction == ComposerFloatingAction.ScrollToBottom,
+                                        newMessageCount = unseenCount,
                                         modifier = Modifier.align(Alignment.BottomEnd),
                                     )
                                 }
@@ -784,7 +826,7 @@ internal fun ChatScreen(
                                     actions = composerActions,
                                     isOffline = state.isOffline,
                                     composerLinkPreview = state.composerLinkPreview,
-                                    canPoll = !state.isEncrypted,
+                                    canPoll = true,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .onSizeChanged { size -> composerHeight = size.height },
@@ -874,24 +916,26 @@ internal fun ChatScreen(
         SeenBySheet(receipt = receipt, onDismiss = { seenByState.value = null })
     }
     state.messageActions?.let { actions ->
-        MessageActionsSheet(
-            actions = actions,
-            onAction = onAction,
-            onCopied = {
-                // Android 13+ confirms copies itself; a second message would only repeat it.
-                if (showsSystemCopyConfirmation) {
-                    haptics.success()
-                } else {
-                    scope.launch { toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success) }
-                }
-            },
-            onOpenInViewer = { clientId ->
-                // The viewer plays it itself; two players at once would talk over each other.
-                playback.pause()
-                navigation.onOpenMedia(clientId, 0)
-            },
-            isOffline = state.isOffline,
-        )
+        CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
+            MessageActionsSheet(
+                actions = actions,
+                onAction = onAction,
+                onCopied = {
+                    // Android 13+ confirms copies itself; a second message would only repeat it.
+                    if (showsSystemCopyConfirmation) {
+                        haptics.success()
+                    } else {
+                        scope.launch { toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success) }
+                    }
+                },
+                onOpenInViewer = { clientId ->
+                    // The viewer plays it itself; two players at once would talk over each other.
+                    playback.pause()
+                    navigation.onOpenMedia(clientId, 0)
+                },
+                isOffline = state.isOffline,
+            )
+        }
     }
     state.messageDeletion?.let { deletion ->
         MessageDeletionDialog(
@@ -983,26 +1027,128 @@ private fun FocusRequester.requestFocusSafely() {
  * The round glass button that scrolls the message list to the latest message. [isVisible] is the
  * [composerFloatingAction] decision: the keyboard's hide button takes the slot while the field is
  * being typed in.
+ *
+ * When messages arrived while the reader was further up, the button wears their count on its
+ * corner and says it aloud ([newMessageCount]). The list itself is silent about what is above the
+ * viewport, so this is the one place in the chat that is allowed to pull — and the count rolls over
+ * as more arrive (R-MOT-2). Under reduce motion the badge and the rolling number are fades
+ * (R-MOT-8).
  */
 @Composable
-private fun ScrollToBottomButton(listState: LazyListState, isVisible: Boolean, modifier: Modifier = Modifier) {
+private fun ScrollToBottomButton(
+    listState: LazyListState,
+    isVisible: Boolean,
+    modifier: Modifier = Modifier,
+    newMessageCount: Int = 0,
+) {
     val scope = rememberCoroutineScope()
     val motion = MaterialTheme.motionScheme
-    AnimatedVisibility(
-        visible = isVisible,
-        enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec()),
-        exit = fadeOut(motion.defaultEffectsSpec()) + scaleOut(motion.defaultSpatialSpec()),
-        modifier = modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm),
+    val reduceMotion = rememberMetoReduceMotion()
+    val showsCount = newMessageCount > 0
+    val description = if (showsCount) {
+        pluralStringResource(Res.plurals.chat_scroll_to_bottom_unread, newMessageCount, newMessageCount)
+    } else {
+        stringResource(Res.string.chat_action_scroll_to_bottom)
+    }
+    Box(modifier = modifier.padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm)) {
+        AnimatedVisibility(
+            visible = isVisible,
+            enter = fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec()),
+            exit = fadeOut(motion.defaultEffectsSpec()) + scaleOut(motion.defaultSpatialSpec()),
+        ) {
+            // Round colored glass: the messages scrolling under it show through.
+            MetoGlassFab(onClick = { scope.launch { listState.animateScrollToItem(0) } }, shape = CircleShape) {
+                Icon(
+                    painter = painterResource(MetoIcons.KeyboardArrowDown),
+                    contentDescription = description,
+                )
+            }
+        }
+        AnimatedVisibility(
+            visible = isVisible && showsCount,
+            enter = if (reduceMotion) {
+                fadeIn(motion.fastEffectsSpec())
+            } else {
+                scaleIn(motion.fastSpatialSpec(), initialScale = NEW_MESSAGE_BADGE_ENTER_SCALE) +
+                    fadeIn(motion.fastEffectsSpec())
+            },
+            exit = if (reduceMotion) {
+                fadeOut(motion.fastEffectsSpec())
+            } else {
+                scaleOut(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec())
+            },
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .offset(x = NewMessageBadgeOverhang, y = -NewMessageBadgeOverhang),
+        ) {
+            NewMessageBadge(count = newMessageCount)
+        }
+    }
+}
+
+/**
+ * The count the jump-to-latest button wears: a small disc on its corner, with the number rolling
+ * over as more messages arrive (R-MOT-2). It says nothing on its own — the button underneath
+ * carries the description — so it is not read twice.
+ */
+@Composable
+private fun NewMessageBadge(count: Int, modifier: Modifier = Modifier) {
+    val motion = MaterialTheme.motionScheme
+    val reduceMotion = rememberMetoReduceMotion()
+    val colors = MaterialTheme.colorScheme
+    val shown = count.coerceAtMost(NEW_MESSAGE_BADGE_MAX)
+    Box(
+        modifier = modifier
+            .heightIn(min = NewMessageBadgeSize)
+            .widthIn(min = NewMessageBadgeSize)
+            .clip(CircleShape)
+            .background(colors.primary)
+            // A hairline of the surface separates the disc from the glass it sits on.
+            .border(MetoBorder.width, colors.surfaceContainerHigh, CircleShape)
+            .padding(horizontal = MetoSpacing.xs)
+            .clearAndSetSemantics { },
+        contentAlignment = Alignment.Center,
     ) {
-        // Round colored glass: the messages scrolling under it show through.
-        MetoGlassFab(onClick = { scope.launch { listState.animateScrollToItem(0) } }, shape = CircleShape) {
-            Icon(
-                painter = painterResource(MetoIcons.KeyboardArrowDown),
-                contentDescription = stringResource(Res.string.chat_action_scroll_to_bottom),
+        AnimatedContent(
+            targetState = shown,
+            transitionSpec = {
+                if (reduceMotion) {
+                    fadeIn(motion.fastEffectsSpec()) togetherWith fadeOut(motion.fastEffectsSpec())
+                } else {
+                    // The new number rises from below as the old one leaves upwards: the count is
+                    // going up, and the movement says so.
+                    (slideInVertically(motion.fastSpatialSpec()) { height -> height } + fadeIn(motion.fastEffectsSpec()))
+                        .togetherWith(
+                            slideOutVertically(motion.fastSpatialSpec()) { height -> -height } + fadeOut(motion.fastEffectsSpec()),
+                        )
+                }
+            },
+            label = "newMessageCount",
+        ) { number ->
+            Text(
+                text = if (count > NEW_MESSAGE_BADGE_MAX) {
+                    stringResource(Res.string.chat_unread_badge_overflow)
+                } else {
+                    number.toString()
+                },
+                style = MaterialTheme.typography.labelSmall,
+                color = colors.onPrimary,
             )
         }
     }
 }
+
+/** How many messages the badge spells out before it says "99+". */
+private const val NEW_MESSAGE_BADGE_MAX = 99
+
+/** Small enough to sit on the 48dp button's corner, big enough to hold two digits. */
+private val NewMessageBadgeSize = 20.dp
+
+/** How far the badge overhangs the button's corner — enough to read as pinned to it, not floating. */
+private val NewMessageBadgeOverhang = 2.dp
+
+/** How small the badge starts before it settles onto the corner. */
+private const val NEW_MESSAGE_BADGE_ENTER_SCALE = 0.4f
 
 /**
  * The round glass button that puts the software keyboard away where the system offers no

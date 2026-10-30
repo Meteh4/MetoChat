@@ -182,14 +182,14 @@ internal fun StarredMessagesScreen(
                         onCopyText = onCopyText,
                     )
                     state.isLoading -> MetoLoadingIndicator(modifier = Modifier.align(Alignment.Center))
-                    state.hasFailed -> StarredHeroState(
+                    state.hasFailed -> ChatHeroState(
                         icon = MetoIcons.Error,
                         title = stringResource(Res.string.chat_starred_load_failed),
                         actionLabel = stringResource(Res.string.chat_starred_retry),
                         onAction = { onAction(StarredMessagesAction.Retry) },
                         modifier = Modifier.align(Alignment.Center),
                     )
-                    state.hasActiveFilter && state.totalCount > 0 -> StarredHeroState(
+                    state.hasActiveFilter && state.totalCount > 0 -> ChatHeroState(
                         icon = MetoIcons.Search,
                         title = stringResource(Res.string.chat_starred_search_empty_title),
                         subtitle = stringResource(Res.string.chat_starred_search_empty),
@@ -197,7 +197,7 @@ internal fun StarredMessagesScreen(
                         onAction = { onAction(StarredMessagesAction.ClearFilters) },
                         modifier = Modifier.align(Alignment.Center),
                     )
-                    else -> StarredHeroState(
+                    else -> ChatHeroState(
                         icon = MetoIcons.Star,
                         title = stringResource(Res.string.chat_starred_empty_title),
                         subtitle = stringResource(Res.string.chat_starred_empty),
@@ -448,7 +448,7 @@ private fun StarredList(
 }
 
 @Composable
-private fun StarredHeroState(
+internal fun ChatHeroState(
     icon: DrawableResource,
     title: String,
     modifier: Modifier = Modifier,

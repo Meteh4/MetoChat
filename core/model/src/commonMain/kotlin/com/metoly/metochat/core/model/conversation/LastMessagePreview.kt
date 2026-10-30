@@ -54,4 +54,13 @@ public data class SealedPreview(
     val ciphertext: String,
     val nonce: String,
     val senderKeyId: String,
+    /**
+     * The message the payload was sealed for (ADR 0057). A group payload is bound to its client id,
+     * so a group preview cannot be opened without it; `null` for a direct sealed row.
+     */
+    val clientId: String? = null,
+    /** The group signature over the ciphertext; `null` for a direct sealed row. */
+    val signature: String? = null,
+    /** The membership epoch of the group key; `null` for a direct sealed row. */
+    val groupEpoch: Long? = null,
 )

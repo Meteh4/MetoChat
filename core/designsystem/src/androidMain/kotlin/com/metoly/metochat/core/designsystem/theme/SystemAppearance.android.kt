@@ -1,10 +1,13 @@
-@file:Suppress("RedundantSuppression", "SpellCheckingInspection")
+@file:Suppress("RedundantSuppression", "SpellCheckingInspection", "DEPRECATION")
 
 package com.metoly.metochat.core.designsystem.theme
 
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
+import android.database.ContentObserver
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.view.View
 import android.view.Window
@@ -12,7 +15,10 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalInspectionMode
 import androidx.compose.ui.platform.LocalView
@@ -59,14 +65,33 @@ public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?): Unit
 public actual fun rememberDeviceSystemDarkTheme(): Boolean = isSystemInDarkTheme()
 
 @Composable
-internal actual fun rememberIsReduceMotionEnabled(): Boolean {
+internal actual fun rememberPlatformReduceMotion(): Boolean {
     if (LocalInspectionMode.current) return false
     val context = LocalContext.current
-    val scale = runCatching {
-        Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
-    }.getOrDefault(1f)
+    // "Remove animations" is a plain global setting, not a configuration change: the app is not
+    // recreated when it is flipped, so the value is sampled once and then watched. Sampling it on
+    // every recomposition instead would hit the content resolver for every animated row.
+    var scale by remember(context) { mutableFloatStateOf(readAnimatorScale(context)) }
+    DisposableEffect(context) {
+        val resolver = context.contentResolver
+        val observer = object : ContentObserver(Handler(Looper.getMainLooper())) {
+            override fun onChange(selfChange: Boolean) {
+                scale = readAnimatorScale(context)
+            }
+        }
+        resolver.registerContentObserver(
+            Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
+            false,
+            observer,
+        )
+        onDispose { resolver.unregisterContentObserver(observer) }
+    }
     return scale == 0f
 }
+
+private fun readAnimatorScale(context: Context): Float = runCatching {
+    Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
+}.getOrDefault(1f)
 
 private class HostWindow(
     val window: Window,

@@ -125,6 +125,7 @@ internal data class PollUi(
     val question: String,
     val multiple: Boolean,
     val options: ImmutableList<PollOptionUi>,
+    val votesAvailable: Boolean = true,
 )
 
 /** One option of a poll, with its votes and whether the signed-in user chose it. */

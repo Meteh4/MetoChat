@@ -27,6 +27,10 @@ public data class MessageDto(
     @SerialName("nonce") val nonce: String? = null,
     @SerialName("sender_key_id") val senderKeyId: String? = null,
     @SerialName("is_encrypted") val isEncrypted: Boolean = false,
+    /** Independent group-message signature (ADR 0057); null for direct and plaintext rows. */
+    @SerialName("signature") val signature: String? = null,
+    /** Membership epoch of a group ciphertext (ADR 0057); null for direct and plaintext rows. */
+    @SerialName("group_epoch") val groupEpoch: Int? = null,
     @SerialName("latitude") val latitude: Double? = null,
     @SerialName("longitude") val longitude: Double? = null,
     @SerialName("location_label") val locationLabel: String? = null,

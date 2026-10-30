@@ -4,6 +4,7 @@ package com.metoly.metochat.core.network.message
 
 import com.metoly.metochat.core.network.SupabaseCredentials
 import com.metoly.metochat.core.network.SupabaseJson
+import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
@@ -12,6 +13,7 @@ import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.NewAttachmentDto
 import com.metoly.metochat.core.network.message.dto.NewLocationDto
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
+import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.UnfurlLinkResponseDto
 import com.metoly.metochat.core.network.realtime.RealtimeTopics
@@ -125,6 +127,29 @@ internal class SupabaseMessageRemoteDataSource(
         return singleRow(response, "send_encrypted_message")
     }
 
+    override suspend fun sendGroupEncryptedMessage(
+        conversationId: String,
+        clientId: String,
+        request: SendGroupEncryptedMessageRequestDto,
+    ): MessageDto {
+        val response = supabase.postgrest
+            .rpc(
+                "send_group_encrypted_message",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_client_id", clientId)
+                    put("p_ciphertext", request.ciphertext)
+                    put("p_nonce", request.nonce)
+                    put("p_sender_key_id", request.senderKeyId)
+                    put("p_signature", request.signature)
+                    put("p_epoch", request.epoch)
+                    put("p_kind", request.kind)
+                },
+            )
+            .decodeAs<JsonElement>()
+        return singleRow(response, "send_group_encrypted_message")
+    }
+
     override suspend fun fetchEncryptedMessages(
         conversationId: String,
         before: MessageCursorDto?,
@@ -189,6 +214,30 @@ internal class SupabaseMessageRemoteDataSource(
         return singleRow(response, "edit_encrypted_message")
     }
 
+    override suspend fun editGroupEncryptedMessage(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+        signature: String,
+        epoch: Int,
+    ): MessageDto {
+        val response = supabase.postgrest
+            .rpc(
+                "edit_group_encrypted_message",
+                buildJsonObject {
+                    put("p_message_id", messageId)
+                    put("p_ciphertext", ciphertext)
+                    put("p_nonce", nonce)
+                    put("p_sender_key_id", senderKeyId)
+                    put("p_signature", signature)
+                    put("p_epoch", epoch)
+                },
+            )
+            .decodeAs<JsonElement>()
+        return singleRow(response, "edit_group_encrypted_message")
+    }
+
     override suspend fun deleteMessageForEveryone(messageId: String): List<String> {
         val response = supabase.postgrest
             .rpc("delete_message_for_everyone", buildJsonObject { put("p_message_id", messageId) })
@@ -251,6 +300,32 @@ internal class SupabaseMessageRemoteDataSource(
                 put("p_option_ids", json.encodeToJsonElement(ListSerializer(String.serializer()), optionIds))
             },
         )
+    }
+
+    override suspend fun fetchEncryptedPollBallots(conversationId: String, messageIds: List<String>): List<EncryptedPollBallotDto> =
+        supabase.postgrest.rpc("get_encrypted_poll_ballots", buildJsonObject {
+            put("p_conversation_id", conversationId)
+            put("p_message_ids", json.encodeToJsonElement(ListSerializer(String.serializer()), messageIds))
+        }).decodeList<EncryptedPollBallotDto>()
+
+    override suspend fun setEncryptedPollBallot(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+        signature: String?,
+        epoch: Int?,
+    ) {
+        supabase.postgrest.rpc("set_encrypted_poll_ballot", buildJsonObject {
+            put("p_message_id", messageId)
+            put("p_ciphertext", ciphertext)
+            put("p_nonce", nonce)
+            put("p_sender_key_id", senderKeyId)
+            // Explicit nulls: the server tells a group ballot (both present) from a direct one
+            // (both absent) by these two, and refuses the mismatch.
+            put("p_signature", signature)
+            put("p_epoch", epoch)
+        })
     }
 
     override suspend fun forwardMessage(sourceMessageId: String, targetConversationId: String, clientId: String): MessageDto {

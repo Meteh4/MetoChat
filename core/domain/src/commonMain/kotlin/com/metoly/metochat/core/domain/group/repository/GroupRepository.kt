@@ -4,12 +4,14 @@ package com.metoly.metochat.core.domain.group.repository
 
 import com.metoly.metochat.core.common.AppResult
 import com.metoly.metochat.core.common.EmptyResult
+import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.group.GroupError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import kotlinx.coroutines.flow.Flow
 
@@ -27,6 +29,10 @@ public interface GroupRepository {
 
     /** Adds the next page to [observeGroups]. */
     public suspend fun loadMoreGroups(): EmptyResult<GroupError>
+
+    /** Searches all group titles, not only the pages stored on this device. */
+    public suspend fun searchGroups(query: String, after: ConversationCursor?): AppResult<SearchPage<ConversationPreview, ConversationCursor>, GroupError> =
+        AppResult.Failure(GroupError.Unknown)
 
     /** Creates a group with the signed-in user as an administrator and the selected friends as members. */
     public suspend fun createGroup(title: String, memberIds: List<UserId>): AppResult<ConversationId, GroupError>

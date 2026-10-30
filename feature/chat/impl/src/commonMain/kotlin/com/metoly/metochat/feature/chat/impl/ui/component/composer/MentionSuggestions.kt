@@ -177,6 +177,7 @@ private fun MentionRow(
     ) {
         MetoAvatar(
             imageUrl = member.avatarUrl,
+            userId = member.userId,
             contentDescription = null,
             size = AvatarSize,
         )

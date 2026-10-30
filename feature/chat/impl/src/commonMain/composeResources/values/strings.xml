@@ -20,6 +20,11 @@
     <string name="chat_input_placeholder">Message</string>
     <string name="chat_action_send">Send</string>
     <string name="chat_action_scroll_to_bottom">Jump to the latest message</string>
+    <plurals name="chat_scroll_to_bottom_unread">
+        <item quantity="one">Jump to the latest message, %1$d new message</item>
+        <item quantity="other">Jump to the latest message, %1$d new messages</item>
+    </plurals>
+    <string name="chat_unread_badge_overflow">99+</string>
     <string name="chat_action_hide_keyboard">Hide the keyboard</string>
     <string name="chat_message_sending">Sending</string>
     <string name="chat_message_sent">Sent</string>
@@ -28,6 +33,7 @@
     <string name="chat_message_retry">Try again</string>
     <string name="chat_message_delete">Delete</string>
     <string name="chat_empty">No messages yet. Say hello!</string>
+    <string name="chat_new_messages">New messages</string>
     <string name="chat_unavailable">This chat is not available.</string>
     <string name="chat_composer_video_too_large">A video is too large to send. Open it to keep less, or remove it.</string>
     <string name="chat_error_network">Couldn't reach the server. Check your connection.</string>
@@ -235,6 +241,7 @@
     <string name="chat_muted">Notifications are muted</string>
     <string name="chat_mute_dialog_title">Mute notifications of this chat</string>
     <!-- Under the title: a mute silences chatter, not a call by name (ADR 0040). -->
+    <string name="chat_mute_menu_mentions_note">Mentions may still notify you</string>
     <string name="chat_mute_dialog_mentions_note">Mentions still reach you unless you turn them off in Settings.</string>
     <string name="chat_mute_one_hour">For 1 hour</string>
     <string name="chat_mute_eight_hours">For 8 hours</string>
@@ -419,6 +426,7 @@
     <string name="chat_poll_discard_confirm">Discard</string>
     <string name="chat_poll_discard_keep">Keep editing</string>
     <!-- The poll in the chat: the card, its answers and the vote. -->
+    <string name="chat_poll_results_unavailable">Poll results are unavailable. Try again later.</string>
     <string name="chat_poll_title">Poll</string>
     <string name="chat_poll_single_hint">Choose one answer</string>
     <string name="chat_poll_multiple_hint">Choose one or more answers</string>
@@ -528,6 +536,7 @@
     <string name="chat_contact_media_thumbnail">Open in the viewer</string>
     <string name="chat_contact_starred_title">Starred messages</string>
     <string name="chat_contact_starred_description">The messages you starred, across your chats</string>
+    <string name="chat_contact_chat_settings_caption">Chat settings</string>
     <string name="chat_contact_notifications_title">Notifications</string>
     <string name="chat_contact_notifications_on">On</string>
     <string name="chat_contact_notifications_muted">Muted until you turn them back on</string>

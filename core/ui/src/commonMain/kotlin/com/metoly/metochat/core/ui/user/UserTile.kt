@@ -41,6 +41,7 @@ public fun UserTile(
     selected: Boolean? = null,
     role: Role = Role.Button,
     trailing: (@Composable () -> Unit)? = null,
+    userId: String? = null,
 ) {
     MetoSettingTile(
         title = title,
@@ -56,6 +57,7 @@ public fun UserTile(
                 size = MetoSpacing.touchTarget,
                 isOnline = isOnline,
                 imageSource = avatarSource,
+                userId = userId,
             )
         },
         selected = selected,

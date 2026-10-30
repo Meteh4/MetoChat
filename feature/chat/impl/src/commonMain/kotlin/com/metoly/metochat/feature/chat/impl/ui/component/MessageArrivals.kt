@@ -2,6 +2,16 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.component
 
+import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
+
+/**
+ * The edge an arriving row comes from (R-MOT-9): its own side. A message the user sent is drawn at
+ * the end and enters from the end — from the composer it just left; everything else enters from
+ * the start, where the conversation itself is reading from.
+ */
+internal enum class ArrivalSide { Start, End }
+
 /**
  * One frame of bookkeeping about rows that just arrived at the newest edge of the list: a live
  * message (sent or received) or the typing indicator popping in — as opposed to older history
@@ -50,4 +60,24 @@ internal fun arrivingKeys(previousKeys: Set<String>, previousCount: Int, keys: L
     var lastSurvivor = -1
     keys.forEachIndexed { index, key -> if (key in previousKeys) lastSurvivor = index }
     return keys.filterIndexedTo(mutableSetOf()) { index, key -> index < lastSurvivor && key !in previousKeys }
+}
+
+/**
+ * How many messages sit above the reader while the list is scrolled away from the newest edge —
+ * the number the jump-to-latest button wears, so the button can say how much was missed instead of
+ * only that something was.
+ *
+ * [anchorKey] is the newest row the reader last had at the bottom. Everything before it in
+ * [items] (the list is newest-first) is newer than what they saw. Separators, membership events
+ * and the typing row are not messages; a message sent from this account on another device is.
+ *
+ * Zero when the reader is at the newest edge, when nothing has arrived yet, and when the anchor
+ * itself is gone — a row that no longer exists cannot mark a boundary, and counting the whole list
+ * instead would report history as unread.
+ */
+internal fun unseenMessageCount(items: List<ChatItemUi>, isScrolledUp: Boolean, anchorKey: String?): Int {
+    if (!isScrolledUp || anchorKey == null) return 0
+    val anchor = items.indexOfFirst { it.key == anchorKey }
+    if (anchor <= 0) return 0
+    return items.subList(0, anchor).count { it is MessageItemUi }
 }

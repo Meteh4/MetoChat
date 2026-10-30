@@ -11,6 +11,10 @@ public interface GroupRemoteDataSource {
     /** A page of groups the signed-in user belongs to, most recent activity first. */
     public suspend fun fetchMyGroups(before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto>
 
+    /** Search group titles using the same keyset order as the list. */
+    public suspend fun searchMyGroups(query: String, before: ConversationCursorDto?, limit: Int): List<ConversationPreviewDto> =
+        throw UnsupportedOperationException("Group search is not implemented")
+
     /** The group and its participants, or `null` when the user is no longer a member. */
     public suspend fun fetchGroup(conversationId: String): ConversationPreviewDto?
 

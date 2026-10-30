@@ -230,11 +230,12 @@ private fun GroupSettingsHeader(dialog: GroupDialogUi.Manage, onEditPhoto: () ->
                 enabled = !dialog.isBusy || dialog.isSavingPhoto,
                 isBusy = dialog.isSavingPhoto,
             ) { avatarSize ->
-                GroupPhotoAvatar(photoPath = dialog.photoPath, size = avatarSize, contentDescription = photoDescription)
+                GroupPhotoAvatar(photoPath = dialog.photoPath, size = avatarSize, contentDescription = photoDescription, groupId = dialog.groupId)
             }
         } else {
             GroupPhotoAvatar(
                 photoPath = dialog.photoPath,
+                groupId = dialog.groupId,
                 size = MetoSpacing.editableAvatarSize,
                 contentDescription = photoDescription,
             )
@@ -266,7 +267,7 @@ private fun GroupSettingsHeader(dialog: GroupDialogUi.Manage, onEditPhoto: () ->
  * at the switch, and switching them back on needs no question.
  */
 @Composable
-private fun GroupNotificationsTile(
+internal fun GroupNotificationsTile(
     notifications: GroupNotificationsUi,
     enabled: Boolean,
     onAction: (GroupsAction) -> Unit,

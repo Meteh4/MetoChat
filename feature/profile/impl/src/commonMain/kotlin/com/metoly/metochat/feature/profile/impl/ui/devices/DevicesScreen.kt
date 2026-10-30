@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -26,24 +27,33 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
-import com.metoly.metochat.core.designsystem.component.MetoBackTopBar
+import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
+import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
+import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
+import com.metoly.metochat.core.designsystem.component.MetoGlassTitlePill
 import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoEmptyState
 import com.metoly.metochat.core.designsystem.component.MetoErrorBanner
 import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicator
 import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
-import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -100,6 +110,10 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_devices_signed
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_signed_out_others_toast
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_signed_out_toast
 import com.metoly.metochat.feature.profile.impl.resources.profile_devices_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_overview_title
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_overview_hint
+import com.metoly.metochat.feature.profile.impl.resources.profile_devices_overview_count
+import com.metoly.metochat.feature.profile.impl.resources.storage_back
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.StringResource
@@ -182,15 +196,9 @@ internal fun DevicesContent(
     modifier: Modifier = Modifier,
 ) {
     val backdrop = rememberMetoBackdropState()
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            MetoBackTopBar(
-                onBack = onBack,
-                title = stringResource(Res.string.profile_devices_title),
-            )
-        },
-    ) { innerPadding ->
+    var topBarHeight by remember { mutableIntStateOf(0) }
+    val topInset = with(LocalDensity.current) { topBarHeight.toDp() }
+    Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             val contentModifier = Modifier
                 .align(Alignment.TopCenter)
@@ -202,9 +210,14 @@ internal fun DevicesContent(
                 state.devices.isEmpty() && state.loadError != null ->
                     UnloadedDevices(state = state, onAction = onAction, modifier = contentModifier)
                 state.devices.isEmpty() -> NoDevices(modifier = contentModifier)
-                else -> DevicesList(state = state, onAction = onAction, modifier = contentModifier)
+                else -> DevicesList(state = state, onAction = onAction, topInset = topInset, modifier = contentModifier)
             }
             CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
+                DevicesTopBar(
+                    onBack = onBack,
+                    modifier = Modifier.align(Alignment.TopCenter).widthIn(max = MetoSpacing.formMaxWidth)
+                        .onSizeChanged { topBarHeight = it.height },
+                )
                 MetoToastHost(
                     state = toastState,
                     modifier = Modifier
@@ -215,6 +228,20 @@ internal fun DevicesContent(
         }
     }
     DevicesConfirmation(state = state, onAction = onAction)
+}
+
+@Composable
+private fun DevicesTopBar(onBack: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MetoGlassIconButton(onClick = onBack, tint = MetoGlassDefaults.chromeTint) {
+            Icon(painterResource(MetoIcons.ArrowBack), contentDescription = stringResource(Res.string.storage_back))
+        }
+        MetoGlassTitlePill(title = stringResource(Res.string.profile_devices_title), modifier = Modifier.weight(1f))
+    }
 }
 
 @Composable
@@ -266,11 +293,13 @@ private fun UnloadedDevices(
 private fun DevicesList(
     state: DevicesUiState,
     onAction: (DevicesAction) -> Unit,
+    topInset: Dp,
     modifier: Modifier = Modifier,
 ) {
     LazyColumn(
         modifier = modifier,
-        contentPadding = PaddingValues(horizontal = MetoSpacing.xl, vertical = MetoSpacing.xl),
+        contentPadding = PaddingValues(start = MetoSpacing.lg, end = MetoSpacing.lg,
+            top = topInset + MetoSpacing.sm, bottom = MetoSpacing.xl),
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
     ) {
         if (state.loadError != null && !state.isLoadErrorDismissed) {
@@ -282,6 +311,9 @@ private fun DevicesList(
             item(key = "stale-notice", contentType = "notice") {
                 NotUpToDate(state = state, onAction = onAction)
             }
+        }
+        item(key = "overview", contentType = "overview") {
+            DevicesOverview(count = state.devices.size)
         }
         state.currentDevice?.let { current ->
             item(key = "current-caption", contentType = "caption") {
@@ -336,6 +368,32 @@ private fun DevicesList(
                     )
                 },
             )
+        }
+    }
+}
+
+/** A summary of the returned session list, including sessions marked inactive. */
+@Composable
+private fun DevicesOverview(count: Int) {
+    val tint = MetoSettingColors.Sessions
+    MetoGlassSurface(modifier = Modifier.fillMaxWidth(), tint = tint.copy(alpha = 0.07f)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(MetoSpacing.lg),
+            verticalArrangement = Arrangement.spacedBy(MetoSpacing.md),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+                Box(Modifier.size(MetoSpacing.xxl).background(tint.copy(alpha = 0.15f), CircleShape),
+                    contentAlignment = Alignment.Center) {
+                    Icon(painterResource(MetoIcons.Devices), contentDescription = null,
+                        tint = tint, modifier = Modifier.size(MetoSpacing.lg))
+                }
+                Text(stringResource(Res.string.profile_devices_overview_title),
+                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Text(pluralStringResource(Res.plurals.profile_devices_overview_count, count, count),
+                style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold)
+            Text(stringResource(Res.string.profile_devices_overview_hint),
+                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
@@ -432,25 +490,42 @@ private fun DeviceTile(
     isRevoking: Boolean = false,
 ) {
     val displayName = device.displayName()
-    MetoSettingTile(
-        title = displayName,
-        icon = device.platform.iconResource(),
-        tint = MetoSettingColors.Sessions,
-        supportingText = device.supportingLine(),
-        enabled = !isBusy,
-        trailing = {
-            when {
-                device.isCurrent -> CurrentDeviceBadge()
-                isRevoking -> MetoLoadingIndicator(size = MetoSpacing.xxl, modifier = Modifier.padding(MetoSpacing.sm))
-                else -> SignOutAction(
-                    device = device,
-                    displayName = displayName,
-                    enabled = !isBusy,
-                    onAction = onAction,
-                )
+    val tint = MetoSettingColors.Sessions
+    MetoGlassSurface(
+        modifier = Modifier.fillMaxWidth(),
+        tint = tint.copy(alpha = if (device.isCurrent) 0.08f else 0.035f),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth().padding(MetoSpacing.md)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier.size(MetoSpacing.xxxl).background(tint.copy(alpha = 0.14f), CircleShape),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(painterResource(device.platform.iconResource()), contentDescription = null,
+                        tint = tint, modifier = Modifier.size(MetoSpacing.xl))
+                }
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs)) {
+                    Text(displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                    Text(device.supportingLine(), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                if (device.isCurrent) CurrentDeviceBadge()
             }
-        },
-    )
+            if (!device.isCurrent) {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                    if (isRevoking) {
+                        MetoLoadingIndicator(size = MetoSpacing.xxl, modifier = Modifier.padding(MetoSpacing.sm))
+                    } else {
+                        SignOutAction(device = device, displayName = displayName, enabled = !isBusy, onAction = onAction)
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable

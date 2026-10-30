@@ -136,6 +136,45 @@ class MetoDatabaseMigrationTest {
     }
 
     @Test
+    fun upgradingFromVersion20KeepsStoredConversationsAndAddsTheGroupPreviewColumns() = runTest {
+        val driver = BundledSQLiteDriver()
+        val connection = driver.open(":memory:")
+        try {
+            connection.execSQL(
+                "CREATE TABLE `conversations` (`id` TEXT NOT NULL PRIMARY KEY, " +
+                    "`last_message_text` TEXT, `last_message_ciphertext` TEXT, " +
+                    "`last_message_is_encrypted` INTEGER NOT NULL DEFAULT 0)",
+            )
+            connection.execSQL(
+                "INSERT INTO `conversations` (`id`, `last_message_text`, `last_message_is_encrypted`) " +
+                    "VALUES ('chat-1', 'see you at eight', 0)",
+            )
+
+            MetoDatabaseMigrations.MIGRATION_20_21.migrate(connection)
+
+            assertEquals(20, MetoDatabaseMigrations.MIGRATION_20_21.startVersion)
+            assertEquals(MetoDatabase.VERSION, MetoDatabaseMigrations.MIGRATION_20_21.endVersion)
+            // Nothing is dropped, and a row cached before this step simply has no group preview.
+            assertEquals(
+                expected = "see you at eight",
+                actual = connection.textValue(
+                    "SELECT `last_message_text` FROM `conversations` WHERE `id` = 'chat-1'",
+                ),
+            )
+            assertEquals(
+                expected = 1,
+                actual = connection.intValue(
+                    "SELECT CASE WHEN `last_message_client_id` IS NULL AND `last_message_signature` IS NULL " +
+                        "AND `last_message_group_epoch` IS NULL THEN 1 ELSE 0 END " +
+                        "FROM `conversations` WHERE `id` = 'chat-1'",
+                ),
+            )
+        } finally {
+            connection.close()
+        }
+    }
+
+    @Test
     fun upgradingFromVersion19KeepsStoredConversationsAndAddsTheSealedPreviewColumns() = runTest {
         val driver = BundledSQLiteDriver()
         val connection = driver.open(":memory:")
@@ -152,7 +191,7 @@ class MetoDatabaseMigrationTest {
             MetoDatabaseMigrations.MIGRATION_19_20.migrate(connection)
 
             assertEquals(19, MetoDatabaseMigrations.MIGRATION_19_20.startVersion)
-            assertEquals(MetoDatabase.VERSION, MetoDatabaseMigrations.MIGRATION_19_20.endVersion)
+            assertEquals(20, MetoDatabaseMigrations.MIGRATION_19_20.endVersion)
             // The plaintext row is untouched: no ciphertext, and the flag stays false.
             assertEquals(
                 expected = "see you at eight",

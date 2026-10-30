@@ -64,6 +64,7 @@ class ConversationItemUiMapperTest {
     fun conversationWithoutMessagesShowsWhenItStarted() {
         val item = preview().map(online = setOf(jane.id))
 
+        assertEquals("jane", item.peerId)
         assertEquals("@jane", item.nickname)
         assertTrue(item.isOnline)
         assertNull(item.lastMessage)

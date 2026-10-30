@@ -3,6 +3,9 @@
 <resources>
     <string name="groups_title">Groups</string>
     <string name="groups_info_title">Group info</string>
+    <string name="groups_info_view_members">View all members</string>
+    <string name="groups_info_members_hint">See everyone, add friends and manage roles</string>
+    <string name="groups_info_members_hint_member">See everyone in this group</string>
     <string name="groups_info_unavailable">This group is no longer available.</string>
     <string name="groups_navigate_back">Back</string>
     <string name="groups_member_open">Open contact info</string>
@@ -93,4 +96,24 @@
     <string name="groups_error_mute_unknown">Couldn't change the notifications of this group.</string>
     <string name="groups_create_photo_description">Add a group photo</string>
     <string name="groups_selected_remove">Remove %1$s</string>
+    <string name="groups_preview_photo">Photo</string>
+    <string name="groups_preview_video">Video</string>
+    <string name="groups_preview_voice">Voice message</string>
+    <string name="groups_preview_audio">Audio</string>
+    <string name="groups_preview_document">Document</string>
+    <string name="groups_preview_location">Location</string>
+    <string name="groups_preview_sticker">Sticker</string>
+    <string name="groups_preview_poll">Poll</string>
+    <string name="groups_preview_group_activity">Group activity</string>
+    <string name="groups_preview_unsupported">Unsupported message</string>
+    <string name="groups_preview_deleted">Message deleted</string>
+    <string name="groups_preview_encrypted">Encrypted message</string>
+    <string name="groups_preview_unknown_sender">Unknown sender</string>
+    <string name="groups_search_open">Search groups</string>
+    <string name="groups_search_close">Close search</string>
+    <string name="groups_search_placeholder">Search groups</string>
+    <string name="groups_search_empty">No groups match your search.</string>
+    <string name="groups_search_offline">Only groups saved on this device are searched while offline.</string>
+    <string name="groups_search_failed">Could not search groups.</string>
+    <string name="groups_search_retry">Retry</string>
 </resources>

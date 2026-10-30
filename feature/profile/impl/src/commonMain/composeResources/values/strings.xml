@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--suppress SpellCheckingInspection -->
 <resources>
+    <string name="profile_shortcut_edit">Edit profile</string>
+    <string name="profile_shortcut_bio">Edit bio</string>
+    <string name="profile_shortcut_notifications">Notifications</string>
     <string name="profile_title">Profile</string>
     <string name="profile_action_sign_out">Log out</string>
     <string name="profile_action_sign_out_anyway">Log out anyway</string>
@@ -134,7 +137,18 @@
     <!-- Storage: the files this device downloaded from its conversations (ADR 0014). -->
     <string name="profile_storage_row">Storage and files</string>
     <string name="profile_storage_row_description">What this device keeps of your chats, and the space it takes.</string>
-    <string name="storage_title">Storage</string>
+    <string name="storage_title">Storage and files</string>
+    <string name="storage_used_label">Downloaded to this device</string>
+    <string name="storage_files_section">Downloaded files</string>
+    <string name="storage_types_section">By file type</string>
+    <string name="storage_filter_all">All</string>
+    <string name="storage_filter_photos">Photos</string>
+    <string name="storage_filter_videos">Videos</string>
+    <string name="storage_filter_audio">Audio</string>
+    <string name="storage_filter_documents">Documents</string>
+    <string name="storage_no_filter_results">No downloaded files of this type.</string>
+    <string name="storage_manage">Manage files</string>
+    <string name="storage_selection_hint">Select the files you want to remove from this device.</string>
     <string name="storage_back">Back</string>
     <string name="storage_select">Select files</string>
     <string name="storage_close_selection">Clear the selection</string>
@@ -172,19 +186,23 @@
     <string name="profile_export_data_subtitle_processing">Preparing your archive…</string>
     <string name="profile_export_data_subtitle_ready">Archive ready to download</string>
     <string name="profile_data_export_title">Export your data</string>
-    <string name="profile_data_export_description">Request a portable .zip archive containing your profile, friend connections, blocked accounts, conversations, messages, stickers, and 24-hour signed media links.</string>
-    <string name="profile_data_export_privacy_caption">Archives are generated asynchronously and remain available for 24 hours. You can request one export every 24 hours.</string>
-    <string name="profile_data_export_included_section">WHAT IS INCLUDED</string>
+    <string name="profile_data_export_hero_subtitle">A portable copy of your account data</string>
+    <string name="profile_data_export_included_summary">Profile, connections, messages and media</string>
+    <string name="profile_data_export_details_expanded">Expanded</string>
+    <string name="profile_data_export_details_collapsed">Collapsed</string>
+    <string name="profile_data_export_description">Request a portable .zip of your account data, conversations, and 24-hour media download links.</string>
+    <string name="profile_data_export_privacy_caption">Your archive is prepared in the background and stays available for 24 hours. You can request one every 24 hours.</string>
+    <string name="profile_data_export_included_section">What is included</string>
     <string name="profile_data_export_included_profile">Account identity, profile details, presence privacy, and notification preferences</string>
     <string name="profile_data_export_included_social">Friends, friend requests, and accounts you have blocked</string>
     <string name="profile_data_export_included_messages">Conversations, visible messages, reactions, stars, and poll votes</string>
     <string name="profile_data_export_included_media">Sticker packs and 24-hour signed download links for media</string>
-    <string name="profile_data_export_delivery_section">DELIVERY METHOD</string>
+    <string name="profile_data_export_delivery_section">Delivery method</string>
     <string name="profile_data_export_delivery_in_app_title">Download in app</string>
     <string name="profile_data_export_delivery_in_app_subtitle">Save the .zip archive directly to this device when ready</string>
     <string name="profile_data_export_delivery_email_title">Send link by email</string>
     <string name="profile_data_export_delivery_email_subtitle">Receive a 24-hour download link at your account email and download in app</string>
-    <string name="profile_data_export_status_section">LATEST EXPORT</string>
+    <string name="profile_data_export_status_section">Latest export</string>
     <string name="profile_data_export_status_pending">Queued — waiting for the export worker…</string>
     <string name="profile_data_export_status_processing">Packaging your data archive…</string>
     <string name="profile_data_export_status_ready">Ready to download</string>
@@ -217,6 +235,12 @@
         <item quantity="other">This device and %1$d others</item>
     </plurals>
     <string name="profile_devices_title">Devices</string>
+    <string name="profile_devices_overview_title">YOUR SESSIONS</string>
+    <string name="profile_devices_overview_hint">Review the devices signed in to your account and sign out any you do not recognize.</string>
+    <plurals name="profile_devices_overview_count">
+        <item quantity="one">%1$d device</item>
+        <item quantity="other">%1$d devices</item>
+    </plurals>
     <string name="profile_devices_current_section">THIS DEVICE</string>
     <string name="profile_devices_other_section">OTHER DEVICES</string>
     <string name="profile_devices_current_badge">This device</string>

@@ -37,7 +37,7 @@ public actual fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?) {
 public actual fun rememberDeviceSystemDarkTheme(): Boolean = isSystemInDarkTheme()
 
 @Composable
-internal actual fun rememberIsReduceMotionEnabled(): Boolean =
+internal actual fun rememberPlatformReduceMotion(): Boolean =
     runCatching {
         Toolkit.getDefaultToolkit().getDesktopProperty(WIN_DYNAMIC_WINDOW_PROPERTY) == false
     }.getOrDefault(false)

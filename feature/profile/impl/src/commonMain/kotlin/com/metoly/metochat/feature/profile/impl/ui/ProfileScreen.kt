@@ -15,12 +15,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ScaffoldDefaults
-import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -34,10 +31,13 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.LocalMetoToastState
-import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
+import com.metoly.metochat.core.designsystem.component.MetoGlassTitlePill
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -311,7 +311,6 @@ internal fun ProfileDestination(
  * (ADR 0036), theme (ADR 0035), notifications (ADR 0013) — the storage (ADR 0014) and devices
  * (ADR 0038) screens, and logging out.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ProfileScreen(
     state: ProfileUiState,
@@ -331,50 +330,57 @@ internal fun ProfileScreen(
     modifier: Modifier = Modifier,
 ) {
     val bottomBarInset = LocalMetoBottomBarInset.current
+    val profileBackdrop = rememberMetoBackdropState()
+    var topBarHeight by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val topBarInset = with(density) { topBarHeight.toDp() }
     Scaffold(
         modifier = modifier,
-        topBar = { TopAppBar(title = { Text(stringResource(Res.string.profile_title)) }) },
-        // The bottom inset is covered by Home's navigation bar (LocalMetoBottomBarInset).
+        // The floating navigation bar covers the bottom inset; only content clears it.
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Top),
     ) { innerPadding ->
-        val profileBackdrop = rememberMetoBackdropState()
-        // The page runs on under Home's floating glass bar, which blurs it; only the content keeps
-        // clear of the bar (R-UI: the inset is content padding, never a wall the page stops at).
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
-            // The page is the toast's backdrop (R-COMP-43): captured first, the toast drawn after it.
-        ProfilePage(
-            state = state,
-            onAction = onAction,
-            onOpenStorage = onOpenStorage,
-            onOpenDevices = onOpenDevices,
-            onOpenRetention = { onAction(ProfileAction.OpenRetentionClicked) },
-            onOpenKeyBackup = onOpenKeyBackup,
-            onOpenKeyRestore = onOpenKeyRestore,
-            onOpenDeviceLink = onOpenDeviceLink,
-            backupState = backupState,
-            onDeleteKeyBackup = onDeleteKeyBackup,
-            bottomBarInset = bottomBarInset,
-            modifier = Modifier.fillMaxSize().metoBackdropSource(profileBackdrop),
-        )
+            ProfilePage(
+                state = state,
+                onAction = onAction,
+                onOpenStorage = onOpenStorage,
+                onOpenDevices = onOpenDevices,
+                onOpenRetention = { onAction(ProfileAction.OpenRetentionClicked) },
+                onOpenKeyBackup = onOpenKeyBackup,
+                onOpenKeyRestore = onOpenKeyRestore,
+                onOpenDeviceLink = onOpenDeviceLink,
+                backupState = backupState,
+                onDeleteKeyBackup = onDeleteKeyBackup,
+                topBarInset = topBarInset,
+                bottomBarInset = bottomBarInset,
+                modifier = Modifier.fillMaxSize().metoBackdropSource(profileBackdrop),
+            )
             CompositionLocalProvider(LocalMetoBackdropState provides profileBackdrop) {
+                MetoGlassTitlePill(
+                    title = stringResource(Res.string.profile_title),
+                    modifier = Modifier.align(Alignment.TopCenter)
+                        .widthIn(max = MetoSpacing.formMaxWidth)
+                        .fillMaxWidth()
+                        .padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xs)
+                        .onSizeChanged { topBarHeight = it.height },
+                )
                 MetoToastHost(
                     state = toastState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
+                    modifier = Modifier.align(Alignment.BottomCenter)
                         .padding(bottom = bottomBarInset + MetoSpacing.md)
                         .padding(horizontal = MetoSpacing.lg),
                 )
             }
         }
     }
-            ProfileSheets(
-                state = state,
-                onAction = onAction,
-                onRequestNotificationPermission = onRequestNotificationPermission,
-                onOpenNotificationSettings = onOpenNotificationSettings,
-                canPromptForNotifications = canPromptForNotifications,
-                blockedUsersViewModel = blockedUsersViewModel,
-            )
+    ProfileSheets(
+        state = state,
+        onAction = onAction,
+        onRequestNotificationPermission = onRequestNotificationPermission,
+        onOpenNotificationSettings = onOpenNotificationSettings,
+        canPromptForNotifications = canPromptForNotifications,
+        blockedUsersViewModel = blockedUsersViewModel,
+    )
     if (state.isSignOutConfirmationVisible) {
         SignOutConfirmationDialog(
             pendingStickerBackupChanges = state.pendingStickerBackupChanges,
@@ -405,6 +411,7 @@ private fun ProfilePage(
     backupState: BackupState = BackupState.Unknown,
     onDeleteKeyBackup: () -> Unit = {},
     bottomBarInset: Dp,
+    topBarInset: Dp,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier) {
@@ -414,7 +421,7 @@ private fun ProfilePage(
                 .widthIn(max = MetoSpacing.formMaxWidth)
                 .fillMaxWidth()
                 .verticalScroll(rememberScrollState())
-                .padding(start = MetoSpacing.xl, top = MetoSpacing.xl, end = MetoSpacing.xl)
+                .padding(start = MetoSpacing.xl, top = topBarInset + MetoSpacing.lg, end = MetoSpacing.xl)
                 .padding(bottom = bottomBarInset + MetoSpacing.xl),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
@@ -426,7 +433,7 @@ private fun ProfilePage(
                 onAction = onAction,
                 onOpenStorage = onOpenStorage,
                 onOpenDevices = onOpenDevices,
-                onOpenRetention = { onAction(ProfileAction.OpenRetentionClicked) },
+                onOpenRetention = onOpenRetention,
                 onOpenKeyBackup = onOpenKeyBackup,
                 onOpenKeyRestore = onOpenKeyRestore,
                 onOpenDeviceLink = onOpenDeviceLink,
@@ -440,7 +447,7 @@ private fun ProfilePage(
                 status = state.stickerBackupStatus,
                 onSyncNow = { onAction(ProfileAction.SyncStickerBackupClicked) },
             )
-            MetoPrimaryButton(
+            MetoSecondaryButton(
                 text = stringResource(Res.string.profile_action_sign_out),
                 onClick = { onAction(ProfileAction.SignOutClicked) },
                 enabled = !state.isDeletingAccount,
