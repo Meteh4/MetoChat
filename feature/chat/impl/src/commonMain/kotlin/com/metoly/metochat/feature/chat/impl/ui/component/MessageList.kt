@@ -31,10 +31,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -390,14 +392,18 @@ private const val NEW_MESSAGES_RULE_ALPHA = 0.4f
  * The line between what the reader has seen and what arrived while they were reading further up —
  * the rows the jump-to-latest button counts, marked where they start.
  *
- * It folds away instead of being removed: the row stays in the list as long as the anchor does, so
- * reaching the bottom (where there is nothing left to point at) slides the rows that follow it
- * rather than re-keying them. Under reduce motion the row appears with a fade and no fold (R-MOT-8).
+ * A row that is inserted is composed already visible, which would push the list by the height of a
+ * line; this one is inserted collapsed and opened on the next frame, so the line folds out of the
+ * gap it is about to fill. When the reader reaches the bottom the anchor catches up and the row
+ * leaves, its neighbours sliding through `animateItem`. Under reduce motion both are fades and
+ * nothing folds (R-MOT-8).
  */
 @Composable
 private fun NewMessagesDivider(visible: Boolean, modifier: Modifier = Modifier) {
     val motion = MaterialTheme.motionScheme
     val reduceMotion = rememberMetoReduceMotion()
+    var opened by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { opened = true }
     val enter = if (reduceMotion) {
         fadeIn(motion.fastEffectsSpec())
     } else {
@@ -408,7 +414,7 @@ private fun NewMessagesDivider(visible: Boolean, modifier: Modifier = Modifier) 
     } else {
         shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec())
     }
-    AnimatedVisibility(visible = visible, enter = enter, exit = exit, modifier = modifier) {
+    AnimatedVisibility(visible = visible && opened, enter = enter, exit = exit, modifier = modifier) {
         NewMessagesRule()
     }
 }

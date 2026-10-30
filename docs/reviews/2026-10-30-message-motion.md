@@ -219,10 +219,11 @@ targets for a chat bubble.
   (`seenNewestKey`, already carried for the badge), so `MessageList` inserts one extra `LazyColumn`
   row at the anchor's index — keyed, its own content type, no `ChatItemUi` and no mapper change. It
   exists only when the anchor is not itself the newest row, so the jump button (which scrolls to
-  index 0) still lands on the newest message; and when the reader reaches the bottom it *folds*
-  (`expandVertically`/`shrinkVertically` over `fastSpatialSpec`) instead of being removed, so the
-  rows below it slide rather than jump. One anchor, two readers of it: the badge counts, the line
-  points.
+  index 0) still lands on the newest message. A row that is inserted is composed already visible,
+  which would push the list by the height of a line, so this one is inserted collapsed and opened on
+  the next frame — it folds out of the gap it is about to fill (`expandVertically` over
+  `fastSpatialSpec`); at the bottom the anchor catches up, the row leaves, and its neighbours slide
+  through `animateItem`. One anchor, two readers of it: the badge counts, the line points.
 - **Why:** this is the only place in a chat where grabbing attention is the *point* — the user
   explicitly left the newest edge. Everywhere else motion stays quiet.
 - **Reduce motion:** the badge, the rolling number and the line's fold are fades (R-MOT-8).
