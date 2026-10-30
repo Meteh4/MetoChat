@@ -37,6 +37,7 @@ for (const name of [
   "20261121120000_group_key_delivery.sql",
   "20261122120000_group_message_acceptance.sql",
   "20261123120000_group_e2ee_state.sql",
+  "20261124120000_group_e2ee_rollout.sql",
 ]) {
   const path = fileURLToPath(
     new URL(`../../supabase/migrations/${name}`, import.meta.url),
@@ -281,5 +282,31 @@ await fails(
   ),
   "group_encryption_required",
 );
+
+// The rollout switch is server-side only: it returns the previous value and rotates the epoch.
+const rolloutBase = (await db.query("select group_sender_key_version as e from conversations where id=$1", [group]))
+  .rows[0].e;
+const wasEnabled = (await db.query("select set_group_e2ee_enabled($1,false)", [group])).rows[0]
+  .set_group_e2ee_enabled;
+assert.equal(wasEnabled, true);
+assert.equal(
+  (await db.query("select group_sender_key_version as e from conversations where id=$1", [group])).rows[0].e,
+  rolloutBase + 1,
+);
+const wasDisabled = (await db.query("select set_group_e2ee_enabled($1,true)", [group])).rows[0]
+  .set_group_e2ee_enabled;
+assert.equal(wasDisabled, false);
+const rolloutEpoch = (
+  await db.query("select group_sender_key_version as e from conversations where id=$1", [group])
+).rows[0].e;
+assert.equal(rolloutEpoch, rolloutBase + 2);
+// Repeating the same call is a no-op on the epoch, so a second rollout pass cannot churn keys.
+await db.query("select set_group_e2ee_enabled($1,true)", [group]);
+assert.equal(
+  (await db.query("select group_sender_key_version as e from conversations where id=$1", [group])).rows[0].e,
+  rolloutEpoch,
+);
+await fails(db.query("select set_group_e2ee_enabled($1,true)", [direct]), "conversation_not_found");
+await fails(db.query("select set_group_e2ee_enabled($1,null)", [group]), "invalid_group_message");
 
 console.log("Group message acceptance isolated PostgreSQL tests passed");

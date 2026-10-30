@@ -101,7 +101,11 @@ needed; an older row decodes with `null` markers and keeps the direct path.
 What is still missing before any group may be called encrypted: a group poll is refused (its ballot
 has no group design yet), attachments, edits, forward, search, notifications and the UI have no
 group path, `message_details` does not expose the signature/epoch columns (previews stay generic),
-and the repository-level group send has no automated test yet. None of this has run against the real
+and the repository-level group send has no automated test yet. The switch itself is
+`set_group_e2ee_enabled(group, enabled)` — callable only by the service role, so an app cannot opt a
+group in; it returns the previous value and rotates the key epoch only when the value actually
+changes, and it is deliberately not run by the migration, because enabling a group refuses plaintext
+from every client that has not updated yet. None of this has run against the real
 Supabase project or the Android/iOS/Desktop crypto providers.
 
 Text, replies, edits, locations, stickers, attachments, previews, local search, rich notifications,
