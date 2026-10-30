@@ -4,6 +4,7 @@ package com.metoly.metochat.feature.profile.impl.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -13,6 +14,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import com.metoly.metochat.core.designsystem.component.MetoAlertDialog
@@ -20,6 +22,9 @@ import com.metoly.metochat.core.designsystem.component.MetoDialogAction
 import com.metoly.metochat.core.designsystem.component.MetoDisclosureRow
 import com.metoly.metochat.core.domain.message.repository.BackupState
 import com.metoly.metochat.core.designsystem.component.MetoEditableAvatar
+import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
+import com.metoly.metochat.core.designsystem.component.MetoLabeledIconButton
+import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -63,6 +68,9 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_section_bio_em
 import com.metoly.metochat.feature.profile.impl.resources.profile_section_details
 import com.metoly.metochat.feature.profile.impl.resources.profile_section_details_description
 import com.metoly.metochat.feature.profile.impl.resources.profile_section_notifications_description
+import com.metoly.metochat.feature.profile.impl.resources.profile_shortcut_bio
+import com.metoly.metochat.feature.profile.impl.resources.profile_shortcut_edit
+import com.metoly.metochat.feature.profile.impl.resources.profile_shortcut_notifications
 import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_body
 import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_sign_out_sticker_warning
@@ -81,36 +89,86 @@ import kotlin.time.Clock
  */
 @Composable
 internal fun ProfileHeader(state: ProfileUiState, onAction: (ProfileAction) -> Unit, modifier: Modifier = Modifier) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
-    ) {
-        MetoEditableAvatar(
-            onEditClick = { onAction(ProfileAction.EditPhotoClicked) },
-            editContentDescription = stringResource(Res.string.profile_avatar_edit),
-            isBusy = state.isAvatarUpdating,
-        ) { size ->
-            MetoAvatar(imageUrl = state.avatarUrl, contentDescription = null, size = size, userId = state.userId)
-        }
-        Spacer(Modifier.height(MetoSpacing.sm))
-        state.nickname?.let { Text(text = it, style = MaterialTheme.typography.titleLarge) }
-        state.fullName?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
-            )
-        }
-        state.email?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+    val accent = MetoSettingColors.Profile
+    val fullName = state.fullName?.takeIf { it.isNotBlank() }
+    val nickname = state.nickname?.takeIf { it.isNotBlank() }
+    val canEdit = !state.isSigningOut && !state.isDeletingAccount
+    MetoGlassSurface(modifier = modifier.fillMaxWidth(), tint = accent.copy(alpha = 0.035f)) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.xl),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+        ) {
+            MetoEditableAvatar(
+                onEditClick = { onAction(ProfileAction.EditPhotoClicked) },
+                editContentDescription = stringResource(Res.string.profile_avatar_edit),
+                enabled = canEdit,
+                isBusy = state.isAvatarUpdating,
+            ) { size ->
+                MetoAvatar(imageUrl = state.avatarUrl, contentDescription = null, size = size, userId = state.userId)
+            }
+            Spacer(Modifier.height(MetoSpacing.sm))
+            (fullName ?: nickname)?.let { name ->
+                Text(
+                    text = name,
+                    style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.Center,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (fullName != null && nickname != null) {
+                Text(
+                    text = nickname,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            state.email?.takeIf { it.isNotBlank() }?.let { email ->
+                Text(
+                    text = email,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Spacer(Modifier.height(MetoSpacing.md))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+                verticalAlignment = Alignment.Top,
+            ) {
+                MetoLabeledIconButton(
+                    icon = MetoIcons.Badge,
+                    label = stringResource(Res.string.profile_shortcut_edit),
+                    tint = accent,
+                    onClick = { onAction(ProfileAction.OpenDetailsClicked) },
+                    enabled = canEdit,
+                    modifier = Modifier.weight(1f),
+                )
+                MetoLabeledIconButton(
+                    icon = MetoIcons.Notes,
+                    label = stringResource(Res.string.profile_shortcut_bio),
+                    tint = accent,
+                    onClick = { onAction(ProfileAction.OpenBioClicked) },
+                    enabled = canEdit,
+                    modifier = Modifier.weight(1f),
+                )
+                MetoLabeledIconButton(
+                    icon = MetoIcons.Notifications,
+                    label = stringResource(Res.string.profile_shortcut_notifications),
+                    tint = MetoSettingColors.Storage,
+                    onClick = { onAction(ProfileAction.OpenNotificationsClicked) },
+                    enabled = canEdit,
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
     }
 }
@@ -289,15 +347,10 @@ internal fun ProfileSettingsGroup(
     }
 }
 
-/** The quiet label over a group of tiles, as the notification settings were labeled before. */
+/** The same section heading used by the rest of the settings surfaces. */
 @Composable
 private fun ProfileGroupCaption(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.titleSmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(start = MetoSpacing.xs),
-    )
+    MetoSectionCaption(title = text)
 }
 
 /** The title and the one line under it that every profile sheet opens with. */
