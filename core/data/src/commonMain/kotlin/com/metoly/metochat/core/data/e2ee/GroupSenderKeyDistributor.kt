@@ -23,7 +23,11 @@ import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
 internal sealed interface GroupSenderKeyPublication {
 
     /** The epoch key exists locally, with the signing private key needed to send. */
-    data class Ready(val epoch: Long, val material: GroupSenderKeyMaterial) : GroupSenderKeyPublication
+    data class Ready(
+        val epoch: Long,
+        val senderKeyId: String,
+        val material: GroupSenderKeyMaterial,
+    ) : GroupSenderKeyPublication
 
     /** Membership changed under us; the caller must take a fresh snapshot and start again. */
     data class StaleEpoch(val observedEpoch: Long) : GroupSenderKeyPublication
@@ -105,7 +109,7 @@ internal class GroupSenderKeyDistributor(
 
         store.read(groupId, epoch, selfId, identity.keyId)
             ?.takeIf { it.signingPrivateKey != null }
-            ?.let { return GroupSenderKeyPublication.Ready(epoch, it) }
+            ?.let { return GroupSenderKeyPublication.Ready(epoch, identity.keyId, it) }
 
         val signing = runCatching { signatures.generateKeyPair() }.getOrNull()
             ?: return GroupSenderKeyPublication.Failed
@@ -125,13 +129,13 @@ internal class GroupSenderKeyDistributor(
                 RemoteErrorCodes.GROUP_E2EE_STALE_EPOCH -> GroupSenderKeyPublication.StaleEpoch(epoch)
                 RemoteErrorCodes.GROUP_E2EE_ALREADY_PUBLISHED ->
                     recoverSelf(groupId, epoch, selfId, identity.publicKey, identity.keyId)
-                        ?.let { GroupSenderKeyPublication.Ready(epoch, it) }
+                        ?.let { GroupSenderKeyPublication.Ready(epoch, identity.keyId, it) }
                         ?: GroupSenderKeyPublication.AlreadyPublished
                 else -> GroupSenderKeyPublication.Failed
             }
         }
         store.write(groupId, epoch, selfId, identity.keyId, material)
-        return GroupSenderKeyPublication.Ready(epoch, material)
+        return GroupSenderKeyPublication.Ready(epoch, identity.keyId, material)
     }
 
     /**

@@ -24,6 +24,11 @@ internal class SupabaseGroupKeyRemoteDataSource(private val supabase: SupabaseCl
         })
     }
 
+    override suspend fun fetchState(groupId: String): GroupEncryptionStateDto? =
+        supabase.postgrest.rpc("get_group_e2ee_state", buildJsonObject { put("p_group_id", groupId) })
+            .decodeList<GroupEncryptionStateDto>()
+            .singleOrNull()
+
     override suspend fun fetchDeliveries(groupId: String, epoch: Int): List<GroupKeyDeliveryDto> =
         supabase.postgrest.rpc("get_group_key_deliveries", buildJsonObject {
             put("p_group_id", groupId)

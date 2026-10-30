@@ -7,6 +7,7 @@ import com.metoly.metochat.core.crypto.InMemoryCryptoKeyStore
 import com.metoly.metochat.core.domain.group.GroupSenderKeyEnvelopeCodec
 import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryWriteDto
+import com.metoly.metochat.core.network.e2ee.GroupEncryptionStateDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.GroupKeySnapshotMemberDto
 import kotlin.test.Test
@@ -178,6 +179,9 @@ class GroupMessageCipherSessionTest {
         }
 
         /** Returns the copies addressed to the account currently acting, like the real RPC. */
+        override suspend fun fetchState(groupId: String): GroupEncryptionStateDto =
+            GroupEncryptionStateDto(enabled = false, epoch = snapshot.firstOrNull()?.epoch ?: 1)
+
         override suspend fun fetchDeliveries(groupId: String, epoch: Int): List<GroupKeyDeliveryDto> =
             deliveries.filter { it.first == viewer }.map { it.second }
     }

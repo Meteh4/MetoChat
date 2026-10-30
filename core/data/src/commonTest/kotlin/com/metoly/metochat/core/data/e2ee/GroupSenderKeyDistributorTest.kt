@@ -11,6 +11,7 @@ import com.metoly.metochat.core.domain.group.GroupSenderKeyEnvelopeCodec
 import com.metoly.metochat.core.domain.group.GroupSenderKeyMaterial
 import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyDeliveryWriteDto
+import com.metoly.metochat.core.network.e2ee.GroupEncryptionStateDto
 import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.GroupKeySnapshotMemberDto
 import kotlin.test.Test
@@ -194,6 +195,9 @@ class GroupSenderKeyDistributorTest {
                 this.deliveries += it.recipientId to GroupKeyDeliveryDto(ALICE, it.ciphertext, it.nonce, it.senderKeyId)
             }
         }
+
+        override suspend fun fetchState(groupId: String): GroupEncryptionStateDto =
+            GroupEncryptionStateDto(enabled = false, epoch = snapshot.firstOrNull()?.epoch ?: 1)
 
         override suspend fun fetchDeliveries(groupId: String, epoch: Int): List<GroupKeyDeliveryDto> =
             deliveries.map { it.second }

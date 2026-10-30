@@ -30,7 +30,11 @@ internal enum class GroupMessageRefusal {
 
 /** The result of sealing one group message; only [Sealed] may reach the server. */
 internal sealed interface GroupMessageSeal {
-    data class Sealed(val epoch: Long, val message: EncryptedGroupMessage) : GroupMessageSeal
+    data class Sealed(
+        val epoch: Long,
+        val senderKeyId: String,
+        val message: EncryptedGroupMessage,
+    ) : GroupMessageSeal
 
     data class Refused(val reason: GroupMessageRefusal) : GroupMessageSeal
 }
@@ -71,7 +75,7 @@ internal class GroupMessageCipherSession(
                     publication.material.encryptionKey,
                     signingPrivateKey,
                 ) ?: return refuse(GroupMessageRefusal.FAILED)
-                GroupMessageSeal.Sealed(publication.epoch, sealed)
+                GroupMessageSeal.Sealed(publication.epoch, publication.senderKeyId, sealed)
             }
             is GroupSenderKeyPublication.StaleEpoch -> refuse(GroupMessageRefusal.STALE_EPOCH)
             GroupSenderKeyPublication.NotAMember -> refuse(GroupMessageRefusal.NOT_A_MEMBER)

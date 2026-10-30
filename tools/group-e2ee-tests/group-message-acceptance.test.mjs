@@ -36,6 +36,7 @@ create table public.messages(
 for (const name of [
   "20261121120000_group_key_delivery.sql",
   "20261122120000_group_message_acceptance.sql",
+  "20261123120000_group_e2ee_state.sql",
 ]) {
   const path = fileURLToPath(
     new URL(`../../supabase/migrations/${name}`, import.meta.url),
@@ -221,6 +222,18 @@ await fails(
   sendGroup("00000000-0000-0000-0000-000000000013"),
   "conversation_not_found",
 );
+
+// The client can read the rollout flag and the epoch without seeing foreign groups.
+await as(alice);
+const state = (await db.query("select * from get_group_e2ee_state($1)", [group])).rows[0];
+assert.equal(state.enabled, true);
+assert.equal(state.epoch, epoch);
+assert.equal((await db.query("select * from get_group_e2ee_state($1)", [direct])).rows.length, 0);
+await as(bob);
+assert.equal((await db.query("select * from get_group_e2ee_state($1)", [group])).rows.length, 1);
+await as("77777777-7777-7777-7777-777777777777");
+assert.equal((await db.query("select * from get_group_e2ee_state($1)", [group])).rows.length, 0);
+await as(alice);
 
 // A membership change rotates the epoch, so the previously published batch no longer sends.
 await as(alice);

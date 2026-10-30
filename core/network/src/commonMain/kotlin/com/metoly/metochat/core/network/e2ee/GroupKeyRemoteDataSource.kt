@@ -31,6 +31,16 @@ public data class GroupKeyDeliveryDto(
     @SerialName("sender_key_id") val senderKeyId: String,
 )
 
+/**
+ * Server-side rollout state of one group (ADR 0057). `enabled` is false for every group until the
+ * cutover migration flips it; `epoch` is the current membership epoch.
+ */
+@Serializable
+public data class GroupEncryptionStateDto(
+    val enabled: Boolean,
+    val epoch: Int,
+)
+
 /** RPC transport only; does not enable or authenticate group encryption (ADR 0057). */
 public interface GroupKeyRemoteDataSource {
     /** Null member keys remain in the snapshot so a client can fail closed. */
@@ -41,4 +51,7 @@ public interface GroupKeyRemoteDataSource {
 
     /** Fetch only the current account's deliveries for an epoch. */
     public suspend fun fetchDeliveries(groupId: String, epoch: Int): List<GroupKeyDeliveryDto>
+
+    /** Null when the group does not exist, is not a group, or is not one of the caller's. */
+    public suspend fun fetchState(groupId: String): GroupEncryptionStateDto?
 }
