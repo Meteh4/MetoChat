@@ -188,7 +188,7 @@ private fun GroupRow(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
             ) {
-                if (message.kind != MessageKind.System) {
+                if (message.kind != MessageKind.System && !group.isLastMessageMine) {
                     val avatarSize = with(LocalDensity.current) { MaterialTheme.typography.bodyMedium.fontSize.toDp() }
                     MetoAvatar(
                         imageUrl = group.senderAvatarUrl,
