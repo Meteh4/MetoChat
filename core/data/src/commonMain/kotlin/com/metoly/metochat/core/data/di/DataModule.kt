@@ -169,19 +169,23 @@ public val dataModule: Module = module {
     single<GroupMemberKeyPins> { PersistentGroupMemberKeyPins(keyStore = get()) }
     single<GroupSenderKeyEnvelopes> { GroupSenderKeyEnvelopeCodec(crypto = get()) }
     single {
+        // The owner is resolved here, in the definition, and only read later: a `get()` inside the
+        // callback would run outside the module's scope.
+        val owner = get<LocalDataOwner>()
         GroupSenderKeyDistributor(
             crypto = get(),
             remote = get(),
             store = get(),
             pins = get(),
             envelopes = get(),
-            selfUserId = { get<LocalDataOwner>().userId.value },
+            selfUserId = { owner.userId.value },
         )
     }
     single {
+        val owner = get<LocalDataOwner>()
         GroupMessageCipherSession(
             distributor = get(),
-            selfUserId = { get<LocalDataOwner>().userId.value },
+            selfUserId = { owner.userId.value },
         )
     }
     single { GroupEncryptionGate(remote = get()) }
