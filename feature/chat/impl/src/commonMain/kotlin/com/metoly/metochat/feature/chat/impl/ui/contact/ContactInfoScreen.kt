@@ -5,6 +5,7 @@ package com.metoly.metochat.feature.chat.impl.ui.contact
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -13,27 +14,33 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalClipboard
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.text.style.TextAlign
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
+import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
+import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
+import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
+import com.metoly.metochat.core.designsystem.component.MetoGlassTitlePill
 import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicator
+import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
 import com.metoly.metochat.core.designsystem.component.MetoToastHost
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
@@ -48,6 +55,7 @@ import com.metoly.metochat.core.ui.clipboard.plainTextClipEntry
 import com.metoly.metochat.core.ui.clipboard.showsSystemCopyConfirmation
 import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_contact_chat_settings_caption
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_copy_username
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_more_options
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_report
@@ -119,7 +127,6 @@ internal fun ContactInfoDestination(
  * language. The screen's own toasts show over it; its dialogs and sheets are composed only while
  * open (ADR 0017).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun ContactInfoScreen(
     state: ContactInfoUi,
@@ -128,43 +135,58 @@ internal fun ContactInfoScreen(
     navigation: ContactInfoNavigation,
     modifier: Modifier = Modifier,
 ) {
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(Res.string.chat_contact_title)) },
-                navigationIcon = {
-                    IconButton(onClick = navigation.onBack) {
-                        Icon(
-                            painter = painterResource(MetoIcons.ArrowBack),
-                            contentDescription = stringResource(Res.string.chat_navigate_back),
-                        )
-                    }
-                },
-                actions = { if (state.profile != null) ContactOptionsMenu(state, onAction) },
-            )
-        },
-    ) { innerPadding ->
-        val backdrop = rememberMetoBackdropState()
+    val backdrop = rememberMetoBackdropState()
+    var topBarHeight by remember { mutableIntStateOf(0) }
+    val density = LocalDensity.current
+    val topInset = with(density) { topBarHeight.toDp() }
+    Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
         Box(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
             ContactInfoPage(
                 state = state,
                 onAction = onAction,
                 navigation = navigation,
+                topInset = topInset,
                 modifier = Modifier.fillMaxSize().metoBackdropSource(backdrop),
             )
             CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
+                ContactInfoTopBar(
+                    state = state,
+                    onAction = onAction,
+                    onBack = navigation.onBack,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                        .widthIn(max = MetoSpacing.formMaxWidth)
+                        .onSizeChanged { topBarHeight = it.height },
+                )
                 MetoToastHost(
                     state = toastState,
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .padding(bottom = MetoSpacing.md)
-                        .padding(horizontal = MetoSpacing.lg),
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .padding(bottom = MetoSpacing.md, start = MetoSpacing.lg, end = MetoSpacing.lg),
                 )
             }
         }
     }
     ContactInfoOverlays(state = state, onAction = onAction)
+}
+
+/** Floating chrome follows the rest of the conversation's detail screens. */
+@Composable
+private fun ContactInfoTopBar(
+    state: ContactInfoUi,
+    onAction: (ContactInfoAction) -> Unit,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MetoGlassIconButton(onClick = onBack, tint = MetoGlassDefaults.chromeTint) {
+            Icon(painterResource(MetoIcons.ArrowBack), contentDescription = stringResource(Res.string.chat_navigate_back))
+        }
+        MetoGlassTitlePill(title = stringResource(Res.string.chat_contact_title), modifier = Modifier.weight(1f))
+        if (state.profile != null) ContactOptionsMenu(state, onAction)
+    }
 }
 
 /** The overflow menu: copy the handle, report. */
@@ -174,7 +196,7 @@ private fun ContactOptionsMenu(state: ContactInfoUi, onAction: (ContactInfoActio
     // Resolved here: the menu's content is not composable.
     val reportLabel = stringResource(Res.string.chat_contact_report, state.profile?.handle.orEmpty())
     Box {
-        IconButton(onClick = { isOpen = true }) {
+        MetoGlassIconButton(onClick = { isOpen = true }, tint = MetoGlassDefaults.chromeTint) {
             Icon(
                 painter = painterResource(MetoIcons.MoreVert),
                 contentDescription = stringResource(Res.string.chat_contact_more_options),
@@ -199,6 +221,7 @@ private fun ContactInfoPage(
     state: ContactInfoUi,
     onAction: (ContactInfoAction) -> Unit,
     navigation: ContactInfoNavigation,
+    topInset: Dp,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier) {
@@ -210,7 +233,7 @@ private fun ContactInfoPage(
                 textAlign = TextAlign.Center,
                 modifier = Modifier.align(Alignment.Center).padding(MetoSpacing.xl),
             )
-            else -> ContactInfoSections(state, onAction, navigation)
+            else -> ContactInfoSections(state, onAction, navigation, topInset)
         }
     }
 }
@@ -220,6 +243,7 @@ private fun ContactInfoSections(
     state: ContactInfoUi,
     onAction: (ContactInfoAction) -> Unit,
     navigation: ContactInfoNavigation,
+    topInset: Dp,
 ) {
     val conversationId = state.conversationId
     Column(
@@ -227,21 +251,30 @@ private fun ContactInfoSections(
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = MetoSpacing.xl)
-            .padding(top = MetoSpacing.lg, bottom = MetoSpacing.xxl),
+            .padding(top = topInset + MetoSpacing.lg, bottom = MetoSpacing.xxl),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Column(
             modifier = Modifier.widthIn(max = MetoSpacing.formMaxWidth).fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.xl),
         ) {
-            ContactHeader(
-                profile = state.profile,
-                isOnline = state.isOnline,
-                presenceStatus = state.presenceStatus,
-                ownPresenceRestriction = state.ownPresenceRestriction,
-                onOpenAvatar = { onAction(ContactInfoAction.OpenAvatar) },
-            )
-            ContactQuickActions(state = state, onAction = onAction)
+            MetoGlassSurface(modifier = Modifier.fillMaxWidth(), tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.035f)) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.xl),
+                    verticalArrangement = Arrangement.spacedBy(MetoSpacing.lg),
+                ) {
+                    ContactHeader(
+                        profile = state.profile,
+                        isOnline = state.isOnline,
+                        presenceStatus = state.presenceStatus,
+                        ownPresenceRestriction = state.ownPresenceRestriction,
+                        onOpenAvatar = { onAction(ContactInfoAction.OpenAvatar) },
+                    )
+                    if (conversationId != null || state.relationship == RelationshipUi.Friends) {
+                        ContactQuickActions(state = state, onAction = onAction)
+                    }
+                }
+            }
             if (conversationId != null) {
                 ContactSharedSection(
                     media = state.media,
@@ -251,12 +284,15 @@ private fun ContactInfoSections(
                     },
                     onOpenStarred = navigation.onOpenStarred,
                 )
-                ContactNotificationsTile(
-                    muteEnd = state.muteEnd,
-                    enabled = state.busy == null,
-                    onUnmute = { onAction(ContactInfoAction.Unmute) },
-                    onMuteFor = { duration -> onAction(ContactInfoAction.MuteFor(duration)) },
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+                    MetoSectionCaption(stringResource(Res.string.chat_contact_chat_settings_caption))
+                    ContactNotificationsTile(
+                        muteEnd = state.muteEnd,
+                        enabled = state.busy == null,
+                        onUnmute = { onAction(ContactInfoAction.Unmute) },
+                        onMuteFor = { duration -> onAction(ContactInfoAction.MuteFor(duration)) },
+                    )
+                }
             }
             ContactGroupsSection(groups = state.groupsInCommon, onOpenGroup = navigation.onOpenConversation)
             ContactFriendshipSection(state = state, onAction = onAction)

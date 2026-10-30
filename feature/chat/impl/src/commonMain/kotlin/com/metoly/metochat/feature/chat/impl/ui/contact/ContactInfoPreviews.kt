@@ -7,6 +7,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.ui.time.PresenceStatusLabel
+import kotlinx.collections.immutable.persistentListOf
 
 private val PreviewContactProfile = ContactProfileUi(
     userId = "user-ayse",
@@ -77,6 +78,62 @@ private fun ContactInfoHiddenPresenceDarkPreview() {
                 conversationId = "conv-ayse",
                 relationship = RelationshipUi.None,
             ),
+            toastState = MetoToastState(),
+            onAction = {},
+            navigation = NoOpContactNavigation,
+        )
+    }
+}
+
+/** A populated, muted conversation with video and groups in common. */
+@Preview
+@Composable
+private fun ContactInfoSharedMediaPreview() {
+    MetoChatTheme(darkTheme = true) {
+        ContactInfoScreen(
+            state = ContactInfoUi(
+                profile = PreviewContactProfile,
+                conversationId = "conv-ayse",
+                relationship = RelationshipUi.Friends,
+                muteEnd = MuteEndUi.Forever,
+                media = ContactMediaUi(
+                    isLoaded = true,
+                    count = 3,
+                    recent = persistentListOf(
+                        ContactMediaThumbUi("photo", 0, null, isVideo = false),
+                        ContactMediaThumbUi("video", 0, null, isVideo = true),
+                        ContactMediaThumbUi("photo-two", 0, null, isVideo = false),
+                    ),
+                ),
+                groupsInCommon = persistentListOf(CommonGroupUi("group", "Weekend plans", null, 5)),
+            ),
+            toastState = MetoToastState(),
+            onAction = {},
+            navigation = NoOpContactNavigation,
+        )
+    }
+}
+
+/** A profile without an existing chat does not show chat-only actions or sections. */
+@Preview
+@Composable
+private fun ContactInfoNoChatPreview() {
+    MetoChatTheme(darkTheme = false) {
+        ContactInfoScreen(
+            state = ContactInfoUi(profile = PreviewContactProfile, relationship = RelationshipUi.None),
+            toastState = MetoToastState(),
+            onAction = {},
+            navigation = NoOpContactNavigation,
+        )
+    }
+}
+
+@Preview
+@Composable
+private fun ContactInfoUnavailablePreview() {
+    MetoChatTheme(darkTheme = false) {
+        ContactInfoScreen(
+            state = ContactInfoUi(isUnavailable = true),
             toastState = MetoToastState(),
             onAction = {},
             navigation = NoOpContactNavigation,

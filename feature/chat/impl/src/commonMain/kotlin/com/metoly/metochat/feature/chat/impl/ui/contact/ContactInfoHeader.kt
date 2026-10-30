@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.contact
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -12,7 +13,9 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -22,7 +25,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -68,14 +75,29 @@ internal fun ContactHeader(
     ) {
         val openLabel = stringResource(Res.string.chat_contact_avatar_open)
         val canOpen = profile?.avatarUrl != null
-        MetoAvatar(
-            imageUrl = profile?.avatarUrl,
-            userId = profile?.userId,
-            contentDescription = null,
-            size = HeaderAvatarSize,
-            isOnline = if (profile == null) null else isOnline,
-            modifier = Modifier
-                .clickable(
+        val glowColor = MaterialTheme.colorScheme.primary
+        Box(
+            modifier = Modifier.size(HeaderAvatarSize).drawBehind {
+                val radius = size.minDimension * 0.8f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(glowColor.copy(alpha = 0.24f), Color.Transparent),
+                        center = center,
+                        radius = radius,
+                    ),
+                    radius = radius,
+                    center = center,
+                )
+            },
+            contentAlignment = Alignment.Center,
+        ) {
+            MetoAvatar(
+                imageUrl = profile?.avatarUrl,
+                userId = profile?.userId,
+                contentDescription = null,
+                size = HeaderAvatarSize,
+                isOnline = if (profile == null) null else isOnline,
+                modifier = Modifier.clickable(
                     enabled = canOpen,
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -83,7 +105,8 @@ internal fun ContactHeader(
                     role = Role.Button,
                     onClick = onOpenAvatar,
                 ),
-        )
+            )
+        }
         Spacer(Modifier.height(MetoSpacing.sm))
         if (profile == null) {
             MetoShimmer(
@@ -109,7 +132,14 @@ private fun ContactIdentity(
     presenceStatus: PresenceStatusLabel? = null,
     ownPresenceRestriction: OwnPresenceRestrictionUi? = null,
 ) {
-    Text(text = profile.title, style = MaterialTheme.typography.titleLarge, textAlign = TextAlign.Center)
+    Text(
+        text = profile.title,
+        style = MaterialTheme.typography.headlineSmall,
+        fontWeight = FontWeight.SemiBold,
+        textAlign = TextAlign.Center,
+        maxLines = 2,
+        overflow = TextOverflow.Ellipsis,
+    )
     if (profile.displayName != null) {
         Text(
             text = profile.handle,
@@ -121,20 +151,23 @@ private fun ContactIdentity(
     }
     val effectivePresence = presenceStatus ?: if (isOnline) PresenceStatusLabel.Online else null
     when {
-        effectivePresence != null -> Text(
-            text = when (effectivePresence) {
-                PresenceStatusLabel.Online -> stringResource(Res.string.chat_status_online)
-                else -> effectivePresence.asString()
-            },
-            style = MaterialTheme.typography.labelLarge,
-            color = if (effectivePresence is PresenceStatusLabel.Online) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.onSurfaceVariant
-            },
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
+        effectivePresence != null -> {
+            val isOnlineNow = effectivePresence is PresenceStatusLabel.Online
+            val presenceColor = if (isOnlineNow) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+            Box(modifier = Modifier.background(presenceColor.copy(alpha = 0.09f), CircleShape)) {
+                Text(
+                    text = when (effectivePresence) {
+                        PresenceStatusLabel.Online -> stringResource(Res.string.chat_status_online)
+                        else -> effectivePresence.asString()
+                    },
+                    style = MaterialTheme.typography.labelLarge,
+                    color = presenceColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
+                )
+            }
+        }
         ownPresenceRestriction != null -> Text(
             text = when (ownPresenceRestriction) {
                 OwnPresenceRestrictionUi.HiddenBecauseNobody ->
@@ -189,7 +222,7 @@ internal fun ContactQuickActions(
                 tint = MaterialTheme.colorScheme.primary,
                 onClick = { onAction(ContactInfoAction.Message) },
                 enabled = state.busy == null,
-                modifier = Modifier.width(ActionWidth),
+                modifier = Modifier.weight(1f),
             )
         }
         if (hasChat) {
@@ -198,9 +231,9 @@ internal fun ContactQuickActions(
                 label = stringResource(Res.string.chat_contact_action_search),
                 tint = MetoAttachmentColors.Document,
                 onClick = { onAction(ContactInfoAction.SearchInChat) },
-                modifier = Modifier.width(ActionWidth),
+                modifier = Modifier.weight(1f),
             )
-            Box {
+            Box(modifier = Modifier.weight(1f)) {
                 MetoLabeledIconButton(
                     icon = if (state.isMuted) MetoIcons.NotificationsOff else MetoIcons.Notifications,
                     label = stringResource(
@@ -210,7 +243,7 @@ internal fun ContactQuickActions(
                     onClick = { if (state.isMuted) onAction(ContactInfoAction.Unmute) else isMuteMenuOpen = true },
                     enabled = state.busy != ContactBusy.Mute,
                     selected = state.isMuted,
-                    modifier = Modifier.width(ActionWidth),
+                    modifier = Modifier.fillMaxWidth(),
                 )
                 ContactMuteDurationMenu(
                     expanded = isMuteMenuOpen,
@@ -226,5 +259,4 @@ internal fun ContactQuickActions(
 private val HeaderAvatarSize = 144.dp
 private val NamePlaceholderWidth = 160.dp
 private val NamePlaceholderHeight = 24.dp
-private val ActionWidth = 88.dp
 private const val BIO_MAX_LINES = 4

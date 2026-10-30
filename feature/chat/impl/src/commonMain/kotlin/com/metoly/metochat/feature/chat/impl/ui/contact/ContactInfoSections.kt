@@ -8,6 +8,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.size
@@ -31,6 +33,8 @@ import coil3.compose.AsyncImage
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.component.MetoDisclosureRow
 import com.metoly.metochat.core.designsystem.component.MetoGlassToggle
+import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
+import com.metoly.metochat.core.designsystem.component.MetoIconDisc
 import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
 import com.metoly.metochat.core.designsystem.component.MetoSettingTile
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -94,7 +98,9 @@ internal fun ContactSharedSection(
             },
         )
         if (media.recent.isNotEmpty()) {
-            RecentMediaStrip(items = media.recent, onOpen = onOpenMediaItem)
+            MetoGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                RecentMediaStrip(items = media.recent, onOpen = onOpenMediaItem)
+            }
         }
         MetoDisclosureRow(
             title = stringResource(Res.string.chat_contact_starred_title),
@@ -113,7 +119,7 @@ private fun RecentMediaStrip(items: ImmutableList<ContactMediaThumbUi>, onOpen: 
     LazyRow(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-        contentPadding = PaddingValues(horizontal = MetoSpacing.xs),
+        contentPadding = PaddingValues(MetoSpacing.md),
     ) {
         items(items, key = { it.key }) { item ->
             Box(
@@ -215,12 +221,20 @@ internal fun ContactGroupsSection(
             badge = groups.size.takeIf { it > 0 }?.toString(),
         )
         if (groups.isEmpty()) {
-            Text(
-                text = stringResource(Res.string.chat_contact_groups_none),
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.fillMaxWidth(),
-            )
+            MetoGlassSurface(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(MetoSpacing.md),
+                    horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    MetoIconDisc(icon = MetoIcons.Groups, tint = MetoSettingColors.Members)
+                    Text(
+                        text = stringResource(Res.string.chat_contact_groups_none),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
         groups.forEach { group ->
             MetoSettingTile(

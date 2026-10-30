@@ -529,6 +529,7 @@
     <string name="chat_contact_media_thumbnail">Open in the viewer</string>
     <string name="chat_contact_starred_title">Starred messages</string>
     <string name="chat_contact_starred_description">The messages you starred, across your chats</string>
+    <string name="chat_contact_chat_settings_caption">Chat settings</string>
     <string name="chat_contact_notifications_title">Notifications</string>
     <string name="chat_contact_notifications_on">On</string>
     <string name="chat_contact_notifications_muted">Muted until you turn them back on</string>
