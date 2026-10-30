@@ -14,6 +14,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
@@ -26,6 +28,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalDensity
@@ -33,7 +36,6 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.metoly.metochat.core.designsystem.component.LocalMetoToaster
 import com.metoly.metochat.core.designsystem.component.MetoGlassFab
-import com.metoly.metochat.core.designsystem.component.MetoGlassTitlePill
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
@@ -48,7 +50,6 @@ import com.metoly.metochat.core.ui.effect.ObserveAsEvents
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_group
 import com.metoly.metochat.feature.groups.impl.resources.groups_error_create_photo
-import com.metoly.metochat.feature.groups.impl.resources.groups_title
 import kotlinx.coroutines.launch
 import org.jetbrains.compose.resources.StringResource
 import org.jetbrains.compose.resources.getString
@@ -120,6 +121,8 @@ internal fun GroupsScreen(
 ) {
     val bottomBarInset = LocalMetoBottomBarInset.current
     val backdrop = rememberMetoBackdropState()
+    val searchField = rememberTextFieldState()
+    val searchFocus = remember { FocusRequester() }
     Scaffold(
         modifier = modifier,
         contentWindowInsets = ScaffoldDefaults.contentWindowInsets.only(
@@ -147,18 +150,15 @@ internal fun GroupsScreen(
                     )
                 }
                 CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .fillMaxWidth()
-                            .onSizeChanged { topBarHeight = it.height }
-                            .padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
-                    ) {
-                        MetoGlassTitlePill(
-                            title = stringResource(Res.string.groups_title),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    }
+                    GroupsSearchChrome(
+                        isSearching = state.isSearchOpen,
+                        field = searchField,
+                        focusRequester = searchFocus,
+                        onOpen = { onAction(GroupsAction.OpenSearch) },
+                        onClose = { searchField.clearText(); onAction(GroupsAction.CloseSearch) },
+                        onQuery = { onAction(GroupsAction.SearchQueryChanged(it)) },
+                        modifier = Modifier.align(Alignment.TopCenter).onSizeChanged { topBarHeight = it.height },
+                    )
                     MetoGlassFab(
                         onClick = { onAction(GroupsAction.CreateClicked) },
                         modifier = Modifier

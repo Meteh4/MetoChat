@@ -16,6 +16,7 @@ import com.metoly.metochat.core.domain.group.usecase.CreateGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LeaveGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LoadMoreGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
+import com.metoly.metochat.core.domain.group.usecase.SearchGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.RemoveGroupMemberUseCase
 import com.metoly.metochat.core.domain.group.usecase.RemoveGroupPhotoUseCase
 import com.metoly.metochat.core.domain.group.usecase.RenameGroupUseCase
@@ -34,6 +35,9 @@ import com.metoly.metochat.core.model.notification.MuteDuration
 import com.metoly.metochat.core.model.paging.PagedList
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.core.ui.paging.GroupSearchController
+import com.metoly.metochat.core.ui.paging.GroupSearchState
+import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.paging.FriendSearchController
 import com.metoly.metochat.core.ui.paging.FriendSearchState
 import com.metoly.metochat.core.ui.paging.LoadMoreController
@@ -49,6 +53,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -71,6 +76,7 @@ internal class GroupsViewModel(
     observeFriends: ObserveFriendsUseCase,
     loadMoreFriends: LoadMoreFriendsUseCase,
     searchFriends: SearchFriendsUseCase,
+    searchGroups: SearchGroupsUseCase,
     observeConnectivity: ObserveConnectivityUseCase,
     observeOnlineUsers: ObserveOnlineUsersUseCase,
     observeCurrentUserProfile: ObserveCurrentUserProfileUseCase,
@@ -92,6 +98,12 @@ internal class GroupsViewModel(
     val effects: Flow<GroupsEffect> = _effects.receiveAsFlow()
 
     private val local = MutableStateFlow(GroupsLocalState())
+
+    private val groupSearch = GroupSearchController(
+        scope = viewModelScope,
+        search = { query, cursor -> searchGroups(query, cursor) },
+    )
+    private val groupSearchOpen = MutableStateFlow(false)
 
     private val groupsLoadMore = LoadMoreController(
         scope = viewModelScope,
@@ -167,8 +179,8 @@ internal class GroupsViewModel(
         }
     }
 
-    private val pages = combine(groups, friends, friendSearch.state) { groupPage, friendPage, search ->
-        FriendsPage(groupPage, friendPage, search)
+    private val pages = combine(groups, friends, friendSearch.state, groupSearch.state, groupSearchOpen) { groupPage, friendPage, search, groupSearchState, searchOpen ->
+        FriendsPage(groupPage, friendPage, search, groupSearchState, searchOpen)
     }
     private val pagingStatus = combine(groupsLoadMore.status, friendsLoadMore.status) { group, friend ->
         group to friend
@@ -187,8 +199,14 @@ internal class GroupsViewModel(
         observeCurrentUserProfile(),
         local,
     ) { page, (groupLoadStatus, friendLoadStatus), (online, onlineUsers), currentUser, localState ->
-        val (groupPage, friendPage, search) = page
-        val visibleGroups = groupPage.items.filter { it.kind == ConversationKind.Group }
+        val (groupPage, friendPage, search, groupSearchState, searchOpen) = page
+        val cachedGroups = groupPage.items.filter { it.kind == ConversationKind.Group }
+        val serverSearch = groupSearchState.isActive && online
+        val visibleGroups = when {
+            serverSearch -> groupSearchState.conversations
+            groupSearchState.isActive -> cachedGroups.filter { it.title.orEmpty().contains(groupSearchState.query, ignoreCase = true) }
+            else -> cachedGroups
+        }
         val now = clock.now()
         val groupRows = visibleGroups.map { it.toGroupRowUi(currentUser?.id, now) }.toImmutableList()
         // What the friend boxes list: the search results while a query is active, otherwise the
@@ -222,7 +240,7 @@ internal class GroupsViewModel(
                 photoUri = active.photo?.uri,
             )
             is GroupsLocalDialog.Manage -> {
-                val group = visibleGroups.firstOrNull { it.id.value == active.groupId }
+                val group = (cachedGroups + groupSearchState.conversations).firstOrNull { it.id.value == active.groupId }
                 if (group == null) {
                     null
                 } else {
@@ -262,16 +280,25 @@ internal class GroupsViewModel(
             }
         }
         GroupsUiState(
-            isLoading = !groupPage.isLoaded,
+            isLoading = if (serverSearch) !groupSearchState.isLoaded else !groupPage.isLoaded,
             groups = groupRows,
             isOffline = !online,
-            canLoadMore = groupPage.hasMore,
-            loadMoreStatus = groupLoadStatus,
+            canLoadMore = if (serverSearch) groupSearchState.hasMore else groupPage.hasMore,
+            loadMoreStatus = if (serverSearch) groupSearchState.status else groupLoadStatus,
+            isSearchOpen = searchOpen,
+            query = groupSearchState.query,
+            isSearchFailed = serverSearch && groupSearchState.isLoaded && groupSearchState.conversations.isEmpty() && groupSearchState.status == LoadMoreStatus.Failed,
             dialog = dialog,
         )
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS), GroupsUiState())
 
     init {
+        viewModelScope.launch {
+            observeConnectivity().distinctUntilChanged().collect { online ->
+                val current = groupSearch.state.value
+                if (online && current.isActive && current.status == LoadMoreStatus.Failed) groupSearch.retry()
+            }
+        }
         // The info screen: the pinned group's settings are open from the start (not through
         // openManage, which wants the group in the list).
         if (pinnedGroupId != null) {
@@ -282,6 +309,9 @@ internal class GroupsViewModel(
 
     fun onAction(action: GroupsAction) {
         when (action) {
+            GroupsAction.OpenSearch -> groupSearchOpen.value = true
+            GroupsAction.CloseSearch -> { groupSearchOpen.value = false; groupSearch.search("") }
+            is GroupsAction.SearchQueryChanged -> groupSearch.search(action.query)
             is GroupsAction.OpenMember -> _effects.trySend(GroupsEffect.OpenContact(action.memberId))
             GroupsAction.CreateClicked -> {
                 friendSearch.search("")
@@ -313,8 +343,8 @@ internal class GroupsViewModel(
             GroupsAction.DismissLeave -> updateManage {
                 if (isLeaving) this else copy(isLeaveConfirmationVisible = false)
             }
-            GroupsAction.LoadMoreGroups -> groupsLoadMore.loadMore()
-            GroupsAction.RetryLoadMoreGroups -> groupsLoadMore.retry()
+            GroupsAction.LoadMoreGroups -> if (groupSearch.state.value.isActive && !state.value.isOffline) groupSearch.loadMore() else groupsLoadMore.loadMore()
+            GroupsAction.RetryLoadMoreGroups -> if (groupSearch.state.value.isActive && !state.value.isOffline) groupSearch.retry() else groupsLoadMore.retry()
             is GroupsAction.FriendQueryChanged -> friendSearch.search(action.query)
             GroupsAction.LoadMoreFriends -> {
                 if (friendSearch.state.value.isActive) friendSearch.loadMore() else friendsLoadMore.loadMore()
@@ -490,6 +520,7 @@ internal class GroupsViewModel(
                 // The group is gone from the device: so is everything that was open about it.
                 is AppResult.Success -> {
                     local.update { it.copy(dialog = null) }
+                    groupSearch.remove(active.groupId)
                     _effects.send(GroupsEffect.LeftGroup(active.groupId))
                 }
                 is AppResult.Failure -> {
@@ -609,6 +640,8 @@ internal class GroupsViewModel(
         val groups: PagedList<ConversationPreview>,
         val friends: PagedList<UserProfile>,
         val search: FriendSearchState,
+        val groupSearch: GroupSearchState,
+        val searchOpen: Boolean,
     )
 
     private companion object {

@@ -43,6 +43,7 @@ import com.metoly.metochat.core.domain.group.usecase.CreateGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LeaveGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LoadMoreGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
+import com.metoly.metochat.core.domain.group.usecase.SearchGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.RemoveGroupMemberUseCase
 import com.metoly.metochat.core.domain.group.usecase.RemoveGroupPhotoUseCase
 import com.metoly.metochat.core.domain.group.usecase.RenameGroupUseCase
@@ -193,6 +194,7 @@ public val domainModule: Module = module {
     factoryOf(::ReportUserUseCase)
     factoryOf(::RespondToFriendRequestUseCase)
     factoryOf(::ObserveGroupsUseCase)
+    factoryOf(::SearchGroupsUseCase)
     factoryOf(::LoadMoreGroupsUseCase)
     factoryOf(::CreateGroupUseCase)
     factoryOf(::RenameGroupUseCase)

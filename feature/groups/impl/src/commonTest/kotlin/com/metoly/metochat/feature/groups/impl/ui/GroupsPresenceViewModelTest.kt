@@ -18,6 +18,7 @@ import com.metoly.metochat.core.domain.group.usecase.CreateGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LeaveGroupUseCase
 import com.metoly.metochat.core.domain.group.usecase.LoadMoreGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.ObserveGroupsUseCase
+import com.metoly.metochat.core.domain.group.usecase.SearchGroupsUseCase
 import com.metoly.metochat.core.domain.group.usecase.RemoveGroupMemberUseCase
 import com.metoly.metochat.core.domain.group.usecase.RemoveGroupPhotoUseCase
 import com.metoly.metochat.core.domain.group.usecase.RenameGroupUseCase
@@ -268,6 +269,7 @@ class GroupsPresenceViewModelTest {
             observeFriends = ObserveFriendsUseCase(friendRepository),
             loadMoreFriends = LoadMoreFriendsUseCase(friendRepository),
             searchFriends = SearchFriendsUseCase(friendRepository),
+            searchGroups = SearchGroupsUseCase(groupRepository),
             observeConnectivity = ObserveConnectivityUseCase(connectivityRepository),
             observeOnlineUsers = ObserveOnlineUsersUseCase(presenceRepository),
             observeCurrentUserProfile = ObserveCurrentUserProfileUseCase(userRepository),

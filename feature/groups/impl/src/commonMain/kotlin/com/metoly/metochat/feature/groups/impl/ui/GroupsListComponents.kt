@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -24,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -48,6 +50,10 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_empty_body
 import com.metoly.metochat.feature.groups.impl.resources.groups_empty_title
 import com.metoly.metochat.feature.groups.impl.resources.groups_group_untitled
 import com.metoly.metochat.feature.groups.impl.resources.groups_manage_group
+import com.metoly.metochat.feature.groups.impl.resources.groups_search_empty
+import com.metoly.metochat.feature.groups.impl.resources.groups_search_failed
+import com.metoly.metochat.feature.groups.impl.resources.groups_search_offline
+import com.metoly.metochat.feature.groups.impl.resources.groups_search_retry
 import com.metoly.metochat.feature.groups.impl.resources.groups_preview_audio
 import com.metoly.metochat.feature.groups.impl.resources.groups_preview_deleted
 import com.metoly.metochat.feature.groups.impl.resources.groups_preview_document
@@ -82,6 +88,7 @@ internal fun GroupList(
     onAction: (GroupsAction) -> Unit,
 ) {
     val listState = rememberLazyListState()
+    LaunchedEffect(state.query) { listState.scrollToItem(0) }
     OnTabReselected {
         if (listState.firstVisibleItemIndex > SCROLL_TO_TOP_JUMP_INDEX) listState.scrollToItem(SCROLL_TO_TOP_JUMP_INDEX)
         listState.animateScrollToItem(0)
@@ -107,7 +114,7 @@ internal fun GroupList(
                         .background(MaterialTheme.colorScheme.surfaceBright),
                 )
             }
-        } else if (state.groups.isEmpty()) {
+        } else if (state.groups.isEmpty() && state.query.isBlank()) {
             item(key = "empty") {
                 EmptyGroups(
                     onCreate = { onAction(GroupsAction.CreateClicked) },
@@ -115,6 +122,24 @@ internal fun GroupList(
                 )
             }
         } else {
+            if (state.groups.isEmpty()) {
+                item(key = "search_empty") {
+                    Column(
+                        modifier = Modifier.fillParentMaxWidth().padding(vertical = MetoSpacing.lg),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                    ) {
+                        Text(stringResource(if (state.isSearchFailed) Res.string.groups_search_failed else Res.string.groups_search_empty))
+                        if (state.isOffline) Text(stringResource(Res.string.groups_search_offline), style = MaterialTheme.typography.bodySmall)
+                        if (state.isSearchFailed) Button(onClick = { onAction(GroupsAction.RetryLoadMoreGroups) }) {
+                            Text(stringResource(Res.string.groups_search_retry))
+                        }
+                    }
+                }
+            } else if (state.query.isNotBlank() && state.isOffline) {
+                item(key = "search_offline") {
+                    Text(stringResource(Res.string.groups_search_offline), style = MaterialTheme.typography.bodySmall)
+                }
+            }
             items(state.groups, key = GroupRowUi::id, contentType = { CONTENT_TYPE_GROUP }) { group ->
                 GroupRow(
                     group = group,
@@ -123,7 +148,7 @@ internal fun GroupList(
                     modifier = Modifier.animateItem(),
                 )
             }
-            if (state.loadMoreStatus != LoadMoreStatus.Idle) {
+            if (state.loadMoreStatus != LoadMoreStatus.Idle && !state.isSearchFailed) {
                 item(key = KEY_LOAD_MORE, contentType = CONTENT_TYPE_LOAD_MORE) {
                     LoadMoreFooter(
                         status = state.loadMoreStatus,

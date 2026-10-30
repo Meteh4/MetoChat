@@ -29,6 +29,9 @@ internal data class GroupsUiState(
     val canLoadMore: Boolean = false,
     val loadMoreStatus: LoadMoreStatus = LoadMoreStatus.Idle,
     val dialog: GroupDialogUi? = null,
+    val isSearchOpen: Boolean = false,
+    val query: String = "",
+    val isSearchFailed: Boolean = false,
 )
 
 @Immutable
@@ -166,6 +169,16 @@ internal sealed interface MuteEndUi {
 
 @Serializable
 internal sealed interface GroupsAction {
+
+    @Serializable
+    data object OpenSearch : GroupsAction
+
+    @Serializable
+    data object CloseSearch : GroupsAction
+
+    @Serializable
+    data class SearchQueryChanged(val query: String) : GroupsAction
+
 
     @Serializable
     data object CreateClicked : GroupsAction

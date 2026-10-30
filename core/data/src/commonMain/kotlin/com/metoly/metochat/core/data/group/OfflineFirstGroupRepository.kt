@@ -9,6 +9,7 @@ import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.conversation.timeKey
 import com.metoly.metochat.core.data.conversation.toConversationCursor
+import com.metoly.metochat.core.data.conversation.toCursorDto
 import com.metoly.metochat.core.data.conversation.toDomain
 import com.metoly.metochat.core.data.conversation.toEntity
 import com.metoly.metochat.core.data.local.LocalDataOwner
@@ -34,6 +35,7 @@ import com.metoly.metochat.core.database.dao.PendingReadDao
 import com.metoly.metochat.core.database.entity.ConversationEntity
 import com.metoly.metochat.core.domain.group.MAX_GROUP_PHOTO_SOURCE_BYTES
 import com.metoly.metochat.core.domain.group.repository.GroupRepository
+import com.metoly.metochat.core.model.conversation.ConversationCursor
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
@@ -41,6 +43,7 @@ import com.metoly.metochat.core.model.conversation.ConversationRole
 import com.metoly.metochat.core.model.group.GroupError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.paging.PagedList
+import com.metoly.metochat.core.model.paging.SearchPage
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.conversation.ConversationRemoteDataSource
 import com.metoly.metochat.core.network.group.GroupRemoteDataSource
@@ -135,6 +138,28 @@ internal class OfflineFirstGroupRepository(
             onSuccess = { AppResult.Success(Unit) },
             onFailure = { error ->
                 log.w(error) { "Loading more groups failed" }
+                AppResult.Failure(error.toGroupError())
+            },
+        )
+    }
+
+    override suspend fun searchGroups(query: String, after: ConversationCursor?): AppResult<SearchPage<ConversationPreview, ConversationCursor>, GroupError> {
+        val term = query.trim().take(64)
+        if (term.isEmpty()) return AppResult.Success(SearchPage(items = emptyList()))
+        if (owner.userId.value == null) return AppResult.Failure(GroupError.SessionExpired)
+        if (!network.isOnline.value) return AppResult.Failure(GroupError.Network)
+        return suspendRunCatching {
+            val rows = remote.searchMyGroups(term, after?.toCursorDto(), PAGE_SIZE + 1)
+            val page = rows.take(PAGE_SIZE).map { it.toDomain() }
+            SearchPage(
+                items = page,
+                nextCursor = page.lastOrNull()?.let { ConversationCursor(it.lastActivityAt, it.id) },
+                hasMore = rows.size > PAGE_SIZE,
+            )
+        }.fold(
+            onSuccess = { AppResult.Success(it) },
+            onFailure = { error ->
+                log.w(error) { "Searching groups failed" }
                 AppResult.Failure(error.toGroupError())
             },
         )
