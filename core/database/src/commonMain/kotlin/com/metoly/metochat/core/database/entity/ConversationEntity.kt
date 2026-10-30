@@ -59,6 +59,18 @@ public data class ConversationEntity(
     val lastMessageNonce: String? = null,
     @ColumnInfo(name = "last_message_sender_key_id")
     val lastMessageSenderKeyId: String? = null,
+    /**
+     * The message the sealed preview was bound to (ADR 0057). A group payload cannot be opened
+     * without it; `null` for a direct sealed row, which is bound to its conversation alone.
+     */
+    @ColumnInfo(name = "last_message_client_id")
+    val lastMessageClientId: String? = null,
+    /** The group signature over [lastMessageCiphertext]; `null` for a direct sealed row. */
+    @ColumnInfo(name = "last_message_signature")
+    val lastMessageSignature: String? = null,
+    /** The membership epoch of the group key that sealed the preview; `null` for a direct row. */
+    @ColumnInfo(name = "last_message_group_epoch")
+    val lastMessageGroupEpoch: Long? = null,
     @ColumnInfo(name = "last_message_is_encrypted", defaultValue = "0")
     val lastMessageIsEncrypted: Boolean = false,
     @ColumnInfo(name = "last_message_sent_micros")

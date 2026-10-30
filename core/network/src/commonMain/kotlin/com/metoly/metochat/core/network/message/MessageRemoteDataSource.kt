@@ -128,8 +128,14 @@ public interface MessageRemoteDataSource {
         throw UnsupportedOperationException("Encrypted polls are not supported")
 
     /** Replaces this participant's encrypted ballot, including an encrypted withdrawal. */
-    public suspend fun setEncryptedPollBallot(messageId: String, ciphertext: String, nonce: String, senderKeyId: String): Unit =
-        throw UnsupportedOperationException("Encrypted polls are not supported")
+    public suspend fun setEncryptedPollBallot(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+        signature: String? = null,
+        epoch: Int? = null,
+    ): Unit = throw UnsupportedOperationException("Encrypted polls are not supported")
 
     /**
      * Forwards a stored message into another conversation with a fresh `client_id`.

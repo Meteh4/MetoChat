@@ -90,6 +90,9 @@ private fun ConversationPreviewDto.sealedPreview(): SealedPreview? {
         ciphertext = ciphertext,
         nonce = nonce,
         senderKeyId = lastMessageSenderKeyId.orEmpty(),
+        clientId = lastMessageClientId,
+        signature = lastMessageSignature,
+        groupEpoch = lastMessageGroupEpoch?.toLong(),
     )
 }
 

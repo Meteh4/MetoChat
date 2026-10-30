@@ -100,6 +100,7 @@ import com.metoly.metochat.core.domain.message.usecase.ObserveRetentionRunsUseCa
 import com.metoly.metochat.core.domain.message.usecase.RunRetentionJobUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SaveComposerDraftUseCase
+import com.metoly.metochat.core.domain.message.usecase.IsSealedConversationUseCase
 import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
@@ -235,6 +236,7 @@ public val domainModule: Module = module {
     factoryOf(::VoteOnPollUseCase)
     factoryOf(::LoadStarredMessagesUseCase)
     factoryOf(::SearchMessagesUseCase)
+    factoryOf(::IsSealedConversationUseCase)
     factoryOf(::ForwardMessageUseCase)
     factoryOf(::DeleteConversationUseCase)
     factoryOf(::SetConversationPinnedUseCase)

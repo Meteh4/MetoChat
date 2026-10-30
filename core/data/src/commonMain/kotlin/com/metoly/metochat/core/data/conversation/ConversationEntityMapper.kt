@@ -41,6 +41,9 @@ internal fun ConversationPreview.toEntity(): ConversationEntity = ConversationEn
     lastMessageCiphertext = lastMessage?.sealed?.ciphertext,
     lastMessageNonce = lastMessage?.sealed?.nonce,
     lastMessageSenderKeyId = lastMessage?.sealed?.senderKeyId,
+    lastMessageClientId = lastMessage?.sealed?.clientId,
+    lastMessageSignature = lastMessage?.sealed?.signature,
+    lastMessageGroupEpoch = lastMessage?.sealed?.groupEpoch,
     lastMessageIsEncrypted = lastMessage?.sealed != null,
     lastMessageSentMicros = lastMessage?.sentAt?.toEpochMicros(),
     lastMessageAttachmentCount = lastMessage?.attachmentCount ?: 0,
@@ -115,7 +118,14 @@ private fun ConversationEntity.lastMessagePreview(): LastMessagePreview? {
             val ciphertext = lastMessageCiphertext
             val nonce = lastMessageNonce
             if (ciphertext != null && nonce != null) {
-                SealedPreview(ciphertext = ciphertext, nonce = nonce, senderKeyId = lastMessageSenderKeyId.orEmpty())
+                SealedPreview(
+                    ciphertext = ciphertext,
+                    nonce = nonce,
+                    senderKeyId = lastMessageSenderKeyId.orEmpty(),
+                    clientId = lastMessageClientId,
+                    signature = lastMessageSignature,
+                    groupEpoch = lastMessageGroupEpoch,
+                )
             } else {
                 null
             }

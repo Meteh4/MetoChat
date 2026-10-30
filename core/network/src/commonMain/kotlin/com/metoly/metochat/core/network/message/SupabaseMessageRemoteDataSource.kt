@@ -308,12 +308,23 @@ internal class SupabaseMessageRemoteDataSource(
             put("p_message_ids", json.encodeToJsonElement(ListSerializer(String.serializer()), messageIds))
         }).decodeList<EncryptedPollBallotDto>()
 
-    override suspend fun setEncryptedPollBallot(messageId: String, ciphertext: String, nonce: String, senderKeyId: String) {
+    override suspend fun setEncryptedPollBallot(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+        signature: String?,
+        epoch: Int?,
+    ) {
         supabase.postgrest.rpc("set_encrypted_poll_ballot", buildJsonObject {
             put("p_message_id", messageId)
             put("p_ciphertext", ciphertext)
             put("p_nonce", nonce)
             put("p_sender_key_id", senderKeyId)
+            // Explicit nulls: the server tells a group ballot (both present) from a direct one
+            // (both absent) by these two, and refuses the mismatch.
+            put("p_signature", signature)
+            put("p_epoch", epoch)
         })
     }
 

@@ -37,6 +37,7 @@ import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetTypingUseCase
+import com.metoly.metochat.core.domain.message.usecase.IsSealedConversationUseCase
 import com.metoly.metochat.core.domain.message.usecase.UnfurlLinkUseCase
 import com.metoly.metochat.core.domain.message.usecase.VerifySafetyNumberUseCase
 import com.metoly.metochat.core.domain.message.usecase.VoteOnPollUseCase
@@ -85,6 +86,12 @@ internal class ChatUseCases(
     val security: ConversationSecurityUseCase? = null,
     /** Compares what the user typed with the safety number [security] shows. */
     val verifySafetyNumber: VerifySafetyNumberUseCase? = null,
+    /**
+     * Whether this chat seals its messages (ADR 0048, ADR 0057) — a group the server switched on
+     * has no safety number and is still encrypted, so the screen asks this instead of inferring it
+     * from the key state.
+     */
+    val sealed: IsSealedConversationUseCase? = null,
 )
 
 /**

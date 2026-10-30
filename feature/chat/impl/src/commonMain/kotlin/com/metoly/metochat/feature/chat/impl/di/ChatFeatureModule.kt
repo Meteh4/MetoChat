@@ -81,6 +81,7 @@ val chatFeatureModule: Module = module {
             observeRecentReactions = get(),
             security = get(),
             verifySafetyNumber = get(),
+            sealed = get(),
         )
     }
     factoryOf(::ChatPeerUseCases)

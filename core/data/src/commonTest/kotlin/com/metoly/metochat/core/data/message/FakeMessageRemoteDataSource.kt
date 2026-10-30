@@ -296,10 +296,17 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         return encryptedBallots.filter { it.messageId in messageIds }
     }
 
-    override suspend fun setEncryptedPollBallot(messageId: String, ciphertext: String, nonce: String, senderKeyId: String) {
+    override suspend fun setEncryptedPollBallot(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+        signature: String?,
+        epoch: Int?,
+    ) {
         actionError?.let { throw it }
         encryptedBallots.removeAll { it.messageId == messageId && it.voterId == ME }
-        encryptedBallots += EncryptedPollBallotDto(messageId, ME, ciphertext, nonce, senderKeyId)
+        encryptedBallots += EncryptedPollBallotDto(messageId, ME, ciphertext, nonce, senderKeyId, signature, epoch)
     }
 
     override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> = emptyList()

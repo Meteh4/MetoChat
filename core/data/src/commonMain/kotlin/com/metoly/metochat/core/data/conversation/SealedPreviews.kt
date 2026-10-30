@@ -6,6 +6,7 @@ import co.touchlab.kermit.Logger
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
+import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
 import com.metoly.metochat.core.data.message.previewText
@@ -41,6 +42,8 @@ internal class SealedPreviewOpener(
     private val crypto: CryptoPlatform,
     private val e2ee: E2eeKeyManager,
     private val owner: LocalDataOwner,
+    /** Group sealing (ADR 0057); `null` keeps every group preview a label. */
+    private val groupSession: GroupMessageCipherSession? = null,
     private val dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
 
@@ -80,6 +83,11 @@ internal class SealedPreviewOpener(
         val userId = owner.userId.value
         val cache = userId?.let { id -> caches[id] }
         cache?.get(sealed)?.let { return it }
+
+        // A group preview is opened with the sender's epoch key, never with a direct-chat key.
+        sealed.groupEpoch?.let { epoch ->
+            return openGroup(conversationId, last, sealed, epoch)?.also { content -> cache?.put(sealed, content) }
+        }
 
         // Nothing to open with: the identity is created at sign-in, so this is the first moments
         // after a start; the next emission of the list tries again.
@@ -121,6 +129,45 @@ internal class SealedPreviewOpener(
         }.getOrNull() ?: return null
 
         cache?.put(sealed, content)
+        return content
+    }
+
+    /**
+     * The content of a group preview, or `null` when this device cannot authenticate and open it.
+     *
+     * The payload is bound to the message it was sealed for, so the preview needs the client id the
+     * list row carries; without it nothing is shown rather than something that might belong to
+     * another message.
+     */
+    private suspend fun openGroup(
+        conversationId: ConversationId,
+        last: LastMessagePreview,
+        sealed: SealedPreview,
+        epoch: Long,
+    ): MessageContent? {
+        val session = groupSession ?: return null
+        val signature = sealed.signature ?: return null
+        val clientId = sealed.clientId ?: return null
+        val content = withContext(dispatcher) {
+            runCatching {
+                val plaintext = session.open(
+                    groupId = conversationId.value,
+                    epoch = epoch,
+                    senderId = last.senderId.value,
+                    clientId = clientId,
+                    ciphertext = sealed.ciphertext,
+                    nonce = sealed.nonce,
+                    signature = signature,
+                ) ?: throw IllegalArgumentException("the group preview could not be opened")
+                when (val opened = SealedContent.open(plaintext, SealedContent.Context(conversationId.value, clientId))) {
+                    is SealedContent.Opened.Content -> opened.content
+                    is SealedContent.Opened.RawText -> MessageContent.Text(opened.text)
+                    is SealedContent.Opened.Refused -> throw IllegalArgumentException(opened.reason)
+                }
+            }
+        }.onFailure { error ->
+            log.w(error) { "Opening the group preview of ${last.id.value} failed" }
+        }.getOrNull() ?: return null
         return content
     }
 

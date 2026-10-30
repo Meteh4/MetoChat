@@ -12,4 +12,8 @@ public data class EncryptedPollBallotDto(
     val ciphertext: String,
     val nonce: String,
     @SerialName("sender_key_id") val senderKeyId: String,
+    /** Independent group signature over the ballot (ADR 0057); `null` for a direct ballot. */
+    val signature: String? = null,
+    /** The membership epoch of the voter's group key; `null` for a direct ballot. */
+    @SerialName("group_epoch") val groupEpoch: Int? = null,
 )

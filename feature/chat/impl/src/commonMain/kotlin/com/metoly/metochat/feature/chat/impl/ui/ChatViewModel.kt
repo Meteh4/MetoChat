@@ -697,6 +697,7 @@ internal class ChatViewModel(
                         // URL typed before the conversation has loaded is not unfurled either.
                         useCases.security?.isEndToEnd(conversationId) == true ||
                         currentLocal.isEncrypted ||
+                        useCases.sealed?.invoke(conversationId) == true ||
                         candidateUrl == null ||
                         currentLocal.composerMode is ComposerModeUi.Editing ||
                         currentLocal.attachments.isNotEmpty()
@@ -924,7 +925,9 @@ internal class ChatViewModel(
                     val security = securityOf(peerId)
                     // Answered separately: a chat created as E2EE has no safety number until its
                     // peer key is pinned, and it is already encrypted for all that.
-                    val isEncrypted = security != null || useCases.security?.isEndToEnd(conversationId) == true
+                    val isEncrypted = security != null ||
+                        useCases.security?.isEndToEnd(conversationId) == true ||
+                        useCases.sealed?.invoke(conversationId) == true
                     localState.update { local ->
                         val changed = security?.changedSafetyNumber
                         local.copy(

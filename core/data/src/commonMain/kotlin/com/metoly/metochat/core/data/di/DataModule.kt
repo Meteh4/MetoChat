@@ -204,7 +204,7 @@ public val dataModule: Module = module {
     single<DeviceLinkRepository> { SupabaseDeviceLinkRepository(remote = get()) }
     // The chat list shows what a sealed message says without the server reading it: the newest
     // message's ciphertext is opened here, in memory, with the same primitive the timeline uses.
-    single { SealedPreviewOpener(crypto = get(), e2ee = get(), owner = get()) }
+    single { SealedPreviewOpener(crypto = get(), e2ee = get(), owner = get(), groupSession = get()) }
 
     single<ConnectivityRepository> { NetworkConnectivityRepository(monitor = get()) }
     single<LiveUpdatesRepository>(createdAtStart = true) {
