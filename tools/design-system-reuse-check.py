@@ -72,8 +72,6 @@ DEBT: dict[str, str] = {
     "feature/chat/impl/src/commonMain/kotlin/com/metoly/metochat/feature/chat/impl/ui/starred/StarredMessagesScreen.kt": "Scaffold/TopAppBar",
     "feature/chat/impl/src/commonMain/kotlin/com/metoly/metochat/feature/chat/impl/ui/sticker/editor/StickerEditorChrome.kt": "TextButton",
     "feature/chat/impl/src/commonMain/kotlin/com/metoly/metochat/feature/chat/impl/ui/sticker/picker/StickerBackupStatusRow.kt": "TextButton",
-    "feature/contacts/impl/src/commonMain/kotlin/com/metoly/metochat/feature/contacts/impl/ui/addfriend/AddFriendParts.kt": "Button",
-    "feature/contacts/impl/src/commonMain/kotlin/com/metoly/metochat/feature/contacts/impl/ui/addfriend/component/IncomingRequestItem.kt": "TextButton",
     "feature/contacts/impl/src/commonMain/kotlin/com/metoly/metochat/feature/contacts/impl/ui/createchat/CreateChatContent.kt": "Button",
     "feature/conversations/impl/src/commonMain/kotlin/com/metoly/metochat/feature/conversations/impl/ui/ConversationsScreen.kt": "Scaffold/TopAppBar",
     "feature/groups/impl/src/commonMain/kotlin/com/metoly/metochat/feature/groups/impl/ui/GroupInfoScreen.kt": "Scaffold/TopAppBar",

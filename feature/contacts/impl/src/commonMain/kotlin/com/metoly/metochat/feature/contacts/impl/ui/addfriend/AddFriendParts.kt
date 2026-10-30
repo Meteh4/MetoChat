@@ -8,23 +8,17 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.InputTransformation
 import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.foundation.text.input.clearText
 import androidx.compose.foundation.text.input.maxLength
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -35,6 +29,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
+import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
+import com.metoly.metochat.core.designsystem.component.MetoIconDisc
+import com.metoly.metochat.core.designsystem.component.MetoSecondaryButton
 import com.metoly.metochat.core.designsystem.component.MetoTextField
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
@@ -51,6 +49,8 @@ import com.metoly.metochat.feature.contacts.impl.resources.add_friend_error_nick
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_field_nickname
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_incoming_empty
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_incoming_empty_hint
+import com.metoly.metochat.feature.contacts.impl.resources.add_friend_incoming_more_hint
+import com.metoly.metochat.feature.contacts.impl.resources.add_friend_incoming_title
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_me_hint
 import com.metoly.metochat.feature.contacts.impl.resources.add_friend_search_hint
 import com.metoly.metochat.feature.contacts.impl.ui.model.ContactUi
@@ -125,7 +125,7 @@ private fun ClearTextButton(state: TextFieldState) {
         enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec()),
         exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec()),
     ) {
-        IconButton(onClick = { state.clearText() }) {
+        MetoGlassIconButton(onClick = { state.clearText() }, size = MetoSpacing.xxl) {
             Icon(
                 painter = painterResource(MetoIcons.Cancel),
                 contentDescription = stringResource(Res.string.add_friend_action_clear),
@@ -143,37 +143,30 @@ internal fun EmptyIncomingRequests(
     onRetry: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Column(
-        modifier = modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xl),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-    ) {
-        Surface(shape = CircleShape, color = MaterialTheme.colorScheme.secondaryContainer) {
-            Box(modifier = Modifier.size(MetoSpacing.xxxl), contentAlignment = Alignment.Center) {
-                Icon(
-                    painter = painterResource(MetoIcons.PersonAdd),
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
-                    modifier = Modifier.size(MetoSpacing.xl),
-                )
-            }
-        }
-        Text(
-            text = stringResource(Res.string.add_friend_incoming_empty),
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-        )
-        Text(
-            text = stringResource(Res.string.add_friend_incoming_empty_hint),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
-        if (loadMoreStatus != LoadMoreStatus.Idle) {
-            LoadMoreFooter(status = loadMoreStatus, onRetry = onRetry)
-        } else if (canLoadMore) {
-            TextButton(onClick = onLoadMore) {
-                Text(stringResource(Res.string.add_friend_action_load_more))
+    val mayHaveMore = canLoadMore || loadMoreStatus != LoadMoreStatus.Idle
+    MetoGlassSurface(modifier = modifier.fillMaxWidth()) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.xl),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+        ) {
+            MetoIconDisc(icon = MetoIcons.PersonAdd, tint = MaterialTheme.colorScheme.primary)
+            Text(
+                text = stringResource(if (mayHaveMore) Res.string.add_friend_incoming_title else Res.string.add_friend_incoming_empty),
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+            )
+            Text(
+                text = stringResource(if (mayHaveMore) Res.string.add_friend_incoming_more_hint else Res.string.add_friend_incoming_empty_hint),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+            if (loadMoreStatus != LoadMoreStatus.Idle) {
+                LoadMoreFooter(status = loadMoreStatus, onRetry = onRetry)
+            } else if (canLoadMore) {
+                MetoSecondaryButton(text = stringResource(Res.string.add_friend_action_load_more), onClick = onLoadMore)
             }
         }
     }

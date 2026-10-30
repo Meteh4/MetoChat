@@ -26,6 +26,7 @@
     <string name="add_friend_request_sent">Request sent</string>
     <string name="add_friend_incoming_title">Incoming requests</string>
     <string name="add_friend_incoming_empty">You're all caught up</string>
+    <string name="add_friend_incoming_more_hint">More requests may be available.</string>
     <string name="add_friend_incoming_empty_hint">New friend requests will appear here.</string>
     <string name="add_friend_action_load_more">Load more requests</string>
     <string name="add_friend_action_accept">Accept</string>
