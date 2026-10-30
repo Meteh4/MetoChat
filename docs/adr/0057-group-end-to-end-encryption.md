@@ -58,7 +58,9 @@ rotates in ambiguous multi-identity cases and needs production load and concurre
 Rollout and minimum-client version enforcement need an atomic, recoverable cutover across existing groups. Linked devices
 share an account identity as in ADR 0052; restores, key changes, unknown/offline members,
 concurrent publication by linked devices and recipient verification need explicit failure/recovery
-flows. A losing device must recover the winning self-envelope rather than replace its key.
+flows. Sender keys live in the device-local key store beside the identity key, scoped to that
+identity and bounded to the newest 16 epochs per sender; re-keying cannot grow the database without
+limit, and an epoch this device never held is unreadable rather than guessed. A losing device must recover the winning self-envelope rather than replace its key.
 
 Text, replies, edits, locations, stickers, attachments, previews, local search, rich notifications,
 forwards, deletions and polls must be audited. File bytes and file keys must be protected before
