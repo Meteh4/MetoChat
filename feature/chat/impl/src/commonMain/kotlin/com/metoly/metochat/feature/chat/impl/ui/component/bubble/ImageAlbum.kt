@@ -2,6 +2,8 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.component.bubble
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,13 +19,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.Dp
-import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.compose.rememberAsyncImagePainter
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_more
@@ -154,6 +161,38 @@ private fun AlbumRow(
 }
 
 /**
+ * A photo arriving into a tile that already has the photo's shape: it fades into it instead of
+ * appearing between two frames. The tile holds the final size from the message's aspect ratio, so
+ * nothing moves while the bytes decode — only the pixels arrive (P11). The space underneath is the
+ * container colour the tile was given; there is no thumbnail to blur up from in the message model,
+ * and inventing one would make the fade a promise the data cannot keep.
+ *
+ * Reduce motion keeps the fade — it is an alpha effect at rest, not movement (R-MOT-8).
+ */
+@Composable
+private fun ResolvingPhoto(model: MediaSource, contentDescription: String, modifier: Modifier = Modifier) {
+    val painter = rememberAsyncImagePainter(model)
+    val state by painter.state.collectAsStateWithLifecycle()
+    val decoded = state is AsyncImagePainter.State.Success
+    val motion = MaterialTheme.motionScheme
+    val reduceMotion = rememberMetoReduceMotion()
+    // Effects spec either way: a still image never travels (R-MOT-1), and reduce motion only makes
+    // the same fade shorter.
+    val appear = animateFloatAsState(
+        targetValue = if (decoded) 1f else 0f,
+        animationSpec = if (reduceMotion) motion.fastEffectsSpec() else motion.defaultEffectsSpec(),
+        label = "photoResolve",
+    )
+    Image(
+        painter = painter,
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Crop,
+        // Read in the layer phase: the photo is not recomposed on every frame of its own fade.
+        modifier = modifier.graphicsLayer { alpha = appear.value },
+    )
+}
+
+/**
  * One photo: the copy on this device when it holds one, otherwise the space the photo will fill
  * with its download arriving in it. [modifier] sizes the tile; the photo fills whatever shape it is
  * given, so an album keeps its layout whether or not its photos are there yet.
@@ -190,10 +229,9 @@ private fun AlbumTile(
             .clickable(enabled = enabled && model != null, onClick = onClick),
         picture = {
             if (model != null) {
-                AsyncImage(
+                ResolvingPhoto(
                     model = model,
                     contentDescription = stringResource(Res.string.chat_media_photo),
-                    contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize(),
                 )
             }

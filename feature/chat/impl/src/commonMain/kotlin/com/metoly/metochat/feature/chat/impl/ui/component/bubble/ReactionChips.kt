@@ -236,8 +236,10 @@ private fun ReactionChip(
                     targetState = reaction.count.coerceAtLeast(2),
                     transitionSpec = {
                         val direction = if (targetState > initialState) 1 else -1
-                        (slideInVertically(motion.fastSpatialSpec()) { height -> height * direction } + fadeIn(motion.fastEffectsSpec()))
-                            .togetherWith(
+                        (
+                            slideInVertically(motion.fastSpatialSpec()) { height -> height * direction } +
+                                fadeIn(motion.fastEffectsSpec())
+                            ).togetherWith(
                                 slideOutVertically(motion.fastSpatialSpec()) { height -> -height * direction } +
                                     fadeOut(motion.fastEffectsSpec()),
                             )

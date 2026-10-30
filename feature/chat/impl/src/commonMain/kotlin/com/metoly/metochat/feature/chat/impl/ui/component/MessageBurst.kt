@@ -103,7 +103,11 @@ internal data class BurstShard(
 
     /** The corners the outline lost, as one path of their own. */
     internal val cornerPath: Path? by lazy {
-        if (corners.isEmpty()) null else Path().apply { corners.forEach { addPath(it.toPath(closed = true), Offset.Zero) } }
+        if (corners.isEmpty()) {
+            null
+        } else {
+            Path().apply { corners.forEach { addPath(it.toPath(closed = true), Offset.Zero) } }
+        }
     }
 
     /** The bubble's edge on this piece. */

@@ -374,7 +374,10 @@ class MessageBurstsTest {
 
     /** The radius of the largest circle that fits in a convex polygon. */
     private fun innermost(points: List<Offset>): Float {
-        val center = Offset(points.sumOf { it.x.toDouble() }.toFloat() / points.size, points.sumOf { it.y.toDouble() }.toFloat() / points.size)
+        val center = Offset(
+            x = points.sumOf { it.x.toDouble() }.toFloat() / points.size,
+            y = points.sumOf { it.y.toDouble() }.toFloat() / points.size,
+        )
         var best = Float.MAX_VALUE
         for (index in points.indices) {
             val a = points[index]
