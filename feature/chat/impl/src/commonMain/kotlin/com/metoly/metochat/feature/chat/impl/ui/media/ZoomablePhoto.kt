@@ -48,6 +48,8 @@ internal fun ZoomablePhoto(
     quarterTurns: Int,
     onTap: () -> Unit,
     modifier: Modifier = Modifier,
+    /** The media viewer's page key: the photo grows out of the bubble that carried it (P5). */
+    sharedKey: Any? = null,
 ) {
     // Known up front for sent photos; otherwise read from the decoded image.
     var photoSize by remember(photo.source) {
@@ -68,6 +70,7 @@ internal fun ZoomablePhoto(
     }
     Box(
         modifier = modifier
+            .metoSharedElement(sharedKey)
             .fillMaxSize()
             .onSizeChanged { viewport = it.toSize() }
             .zoomable(state = zoomState, onClick = { onTap() }),

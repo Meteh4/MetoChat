@@ -156,6 +156,8 @@ private const val GhostFadeEnd = 0.3f
 internal fun ReactionFlightLayer(flights: ReactionFlights, modifier: Modifier = Modifier) {
     var origin by remember { mutableStateOf(Offset.Zero) }
     val reduceMotion = rememberMetoReduceMotion()
+    // Read here, in composition: a spec built from the theme cannot be built inside a coroutine.
+    val spec = MaterialTheme.motionScheme.defaultSpatialSpec<Float>()
     val active = flights.active
     Box(
         modifier
@@ -190,7 +192,7 @@ internal fun ReactionFlightLayer(flights: ReactionFlights, modifier: Modifier = 
                     // Keyed on the flight alone: the target keeps moving as the chip settles, and
                     // a re-keyed animation would restart from the emoji.
                     LaunchedEffect(flight.id) {
-                        progress.animateTo(1f, MaterialTheme.motionScheme.defaultSpatialSpec<Float>())
+                        progress.animateTo(1f, spec)
                         flight.release()
                         flights.retire(flight)
                     }
