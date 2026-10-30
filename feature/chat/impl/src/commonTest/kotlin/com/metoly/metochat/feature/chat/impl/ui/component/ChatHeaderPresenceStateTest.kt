@@ -35,6 +35,7 @@ class ChatHeaderPresenceStateTest {
 
         // Only self is online -> onlineMemberCount is 0 -> "3 members".
         val noneOtherOnline = group.toChatHeaderUi(onlineUserIds = setOf(me.id), viewerId = me.id)!!
+        assertEquals(group.id.value, noneOtherOnline.groupId)
         assertEquals(0, noneOtherOnline.onlineMemberCount)
         assertEquals(
             GroupSubtitleState.MembersOnly(memberCount = 3),

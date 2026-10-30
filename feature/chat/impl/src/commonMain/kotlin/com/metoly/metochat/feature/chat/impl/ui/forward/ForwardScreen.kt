@@ -342,6 +342,7 @@ private fun ForwardTargetRow(
                 contentDescription = null,
                 size = MetoSpacing.touchTarget,
                 imageSource = target.photoPath?.let(MediaSource::Remote),
+                groupId = target.conversationId.takeIf { target.isGroup },
                 placeholderPainter = if (target.isGroup) painterResource(MetoIcons.Groups) else null,
             )
         },

@@ -341,6 +341,7 @@ private fun PeerPill(
                     contentDescription = null,
                     size = AvatarSize,
                     imageSource = peer.groupPhotoPath?.let(MediaSource::Remote),
+                    groupId = peer.groupId,
                     placeholderPainter = painterResource(MetoIcons.Groups),
                 )
             } else {

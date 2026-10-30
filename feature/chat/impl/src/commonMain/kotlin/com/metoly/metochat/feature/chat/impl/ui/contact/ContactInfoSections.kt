@@ -207,6 +207,7 @@ internal fun ContactGroupsSection(
                         contentDescription = null,
                         size = GroupAvatarSize,
                         imageSource = group.photoPath?.let(MediaSource::Remote),
+                        groupId = group.conversationId,
                         placeholderPainter = painterResource(MetoIcons.Groups),
                     )
                 },

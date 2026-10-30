@@ -51,6 +51,10 @@ internal fun personAvatarColorIndex(userId: String): Int {
     return (hash % PersonAvatarColors.size.toUInt()).toInt()
 }
 
+internal fun avatarColorKey(userId: String?, groupId: String?, hasCustomPlaceholder: Boolean): String? =
+    groupId?.takeIf(String::isNotBlank)
+        ?: userId?.takeIf { it.isNotBlank() && !hasCustomPlaceholder }
+
 /**
  * Circular user or group avatar (R-IMG-8): the shared component that loads avatar images.
  *
@@ -58,7 +62,7 @@ internal fun personAvatarColorIndex(userId: String): Int {
  * [MediaSource.Remote] values use the app's authenticated Coil interceptor; with [isOnline]
  * non-null, a status dot sits on the bottom-end edge inside a transparent ring that is *cut out*
  * of the avatar ([BlendMode.Clear] on an offscreen layer), so it reads well on any background.
- * [userId] selects a stable placeholder color for people; omit it for groups or unknown users.
+ * [userId] or [groupId] selects a stable placeholder color; unknown identities stay neutral.
  */
 @Composable
 public fun MetoAvatar(
@@ -70,11 +74,12 @@ public fun MetoAvatar(
     imageSource: MediaSource? = null,
     placeholderPainter: Painter? = null,
     userId: String? = null,
+    groupId: String? = null,
 ) {
     val imageModel: Any? = imageSource ?: imageUrl
-    // Only people with known IDs get a color; group glyphs and loading placeholders stay neutral.
-    val personColor = userId?.takeIf { it.isNotBlank() && placeholderPainter == null }
-        ?.let { PersonAvatarColors[personAvatarColorIndex(it)] }
+    // Group and user identities are explicit; loading and not-yet-created groups stay neutral.
+    val colorKey = avatarColorKey(userId, groupId, placeholderPainter != null)
+    val placeholderColor = colorKey?.let { PersonAvatarColors[personAvatarColorIndex(it)] }
     Box(
         modifier = modifier
             .size(size)
@@ -84,13 +89,13 @@ public fun MetoAvatar(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
-                .background(personColor ?: MaterialTheme.colorScheme.surfaceVariant),
+                .background(placeholderColor ?: MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painter = placeholderPainter ?: painterResource(MetoIcons.Person),
                 contentDescription = null,
-                tint = if (personColor != null) PersonAvatarGlyph else MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (placeholderColor != null) PersonAvatarGlyph else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxSize().padding(size * PLACEHOLDER_ICON_FRACTION),
             )
             if (imageModel != null) {

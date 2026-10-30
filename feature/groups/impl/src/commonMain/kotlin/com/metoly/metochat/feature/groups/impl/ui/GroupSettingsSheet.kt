@@ -230,11 +230,12 @@ private fun GroupSettingsHeader(dialog: GroupDialogUi.Manage, onEditPhoto: () ->
                 enabled = !dialog.isBusy || dialog.isSavingPhoto,
                 isBusy = dialog.isSavingPhoto,
             ) { avatarSize ->
-                GroupPhotoAvatar(photoPath = dialog.photoPath, size = avatarSize, contentDescription = photoDescription)
+                GroupPhotoAvatar(photoPath = dialog.photoPath, size = avatarSize, contentDescription = photoDescription, groupId = dialog.groupId)
             }
         } else {
             GroupPhotoAvatar(
                 photoPath = dialog.photoPath,
+                groupId = dialog.groupId,
                 size = MetoSpacing.editableAvatarSize,
                 contentDescription = photoDescription,
             )

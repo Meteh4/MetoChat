@@ -32,6 +32,7 @@ internal data class ChatPeerUi(
     val onlineMemberCount: Int = 0,
     val groupPhotoPath: String? = null,
     val userId: String? = null,
+    val groupId: String? = null,
 )
 
 internal fun UserProfile.toChatPeerUi(): ChatPeerUi = ChatPeerUi(
@@ -70,5 +71,6 @@ internal fun ConversationPreview.toChatHeaderUi(
             participant.profile.id != viewerId && participant.profile.id in onlineUserIds
         },
         groupPhotoPath = groupPhotoPath,
+        groupId = id.value,
     )
 }

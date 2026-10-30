@@ -220,6 +220,7 @@ private fun GroupRow(
             avatar = {
                 GroupPhotoAvatar(
                     photoPath = group.photoPath,
+                    groupId = group.id,
                     size = MetoSpacing.touchTarget,
                     modifier = Modifier.clickable(
                         onClickLabel = stringResource(Res.string.groups_manage_group),

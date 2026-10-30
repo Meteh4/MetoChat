@@ -2,6 +2,7 @@ package com.metoly.metochat.core.ui.avatar
 
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class PersonAvatarColorTest {
@@ -13,6 +14,15 @@ class PersonAvatarColorTest {
             assertTrue(index in 0..7)
             assertEquals(index, personAvatarColorIndex(id))
         }
+    }
+
+    @Test
+    fun groupIdColorsGroupGlyphButUnknownOrUncreatedGroupsStayNeutral() {
+        assertEquals("group-1", avatarColorKey(null, "group-1", hasCustomPlaceholder = true))
+        assertNull(avatarColorKey(null, null, hasCustomPlaceholder = true))
+        assertNull(avatarColorKey(null, " ", hasCustomPlaceholder = true))
+        assertEquals("user-1", avatarColorKey("user-1", null, hasCustomPlaceholder = false))
+        assertNull(avatarColorKey("user-1", null, hasCustomPlaceholder = true))
     }
 
     @Test
