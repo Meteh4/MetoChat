@@ -111,6 +111,10 @@ Rollout state: every group in the project is enabled, so a client that cannot se
 fails visibly and must be updated. A membership event stays exempt from the guard — the server
 already owns the member list, and sealing it would need a key from the member who was just removed.
 
+A plaintext row that predates the switch is left exactly as it was and stays readable; editing it
+is refused rather than writing new text in the clear, because an edit is a write and this group no
+longer accepts plaintext writes.
+
 Media in a group takes the same path as a direct sealed chat: the file is uploaded as ciphertext
 and the key that opens it travels inside the sealed content, so a caption is never private while the
 photo beside it is readable by the server.

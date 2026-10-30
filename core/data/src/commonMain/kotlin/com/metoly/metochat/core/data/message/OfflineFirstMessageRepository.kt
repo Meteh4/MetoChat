@@ -558,6 +558,11 @@ internal class OfflineFirstMessageRepository(
                 editEncrypted(stored, content, text)
                 return@runAction
             }
+            // An old plaintext row in a conversation that now seals its messages: editing it would
+            // write new text in the clear, so the edit is refused instead (ADR 0048, ADR 0057).
+            if (stored != null && requiresSealedSend(stored.conversationId)) {
+                throw MessagePreparationException(MessageError.ActionNotAllowed)
+            }
             val updated = remote.editMessage(messageId.value, text).toDomain()
             storeIfPresent(updated)
             scheduleMessageUnfurlIfNeeded(updated, suppressLinkPreview = false)
