@@ -127,6 +127,21 @@ begin
     if not encryption_enabled then
         raise exception 'group_encryption_unavailable' using errcode = 'EG014';
     end if;
+
+    -- A retry is idempotent per (sender, client id), exactly like `send_message`: a device that
+    -- lost the answer — or restarted and re-sealed the same draft — gets the row that already
+    -- exists, even if the epoch rotated meanwhile. Comparing payloads would turn a lost response
+    -- into a permanently failed message, because re-sealing never reproduces a ciphertext.
+    select m.* into saved
+    from public.messages m
+    where m.sender_id = me and m.client_id = p_client_id;
+    if saved.id is not null then
+        if saved.conversation_id <> p_conversation_id then
+            raise exception 'invalid_group_message' using errcode = 'EG015';
+        end if;
+        return saved;
+    end if;
+
     if p_epoch <> current_epoch then
         raise exception 'stale_group_epoch' using errcode = 'EG011';
     end if;
@@ -170,16 +185,11 @@ begin
     returning * into saved;
 
     if saved.id is null then
+        -- Two devices of this account sent the same client id at once: the stored row is the answer.
         select m.* into saved
         from public.messages m
         where m.sender_id = me and m.client_id = p_client_id;
-
-        -- A retry must describe the same message it stored the first time.
-        if saved.conversation_id <> p_conversation_id
-            or saved.group_epoch is distinct from p_epoch
-            or saved.ciphertext is distinct from p_ciphertext
-            or saved.signature is distinct from p_signature
-        then
+        if saved.conversation_id <> p_conversation_id then
             raise exception 'invalid_group_message' using errcode = 'EG015';
         end if;
     end if;

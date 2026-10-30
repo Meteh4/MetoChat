@@ -90,11 +90,19 @@ linked device's envelope did not open. Opening looks up the sender's pinned epoc
 the signature before AEAD decryption, so a member holding the shared sender key still cannot
 impersonate another member.
 
-What is still missing before any group may be called encrypted: the repository does not call the
-session or the new RPC, Room has no `signature`/`group_epoch` columns, `message_details` does not
-expose those columns (so previews stay generic), and edits, deletions, replies, attachments, polls,
-search, notifications and the UI have no group path. None of this has run against the real Supabase
-project or the Android/iOS/Desktop crypto providers.
+The message repository now uses that session for a group the server reports as encrypted
+(`get_group_e2ee_state`): a send is sealed for the current epoch with this device's own signing key,
+retried with the sealed copy it already made, and refused visibly — never downgraded — when sealing
+fails. Opening a row that carries an epoch and signature always goes through the group path, so a
+direct-chat key can never open a group row and an unauthenticated group row is never shown. The seal
+markers travel inside the stored `MessageContent`, so no Room column or database migration was
+needed; an older row decodes with `null` markers and keeps the direct path.
+
+What is still missing before any group may be called encrypted: a group poll is refused (its ballot
+has no group design yet), attachments, edits, forward, search, notifications and the UI have no
+group path, `message_details` does not expose the signature/epoch columns (previews stay generic),
+and the repository-level group send has no automated test yet. None of this has run against the real
+Supabase project or the Android/iOS/Desktop crypto providers.
 
 Text, replies, edits, locations, stickers, attachments, previews, local search, rich notifications,
 forwards, deletions and polls must be audited. File bytes and file keys must be protected before

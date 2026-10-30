@@ -43,6 +43,16 @@ public class DecryptMessageUseCase(
             return AppResult.Success(content)
         }
 
+        // Group ciphertext (ADR 0057) carries its epoch and signature; it is opened with the
+        // sender's pinned epoch key and verified before anything is shown. A row without those
+        // markers is not a group message, and a group message is never opened by the direct path.
+        val groupEpoch = content.groupEpoch
+        if (groupEpoch != null) {
+            val opened = runCatching { repository.openGroupContent(stored) }.getOrNull()
+                ?: return AppResult.Failure(MessageError.DecryptionFailed)
+            return AppResult.Success(opened)
+        }
+
         // The keys this conversation is pinned to: a message sealed by any other key is refused
         // with KeyUntrusted instead of being displayed as the peer's text (ADR 0048).
         val peerKeys = runCatching { repository.e2eePeerKeys(stored.conversationId) }.getOrDefault(emptyList())

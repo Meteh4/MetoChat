@@ -9,6 +9,9 @@ import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.data.common.LruCache
 import com.metoly.metochat.core.data.common.retryDelay
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
+import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
+import com.metoly.metochat.core.data.e2ee.GroupMessageSeal
 import com.metoly.metochat.core.data.connectivity.awaitOnline
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.toEpochMicros
@@ -46,6 +49,7 @@ import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
 import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.model.message.kind
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
@@ -65,6 +69,7 @@ import com.metoly.metochat.core.data.media.EncryptedFiles
 import com.metoly.metochat.core.network.media.MediaRemoteDataSource
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
+import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import kotlin.time.Clock
 import kotlin.time.Duration
@@ -153,6 +158,10 @@ internal class OfflineFirstMessageRepository(
     private val network: NetworkMonitor,
     private val applicationScope: CoroutineScope,
     private val clock: Clock,
+    /** Group sealing (ADR 0057); `null` keeps every group on its legacy path. */
+    private val groupSession: GroupMessageCipherSession? = null,
+    /** Server rollout switch for groups (ADR 0057); `null` keeps every group on its legacy path. */
+    private val groupGate: GroupEncryptionGate? = null,
     private val newClientId: () -> String = { Uuid.random().toString() },
     private val cryptoDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : MessageRepository {
@@ -412,6 +421,69 @@ internal class OfflineFirstMessageRepository(
                 senderKeyId = encrypted.senderKeyId,
             )
         }.getOrNull()
+    }
+
+    /**
+     * Seals [content] for a group's current membership epoch (ADR 0057).
+     *
+     * Returns `null` — never a partial seal and never plaintext — when the content cannot be sealed,
+     * when the epoch key cannot be published or recovered, or when the signature cannot be made.
+     * A group poll is refused here: its ballot has no group-authenticated design yet.
+     */
+    private suspend fun sealGroup(
+        content: MessageContent,
+        conversationId: ConversationId,
+        clientId: ClientMessageId,
+    ): MessageContent.Encrypted? {
+        if (!content.isSealableEndToEnd) return null
+        val session = groupSession ?: return null
+        val context = SealedContent.Context(
+            conversationId = conversationId.value,
+            clientId = clientId.value,
+        )
+        val plaintext = runCatching { SealedContent.encode(content, context) }.getOrNull() ?: return null
+        val sealed = session.seal(conversationId.value, clientId.value, plaintext)
+        if (sealed !is GroupMessageSeal.Sealed) {
+            log.w { "Group E2EE: sealing was refused; the message is not sent" }
+            return null
+        }
+        return MessageContent.Encrypted(
+            ciphertext = sealed.message.ciphertext,
+            nonce = sealed.message.nonce,
+            senderKeyId = sealed.senderKeyId,
+            kindHint = content.kind,
+            signature = sealed.message.signature,
+            groupEpoch = sealed.epoch,
+        )
+    }
+
+    /**
+     * Opens a group ciphertext (ADR 0057): the sender's epoch key must be pinned, its independent
+     * signature must verify, and the sealed content must name this conversation and client id.
+     */
+    override suspend fun openGroupContent(message: Message): MessageContent? {
+        val session = groupSession ?: return null
+        val content = message.content as? MessageContent.Encrypted ?: return null
+        val epoch = content.groupEpoch ?: return null
+        val signature = content.signature ?: return null
+        val bytes = session.open(
+            groupId = message.conversationId.value,
+            epoch = epoch,
+            senderId = message.senderId.value,
+            clientId = message.clientId.value,
+            ciphertext = content.ciphertext,
+            nonce = content.nonce,
+            signature = signature,
+        ) ?: return null
+        val context = SealedContent.Context(
+            conversationId = message.conversationId.value,
+            clientId = message.clientId.value,
+        )
+        return when (val opened = SealedContent.open(bytes, context)) {
+            is SealedContent.Opened.Content -> opened.content
+            is SealedContent.Opened.RawText -> MessageContent.Text(opened.text)
+            is SealedContent.Opened.Refused -> null
+        }
     }
 
     /**
@@ -1118,6 +1190,34 @@ internal class OfflineFirstMessageRepository(
                             senderKeyId = sealedContent.senderKeyId,
                             // The row keeps its kind even though nobody can read its content: the
                             // notification and the chat list name a sealed photo as a photo.
+                            kind = plan.request.kind,
+                        ),
+                    )
+                } else if (groupGate != null && groupSession != null &&
+                    groupGate.isEnabled(store.conversationId.value)
+                ) {
+                    // A group the server has switched on: seal for the current membership epoch and
+                    // the sender's own epoch key, exactly like a direct E2EE message. A refusal is a
+                    // visible failure, never a downgrade to plaintext.
+                    val sealedGroup = store.sealed.value[clientId]
+                        ?: sealGroup(plan.content, store.conversationId, clientId)
+                            ?.also { copy -> store.sealed.update { it + (clientId to copy) } }
+                    val epoch = sealedGroup?.groupEpoch
+                    val signature = sealedGroup?.signature
+                    if (sealedGroup == null || epoch == null || signature == null) {
+                        log.w { "Group E2EE: content could not be sealed, refusing to send" }
+                        fail(store, clientId, MessageError.EncryptionFailed)
+                        return
+                    }
+                    remote.sendGroupEncryptedMessage(
+                        store.conversationId.value,
+                        clientId.value,
+                        SendGroupEncryptedMessageRequestDto(
+                            ciphertext = sealedGroup.ciphertext,
+                            nonce = sealedGroup.nonce,
+                            senderKeyId = sealedGroup.senderKeyId,
+                            signature = signature,
+                            epoch = epoch,
                             kind = plan.request.kind,
                         ),
                     )

@@ -7,6 +7,7 @@ import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.message.GroupMembershipEvent
 import com.metoly.metochat.core.model.message.LinkPreview
 import com.metoly.metochat.core.model.message.MessageContent
+import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.StickerArt
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
@@ -197,6 +198,40 @@ class MessageMapperTest {
             content,
         )
         assertEquals(MessageContent.Unsupported, dto(MessageKindDto.SYSTEM, body = "{\"event\":\"unknown\"}").toContent())
+    }
+
+    @Test
+    fun groupSealMetadataIsCarriedAndMalformedMarkersAreDropped() {
+        val group = dto(MessageKindDto.TEXT).copy(
+            ciphertext = "cipher",
+            nonce = "nonce",
+            senderKeyId = "key",
+            isEncrypted = true,
+            signature = "signature",
+            groupEpoch = 7,
+        ).toContent()
+        assertEquals(
+            MessageContent.Encrypted(
+                ciphertext = "cipher",
+                nonce = "nonce",
+                senderKeyId = "key",
+                kindHint = MessageKind.TEXT,
+                signature = "signature",
+                groupEpoch = 7L,
+            ),
+            group,
+        )
+        // A direct sealed message has no group markers; a nonsense epoch is not a group message.
+        val direct = dto(MessageKindDto.TEXT).copy(
+            ciphertext = "cipher",
+            nonce = "nonce",
+            senderKeyId = "key",
+            isEncrypted = true,
+            signature = " ",
+            groupEpoch = 0,
+        ).toContent()
+        assertNull((direct as MessageContent.Encrypted).signature)
+        assertNull(direct.groupEpoch)
     }
 
     @Test

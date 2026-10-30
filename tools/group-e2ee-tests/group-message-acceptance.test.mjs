@@ -177,10 +177,20 @@ assert.equal(sent.rows[0].signature, "signature-a");
 assert.equal(sent.rows[0].is_encrypted, true);
 const retried = await sendGroup("00000000-0000-0000-0000-000000000006");
 assert.equal(retried.rows[0].id, sent.rows[0].id);
+// A device that lost the answer re-seals the same draft; the stored row wins.
+const resealed = await sendGroup("00000000-0000-0000-0000-000000000006", { ciphertext: "other", signature: "other" });
+assert.equal(resealed.rows[0].id, sent.rows[0].id);
+assert.equal(resealed.rows[0].ciphertext, "ciphertext-a");
+// The same client id may not claim a different conversation.
+await db.query("update conversations set group_e2ee_enabled = true where id = $1", [emptyGroup]);
 await fails(
-  sendGroup("00000000-0000-0000-0000-000000000006", { ciphertext: "other" }),
+  db.query("select send_group_encrypted_message($1,$2,'c','n','k','s',(select group_sender_key_version from conversations where id=$1),'text')", [
+    emptyGroup,
+    "00000000-0000-0000-0000-000000000006",
+  ]),
   "invalid_group_message",
 );
+await db.query("update conversations set group_e2ee_enabled = false where id = $1", [emptyGroup]);
 
 // Stale epoch, missing batch, non-group target, malformed shape and non-membership all refuse.
 await fails(
