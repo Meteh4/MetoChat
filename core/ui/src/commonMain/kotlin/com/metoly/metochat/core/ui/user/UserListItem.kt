@@ -75,7 +75,7 @@ public fun UserListItem(
     }
     val ambientColor = sampledColor.value ?: avatarPlaceholderColor(userId, groupId)
     // Keep text contrast and unread badges intact in light and dark themes.
-    val lightAlpha = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) 0.22f else 0.14f
+    val lightAlpha = if (MaterialTheme.colorScheme.surface.luminance() < 0.5f) 0.38f else 0.26f
     Row(
         modifier = modifier
             .drawBehind {
@@ -83,7 +83,7 @@ public fun UserListItem(
                     val avatarCenterX = MetoSpacing.md.toPx() + 24.dp.toPx()
                     val centerX = if (layoutDirection == LayoutDirection.Ltr) avatarCenterX else size.width - avatarCenterX
                     val center = Offset(centerX, size.height / 2f)
-                    val radius = 130.dp.toPx()
+                    val radius = 150.dp.toPx()
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(ambientColor.copy(alpha = lightAlpha), Color.Transparent),
