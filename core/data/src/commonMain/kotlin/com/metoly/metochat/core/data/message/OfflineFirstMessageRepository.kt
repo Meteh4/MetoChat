@@ -12,6 +12,7 @@ import com.metoly.metochat.core.data.connectivity.NetworkMonitor
 import com.metoly.metochat.core.data.e2ee.GroupEncryptionGate
 import com.metoly.metochat.core.data.e2ee.GroupMessageCipherSession
 import com.metoly.metochat.core.data.e2ee.GroupMessageSeal
+import com.metoly.metochat.core.data.e2ee.GroupPollBallot
 import com.metoly.metochat.core.data.connectivity.awaitOnline
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.toEpochMicros
@@ -288,11 +289,20 @@ internal class OfflineFirstMessageRepository(
             }
         }
 
-    /** Open only poll content in memory; all stored message rows stay ciphertext. */
-    private suspend fun openEncryptedPolls(conversationId: ConversationId, viewerId: String, timeline: MessageTimeline): MessageTimeline {
+    /**
+     * Opens the poll content of a timeline in memory; all stored message rows stay ciphertext.
+     *
+     * A group poll is sealed with its group key, so it is opened, voted and counted in its own pass;
+     * a direct poll keeps the pinned-peer-key path. Neither pass ever looks at the other's rows.
+     */
+    private suspend fun openEncryptedPolls(conversationId: ConversationId, viewerId: String, timeline: MessageTimeline): MessageTimeline =
+        openGroupPolls(conversationId, viewerId, openDirectEncryptedPolls(conversationId, viewerId, timeline))
+
+    /** The direct-chat pass: a poll sealed for the conversation's pinned peer key. */
+    private suspend fun openDirectEncryptedPolls(conversationId: ConversationId, viewerId: String, timeline: MessageTimeline): MessageTimeline {
         val encrypted = timeline.messages.filter { message ->
             val content = message.content as? MessageContent.Encrypted
-            content != null && (content.kindHint == null || content.kindHint == MessageKind.Poll)
+            content != null && content.groupEpoch == null && (content.kindHint == null || content.kindHint == MessageKind.Poll)
         }
         if (encrypted.isEmpty()) return timeline
         val peerId = e2ee.peerIdOf(conversationId) ?: return timeline
@@ -333,6 +343,75 @@ internal class OfflineFirstMessageRepository(
         }
         return timeline.copy(messages = timeline.messages.map { message ->
             opened[message.id.value]?.let { message.copy(content = it) } ?: message
+        })
+    }
+
+    /**
+     * The group pass: opens each sealed group poll, then counts its ballots locally.
+     *
+     * A ballot is sealed with the voter's own epoch key and signed by their device, so opening one
+     * needs the sender key this device already holds for messages. Membership comes from the server
+     * because a tally is only meaningful over the people who are in the group now: a ballot from
+     * somebody who has been removed is not counted, and nothing is shown when the member list cannot
+     * be read.
+     */
+    private suspend fun openGroupPolls(
+        conversationId: ConversationId,
+        viewerId: String,
+        timeline: MessageTimeline,
+    ): MessageTimeline {
+        val session = groupSession ?: return timeline
+        val groupId = conversationId.value
+        val candidates = timeline.messages.filter { message ->
+            val content = message.content as? MessageContent.Encrypted
+            content != null && content.groupEpoch != null &&
+                (content.kindHint == null || content.kindHint == MessageKind.Poll)
+        }
+        if (candidates.isEmpty()) return timeline
+        val participants = session.members(groupId) ?: return timeline
+        if (viewerId !in participants) return timeline
+        val polls = candidates.mapNotNull { message ->
+            val poll = (openGroupContent(message) as? MessageContent.Poll)?.poll ?: return@mapNotNull null
+            message to poll.copy(
+                votesAvailable = false,
+                options = poll.options.map { option -> option.copy(votes = 0, selected = false) },
+            )
+        }
+        if (polls.isEmpty()) return timeline
+        val pollIds = polls.map { it.first.id.value }.toSet()
+        val rows = if (network.isOnline.value) suspendRunCatching {
+            pollIds.toList().chunked(100).flatMap { remote.fetchEncryptedPollBallots(groupId, it) }
+        }.getOrNull() else null
+        val opened = polls.associate { (message, poll) ->
+            val ballots = mutableListOf<AuthenticatedPollVote>()
+            var valid = rows != null
+            rows?.filter { it.messageId == message.id.value }?.forEach { row ->
+                val epoch = row.groupEpoch?.toLong()?.takeIf { it > 0 }
+                val signature = row.signature
+                val options = if (epoch != null && signature != null) {
+                    session.open(
+                        groupId = groupId,
+                        epoch = epoch,
+                        senderId = row.voterId,
+                        clientId = GroupPollBallot.clientId(message.id.value),
+                        ciphertext = row.ciphertext,
+                        nonce = row.nonce,
+                        signature = signature,
+                    )?.let { plaintext -> GroupPollBallot.decode(plaintext, message.id.value, row.voterId) }
+                } else {
+                    null
+                }
+                if (options == null) valid = false else ballots += AuthenticatedPollVote(row.voterId, options)
+            }
+            val result = if (valid && ballots.map { it.voterId }.distinct().size == ballots.size) {
+                tallyEncryptedPoll(poll, ballots, participants, viewerId)?.copy(votesAvailable = true)
+            } else {
+                null
+            }
+            message.id.value to MessageContent.Poll(result ?: poll)
+        }
+        return timeline.copy(messages = timeline.messages.map { message ->
+            opened[message.id.value]?.let { content -> message.copy(content = content) } ?: message
         })
     }
 
@@ -436,9 +515,8 @@ internal class OfflineFirstMessageRepository(
         clientId: ClientMessageId,
     ): MessageContent.Encrypted? {
         if (!content.isSealableEndToEnd) return null
-        // A group poll has no group-authenticated ballot yet (ADR 0057), so voting could never be
-        // read back by the members; it is refused instead of stored as an unreadable question.
-        if (content is MessageContent.Poll) return null
+        // A poll is sealable here too: its question and options travel inside the envelope, and its
+        // ballots are sealed separately with the voter's own epoch key (ADR 0057).
         val session = groupSession ?: return null
         val context = SealedContent.Context(
             conversationId = conversationId.value,
@@ -791,6 +869,8 @@ internal class OfflineFirstMessageRepository(
     private suspend fun voteEncryptedPoll(conversationId: ConversationId, message: Message, optionIds: List<String>): EmptyResult<MessageError> {
         val viewer = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
         if (message.conversationId != conversationId) return AppResult.Failure(MessageError.MessageNotFound)
+        val content = message.content as? MessageContent.Encrypted
+        if (content?.groupEpoch != null) return voteGroupPoll(conversationId, message, optionIds)
         val peer = e2ee.peerIdOf(conversationId) ?: return AppResult.Failure(MessageError.EncryptionFailed)
         val key = e2ee.peerKeys(conversationId).singleOrNull() ?: return AppResult.Failure(MessageError.EncryptionFailed)
         val ownKey = crypto.identityOrNull()?.publicKey ?: return AppResult.Failure(MessageError.EncryptionFailed)
@@ -803,6 +883,49 @@ internal class OfflineFirstMessageRepository(
             ?: return AppResult.Failure(MessageError.EncryptionFailed)
         return suspendRunCatching {
             remote.setEncryptedPollBallot(message.id.value, ballot.ciphertext, ballot.nonce, ballot.senderKeyId)
+            existingStore(conversationId)?.ballotRefresh?.update { it + 1 }
+            AppResult.Success(Unit)
+        }.getOrElse { error -> AppResult.Failure(error.toMessageError()) }
+    }
+
+    /**
+     * Votes in a group poll: the options are sealed with this device's epoch sender key under the
+     * poll's own id, so every member can count the ballot and nobody outside the group can read it.
+     *
+     * The poll content is opened first, so an option id that the question does not have is refused
+     * here instead of being written into a ballot nobody could count.
+     */
+    private suspend fun voteGroupPoll(
+        conversationId: ConversationId,
+        message: Message,
+        optionIds: List<String>,
+    ): EmptyResult<MessageError> {
+        val session = groupSession ?: return AppResult.Failure(MessageError.EncryptionFailed)
+        val viewer = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        val poll = (openGroupContent(message) as? MessageContent.Poll)?.poll
+            ?: return AppResult.Failure(MessageError.DecryptionFailed)
+        if (optionIds.size != optionIds.distinct().size ||
+            optionIds.any { id -> poll.options.none { option -> option.id == id } } ||
+            (!poll.multiple && optionIds.size > 1)
+        ) {
+            return AppResult.Failure(MessageError.InvalidPoll)
+        }
+        val payload = GroupPollBallot.encode(message.id.value, viewer, optionIds)
+            ?: return AppResult.Failure(MessageError.EncryptionFailed)
+        val ballot = session.seal(conversationId.value, GroupPollBallot.clientId(message.id.value), payload)
+        if (ballot !is GroupMessageSeal.Sealed || ballot.epoch > Int.MAX_VALUE) {
+            log.w { "Group E2EE: the ballot could not be sealed" }
+            return AppResult.Failure(MessageError.EncryptionFailed)
+        }
+        return suspendRunCatching {
+            remote.setEncryptedPollBallot(
+                messageId = message.id.value,
+                ciphertext = ballot.message.ciphertext,
+                nonce = ballot.message.nonce,
+                senderKeyId = ballot.senderKeyId,
+                signature = ballot.message.signature,
+                epoch = ballot.epoch.toInt(),
+            )
             existingStore(conversationId)?.ballotRefresh?.update { it + 1 }
             AppResult.Success(Unit)
         }.getOrElse { error -> AppResult.Failure(error.toMessageError()) }

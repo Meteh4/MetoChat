@@ -87,6 +87,9 @@ internal class GroupMessageCipherSession(
         }
     }
 
+    /** The current member ids of [groupId], or `null` when the server did not answer usefully. */
+    suspend fun members(groupId: String): Set<String>? = distributor.memberIds(groupId)
+
     /** Returns the plaintext, or null for a missing epoch key, a wrong key, or any tampering. */
     suspend fun open(
         groupId: String,

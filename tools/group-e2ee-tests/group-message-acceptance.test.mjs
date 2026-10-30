@@ -331,3 +331,7 @@ await fails(
 );
 
 console.log("Group message acceptance isolated PostgreSQL tests passed");
+
+// PGlite runs its engine in-process; closing it lets Node exit cleanly instead of the runtime
+// tearing down mid-flight.
+await db.close();

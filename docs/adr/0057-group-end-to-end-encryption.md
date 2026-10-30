@@ -107,6 +107,25 @@ A forward into a group that seals its messages is re-sent from the device instea
 by the server (`requiresSealedSend`), so a plaintext message forwarded into such a group cannot land
 there in the clear.
 
+The chat list opens a group's newest message on the device: `get_my_group_conversations` carries the
+ciphertext, nonce, sender key id, client id, signature and epoch of the newest row, and
+`SealedPreviewOpener` opens it with the sender's pinned epoch key after verifying the signature, the
+same way the timeline already did. A preview that cannot be opened — no key for that epoch, a
+signature that does not verify, a row that predates the switch — shows the generic "encrypted
+message" label instead, never the ciphertext. Search in such a group runs on the device
+(`SearchMessagesUseCase.isLocalOnly`), because the encrypted columns the server sees cannot be
+matched, and an in-app notification gets its text from the same opened preview, so the banner and
+the row behind it agree.
+
+A group poll is sealed like every other group message, and its ballot is sealed separately: the
+voter's choice is encoded with the poll and voter inside the payload, padded to a fixed length so
+the ciphertext does not say how many options were picked, then sealed and signed with the voter's
+own epoch sender key (`set_encrypted_poll_ballot`). The server stores the opaque blob, the voter and
+the epoch, and every member counts the ballots on the device (`tallyEncryptedPoll`) after checking
+each signature against the voter's pinned key and the poll id inside the payload. A ballot from a
+member who is no longer in the group is not counted, and when the member list or the ballots cannot
+be read the poll says votes are unavailable rather than showing a false zero.
+
 Rollout state: every group in the project is enabled, so a client that cannot seal a group message
 fails visibly and must be updated. A membership event stays exempt from the guard — the server
 already owns the member list, and sealing it would need a key from the member who was just removed.
@@ -119,11 +138,10 @@ Media in a group takes the same path as a direct sealed chat: the file is upload
 and the key that opens it travels inside the sealed content, so a caption is never private while the
 photo beside it is readable by the server.
 
-What is still missing before any group may be called encrypted: a group poll is refused (its ballot
-has no group design yet), the chat-list preview of a group shows the generic "encrypted message"
-label (the list RPC carries a preview only for direct chats), and search and notifications have no
-group path, `message_details` does not expose the signature/epoch columns (previews stay generic),
-and the repository-level group send has no automated test yet. The switch itself is
+What is still missing before any group may be called encrypted: the repository-level group send and
+the ballot path have no automated Kotlin test (the signing and tally rules are covered by the
+Postgres acceptance tests and the ballot codec tests), and none of it has run against the real
+crypto providers on an Android, iOS or desktop device. The switch itself is
 `set_group_e2ee_enabled(group, enabled)` — callable only by the service role, so an app cannot opt a
 group in; it returns the previous value and rotates the key epoch only when the value actually
 changes, and it is deliberately not run by the migration, because enabling a group refuses plaintext
@@ -131,11 +149,11 @@ from every client that has not updated yet. None of this has run against the rea
 Supabase project or the Android/iOS/Desktop crypto providers.
 
 Text, replies, edits, locations, stickers, attachments, previews, local search, rich notifications,
-forwards, deletions and polls must be audited. File bytes and file keys must be protected before
-upload. Group polls need independently authenticated encrypted ballots and local counts; the
-currently proposed direct-only poll migration is not group support. Until a content type is
-implemented securely, refuse it visibly instead of using the plaintext API. No UI may claim that an
-entire group is encrypted before these paths and the server's downgrade protection are in place.
+forwards, deletions and polls are sealed through the same session; each one that could not be sealed
+is refused visibly instead of being written in the clear. File bytes and file keys are protected
+before upload, as in a direct chat. Group polls count independently authenticated encrypted ballots
+on the device. Any content type added later must take this path before it ships: no UI may claim that
+an entire group is encrypted while one content type still uses the plaintext API.
 
 ## Security boundaries and verification
 

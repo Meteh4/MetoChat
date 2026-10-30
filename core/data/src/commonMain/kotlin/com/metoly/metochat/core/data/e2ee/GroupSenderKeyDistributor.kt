@@ -139,6 +139,21 @@ internal class GroupSenderKeyDistributor(
     }
 
     /**
+     * The current member ids of [groupId] as the server reports them, or `null` when the answer
+     * cannot be trusted (a failed read, an empty list, or a snapshot naming somebody twice).
+     *
+     * Membership is what a group tally needs: a ballot from somebody who is not in the group is not
+     * counted, and the viewer has to be a member for the count to mean anything to them.
+     */
+    suspend fun memberIds(groupId: String): Set<String>? {
+        if (groupId.isBlank()) return null
+        val snapshot = runCatching { remote.fetchSnapshot(groupId) }.getOrNull() ?: return null
+        if (snapshot.isEmpty()) return null
+        val ids = snapshot.map { it.memberId }.toSet()
+        return ids.takeIf { it.size == snapshot.size }
+    }
+
+    /**
      * The epoch key of [senderId], from local storage or by opening the delivery addressed to this
      * account. A sender without an accepted pin is refused rather than trusted.
      */
