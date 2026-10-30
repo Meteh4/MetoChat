@@ -114,6 +114,7 @@ internal data class BurstDrop(
     val radius: Float,
     val delay: Float,
     val gravity: Float,
+    val drag: Float,
 )
 
 /** A speck of dust the pop leaves behind. */
@@ -151,6 +152,22 @@ internal class BurstGhostPose(val scale: Float, val alpha: Float, val flash: Flo
 /** The ring the pop throws off as it expands and fades. */
 internal class BurstShockwavePose(val expansion: Float, val alpha: Float)
 
+/**
+ * Where something thrown out of the bubble has got to [seconds] after it was let go: its travel is
+ * spent by [drag], and gravity keeps pulling it down for the whole flight. One model for every
+ * piece of the burst, so the shards and the droplets fall together.
+ */
+private class BurstThrow(val x: Float, val y: Float)
+
+private fun throwPose(seconds: Float, travelX: Float, travelY: Float, gravity: Float, drag: Float): BurstThrow {
+    // 1 − e^(−drag·s): how much of the throw is covered, out of the distance it would reach if
+    // nothing slowed it down.
+    val spent = 1f - exp(-drag * seconds)
+    // ∫ (s − τ) e^(−drag·τ) dτ over 0..s: how much gravity has had to act, at the same decay.
+    val fallen = (seconds - spent / drag) / drag
+    return BurstThrow(travelX * spent, travelY * spent + gravity * fallen)
+}
+
 /** The piece's pose at [progress] (0 at the bubble, 1 when the burst has fully dissolved). */
 internal fun BurstShard.pose(progress: Float): BurstShardPose {
     val t = phaseBetween(progress, SHARD_START + delay, SHARD_END)
@@ -161,15 +178,11 @@ internal fun BurstShard.pose(progress: Float): BurstShardPose {
     // slows like something moving through air, and then drops — the two together are what make a
     // shard read as broken glass instead of as a shape sliding to a stop.
     val seconds = t * SHARD_SECONDS
-    // 1 − e^(−drag·s): how much of the throw the piece has covered, out of the distance it would
-    // reach if it never slowed down.
-    val spent = 1f - exp(-drag * seconds)
-    // ∫ (s − τ) e^(−drag·τ) dτ over 0..s: how much gravity has had to act, at the same decay.
-    val fallen = (seconds - spent / drag) / drag
+    val thrown = throwPose(seconds, travelX, travelY, gravity, drag)
     return BurstShardPose(
-        translateX = travelX * spent,
-        translateY = travelY * spent + gravity * fallen,
-        rotation = spin * spent,
+        translateX = thrown.x,
+        translateY = thrown.y,
+        rotation = spin * (1f - exp(-drag * seconds)),
         // A piece holds its size and its opacity for most of the flight and goes at the very end:
         // a shard that fades out linearly is gone before the eye has followed it, which is what
         // made the old burst look like a flash of dots rather than something coming apart.
@@ -202,13 +215,13 @@ internal fun BurstShardPose.pointsOf(shard: BurstShard): List<Offset> {
     }
 }
 
-/** The droplet's pose at [progress]. */
+/** The droplet's pose at [progress]: thrown out of the bubble like the shards, and heavier. */
 internal fun BurstDrop.pose(progress: Float): BurstDropPose {
     val t = phaseBetween(progress, DROP_START + delay, DROP_END)
-    val ease = 1f - (1f - t) * (1f - t) * (1f - t)
+    val thrown = throwPose(t * DROP_SECONDS, travelX, travelY, gravity, drag)
     return BurstDropPose(
-        x = originX + travelX * ease,
-        y = originY + travelY * ease + gravity * t * t,
+        x = originX + thrown.x,
+        y = originY + thrown.y,
         radius = radius * (1f - 0.55f * t),
         // Nothing is visible before the pop: a droplet waiting for its wave must not float inside
         // the bubble that has not broken yet.
@@ -508,7 +521,8 @@ internal fun burstDrops(key: String, bounds: IntRect): List<BurstDrop> {
             travelY = sin(angle) * reach,
             radius = span * die.range(0.018f, 0.045f),
             delay = die.range(0f, 0.08f),
-            gravity = height * die.range(0.4f, 0.85f),
+            gravity = height * die.range(12f, 20f),
+            drag = die.range(5f, 8f),
         )
     }
 }
@@ -878,7 +892,10 @@ private const val BURST_SPECKS = 12
 private const val BURST_STAGGER_MS = 35L
 
 /** How long a piece's flight lasts, in seconds: the length of [SHARD_START]..[SHARD_END]. */
-internal const val SHARD_SECONDS = 0.45f
+private const val SHARD_SECONDS = 0.45f
+
+/** The droplets are on screen a little longer than the shards. */
+private const val DROP_SECONDS = 0.5f
 
 /** The window the bubble swells in, and the moment it is gone and the pieces are loose. */
 private const val GHOST_SWELL_END = 0.09f

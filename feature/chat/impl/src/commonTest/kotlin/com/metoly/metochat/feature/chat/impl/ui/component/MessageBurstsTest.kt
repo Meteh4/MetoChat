@@ -43,7 +43,7 @@ class MessageBurstsTest {
     fun thePiecesTileTheBubbleTheyComeFrom() {
         // The first frame of the burst must be indistinguishable from the bubble that just left:
         // the pieces cover its rounded rectangle — corners and straight edges — not just a circle
-        // around it. Only the eights of a degree the outline's corners lose show up as a deficit.
+        // around it. The only deficit is the outline's eight-sided corners.
         val coverage = burstCoverage(shards(), bubble, corner)
         assertTrue(coverage > 0.98f, "the pieces cover only $coverage of the bubble")
         assertTrue(coverage <= 1.01f, "the pieces cover more than the bubble: $coverage")
