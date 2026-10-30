@@ -3,6 +3,7 @@
 package com.metoly.metochat.feature.chat.api
 
 import androidx.navigation3.runtime.NavKey
+import com.metoly.metochat.core.navigation.HeroDestination
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.modules.SerializersModule
 import kotlinx.serialization.modules.polymorphic
@@ -19,13 +20,16 @@ public data class ChatRoute(val conversationId: String) : NavKey
 /**
  * Full-screen photos and videos of a conversation, opened at file [position] of the message with
  * client id [clientId]; swiping walks through all the media of the conversation.
+ *
+ * A [HeroDestination]: the bubble the user tapped hands its photo to this screen (R-MOT-13), so the
+ * step is a crossfade instead of the graph's slide — the photo is the only thing that travels.
  */
 @Serializable
 public data class MediaViewerRoute(
     val conversationId: String,
     val clientId: String,
     val position: Int = 0,
-) : NavKey
+) : HeroDestination
 
 /** Choosing a place on a map (or the current location) and sending it to the conversation. */
 @Serializable

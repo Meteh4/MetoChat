@@ -4,6 +4,8 @@ package com.metoly.metochat.core.designsystem.motion
 
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ProvidableCompositionLocal
@@ -20,6 +22,16 @@ import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
  */
 public val LocalMetoSharedTransition: ProvidableCompositionLocal<SharedTransitionScope?> =
     staticCompositionLocalOf { null }
+
+/**
+ * How long a shared element takes to travel between two destinations, in milliseconds (R-MOT-13).
+ *
+ * One number for both halves of the hand-over: the element's own travel *and* the crossfade the
+ * graph plays under it while the two screens change. Matching them is what makes the pair read as
+ * one movement — a travel that outlives its screens snaps into place when they are gone, and a fade
+ * that outlives the travel shows an empty screen while the photo is still moving.
+ */
+public const val HERO_TRAVEL_MILLIS: Int = 350
 
 /**
  * What one destination needs to join a transition: the layout's [transition] scope, and the
@@ -62,6 +74,9 @@ public fun Modifier.metoSharedElement(key: Any?): Modifier {
         sharedElement(
             sharedContentState = rememberSharedContentState(key = key),
             animatedVisibilityScope = elements.visibility,
+            // The same length the graph crossfades over ([HERO_TRAVEL_MILLIS]), so the photo lands
+            // exactly as the screen under it settles.
+            boundsTransform = { _, _ -> tween(HERO_TRAVEL_MILLIS, easing = FastOutSlowInEasing) },
         )
     }
 }

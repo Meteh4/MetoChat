@@ -143,15 +143,25 @@ targets for a chat bubble.
   sides carry the same picture, so only the opened page's content is drawn inside the moving
   bounds — which is also why neither the album's clip nor the list's can cut the photo on its way
   out of them — while the viewer's own black canvas and chrome fade underneath it.
+- **And the screens must not move with it.** The first device pass found the real defect: the graph
+  was still playing its shared-axis slide, so the bubble's copy of the photo travelled sideways
+  while the same photo was flying towards the viewer — two pictures on two paths for one gesture.
+  The viewer is now a `HeroDestination`, `Navigator` remembers whether the step it just made was
+  one, and the shell gives that step a **crossfade** instead of the slide: the chat stays where it
+  is, whole, until the photo lands (`ExitTransition.KeepUntilTransitionsFinished`), and the viewer
+  fades in over it for exactly as long as the element's own bounds animation runs
+  (`HERO_TRAVEL_MILLIS`, 350 ms, shared by both). Every other destination keeps the graph's
+  transitions; nothing about this is global.
 - **Why:** it is the single strongest expressive win available and the interaction where users
   most expect continuity — the picture they tapped becomes the picture they see. It is also the
   one container transform the app is allowed (R-MOT-13): a hero that happens rarely.
 - **Reduce motion / accessibility:** under reduce motion, and anywhere the layout is not provided
   (a preview, a test, a screen on its own), `metoSharedElement` adds nothing and the destinations
   swap exactly as before; the same information arrives without a journey (R-MOT-8).
-- **Where:** `shared/…/navigation/RootNavigation.kt` (`SharedTransitionLayout`),
-  `core/designsystem/…/motion/SharedElements.kt` (the scopes and `metoSharedElement`),
-  `ChatEntryProviderInstaller.kt` (the chat and viewer entries), `bubble/ImageAlbum.kt`,
+- **Where:** `shared/…/navigation/RootNavigation.kt` (`SharedTransitionLayout`, the hero step),
+  `core/designsystem/…/motion/SharedElements.kt` (the scopes, `metoSharedElement`,
+  `HERO_TRAVEL_MILLIS`), `core/navigation/…/HeroDestination.kt` + `Navigator.kt` (which step is a
+  hand-over), `ChatEntryProviderInstaller.kt` (the chat and viewer entries), `bubble/ImageAlbum.kt`,
   `media/ZoomablePhoto.kt`, `media/MediaViewerScreen.kt`.
 
 ### P6 — A reaction should come from where it was given
@@ -323,7 +333,8 @@ The research is as useful for what it rules out:
 | 8 | P11 photo resolve | S | every conversation | decode state |
 | 9 | P3 retarget rule — **done** (R-MOT-10 + audit) | S | smoothness | — |
 | 10 | P8 jump pulse — **done** | S | findability | — |
-| 11 | P5 shared-bounds viewer — **done** | L | the "wow" | nav graph work |
+| 11 | P5 shared-element viewer — **done** | L | the "wow" | nav graph work |
+| 12 | P5 follow-up: a hero step crossfades instead of sliding — **done** | S | correctness | P5 |
 
 ## How this gets verified
 

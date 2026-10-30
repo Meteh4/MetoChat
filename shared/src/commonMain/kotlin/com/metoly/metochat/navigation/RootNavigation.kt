@@ -127,9 +127,19 @@ internal fun RootNavigation(root: RootState, appViewModel: AppViewModel) {
                         sceneStrategies = sceneStrategies,
                         sharedTransitionScope = this,
                         sizeTransform = transitions.sizeTransform,
-                        transitionSpec = { transitions.forward() },
-                        popTransitionSpec = { transitions.backward() },
-                        predictivePopTransitionSpec = { transitions.backward() },
+                        // A step that hands an element over gets a crossfade, not the shared-axis
+                        // slide: that element is already travelling between the two screens, and
+                        // moving them too would put the same photo on two paths at once
+                        // (R-MOT-13). Every other step keeps the graph's own transitions.
+                        transitionSpec = {
+                            if (navigator.isHeroStep) transitions.hero() else transitions.forward()
+                        },
+                        popTransitionSpec = {
+                            if (navigator.isHeroStep) transitions.hero() else transitions.backward()
+                        },
+                        predictivePopTransitionSpec = {
+                            if (navigator.isHeroStep) transitions.hero() else transitions.backward()
+                        },
                         entryProvider = entryProvider,
                     )
                 }
