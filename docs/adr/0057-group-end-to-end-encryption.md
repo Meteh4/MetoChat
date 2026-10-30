@@ -30,9 +30,13 @@ to send if any required member key is missing or untrusted.
 All group members know a sender key, so an AEAD tag under that key **cannot authenticate the
 sender against other members**. Group message and ballot ciphertexts must also carry an independently
 verified sender signature, bound to the group, epoch, sender, message identifier and ciphertext.
-A message-only shared MAC must never be presented as sender authentication. The existing P-256
-ECDH-only API does not provide those signatures; adding and reviewing a signing identity and its
-binding to the pinned member identity is a prerequisite, not an implementation detail.
+A message-only shared MAC must never be presented as sender authentication. The standalone
+`GroupMessageCipher` combines authenticated encryption with the separate P-256 signing key in
+`GroupMessageSignature`; the signature and ciphertext are bound to the group, epoch, sender and
+client message ID. The key distribution envelope carries the signing public key alongside the
+encryption key, bound to the sender's pinned identity, group and epoch. These components are not
+yet connected to message transport or secure key storage. Full integration and security review
+are prerequisites, not implementation details.
 
 Membership changes and message acceptance must be serialized on the server: after removal commits,
 a message sealed against the preceding epoch must fail and be retried only after the sender has

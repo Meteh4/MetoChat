@@ -15,6 +15,9 @@ public data class GroupSenderKeyContext(
     val recipientId: String,
 )
 
+/** The secret and corresponding independently generated public signing key for one sender/epoch. */
+public class GroupSenderKeyMaterial(public val encryptionKey: ByteArray, public val signingPublicKey: String)
+
 /**
  * Seals a group sender key for one member using the existing authenticated pairwise session.
  *
@@ -28,8 +31,10 @@ public class GroupSenderKeyEnvelopeCodec(private val crypto: CryptoPlatform) {
     private val json: Json = Json { ignoreUnknownKeys = false }
 
     /** Returns null for invalid inputs or a failed pairwise encryption. Never accepts partial keys. */
-    public fun seal(context: GroupSenderKeyContext, key: ByteArray, recipientPublicKey: String): EncryptedMessage? {
-        if (!context.valid() || key.size != KEY_SIZE || recipientPublicKey.isBlank()) return null
+    public fun seal(context: GroupSenderKeyContext, material: GroupSenderKeyMaterial, recipientPublicKey: String): EncryptedMessage? {
+        if (!context.valid() || material.encryptionKey.size != KEY_SIZE || !material.signingPublicKey.validSigningKey() ||
+            recipientPublicKey.isBlank()
+        ) return null
         return runCatching {
             val payload = Payload(
                 version = FORMAT_VERSION,
@@ -38,9 +43,12 @@ public class GroupSenderKeyEnvelopeCodec(private val crypto: CryptoPlatform) {
                 senderId = context.senderId,
                 recipientId = context.recipientId,
                 recipientKeyId = crypto.fingerprintOf(recipientPublicKey),
-                key = key,
+                key = material.encryptionKey,
+                signingPublicKey = material.signingPublicKey,
             )
-            crypto.encryptSession(recipientPublicKey, json.encodeToString(Payload.serializer(), payload).encodeToByteArray())
+            val bytes = json.encodeToString(Payload.serializer(), payload).encodeToByteArray()
+            if (bytes.size > MAX_PAYLOAD_BYTES) return null
+            crypto.encryptSession(recipientPublicKey, bytes)
         }.getOrNull()
     }
 
@@ -48,7 +56,7 @@ public class GroupSenderKeyEnvelopeCodec(private val crypto: CryptoPlatform) {
      * Opens only this installation's delivery from the expected pinned sender. Context is supplied
      * by the caller's verified group state, not inferred from unauthenticated transport metadata.
      */
-    public fun open(envelope: EncryptedMessage, context: GroupSenderKeyContext, expectedSenderKey: String): ByteArray? {
+    public fun open(envelope: EncryptedMessage, context: GroupSenderKeyContext, expectedSenderKey: String): GroupSenderKeyMaterial? {
         if (!context.valid() || expectedSenderKey.isBlank() || envelope.senderKeyId.isBlank() ||
             envelope.ciphertext.length > MAX_CIPHERTEXT_CHARS || envelope.nonce.length > 256 ||
             envelope.senderKeyId.length > 256
@@ -63,9 +71,9 @@ public class GroupSenderKeyEnvelopeCodec(private val crypto: CryptoPlatform) {
             if (payload.version != FORMAT_VERSION || payload.groupId != context.groupId ||
                 payload.epoch != context.epoch || payload.senderId != context.senderId ||
                 payload.recipientId != context.recipientId || payload.recipientKeyId != identity.keyId ||
-                payload.key.size != KEY_SIZE
+                payload.key.size != KEY_SIZE || !payload.signingPublicKey.validSigningKey()
             ) return null
-            payload.key
+            GroupSenderKeyMaterial(payload.key, payload.signingPublicKey)
         }.getOrNull()
     }
 
@@ -78,14 +86,19 @@ public class GroupSenderKeyEnvelopeCodec(private val crypto: CryptoPlatform) {
         val recipientId: String,
         val recipientKeyId: String,
         val key: ByteArray,
+        val signingPublicKey: String,
     )
 
     private companion object {
-        const val FORMAT_VERSION = 1
+        const val FORMAT_VERSION = 2
         const val KEY_SIZE = 32
         const val MAX_ID_LENGTH = 128
         const val MAX_CIPHERTEXT_CHARS = 65536
         const val MAX_PAYLOAD_BYTES = 4096
+        const val MAX_SIGNING_KEY_CHARS = 2048
+
+        fun String.validSigningKey(): Boolean = isNotBlank() && length <= MAX_SIGNING_KEY_CHARS &&
+            all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' }
 
         fun GroupSenderKeyContext.valid(): Boolean = epoch > 0 &&
             listOf(groupId, senderId, recipientId).all { it.isNotBlank() && it.length <= MAX_ID_LENGTH }
