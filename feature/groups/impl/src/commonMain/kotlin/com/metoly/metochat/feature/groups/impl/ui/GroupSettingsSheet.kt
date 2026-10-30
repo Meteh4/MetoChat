@@ -267,7 +267,7 @@ private fun GroupSettingsHeader(dialog: GroupDialogUi.Manage, onEditPhoto: () ->
  * at the switch, and switching them back on needs no question.
  */
 @Composable
-private fun GroupNotificationsTile(
+internal fun GroupNotificationsTile(
     notifications: GroupNotificationsUi,
     enabled: Boolean,
     onAction: (GroupsAction) -> Unit,

@@ -182,3 +182,37 @@ private fun GroupsPreview(darkTheme: Boolean, dialog: GroupDialogUi? = null) {
         }
     }
 }
+
+
+@Preview(name = "Group info — administrator — light")
+@Composable
+private fun GroupInfoAdminLightPreview() {
+    MetoChatTheme(darkTheme = false) {
+        GroupInfoScreen(
+            state = GroupsUiState(isLoading = false, dialog = PreviewManageDialog),
+            toastState = MetoToastState(), onAction = {}, onBack = {}, onPickGroupPhoto = {},
+        )
+    }
+}
+
+@Preview(name = "Group info — member — dark")
+@Composable
+private fun GroupInfoMemberDarkPreview() {
+    MetoChatTheme(darkTheme = true) {
+        GroupInfoScreen(
+            state = GroupsUiState(isLoading = false, dialog = PreviewManageDialog.copy(canManage = false)),
+            toastState = MetoToastState(), onAction = {}, onBack = {}, onPickGroupPhoto = {},
+        )
+    }
+}
+
+@Preview(name = "Group info — loading")
+@Composable
+private fun GroupInfoLoadingPreview() {
+    MetoChatTheme(darkTheme = false) {
+        GroupInfoScreen(
+            state = GroupsUiState(isLoading = true), toastState = MetoToastState(),
+            onAction = {}, onBack = {}, onPickGroupPhoto = {},
+        )
+    }
+}

@@ -2,31 +2,40 @@
 
 package com.metoly.metochat.feature.groups.impl.ui
 
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.metoly.metochat.core.designsystem.component.MetoGlassDefaults
+import com.metoly.metochat.core.designsystem.component.MetoGlassIconButton
+import com.metoly.metochat.core.designsystem.component.MetoGlassTitlePill
 import com.metoly.metochat.core.designsystem.component.MetoLoadingIndicator
 import com.metoly.metochat.core.designsystem.component.MetoToastKind
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.component.rememberMetoToastState
 import com.metoly.metochat.core.designsystem.decoration.LocalMetoBackdropState
+import com.metoly.metochat.core.designsystem.decoration.MetoBackdropState
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -94,10 +103,9 @@ internal fun GroupInfoDestination(
 }
 
 /**
- * The settings overview as a page under the app's top bar, in the Profile tab's language; its
- * sheets open over it. Nothing to show means the group is gone (left, or the user was removed).
+ * A dedicated group profile with shared management sheets and confirmations. Nothing to show
+ * means the group is gone (left, or the user was removed).
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun GroupInfoScreen(
     state: GroupsUiState,
@@ -108,30 +116,29 @@ internal fun GroupInfoScreen(
     modifier: Modifier = Modifier,
 ) {
     val dialog = state.dialog as? GroupDialogUi.Manage
-    Scaffold(
-        modifier = modifier,
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(Res.string.groups_info_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            painter = painterResource(MetoIcons.ArrowBack),
-                            contentDescription = stringResource(Res.string.groups_navigate_back),
-                        )
-                    }
-                },
+    val backdrop = rememberMetoBackdropState()
+    var topBarHeight by remember { mutableIntStateOf(0) }
+    val topInset = with(LocalDensity.current) { topBarHeight.toDp() }
+    Scaffold(modifier = modifier.fillMaxSize()) { innerPadding ->
+        Box(Modifier.fillMaxSize().padding(innerPadding)) {
+            GroupInfoContent(
+                state = state,
+                dialog = dialog,
+                toastState = toastState,
+                onAction = onAction,
+                onPickGroupPhoto = onPickGroupPhoto,
+                topInset = topInset,
+                backdrop = backdrop,
+                modifier = Modifier.fillMaxSize(),
             )
-        },
-    ) { innerPadding ->
-        GroupInfoContent(
-            state = state,
-            dialog = dialog,
-            toastState = toastState,
-            onAction = onAction,
-            onPickGroupPhoto = onPickGroupPhoto,
-            modifier = Modifier.fillMaxSize().padding(innerPadding),
-        )
+            CompositionLocalProvider(LocalMetoBackdropState provides backdrop) {
+                GroupInfoTopBar(
+                    onBack = onBack,
+                    modifier = Modifier.align(Alignment.TopCenter).widthIn(max = MetoSpacing.formMaxWidth)
+                        .onSizeChanged { topBarHeight = it.height },
+                )
+            }
+        }
     }
     if (dialog != null) {
         GroupSettingsPages(
@@ -151,20 +158,20 @@ private fun GroupInfoContent(
     toastState: MetoToastState,
     onAction: (GroupsAction) -> Unit,
     onPickGroupPhoto: () -> Unit,
+    topInset: Dp,
+    backdrop: MetoBackdropState,
     modifier: Modifier = Modifier,
 ) {
-    val backdrop = rememberMetoBackdropState()
     Box(modifier = modifier) {
         when {
             dialog != null -> Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .metoBackdropSource(backdrop)
-                    .padding(top = MetoSpacing.sm),
+                    .metoBackdropSource(backdrop),
                 contentAlignment = Alignment.TopCenter,
             ) {
                 Box(modifier = Modifier.widthIn(max = MetoSpacing.formMaxWidth).fillMaxWidth()) {
-                    GroupSettingsOverview(dialog = dialog, onAction = onAction, onPickGroupPhoto = onPickGroupPhoto)
+                    GroupInfoOverview(dialog = dialog, onAction = onAction, onPickGroupPhoto = onPickGroupPhoto, topInset = topInset)
                 }
             }
             state.isLoading -> MetoLoadingIndicator(modifier = Modifier.align(Alignment.Center))
@@ -181,5 +188,20 @@ private fun GroupInfoContent(
                 GroupSheetToast(toastState)
             }
         }
+    }
+}
+
+/** The page chrome stays above the scrolling group details. */
+@Composable
+private fun GroupInfoTopBar(onBack: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier.fillMaxWidth().padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
+        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        MetoGlassIconButton(onClick = onBack, tint = MetoGlassDefaults.chromeTint) {
+            Icon(painterResource(MetoIcons.ArrowBack), contentDescription = stringResource(Res.string.groups_navigate_back))
+        }
+        MetoGlassTitlePill(title = stringResource(Res.string.groups_info_title), modifier = Modifier.weight(1f))
     }
 }
