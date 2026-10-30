@@ -47,6 +47,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.onLongClick
@@ -63,6 +65,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Constraints
+import androidx.compose.ui.unit.IntRect
 import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
@@ -104,6 +107,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.LinkPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
+import kotlin.math.roundToInt
 import kotlinx.coroutines.launch
 import kotlinx.serialization.Serializable
 import org.jetbrains.compose.resources.painterResource
@@ -131,7 +135,12 @@ private val DeletedIconSize = MetoSpacing.lg
 
 /** The lock of a sealed row, sized like the tombstone's icon beside it. */
 private val SealedIconSize = MetoSpacing.lg
-private val BubbleShape = RoundedCornerShape(MetoSpacing.xl)
+/**
+ * The bubble's corner radius. The delete burst reads it too, so the pieces it cuts tile the bubble
+ * the row drew instead of an approximation of it (R-MOT-7).
+ */
+internal val BubbleCornerRadius = MetoSpacing.xl
+private val BubbleShape = RoundedCornerShape(BubbleCornerRadius)
 
 /** Space between the bubble edge and media and attachment cards. */
 private val MediaInset = MetoSpacing.xxs
@@ -154,6 +163,8 @@ private val MediaInset = MetoSpacing.xxs
  * @param isHighlighted tinted while its actions are open, and briefly after jumping to it from a quote.
  * @param isSelected whether this message is in the current multi-selection.
  * @param isSelectionMode whether taps select messages instead of activating their content.
+ * @param onBubbleBounds where the bubble itself was laid out, in root coordinates — the burst that
+ *   pops a deleted bubble starts from the bubble, not from the full-width row it sits in.
  */
 @Composable
 internal fun MessageBubble(
@@ -168,6 +179,7 @@ internal fun MessageBubble(
     listState: LazyListState,
     isOpeningDocument: Boolean,
     modifier: Modifier = Modifier,
+    onBubbleBounds: (IntRect) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
     val motion = MaterialTheme.motionScheme
@@ -271,6 +283,20 @@ internal fun MessageBubble(
                         .graphicsLayer {
                             scaleX = pressScale.value
                             scaleY = pressScale.value
+                        }
+                        // The bubble's own bounds, not the row's: the row is full width and carries
+                        // the sender name and the delivery note, so a burst from those bounds would
+                        // paint a rectangle around the message instead of the message.
+                        .onGloballyPositioned { coordinates ->
+                            val bounds = coordinates.boundsInRoot()
+                            onBubbleBounds(
+                                IntRect(
+                                    left = bounds.left.roundToInt(),
+                                    top = bounds.top.roundToInt(),
+                                    right = bounds.right.roundToInt(),
+                                    bottom = bounds.bottom.roundToInt(),
+                                ),
+                            )
                         }
                         .longPressAnywhere(enabled = isActive, onLongPress = onLongPress)
                         .semantics {

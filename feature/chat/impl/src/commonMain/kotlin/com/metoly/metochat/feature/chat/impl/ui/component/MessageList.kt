@@ -32,11 +32,9 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
-import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntRect
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
@@ -55,7 +53,6 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
-import kotlin.math.roundToInt
 
 private const val KEY_TYPING = "typing"
 private const val KEY_LOADING_OLDER = "loading_older"
@@ -80,6 +77,13 @@ internal fun ChatItemUi.contentType(): Int = when (this) {
     is DaySeparatorUi -> CONTENT_TYPE_DAY
     is GroupEventItemUi -> CONTENT_TYPE_GROUP_EVENT
 }
+
+/**
+ * Whether deleting this row pops its bubble (R-MOT-7). A sticker has no bubble to break, and a row
+ * that already holds a tombstone has nothing left to burst — it is a bubble that has already gone.
+ */
+private fun MessageBodyUi.canPop(): Boolean =
+    this !is MessageBodyUi.Sticker && this !is MessageBodyUi.Deleted
 
 private fun MessageBodyUi.kindIndex(): Int = when (this) {
     is MessageBodyUi.Text -> if (linkPreview != null) 12 else 0
@@ -111,8 +115,18 @@ private val ArrivalRise = 12.dp
  * should happen when a row is deleted while it is still arriving.
  */
 @Composable
-private fun LazyItemScope.rowAnimation(isArrival: Boolean = false): Modifier {
-    val animated = Modifier.animateItem(fadeInSpec = null)
+private fun LazyItemScope.rowAnimation(
+    isArrival: Boolean = false,
+    fadeOutOnRemoval: Boolean = true,
+): Modifier {
+    // A message bubble is popped by the burst layer, which paints the bubble for the first frames
+    // after the row is gone; fading the row out under it would show the same bubble twice. Rows the
+    // layer never pops (a sticker, a separator) keep the fade-out.
+    val animated = if (fadeOutOnRemoval) {
+        Modifier.animateItem(fadeInSpec = null)
+    } else {
+        Modifier.animateItem(fadeInSpec = null, fadeOutSpec = null)
+    }
     if (!isArrival) return animated
     val motion = MaterialTheme.motionScheme
     val alpha = remember { Animatable(0f) }
@@ -212,16 +226,18 @@ internal fun MessageList(
     val arrivals = remember { MessageArrivals() }
     arrivals.publish(rows)
 
-    // Deleted bubbles burst into round pieces at their last bounds (R-MOT-7): rows report where
-    // they lay out as the list scrolls, and a message key that vanishes pops exactly once.
-    val bursts = remember { MessageBursts() }
+    // A deleted bubble pops at the bubble's last bounds (R-MOT-7): the bubble reports where it was
+    // laid out and a key that vanishes bursts exactly once. The corner radius comes from the bubble
+    // shape itself, so the pieces tile the bubble the row drew instead of its bounding box.
+    val bubbleCorner = with(LocalDensity.current) { BubbleCornerRadius.toPx() }
+    val bursts = remember(bubbleCorner) { MessageBursts(cornerRadiusPx = bubbleCorner) }
     LaunchedEffect(items) {
         bursts.update(
             items.mapNotNull { item ->
                 (item as? MessageItemUi)?.let {
                     BurstRow(
                         key = it.key,
-                        poppable = it.body !is MessageBodyUi.Sticker,
+                        poppable = it.body.canPop(),
                         isMine = it.isMine,
                     )
                 }
@@ -258,14 +274,16 @@ internal fun MessageList(
                         downloads = downloads,
                         listState = listState,
                         isOpeningDocument = item.key == openingDocumentKey,
-                        modifier = rowAnimation(isArrival).onGloballyPositioned { coordinates ->
-                            val position = coordinates.positionInParent()
-                            val x = position.x.roundToInt()
-                            val y = position.y.roundToInt()
-                            bursts.track(
-                                item.key,
-                                IntRect(x, y, x + coordinates.size.width, y + coordinates.size.height),
-                            )
+                        modifier = rowAnimation(
+                            isArrival = isArrival,
+                            fadeOutOnRemoval = item.body is MessageBodyUi.Sticker,
+                        ),
+                        // The bubble reports its own bounds, in root coordinates, so the burst starts
+                        // exactly where the bubble was even while the list is scrolled. A row that
+                        // cannot pop (a sticker, a tombstone) keeps the bounds it had as a bubble, so
+                        // the message it no longer shows still pops where it used to be.
+                        onBubbleBounds = { bounds ->
+                            if (item.body.canPop()) bursts.track(item.key, bounds)
                         },
                     )
                     is GroupEventItemUi -> GroupEventRow(event = item, modifier = rowAnimation(isArrival))
@@ -278,8 +296,8 @@ internal fun MessageList(
                 }
             }
         }
-        // Bursting bubbles float over the rows, in the list's coordinates; the layer is a plain
-        // drawing canvas and never touches them back.
+        // Popping bubbles float over the rows, in root coordinates; the layer is a plain drawing
+        // canvas that never touches them back and never takes a pointer event.
         MessageBurstLayer(bursts, Modifier.matchParentSize())
     }
 }
