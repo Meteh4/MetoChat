@@ -34,13 +34,18 @@ public fun UserListItem(
     isOnline: Boolean? = null,
     supportingContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable RowScope.() -> Unit)? = null,
+    avatar: (@Composable () -> Unit)? = null,
 ) {
     Row(
         modifier = modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm),
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        MetoAvatar(imageUrl = avatarUrl, contentDescription = null, isOnline = isOnline)
+        if (avatar != null) {
+            avatar()
+        } else {
+            MetoAvatar(imageUrl = avatarUrl, contentDescription = null, isOnline = isOnline)
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = nickname,

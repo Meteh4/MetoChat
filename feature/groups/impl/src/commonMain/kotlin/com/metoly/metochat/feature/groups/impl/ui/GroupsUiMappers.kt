@@ -6,14 +6,29 @@ import com.metoly.metochat.core.model.conversation.ConversationParticipant
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
+import com.metoly.metochat.core.ui.time.MetoDateTimeFormatter
+import kotlin.time.Instant
+import kotlinx.datetime.TimeZone
 
-internal fun ConversationPreview.toGroupRowUi(): GroupRowUi = GroupRowUi(
-    id = id.value,
-    title = title.orEmpty(),
-    memberCount = participants.size,
-    unreadCount = unreadCount,
-    photoPath = groupPhotoPath,
-)
+internal fun ConversationPreview.toGroupRowUi(currentUserId: UserId?, now: Instant): GroupRowUi {
+    val zone = TimeZone.currentSystemDefault()
+    val sender = participants.firstOrNull { it.profile.id == lastMessage?.senderId }?.profile
+    return GroupRowUi(
+        id = id.value,
+        title = title.orEmpty(),
+        memberCount = participants.size,
+        unreadCount = unreadCount,
+        photoPath = groupPhotoPath,
+        lastMessage = lastMessage,
+        senderName = sender?.let { it.displayName?.takeIf(String::isNotBlank) ?: "@${it.username}" },
+        isLastMessageMine = currentUserId != null && lastMessage?.senderId == currentUserId,
+        timestamp = MetoDateTimeFormatter.listTimestamp(
+            lastMessage?.sentAt ?: lastActivityAt,
+            zone,
+            MetoDateTimeFormatter.localDate(now, zone),
+        ),
+    )
+}
 
 internal fun UserProfile.toGroupFriendUi(
     onlineUserIds: Set<UserId> = emptySet(),

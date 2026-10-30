@@ -7,12 +7,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -21,7 +19,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.Badge
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -29,12 +26,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.model.conversation.LastMessagePreview
+import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.core.ui.time.asString
+import com.metoly.metochat.core.ui.user.UserListItem
 import com.metoly.metochat.core.ui.user.UserListItemPlaceholder
 import com.metoly.metochat.feature.groups.impl.resources.Res
 import com.metoly.metochat.feature.groups.impl.resources.groups_create_group
@@ -42,9 +44,21 @@ import com.metoly.metochat.feature.groups.impl.resources.groups_empty_body
 import com.metoly.metochat.feature.groups.impl.resources.groups_empty_title
 import com.metoly.metochat.feature.groups.impl.resources.groups_group_untitled
 import com.metoly.metochat.feature.groups.impl.resources.groups_manage_group
-import com.metoly.metochat.feature.groups.impl.resources.groups_member_count_many
-import com.metoly.metochat.feature.groups.impl.resources.groups_member_count_one
+import com.metoly.metochat.feature.groups.impl.resources.groups_preview_audio
+import com.metoly.metochat.feature.groups.impl.resources.groups_preview_deleted
+import com.metoly.metochat.feature.groups.impl.resources.groups_preview_document
+import com.metoly.metochat.feature.groups.impl.resources.groups_preview_encrypted
+import com.metoly.metochat.feature.groups.impl.resources.groups_preview_group_activity
+import com.metoly.metochat.feature.groups.impl.resources.groups_preview_location
+import com.metoly.metochat.feature.groups.impl.resources.groups_preview_photo
+import com.metoly.metochat.feature.groups.impl.resources.groups_preview_poll
+import com.metoly.metochat.feature.groups.impl.resources.groups_preview_sticker
+import com.metoly.metochat.feature.groups.impl.resources.groups_preview_unknown_sender
+import com.metoly.metochat.feature.groups.impl.resources.groups_preview_unsupported
+import com.metoly.metochat.feature.groups.impl.resources.groups_preview_video
+import com.metoly.metochat.feature.groups.impl.resources.groups_preview_voice
 import com.metoly.metochat.feature.groups.impl.resources.groups_unread_badge_overflow
+import com.metoly.metochat.feature.groups.impl.resources.groups_you
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
 
@@ -53,6 +67,7 @@ private const val CONTENT_TYPE_PLACEHOLDER = "placeholder"
 private const val CONTENT_TYPE_GROUP = "group"
 private const val CONTENT_TYPE_LOAD_MORE = "load_more"
 private const val KEY_LOAD_MORE = "load_more"
+private val LINE_BREAKS = Regex("\\s*[\\r\\n]+\\s*")
 
 @Composable
 internal fun GroupList(
@@ -79,8 +94,8 @@ internal fun GroupList(
                 UserListItemPlaceholder(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(MaterialTheme.shapes.large)
-                        .background(MaterialTheme.colorScheme.surfaceContainerLow),
+                        .clip(MaterialTheme.shapes.medium)
+                        .background(MaterialTheme.colorScheme.surfaceBright),
                 )
             }
         } else if (state.groups.isEmpty()) {
@@ -148,61 +163,86 @@ private fun GroupRow(
     onManage: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Surface(
-        modifier = modifier.fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(MaterialTheme.shapes.large)
-                .clickable(onClick = onClick)
-                .padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.md),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
-        ) {
-            GroupPhotoAvatar(
-                photoPath = group.photoPath,
-                size = MetoSpacing.touchTarget,
+    val unread = group.unreadCount > 0
+    val message = group.lastMessage
+    val supportingContent: (@Composable () -> Unit)? = if (message == null) {
+        null
+    } else {
+        {
+            val sender = if (group.isLastMessageMine) {
+                stringResource(Res.string.groups_you)
+            } else {
+                group.senderName ?: stringResource(Res.string.groups_preview_unknown_sender)
+            }
+            val label = groupMessageLabel(message)
+            Text(
+                text = if (message.kind == MessageKind.System) label else "$sender: $label",
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = if (unread) FontWeight.SemiBold else null,
+                color = if (unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
             )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = group.title.ifBlank { stringResource(Res.string.groups_group_untitled) },
-                    style = MaterialTheme.typography.titleMedium,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Text(
-                    text = if (group.memberCount == 1) {
-                        stringResource(Res.string.groups_member_count_one)
-                    } else {
-                        stringResource(Res.string.groups_member_count_many, group.memberCount)
-                    },
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            if (group.unreadCount > 0) {
-                Badge {
-                    Text(
-                        if (group.unreadCount > 99) {
-                            stringResource(Res.string.groups_unread_badge_overflow)
-                        } else {
-                            group.unreadCount.toString()
-                        },
-                    )
-                }
-            }
-            IconButton(onClick = onManage) {
-                Icon(
-                    painter = painterResource(MetoIcons.MoreVert),
-                    contentDescription = stringResource(Res.string.groups_manage_group),
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
+    }
+    Surface(
+        modifier = modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium).clickable(onClick = onClick),
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceBright,
+    ) {
+        UserListItem(
+            nickname = group.title.ifBlank { stringResource(Res.string.groups_group_untitled) },
+            fullName = null,
+            avatarUrl = null,
+            avatar = {
+                GroupPhotoAvatar(
+                    photoPath = group.photoPath,
+                    size = MetoSpacing.touchTarget,
+                    modifier = Modifier.clickable(
+                        onClickLabel = stringResource(Res.string.groups_manage_group),
+                        onClick = onManage,
+                    ),
+                )
+            },
+            supportingContent = supportingContent,
+            trailingContent = {
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
+                    group.timestamp?.let { timestamp ->
+                        Text(
+                            text = timestamp.asString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (unread) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    if (unread) {
+                        Badge(containerColor = MaterialTheme.colorScheme.primary) {
+                            Text(if (group.unreadCount > 99) stringResource(Res.string.groups_unread_badge_overflow) else group.unreadCount.toString())
+                        }
+                    }
+                }
+            },
+        )
+    }
+}
+
+/** Never expose system-event JSON, sticker IDs or ciphertext as a message preview. */
+@Composable
+private fun groupMessageLabel(message: LastMessagePreview): String {
+    val text = message.text.replace(LINE_BREAKS, " ").trim()
+    if (text.isNotEmpty() && message.kind !in setOf(MessageKind.Audio, MessageKind.Deleted, MessageKind.System, MessageKind.Sticker, MessageKind.Poll, MessageKind.Encrypted)) return text
+    return when (message.kind) {
+        MessageKind.Text -> if (text.isBlank()) stringResource(Res.string.groups_preview_encrypted) else text
+        MessageKind.Image, MessageKind.MultiImage -> stringResource(Res.string.groups_preview_photo)
+        MessageKind.Video -> stringResource(Res.string.groups_preview_video)
+        MessageKind.Audio -> stringResource(Res.string.groups_preview_voice)
+        MessageKind.AudioFile -> message.fileName ?: stringResource(Res.string.groups_preview_audio)
+        MessageKind.Document -> message.fileName ?: stringResource(Res.string.groups_preview_document)
+        MessageKind.Location -> stringResource(Res.string.groups_preview_location)
+        MessageKind.Sticker -> stringResource(Res.string.groups_preview_sticker)
+        MessageKind.Poll -> stringResource(Res.string.groups_preview_poll)
+        MessageKind.System -> stringResource(Res.string.groups_preview_group_activity)
+        MessageKind.Unsupported -> stringResource(Res.string.groups_preview_unsupported)
+        MessageKind.Deleted -> stringResource(Res.string.groups_preview_deleted)
+        MessageKind.Encrypted -> stringResource(Res.string.groups_preview_encrypted)
     }
 }

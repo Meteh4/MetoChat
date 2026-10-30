@@ -57,8 +57,10 @@ internal fun GroupPhotoAvatar(
     size: Dp,
     contentDescription: String? = null,
     localUri: String? = null,
+    modifier: Modifier = Modifier,
 ) {
     MetoAvatar(
+        modifier = modifier,
         imageUrl = null,
         imageSource = localUri?.let(MediaSource::Local) ?: photoPath?.let(MediaSource::Remote),
         contentDescription = contentDescription,

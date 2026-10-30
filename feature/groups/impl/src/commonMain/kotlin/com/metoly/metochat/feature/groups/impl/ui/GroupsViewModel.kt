@@ -189,7 +189,8 @@ internal class GroupsViewModel(
     ) { page, (groupLoadStatus, friendLoadStatus), (online, onlineUsers), currentUser, localState ->
         val (groupPage, friendPage, search) = page
         val visibleGroups = groupPage.items.filter { it.kind == ConversationKind.Group }
-        val groupRows = visibleGroups.map { it.toGroupRowUi() }.toImmutableList()
+        val now = clock.now()
+        val groupRows = visibleGroups.map { it.toGroupRowUi(currentUser?.id, now) }.toImmutableList()
         // What the friend boxes list: the search results while a query is active, otherwise the
         // stored friends — and, with the server unreachable, the stored ones that match the query.
         val shownFriends = when {

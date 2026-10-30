@@ -122,6 +122,7 @@ internal fun ConversationsDestination(
     onConversationClick: (conversationId: String) -> Unit,
     onAddFriendClick: () -> Unit,
     onCreateChatClick: () -> Unit,
+    onContactClick: (String) -> Unit,
     viewModel: ConversationsViewModel = koinViewModel(),
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -164,6 +165,7 @@ internal fun ConversationsDestination(
             state = state,
             toastState = toastState,
             onConversationClick = onConversationClick,
+            onContactClick = onContactClick,
             onAddFriendClick = onAddFriendClick,
             onCreateChatClick = onCreateChatClick,
             onAction = viewModel::onAction,
@@ -184,6 +186,7 @@ internal fun ConversationsScreen(
     modifier: Modifier = Modifier,
     /** Unread messages waiting in the Archive, worn by its pill (ADR 0033). */
     archivedUnreadCount: Int = 0,
+    onContactClick: (String) -> Unit = {},
 ) {
     val bottomBarInset = LocalMetoBottomBarInset.current
     val conversationsBackdrop = rememberMetoBackdropState()
@@ -258,6 +261,7 @@ internal fun ConversationsScreen(
                             loadMoreStatus = state.loadMoreStatus,
                             contentPadding = contentPadding,
                             onConversationClick = onConversationClick,
+                            onContactClick = onContactClick,
                             onAction = onAction,
                         )
                     }
@@ -444,6 +448,7 @@ private fun ConversationList(
     loadMoreStatus: LoadMoreStatus,
     contentPadding: PaddingValues,
     onConversationClick: (conversationId: String) -> Unit,
+    onContactClick: (String) -> Unit,
     onAction: (ConversationsAction) -> Unit,
 ) {
     val listState = rememberLazyListState()
@@ -478,6 +483,7 @@ private fun ConversationList(
                 ConversationListItem(
                     conversation = conversation,
                     onClick = { onConversationClick(conversation.id) },
+                    onAvatarClick = conversation.peerId?.let { peerId -> { onContactClick(peerId) } },
                     onSetPinned = { pinned -> onAction(ConversationsAction.SetPinned(conversation.id, pinned)) },
                     onSetArchived = { archived -> onAction(ConversationsAction.SetArchived(conversation.id, archived)) },
                     onDelete = {

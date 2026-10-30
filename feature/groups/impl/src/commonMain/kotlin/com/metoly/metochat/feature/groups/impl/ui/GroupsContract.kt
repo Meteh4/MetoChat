@@ -8,6 +8,7 @@ import androidx.compose.runtime.Immutable
 import com.metoly.metochat.core.common.serialization.ImmutableListSerializer
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.model.conversation.LastMessagePreview
 import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.group.GroupError
 import com.metoly.metochat.core.model.media.LocalFile
@@ -38,6 +39,10 @@ internal data class GroupRowUi(
     val memberCount: Int,
     val unreadCount: Int,
     val photoPath: String? = null,
+    val lastMessage: LastMessagePreview? = null,
+    val senderName: String? = null,
+    val isLastMessageMine: Boolean = false,
+    val timestamp: DateLabel? = null,
 )
 
 @Immutable

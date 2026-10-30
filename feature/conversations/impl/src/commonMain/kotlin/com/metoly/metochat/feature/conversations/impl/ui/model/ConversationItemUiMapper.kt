@@ -25,6 +25,7 @@ internal fun ConversationPreview.toItemUi(
     val peerProfile = peer
     return ConversationItemUi(
         id = id.value,
+        peerId = peerProfile?.id?.value,
         nickname = peerProfile?.let { "@${it.username}" } ?: title.orEmpty(),
         fullName = peerProfile?.displayName,
         avatarUrl = peerProfile?.avatarUrl,

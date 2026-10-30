@@ -93,4 +93,17 @@
     <string name="groups_error_mute_unknown">Couldn't change the notifications of this group.</string>
     <string name="groups_create_photo_description">Add a group photo</string>
     <string name="groups_selected_remove">Remove %1$s</string>
+    <string name="groups_preview_photo">Photo</string>
+    <string name="groups_preview_video">Video</string>
+    <string name="groups_preview_voice">Voice message</string>
+    <string name="groups_preview_audio">Audio</string>
+    <string name="groups_preview_document">Document</string>
+    <string name="groups_preview_location">Location</string>
+    <string name="groups_preview_sticker">Sticker</string>
+    <string name="groups_preview_poll">Poll</string>
+    <string name="groups_preview_group_activity">Group activity</string>
+    <string name="groups_preview_unsupported">Unsupported message</string>
+    <string name="groups_preview_deleted">Message deleted</string>
+    <string name="groups_preview_encrypted">Encrypted message</string>
+    <string name="groups_preview_unknown_sender">Unknown sender</string>
 </resources>
