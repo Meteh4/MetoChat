@@ -35,25 +35,27 @@ import androidx.compose.ui.unit.IntRect
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
-import kotlin.math.ceil
+import kotlin.math.acos
 import kotlin.math.atan2
+import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.exp
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
 import kotlin.math.sqrt
+import kotlin.math.tan
 
 /**
  * A deleted bubble does not fade — it **pops** (R-MOT-7).
  *
  * The row leaves the list, and this layer paints what the row was for the next few hundred
- * milliseconds: the bubble itself swells a little, flashes and comes apart into the pieces of its
- * own shell — angular shards that spin away, shrink and dissolve, a shockwave ring, a fine spray of
- * droplets and dust. Everything is deterministic in the message key, so the same deletion always
- * comes apart the same way, and every pose is pure math over one animated progress, read in the
- * draw phase (R-MOT-4).
+ * milliseconds: the bubble lights up, and comes apart into the pieces of its own shell — round
+ * pebbles that spin away, fall and dissolve, a shockwave ring, a fine spray of droplets and dust.
+ * Everything is deterministic in the message key, so the same deletion always comes apart the same
+ * way, and every pose is pure math over one animated progress, read in the draw phase (R-MOT-4).
  *
  * The pieces are not a decoration drawn *near* the bubble: the shards tile the bubble's own rounded
  * rectangle exactly, so at the instant of the pop the layer is pixel-for-pixel the bubble that just
@@ -85,12 +87,23 @@ internal data class BurstShard(
      * the bubble gets no edge — only the surface that used to be there.
      */
     val rims: List<List<Offset>>,
+    /**
+     * What rounding the piece's cut corners took away: the little triangles between a corner and the
+     * arc that replaced it. They are drawn while the piece is still part of the bubble and fade as it
+     * comes loose, so the first frame of the burst is the bubble exactly and a loose piece is round.
+     */
+    val corners: List<List<Offset>>,
 ) {
     /**
      * The piece's outline. Built once, on its first frame: a burst moves and turns the canvas over
      * this path instead of rebuilding a polygon for every piece on every frame (R-PERF-5).
      */
     internal val path: Path by lazy { points.toPath(closed = true) }
+
+    /** The corners the outline lost, as one path of their own. */
+    internal val cornerPath: Path? by lazy {
+        if (corners.isEmpty()) null else Path().apply { corners.forEach { addPath(it.toPath(closed = true), Offset.Zero) } }
+    }
 
     /** The bubble's edge on this piece. */
     internal val rimPath: Path? by lazy {
@@ -138,6 +151,10 @@ internal class BurstShardPose(
     val tint: Float,
     /** 0 while the piece is still part of the bubble, 1 when it is fully loose. */
     val loose: Float,
+    /** 1 while the piece still has the bubble's corners, 0 once it is round. */
+    val corners: Float,
+    /** How much light the bubble is giving off at this moment: the flash, on the piece's own face. */
+    val flash: Float,
 )
 
 /** A droplet's pose at one moment of the burst. */
@@ -146,8 +163,13 @@ internal class BurstDropPose(val x: Float, val y: Float, val radius: Float, val 
 /** A speck's pose at one moment of the burst. */
 internal class BurstSpeckPose(val x: Float, val y: Float, val radius: Float, val alpha: Float)
 
-/** The swelling bubble before it pops: its scale, its own opacity and the flash gathering across it. */
-internal class BurstGhostPose(val scale: Float, val alpha: Float, val flash: Float)
+/**
+ * The light across the bubble's face as it gives way. It is painted on the pieces, because they are
+ * the only surface the layer draws: they still carry the bubble's own corners until they move, so
+ * the bubble is whole until they part, and a copy of it drawn behind them would only show as a halo
+ * around the gaps.
+ */
+internal class BurstFlashPose(val flash: Float)
 
 /** The ring the pop throws off as it expands and fades. */
 internal class BurstShockwavePose(val expansion: Float, val alpha: Float)
@@ -168,17 +190,42 @@ private fun throwPose(seconds: Float, travelX: Float, travelY: Float, gravity: F
     return BurstThrow(travelX * spent, travelY * spent + gravity * fallen)
 }
 
+/**
+ * How much of the bubble's cut corners a piece still carries: all of them while it has not moved,
+ * none once it is [CORNER_RELEASE_PX] away or the release window has closed.
+ */
+private fun cornerRelease(progress: Float, moved: Float): Float {
+    val byDistance = moved / CORNER_RELEASE_PX
+    val byTime = phaseBetween(progress, SHARD_START, CORNER_RELEASE_END)
+    return 1f - min(1f, max(byDistance, byTime))
+}
+
 /** The piece's pose at [progress] (0 at the bubble, 1 when the burst has fully dissolved). */
 internal fun BurstShard.pose(progress: Float): BurstShardPose {
     val t = phaseBetween(progress, SHARD_START + delay, SHARD_END)
+    val flash = flashPose(progress).flash
     if (t <= 0f) {
-        return BurstShardPose(0f, 0f, rotation = 0f, scale = 1f, alpha = 1f, tint = tint, loose = 0f)
+        return BurstShardPose(
+            translateX = 0f,
+            translateY = 0f,
+            rotation = 0f,
+            scale = 1f,
+            alpha = 1f,
+            tint = tint,
+            loose = 0f,
+            corners = cornerRelease(progress, 0f),
+            flash = flash,
+        )
     }
     // The throw is spent almost at once and the fall carries on: a piece leaves the bubble fast,
     // slows like something moving through air, and then drops — the two together are what make a
     // shard read as broken glass instead of as a shape sliding to a stop.
     val seconds = t * SHARD_SECONDS
     val thrown = throwPose(seconds, travelX, travelY, gravity, drag)
+    // The corners the bubble had are handed back as soon as the piece actually moves: the surface
+    // stays exact until the pieces part, and every piece that leaves is a pebble. Time closes the
+    // window too, so a piece that barely travels does not keep a cut corner while it floats.
+    val corners = cornerRelease(progress, hypot(thrown.x, thrown.y))
     return BurstShardPose(
         translateX = thrown.x,
         translateY = thrown.y,
@@ -190,6 +237,8 @@ internal fun BurstShard.pose(progress: Float): BurstShardPose {
         alpha = (1f - t * t) * (1f - 0.15f * t),
         tint = tint,
         loose = t,
+        corners = corners,
+        flash = flash,
     )
 }
 
@@ -241,21 +290,14 @@ internal fun BurstSpeck.pose(progress: Float): BurstSpeckPose {
 }
 
 /**
- * The bubble warming up to the pop: a small swell and a flash across its face, both finished before
- * the shards leave, so the eye reads "it could not hold it" instead of "it vanished".
+ * The flash the bubble lights up with before it breaks: it comes up as the pieces start to move and
+ * is gone by the time they are clear of each other.
  */
-internal fun ghostPose(progress: Float): BurstGhostPose {
-    val swell = (progress / GHOST_SWELL_END).coerceIn(0f, 1f)
-    val fade = phaseBetween(progress, GHOST_SWELL_END, GHOST_GONE)
-    // Smoothstep: the swell starts and ends gently, so the bubble leans into the break instead of
-    // snapping to a bigger size on the first frame.
-    val eased = swell * swell * (3f - 2f * swell)
-    return BurstGhostPose(
-        scale = 1f + GHOST_SWELL * eased,
-        alpha = 1f - fade * fade,
-        // Brightest at the instant it breaks, then gone with it.
-        flash = if (progress < GHOST_SWELL_END) GHOST_FLASH * eased else GHOST_FLASH * (1f - fade),
-    )
+internal fun flashPose(progress: Float): BurstFlashPose {
+    val rise = phaseBetween(progress, FLASH_START, FLASH_PEAK)
+    val fall = phaseBetween(progress, FLASH_PEAK, FLASH_END)
+    val strength = if (progress < FLASH_PEAK) rise else 1f - fall
+    return BurstFlashPose(flash = FLASH_STRENGTH * strength * strength)
 }
 
 /** The shockwave ring's pose at [progress]. */
@@ -279,7 +321,8 @@ internal fun burstPieceCount(bounds: IntRect): Int {
  * The pieces of a bubble of [bounds] with [cornerRadius], cut so that they tile the bubble exactly.
  *
  * The bubble is a pane of glass, not a pie: the pieces are the cells of a jittered scatter of seed
- * points (a Voronoi diagram), and every cell is clipped against the bubble's own rounded rectangle.
+ * points (a Voronoi diagram), each with its cut corners rounded off (so a loose piece is a pebble,
+ * not a shard with a spike) and clipped against the bubble's own rounded rectangle.
  * Their union is therefore the bubble itself — its corners, its straight edges, its own outline — so
  * the first frame of the burst is the row that just left, and the break happens *in* the bubble
  * rather than next to it. Each piece keeps its share of the bubble's light ([BurstShard.tint]), and
@@ -314,9 +357,11 @@ internal fun burstShards(key: String, bounds: IntRect, cornerRadius: Float): Lis
             if (cell.size < 3) break
         }
         if (cell.size < 3) continue
-        // The cell still covers the square corners of the bounding box; the bubble's rounded
-        // rectangle is what cuts it into the piece that was actually on screen.
-        val piece = clipToPolygon(cell, outline)
+        // The cuts inside the bubble are rounded off, so a loose piece is a pebble rather than a
+        // shard; the bubble's own rounded rectangle is what cuts the cell into the piece that was
+        // actually on screen.
+        val rounded = cell.roundedCorners()
+        val piece = clipToPolygon(rounded.outline, outline)
         if (piece.size < 3) continue
         val pivot = centroid(piece)
         val outwardX = pivot.x - centerX
@@ -342,9 +387,92 @@ internal fun burstShards(key: String, bounds: IntRect, cornerRadius: Float): Lis
             tint = tintOf(pivot, bounds),
             // Only the edges that were the bubble's own skin keep a rim; the cuts inside it do not.
             rims = piece.rimRuns(bounds, corner),
+            corners = rounded.caps.mapNotNull { cap -> clipToPolygon(cap, outline).takeIf { it.size >= 3 } },
         )
     }
     return shards
+}
+
+/**
+ * The cell with its cut corners rounded off: [outline] is what is drawn once the piece is loose, and
+ * [caps] is what the rounding took away — the little wedge between each corner and the arc that
+ * replaced it, drawn while the piece is still part of the bubble so the bubble stays whole.
+ *
+ * Every corner is rounded, the ones that sit on the bubble's own skin included: a piece that only
+ * had its inner corners rounded still read as a shard, while a pebble with no corners at all reads
+ * as the bubble coming apart. The wedges the rounding cuts away are painted back while the piece is
+ * still on the bubble, so the surface stays exact until the pieces actually part.
+ */
+private class RoundedCell(val outline: List<Offset>, val caps: List<List<Offset>>)
+
+private fun List<Offset>.roundedCorners(): RoundedCell {
+    if (size < 3) return RoundedCell(this, emptyList())
+    val points = if (signedArea(this) >= 0.0) this else reversed()
+    val radius = min(CORNER_RADIUS, inradius(points) * CORNER_FRACTION)
+    if (radius < CORNER_MIN_RADIUS) return RoundedCell(points, emptyList())
+    val outline = ArrayList<Offset>(points.size * (FILLET_STEPS + 1))
+    val caps = ArrayList<List<Offset>>(points.size)
+    for (index in points.indices) {
+        val previous = points[(index - 1 + points.size) % points.size]
+        val vertex = points[index]
+        val next = points[(index + 1) % points.size]
+        val back = normalize(previous - vertex)
+        val forward = normalize(next - vertex)
+        val inner = acos((back.x * forward.x + back.y * forward.y).coerceIn(-1f, 1f))
+        if (inner < MIN_CORNER_ANGLE || inner > PI.toFloat() - MIN_CORNER_ANGLE) {
+            outline += vertex
+            continue
+        }
+        // The arc has to fit inside both edges, so its tangent points never cross a neighbour.
+        val half = inner / 2f
+        val tangent = min(
+            radius / tan(half),
+            FILLET_EDGE_FRACTION * min((vertex - previous).getDistance(), (next - vertex).getDistance()),
+        )
+        val arcRadius = tangent * tan(half)
+        if (arcRadius < CORNER_MIN_RADIUS) {
+            outline += vertex
+            continue
+        }
+        val start = vertex + back * tangent
+        val end = vertex + forward * tangent
+        val center = vertex + normalize(back + forward) * (arcRadius / sin(half))
+        val from = atan2(start.y - center.y, start.x - center.x)
+        val to = atan2(end.y - center.y, end.x - center.x)
+        var sweep = to - from
+        while (sweep > PI.toFloat()) sweep -= 2f * PI.toFloat()
+        while (sweep < -PI.toFloat()) sweep += 2f * PI.toFloat()
+        val arc = List(FILLET_STEPS + 1) { step ->
+            val angle = from + sweep * step / FILLET_STEPS
+            Offset(center.x + cos(angle) * arcRadius, center.y + sin(angle) * arcRadius)
+        }
+        outline += arc
+        // The cap is walked the other way round the arc — corner, then back along the curve — so it
+        // is the corner's own wedge and not a bow tie.
+        caps += listOf(start, vertex, end) + arc.subList(1, arc.size - 1).reversed()
+    }
+    return RoundedCell(outline, caps)
+}
+
+private fun normalize(vector: Offset): Offset {
+    val length = vector.getDistance()
+    return if (length < 1e-4f) Offset.Zero else vector / length
+}
+
+/** The radius of the largest circle that fits inside a convex polygon. */
+private fun inradius(points: List<Offset>): Float {
+    val center = centroid(points)
+    var best = Float.MAX_VALUE
+    for (index in points.indices) {
+        val a = points[index]
+        val b = points[(index + 1) % points.size]
+        val edge = b - a
+        val length = edge.getDistance()
+        if (length < 1e-3f) continue
+        val distance = abs(edge.x * (center.y - a.y) - edge.y * (center.x - a.x)) / length
+        best = min(best, distance)
+    }
+    return if (best == Float.MAX_VALUE) 0f else best
 }
 
 /**
@@ -697,15 +825,9 @@ private fun DrawScope.drawBurst(burst: ActiveBurst, body: Color, progress: Float
         burst.bounds.left + burst.bounds.width / 2f,
         burst.bounds.top + burst.bounds.height / 2f,
     )
-    // The bubble first — swelling, lighting up, then gone — and the ring over it, then the pieces.
-    // While the pieces are still on the bubble they only add their own light, and once they are
-    // loose the bubble under them is already gone; a bubble drawn *over* the shards would tint them
-    // for as long as it lives.
-    val ghost = ghostPose(progress)
-    if (ghost.alpha > 0.01f) {
-        drawBubbleGhost(burst, body, center, ghost)
-    }
-
+    // The bubble does not have to be drawn under the pieces: they still hold its own corners until
+    // they move, and the light it gives off before it breaks is painted on their own faces. The ring
+    // is the only thing that lives between them.
     val ripple = shockwavePose(progress)
     if (ripple.alpha > 0.01f) {
         drawBubbleRipple(burst, body, center, ripple)
@@ -737,22 +859,6 @@ private fun DrawScope.drawBurst(burst: ActiveBurst, body: Color, progress: Float
     }
 }
 
-/** The bubble swelling and lighting up, in the last frames before it is gone. */
-private fun DrawScope.drawBubbleGhost(
-    burst: ActiveBurst,
-    body: Color,
-    center: Offset,
-    pose: BurstGhostPose,
-) {
-    val path = roundedRectPath(burst, center, pose.scale)
-    drawPath(path, body.copy(alpha = pose.alpha))
-    if (pose.flash > 0.01f) {
-        // The flash stays inside the bubble: it is the bubble's own face lighting up as it gives
-        // way. A bloom around it only smudges the background around a shape that has not broken yet.
-        drawPath(path, Color.White.copy(alpha = FLASH_ALPHA * pose.flash * pose.alpha))
-    }
-}
-
 /** The ring the pop throws off, drawn as the bubble's own rounded outline growing away. */
 private fun DrawScope.drawBubbleRipple(
     burst: ActiveBurst,
@@ -776,11 +882,14 @@ private fun DrawScope.drawShard(shard: BurstShard, pose: BurstShardPose, body: C
     // shading only appears once a piece is loose — at rest the shards have to look like one bubble,
     // not like a mosaic.
     val tint = pose.tint * pose.loose
-    val fill = if (tint >= 0f) {
+    val shaded = if (tint >= 0f) {
         lerp(body, Color.White, tint * 0.34f)
     } else {
         lerp(body, Color.Black, -tint * 0.22f)
     }
+    // The bubble lights up before it breaks, and the light is on the pieces — the only surface there
+    // is. A wash drawn over the whole bubble instead would paint the gaps between the pieces too.
+    val fill = if (pose.flash > 0.01f) lerp(shaded, Color.White, FLASH_ALPHA * pose.flash) else shaded
     withTransform({
         translate(pose.translateX, pose.translateY)
         if (pose.rotation != 0f) rotate(degrees = pose.rotation * DEGREES_PER_RADIAN, pivot = shard.pivot)
@@ -788,6 +897,15 @@ private fun DrawScope.drawShard(shard: BurstShard, pose: BurstShardPose, body: C
     }) {
         val paint = fill.copy(alpha = pose.alpha)
         drawPath(shard.path, paint)
+        // The corners the outline rounded off, while the piece is still the bubble. They fade as the
+        // pieces part, which is when the cuts between them open up.
+        if (pose.corners > 0.01f) {
+            shard.cornerPath?.let { corner ->
+                val cornerPaint = paint.copy(alpha = paint.alpha * pose.corners)
+                drawPath(corner, cornerPaint)
+                drawPath(corner, cornerPaint, style = Stroke(width = SHARD_SEAM))
+            }
+        }
         // The pieces share their edges exactly, and two antialiased polygons that meet leave a
         // hairline of the background between them. Stroking each piece with its own fill closes the
         // seam, so the bubble at rest is one surface and only reads as pieces once they part.
@@ -839,7 +957,9 @@ internal fun burstCoverage(shards: List<BurstShard>, bounds: IntRect, cornerRadi
     val corner = cornerRadius.coerceIn(0f, min(width, height) / 2f).toDouble()
     val area = width * height - (4.0 - PI) * corner * corner
     if (area <= 0.0) return 0f
-    val covered = shards.sumOf { shard -> polygonArea(shard.points) }
+    // The corners are part of the first frame: rounding them away is only allowed because they are
+    // painted back while the piece is still on the bubble.
+    val covered = shards.sumOf { shard -> polygonArea(shard.points) + shard.corners.sumOf { polygonArea(it) } }
     return (covered / area).toFloat().coerceIn(0f, 1f)
 }
 
@@ -883,10 +1003,10 @@ private fun phaseBetween(progress: Float, start: Float, end: Float, from: Float 
 }
 
 private const val BURST_MIN_PIECES = 9
-private const val BURST_MAX_PIECES = 24
+private const val BURST_MAX_PIECES = 26
 
 /** One piece per this much bubble, so a one-word bubble breaks into a handful and a photo into many. */
-private const val BURST_AREA_PER_PIECE = 1400L
+private const val BURST_AREA_PER_PIECE = 1150L
 private const val BURST_MAX_DROPS = 14
 private const val BURST_SPECKS = 12
 private const val BURST_STAGGER_MS = 35L
@@ -897,14 +1017,18 @@ private const val SHARD_SECONDS = 0.45f
 /** The droplets are on screen a little longer than the shards. */
 private const val DROP_SECONDS = 0.5f
 
-/** The window the bubble swells in, and the moment it is gone and the pieces are loose. */
-private const val GHOST_SWELL_END = 0.09f
-private const val GHOST_GONE = 0.13f
-private const val GHOST_SWELL = 0.13f
-private const val GHOST_FLASH = 0.55f
-private const val FLASH_ALPHA = 0.26f
+/** When the bubble lights up: rising before the pieces move, gone as they come apart. */
+private const val FLASH_START = 0.02f
+private const val FLASH_PEAK = 0.09f
+private const val FLASH_END = 0.2f
+private const val FLASH_STRENGTH = 0.85f
+private const val FLASH_ALPHA = 0.3f
 
-/** The pieces: they start just after the swell, and the last dust settles at the very end. */
+/** A piece sheds the bubble's cut corners once it has travelled this far, or by this progress. */
+private const val CORNER_RELEASE_PX = 3f
+private const val CORNER_RELEASE_END = 0.2f
+
+/** The pieces: they start just after the flash peaks, and the last dust settles at the very end. */
 private const val SHARD_START = 0.075f
 private const val SHARD_END = 0.92f
 private const val DROP_START = 0.1f
@@ -924,6 +1048,14 @@ private const val CORNER_STEPS = 8
 
 /** How far past a bubble its own spray can reach, for the layer's cull. */
 private const val BURST_CULL_MARGIN = 1.4f
+
+/** How round a piece gets: a share of the largest circle that fits in it, up to a ceiling. */
+private const val CORNER_FRACTION = 1f
+private const val CORNER_RADIUS = 20f
+private const val CORNER_MIN_RADIUS = 1.5f
+private const val FILLET_STEPS = 7
+private const val FILLET_EDGE_FRACTION = 0.45f
+private const val MIN_CORNER_ANGLE = 0.12f
 
 /** The hairline an antialiased seam shows through; a stroke of the piece's own fill hides it. */
 private const val SHARD_SEAM = 1f

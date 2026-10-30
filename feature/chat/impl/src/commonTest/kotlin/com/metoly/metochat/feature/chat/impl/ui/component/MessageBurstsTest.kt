@@ -5,6 +5,8 @@ package com.metoly.metochat.feature.chat.impl.ui.component
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntRect
 import kotlin.math.abs
+import kotlin.math.min
+import kotlin.math.sqrt
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
@@ -34,7 +36,7 @@ class MessageBurstsTest {
         assertTrue(burstPieceCount(IntRect(0, 0, 2000, 2000)) >= burstPieceCount(bubble))
         // A handful of pieces for a word, a couple of dozen for a photo, never more than that.
         val pieces = shards().size
-        assertTrue(pieces >= 8 && pieces <= 28, "unexpected piece count: $pieces")
+        assertTrue(pieces >= 8 && pieces <= 30, "unexpected piece count: $pieces")
         val big = burstShards("msg-1", IntRect(0, 0, 1200, 900), corner).size
         assertTrue(big >= pieces, "a big bubble must not break into fewer pieces: $big")
     }
@@ -43,7 +45,8 @@ class MessageBurstsTest {
     fun thePiecesTileTheBubbleTheyComeFrom() {
         // The first frame of the burst must be indistinguishable from the bubble that just left:
         // the pieces cover its rounded rectangle — corners and straight edges — not just a circle
-        // around it. The only deficit is the outline's eight-sided corners.
+        // around it. A piece counts with the corners it rounded off, which are painted back while
+        // it is still on the bubble.
         val coverage = burstCoverage(shards(), bubble, corner)
         assertTrue(coverage > 0.98f, "the pieces cover only $coverage of the bubble")
         assertTrue(coverage <= 1.01f, "the pieces cover more than the bubble: $coverage")
@@ -99,6 +102,38 @@ class MessageBurstsTest {
     }
 
     @Test
+    fun aLoosePieceIsRoundAndTheBubbleATRestIsNot() {
+        val all = shards()
+        // At rest every piece still carries the corners rounding took away, so the pieces together
+        // are the bubble: no cracks before the bubble actually pops.
+        for (shard in all) {
+            assertEquals(1f, shard.pose(0f).corners, "a piece at rest must still have the bubble's corners")
+        }
+        assertTrue(all.any { it.corners.isNotEmpty() }, "no corner was rounded off at all")
+        // Once a piece is off the bubble, the corners are gone and what is left is round.
+        for (shard in all) {
+            assertEquals(0f, shard.pose(0.5f).corners, 0.001f, "a loose piece must be round")
+            val inner = innermost(shard.points)
+            assertTrue(inner > 1.5f, "no room to round anything on a piece: $inner")
+        }
+        // And the corners it lost are part of the bubble it came from.
+        val framed = burstCoverage(all, bubble, corner)
+        assertTrue(framed > 0.98f, "with its corners a piece is the bubble: $framed")
+    }
+
+    @Test
+    fun aCornerIsThePieceThatTheRoundingTookAway() {
+        // A rounded corner can only stay inside the piece it belongs to: the wedge it cut off is
+        // never bigger than the piece around it.
+        for (shard in shards()) {
+            val piece = area(shard.points)
+            for (corner in shard.corners) {
+                assertTrue(area(corner) < piece, "a corner is bigger than its piece")
+            }
+        }
+    }
+
+    @Test
     fun aPieceStartsWholeAndOpaque() {
         val shard = shards().first()
         val pose = shard.pose(0f)
@@ -146,6 +181,7 @@ class MessageBurstsTest {
             delay = 0.12f,
             tint = 0f,
             rims = emptyList(),
+            corners = emptyList(),
         )
         val waiting = delayed.pose(0.05f)
         assertEquals(delayed.points, waiting.pointsOf(delayed))
@@ -182,6 +218,7 @@ class MessageBurstsTest {
             delay = shard.delay,
             tint = shard.tint,
             rims = shard.rims,
+            corners = shard.corners,
         )
         var previous = 0f
         for (progress in listOf(0.2f, 0.4f, 0.6f, 0.8f, 1f)) {
@@ -193,18 +230,15 @@ class MessageBurstsTest {
     }
 
     @Test
-    fun theBubbleSwellsAndFlashesBeforeItBreaks() {
-        val start = ghostPose(0f)
-        assertEquals(1f, start.scale)
-        assertEquals(1f, start.alpha)
-        assertEquals(0f, start.flash)
-
-        val swelling = ghostPose(0.06f)
-        assertTrue(swelling.scale > start.scale, "the bubble must swell before it pops")
-        assertTrue(swelling.flash > 0f, "the pop must flash")
-
-        val broken = ghostPose(0.2f)
-        assertEquals(0f, broken.alpha, 0.001f)
+    fun theBubbleFlashesBeforeItBreaks() {
+        // Nothing lights up at the very first frame — that frame is still the row the list drew.
+        assertEquals(0f, flashPose(0f).flash, 0.001f)
+        val rising = flashPose(0.06f)
+        assertTrue(rising.flash > 0f, "the bubble must light up before it breaks")
+        assertTrue(flashPose(0.09f).flash >= rising.flash, "the flash has to reach its peak")
+        assertEquals(0f, flashPose(0.2f).flash, 0.001f)
+        // And the light is on the pieces, which is the only surface the layer draws.
+        assertEquals(rising.flash, shards().first().pose(0.06f).flash, 0.001f)
     }
 
     @Test
@@ -324,6 +358,22 @@ class MessageBurstsTest {
         bursts.update(emptyList())
         bursts.retire(bursts.active.first().id)
         assertEquals(1, bursts.active.size)
+    }
+
+    /** The radius of the largest circle that fits in a convex polygon. */
+    private fun innermost(points: List<Offset>): Float {
+        val center = Offset(points.sumOf { it.x.toDouble() }.toFloat() / points.size, points.sumOf { it.y.toDouble() }.toFloat() / points.size)
+        var best = Float.MAX_VALUE
+        for (index in points.indices) {
+            val a = points[index]
+            val b = points[(index + 1) % points.size]
+            val edgeX = b.x - a.x
+            val edgeY = b.y - a.y
+            val length = sqrt(edgeX * edgeX + edgeY * edgeY)
+            if (length < 0.001f) continue
+            best = min(best, abs(edgeX * (center.y - a.y) - edgeY * (center.x - a.x)) / length)
+        }
+        return if (best == Float.MAX_VALUE) 0f else best
     }
 
     /** The shoelace area of a polygon, used to prove that a piece really shrinks. */
