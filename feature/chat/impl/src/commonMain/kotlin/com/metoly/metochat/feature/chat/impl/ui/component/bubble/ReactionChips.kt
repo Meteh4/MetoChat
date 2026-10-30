@@ -38,6 +38,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -51,20 +52,34 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_actions_react
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_remove_reaction
 import com.metoly.metochat.feature.chat.impl.ui.model.ReactionUi
 import kotlinx.collections.immutable.ImmutableList
+import kotlinx.coroutines.delay
 import org.jetbrains.compose.resources.stringResource
 
 private val ChipBorder = MetoSpacing.xxs / 2f
 
-/** A new chip grows from this scale. */
-private const val CHIP_ENTER_SCALE = 0.3f
+/** A new chip grows from this scale, out of the edge it lands on. */
+private const val CHIP_ENTER_SCALE = 0.55f
+
+/** How far below its place a new chip starts, before it rises onto the row. */
+private val ChipEnterRise = MetoSpacing.sm + MetoSpacing.xxs
+
+/** Several chips given at once land one after another (R-MOT-5). */
+private const val CHIP_STAGGER_MILLIS = 35L
 
 /**
  * Reactions under a bubble, one chip per emoji with its count. The user's own reaction is
  * outlined; tapping a chip gives that reaction, or takes it back when it is the user's.
  *
- * Motion: a reaction given while the message is on screen pops in, counts roll up or down and
- * the own-reaction colors fade. Chips already there when the row appears (also when it is
- * scrolled back into view) are shown as they are.
+ * Motion: a reaction given while the message is on screen rises onto the row — the chip grows out
+ * of its own bottom edge, which is the edge nearest the picker it came from, instead of out of its
+ * centre in mid-air; several given at once land 35 ms apart (R-MOT-5). Counts roll up or down and
+ * the own-reaction colors fade. Chips already there when the row appears (also when it is scrolled
+ * back into view) are shown as they are.
+ *
+ * The chip is not flown across the screen from the tapped emoji: the picker is a sheet in its own
+ * window, and this row clips its content, so a chip translated that far would be cut off at the
+ * row's bounds and read as appearing in mid-air anyway. The bottom edge is the honest approximation
+ * — the picker, like the composer, is always below the message.
  */
 @Composable
 internal fun ReactionChips(
@@ -80,11 +95,16 @@ internal fun ReactionChips(
             .animateContentSize(MaterialTheme.motionScheme.fastSpatialSpec()),
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
     ) {
+        var landed = 0
         reactions.forEach { reaction ->
+            val popsIn = reaction.emoji !in initialEmojis
+            // Chips that arrive together land in the order they are drawn, not all at once.
+            val stagger = if (popsIn) landed++ * CHIP_STAGGER_MILLIS else 0L
             key(reaction.emoji) {
                 ReactionChip(
                     reaction = reaction,
-                    popsIn = reaction.emoji !in initialEmojis,
+                    popsIn = popsIn,
+                    entranceDelayMillis = stagger,
                     enabled = enabled,
                     onToggle = onToggle,
                 )
@@ -93,9 +113,18 @@ internal fun ReactionChips(
     }
 }
 
-/** [popsIn]: only read when the chip first appears. */
+/**
+ * [popsIn] is only read when the chip first appears; [entranceDelayMillis] staggers a set of chips
+ * that arrive in the same frame (R-MOT-5).
+ */
 @Composable
-private fun ReactionChip(reaction: ReactionUi, popsIn: Boolean, enabled: Boolean, onToggle: (emoji: String) -> Unit) {
+private fun ReactionChip(
+    reaction: ReactionUi,
+    popsIn: Boolean,
+    enabled: Boolean,
+    onToggle: (emoji: String) -> Unit,
+    entranceDelayMillis: Long = 0L,
+) {
     val motion = MaterialTheme.motionScheme
     val colors = MaterialTheme.colorScheme
     val container by animateColorAsState(
@@ -116,7 +145,10 @@ private fun ReactionChip(reaction: ReactionUi, popsIn: Boolean, enabled: Boolean
     val appearance = remember { Animatable(if (popsIn) 0f else 1f) }
     val appearanceSpec = if (reduceMotion) motion.fastEffectsSpec<Float>() else motion.fastSpatialSpec<Float>()
     LaunchedEffect(appearance) {
-        if (appearance.value < 1f) appearance.animateTo(1f, appearanceSpec)
+        if (appearance.value < 1f) {
+            if (entranceDelayMillis > 0) delay(entranceDelayMillis)
+            appearance.animateTo(1f, appearanceSpec)
+        }
     }
     val description = stringResource(
         if (reaction.isMine) Res.string.chat_actions_remove_reaction else Res.string.chat_actions_react,
@@ -145,8 +177,12 @@ private fun ReactionChip(reaction: ReactionUi, popsIn: Boolean, enabled: Boolean
                     alpha = progress.coerceIn(0f, 1f)
                     if (reduceMotion) return@graphicsLayer
                     val scale = CHIP_ENTER_SCALE + (1f - CHIP_ENTER_SCALE) * progress
+                    // It grows up out of the row from its bottom edge, not out of its centre: the
+                    // picker it came from is below, so the movement says where it came from.
+                    transformOrigin = TransformOrigin(0.5f, 1f)
                     scaleX = scale
                     scaleY = scale
+                    translationY = (1f - progress) * ChipEnterRise.toPx()
                 }
                 .clip(CircleShape)
                 .drawBehind {
