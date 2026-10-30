@@ -2,6 +2,13 @@
 
 package com.metoly.metochat.feature.groups.impl.ui
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -71,53 +78,65 @@ internal fun GroupsSearchChrome(
             .collect { currentOnQuery(it) }
     }
     LaunchedEffect(isSearching) { if (isSearching) focusRequester.requestFocus() }
-    Row(
+    val motion = MaterialTheme.motionScheme
+    AnimatedContent(
+        targetState = isSearching,
         modifier = modifier.fillMaxWidth().padding(horizontal = MetoSpacing.sm, vertical = MetoSpacing.xs),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (!isSearching) {
-            MetoGlassTitlePill(
-                title = stringResource(Res.string.groups_title),
-                modifier = Modifier.weight(1f).padding(end = MetoSpacing.sm),
-            )
-            MetoGlassIconButton(onClick = onOpen, tint = MetoGlassDefaults.chromeTint) {
-                Icon(painterResource(MetoIcons.Search), contentDescription = stringResource(Res.string.groups_search_open))
-            }
-        } else {
-            MetoGlassIconButton(onClick = onClose, tint = MetoGlassDefaults.chromeTint) {
-                Icon(painterResource(MetoIcons.Close), contentDescription = stringResource(Res.string.groups_search_close))
-            }
-            val keyboard = LocalSoftwareKeyboardController.current
-            MetoGlassSurface(
-                modifier = Modifier.weight(1f).padding(horizontal = MetoSpacing.sm),
-                shape = CircleShape,
-                tint = MetoGlassDefaults.chromeTint,
-                fullyBlurred = true,
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().heightIn(min = MetoSpacing.touchTarget)
-                        .padding(start = MetoSpacing.md, end = MetoSpacing.xs),
-                    horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-                    verticalAlignment = Alignment.CenterVertically,
+        transitionSpec = {
+            (fadeIn(motion.defaultEffectsSpec()) + scaleIn(motion.defaultSpatialSpec())) togetherWith
+                (fadeOut(motion.defaultEffectsSpec()) + scaleOut(motion.defaultSpatialSpec()))
+        },
+        label = "groupsSearchChrome",
+    ) { searching ->
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (!searching) {
+                MetoGlassTitlePill(
+                    title = stringResource(Res.string.groups_title),
+                    modifier = Modifier.weight(1f).padding(end = MetoSpacing.sm),
+                )
+                MetoGlassIconButton(onClick = onOpen, tint = MetoGlassDefaults.chromeTint) {
+                    Icon(painterResource(MetoIcons.Search), contentDescription = stringResource(Res.string.groups_search_open))
+                }
+            } else {
+                MetoGlassIconButton(onClick = onClose, tint = MetoGlassDefaults.chromeTint) {
+                    Icon(painterResource(MetoIcons.Close), contentDescription = stringResource(Res.string.groups_search_close))
+                }
+                val keyboard = LocalSoftwareKeyboardController.current
+                MetoGlassSurface(
+                    modifier = Modifier.weight(1f).padding(horizontal = MetoSpacing.sm),
+                    shape = CircleShape,
+                    tint = MetoGlassDefaults.chromeTint,
+                    fullyBlurred = true,
                 ) {
-                    Icon(painterResource(MetoIcons.Search), contentDescription = null, modifier = Modifier.size(20.dp))
-                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                        if (field.text.isEmpty()) {
-                            Text(stringResource(Res.string.groups_search_placeholder), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().heightIn(min = MetoSpacing.touchTarget)
+                            .padding(start = MetoSpacing.md, end = MetoSpacing.xs),
+                        horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(painterResource(MetoIcons.Search), contentDescription = null, modifier = Modifier.size(20.dp))
+                        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                            if (field.text.isEmpty()) {
+                                Text(stringResource(Res.string.groups_search_placeholder), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            BasicTextField(
+                                state = field,
+                                modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
+                                textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                lineLimits = TextFieldLineLimits.SingleLine,
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                onKeyboardAction = { keyboard?.hide() },
+                            )
                         }
-                        BasicTextField(
-                            state = field,
-                            modifier = Modifier.fillMaxWidth().focusRequester(focusRequester),
-                            textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                            lineLimits = TextFieldLineLimits.SingleLine,
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                            onKeyboardAction = { keyboard?.hide() },
-                        )
-                    }
-                    if (field.text.isNotEmpty()) {
-                        IconButton(onClick = { field.clearText() }) {
-                            Icon(painterResource(MetoIcons.Cancel), contentDescription = stringResource(Res.string.groups_search_clear))
+                        AnimatedVisibility(
+                            visible = field.text.isNotEmpty(),
+                            enter = fadeIn(motion.fastEffectsSpec()) + scaleIn(motion.fastSpatialSpec()),
+                            exit = fadeOut(motion.fastEffectsSpec()) + scaleOut(motion.fastSpatialSpec()),
+                        ) {
+                            IconButton(onClick = { field.clearText() }) {
+                                Icon(painterResource(MetoIcons.Cancel), contentDescription = stringResource(Res.string.groups_search_clear))
+                            }
                         }
                     }
                 }
