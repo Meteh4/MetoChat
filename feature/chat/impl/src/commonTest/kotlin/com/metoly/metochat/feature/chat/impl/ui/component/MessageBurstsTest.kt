@@ -141,7 +141,8 @@ class MessageBurstsTest {
             travelX = 40f,
             travelY = -12f,
             spin = 0.8f,
-            gravity = 20f,
+            gravity = 300f,
+            drag = 6f,
             delay = 0.12f,
             tint = 0f,
             rims = emptyList(),
@@ -150,6 +151,45 @@ class MessageBurstsTest {
         assertEquals(delayed.points, waiting.pointsOf(delayed))
         assertEquals(1f, waiting.alpha)
         assertNotEquals(delayed.pose(0.3f).pointsOf(delayed), delayed.points)
+    }
+
+    @Test
+    fun thePiecesAreThrownOutAndThenFall() {
+        val shard = shards().first()
+        // Thrown: the piece leaves its place, and the throw is spent rather than accelerating.
+        val early = shard.pose(0.2f)
+        val middle = shard.pose(0.5f)
+        val late = shard.pose(0.9f)
+        val earlyStep = abs(middle.translateX - early.translateX) + abs(middle.translateY - early.translateY)
+        val lateStep = abs(late.translateX - middle.translateX) + abs(late.translateY - middle.translateY)
+        assertTrue(earlyStep > 0f, "the piece must leave the bubble")
+        assertTrue(lateStep < earlyStep, "the throw must be spent: $earlyStep then $lateStep")
+    }
+
+    @Test
+    fun gravityPullsEveryPieceDown() {
+        // Take gravity out of a piece and the difference is exactly the fall: downwards, and growing
+        // with time, whatever direction the piece was thrown in.
+        val shard = shards().first()
+        val weightless = BurstShard(
+            points = shard.points,
+            pivot = shard.pivot,
+            travelX = shard.travelX,
+            travelY = shard.travelY,
+            spin = shard.spin,
+            gravity = 0f,
+            drag = shard.drag,
+            delay = shard.delay,
+            tint = shard.tint,
+            rims = shard.rims,
+        )
+        var previous = 0f
+        for (progress in listOf(0.2f, 0.4f, 0.6f, 0.8f, 1f)) {
+            val fall = shard.pose(progress).translateY - weightless.pose(progress).translateY
+            assertTrue(fall >= previous, "the fall went backwards at $progress: $fall < $previous")
+            previous = fall
+        }
+        assertTrue(previous > 0f, "nothing ever fell")
     }
 
     @Test

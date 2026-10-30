@@ -38,6 +38,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -65,12 +66,15 @@ internal data class BurstShard(
     val points: List<Offset>,
     /** The piece's own centre: it spins around this point, never around the bubble's. */
     val pivot: Offset,
+    /** Where the piece is thrown, relative to where it starts: the shell opens outwards. */
     val travelX: Float,
     val travelY: Float,
     /** Radians the piece turns through during the burst (signed: pieces tumble both ways). */
     val spin: Float,
-    /** Pixels the piece falls once it is loose, so the spray settles instead of drifting up. */
+    /** Pixels per second². The pieces of a shell fall like anything else that is dropped. */
     val gravity: Float,
+    /** How fast the piece slows down (1/s): the throw is spent quickly and the fall takes over. */
+    val drag: Float,
     /** Fraction of the burst this piece waits out (0..0.12), so the bubble comes apart in waves. */
     val delay: Float,
     /** −1 (shaded, bottom right) .. 1 (lit, top left): the bubble's own light, kept on the shards. */
@@ -153,13 +157,19 @@ internal fun BurstShard.pose(progress: Float): BurstShardPose {
     if (t <= 0f) {
         return BurstShardPose(0f, 0f, rotation = 0f, scale = 1f, alpha = 1f, tint = tint, loose = 0f)
     }
-    // Fast out, then a long tail: the pieces leave the bubble quickly and drift once they are
-    // loose, which is what makes the break read as an impact rather than a slide.
-    val ease = 1f - (1f - t) * (1f - t) * (1f - t)
+    // The throw is spent almost at once and the fall carries on: a piece leaves the bubble fast,
+    // slows like something moving through air, and then drops — the two together are what make a
+    // shard read as broken glass instead of as a shape sliding to a stop.
+    val seconds = t * SHARD_SECONDS
+    // 1 − e^(−drag·s): how much of the throw the piece has covered, out of the distance it would
+    // reach if it never slowed down.
+    val spent = 1f - exp(-drag * seconds)
+    // ∫ (s − τ) e^(−drag·τ) dτ over 0..s: how much gravity has had to act, at the same decay.
+    val fallen = (seconds - spent / drag) / drag
     return BurstShardPose(
-        translateX = travelX * ease,
-        translateY = travelY * ease + gravity * t * t,
-        rotation = spin * ease,
+        translateX = travelX * spent,
+        translateY = travelY * spent + gravity * fallen,
+        rotation = spin * spent,
         // A piece holds its size and its opacity for most of the flight and goes at the very end:
         // a shard that fades out linearly is gone before the eye has followed it, which is what
         // made the old burst look like a flash of dots rather than something coming apart.
@@ -301,7 +311,7 @@ internal fun burstShards(key: String, bounds: IntRect, cornerRadius: Float): Lis
         val length = max(sqrt(outwardX * outwardX + outwardY * outwardY), 1f)
         // Pieces leave along their own radius, with a little spread, so the burst opens outwards
         // from the middle of the bubble instead of sliding off one side.
-        val reach = max(width, height) * die.range(0.18f, 0.48f)
+        val reach = max(width, height) * die.range(0.3f, 0.8f)
         val spread = die.range(-0.3f, 0.3f)
         val cos = cos(spread)
         val sin = sin(spread)
@@ -312,8 +322,9 @@ internal fun burstShards(key: String, bounds: IntRect, cornerRadius: Float): Lis
             pivot = pivot,
             travelX = dirX * reach + die.range(-4f, 4f),
             travelY = dirY * reach - die.range(0f, height * 0.1f),
-            spin = die.range(-2.1f, 2.1f),
-            gravity = height * die.range(0.28f, 0.62f),
+            spin = die.range(-2.4f, 2.4f),
+            gravity = height * die.range(5.5f, 9f),
+            drag = die.range(4.5f, 8f),
             delay = die.range(0f, 0.12f),
             tint = tintOf(pivot, bounds),
             // Only the edges that were the bubble's own skin keep a rim; the cuts inside it do not.
@@ -537,14 +548,16 @@ internal class ActiveBurst(
 )
 
 /**
- * One-shot bookkeeping for bubbles burst by deletion. Rows keep their last bounds as the list
- * lays out and scrolls; a message row that vanishes from [update] — or whose bubble turns into a
- * tombstone — bursts at those bounds exactly once. Like [MessageArrivals] the key bookkeeping is plain state — but [active] is snapshot
- * state on purpose: a burst starts *after* the row is gone, so the layer must recompose to host
- * its animation (arrivals are read in the same frame they are marked and never recompose).
+ * One-shot bookkeeping for bubbles burst by deletion. Each bubble reports where it laid out, so the
+ * map holds the bubble's own rectangle rather than its row's; a message row that vanishes from
+ * [update] — or whose bubble turns into a tombstone — bursts at that rectangle exactly once.
  *
- * [boundsInRoot] are window coordinates, not the list's: the layer that draws them lives in a
- * different coordinate space than a row inside a scrolled `LazyColumn`, and taking the row's
+ * Like [MessageArrivals] the key bookkeeping is plain state — but [active] is snapshot state on
+ * purpose: a burst starts *after* the row is gone, so the layer must recompose to host its
+ * animation (arrivals are read in the same frame they are marked and never recompose).
+ *
+ * The rectangles are root (window) coordinates, not the list's: the layer that draws them lives in
+ * a different coordinate space than a row inside a scrolled `LazyColumn`, and taking the row's
  * position relative to its parent is what used to paint the pieces somewhere else on the screen.
  */
 @Stable
@@ -670,17 +683,21 @@ private fun DrawScope.drawBurst(burst: ActiveBurst, body: Color, progress: Float
         burst.bounds.left + burst.bounds.width / 2f,
         burst.bounds.top + burst.bounds.height / 2f,
     )
+    // The bubble first — swelling, lighting up, then gone — and the ring over it, then the pieces.
+    // While the pieces are still on the bubble they only add their own light, and once they are
+    // loose the bubble under them is already gone; a bubble drawn *over* the shards would tint them
+    // for as long as it lives.
+    val ghost = ghostPose(progress)
+    if (ghost.alpha > 0.01f) {
+        drawBubbleGhost(burst, body, center, ghost)
+    }
+
     val ripple = shockwavePose(progress)
     if (ripple.alpha > 0.01f) {
         drawBubbleRipple(burst, body, center, ripple)
     }
 
     val edge = max(0.9f, burst.bounds.height * 0.018f)
-    val ghost = ghostPose(progress)
-    if (ghost.alpha > 0.01f) {
-        drawBubbleGhost(burst, body, center, ghost)
-    }
-
     for (shard in burst.shards) {
         val pose = shard.pose(progress)
         if (pose.alpha <= 0.01f) continue
@@ -859,6 +876,9 @@ private const val BURST_AREA_PER_PIECE = 1400L
 private const val BURST_MAX_DROPS = 14
 private const val BURST_SPECKS = 12
 private const val BURST_STAGGER_MS = 35L
+
+/** How long a piece's flight lasts, in seconds: the length of [SHARD_START]..[SHARD_END]. */
+internal const val SHARD_SECONDS = 0.45f
 
 /** The window the bubble swells in, and the moment it is gone and the pieces are loose. */
 private const val GHOST_SWELL_END = 0.09f
