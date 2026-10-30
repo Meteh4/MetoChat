@@ -164,6 +164,7 @@
     <string name="media_viewer_reply_send">Send reply</string>
     <string name="media_viewer_play">Play</string>
     <string name="media_viewer_pause">Pause</string>
+    <string name="media_viewer_audio">Audio file</string>
     <string name="media_viewer_voice">Voice message</string>
     <string name="media_viewer_audio_error">This audio can’t be played.</string>
     <string name="media_viewer_video_error">This video can't be played.</string>
