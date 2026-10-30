@@ -71,9 +71,30 @@ be sealed against an epoch the server did not accept. Member keys are accepted o
 change fails closed until a user confirms it; that detects substitution after first contact but
 cannot protect the first contact itself. Linked devices of the same account open only the
 account-addressed envelope, and a losing device adopts the winner's key instead of replacing it.
-Reading a peer's sender key requires that peer's pin. None of this is connected to message send,
-attachments, polls, notifications or the UI yet, and none of it has been run against the real
-Supabase project or the platform crypto providers.
+Reading a peer's sender key requires that peer's pin.
+
+The server side of message acceptance is proposed in `20261122120000_group_message_acceptance`:
+groups gain a server-controlled `group_e2ee_enabled` flag, a `BEFORE INSERT` guard refuses any
+plaintext or unsigned row in an enabled group (so the direct-encryption RPC cannot be used to
+bypass it either), and `send_group_encrypted_message` locks the conversation, compares the supplied
+epoch with the current one, and requires the caller's complete delivery batch for exactly the
+current membership. A stale epoch or a missing batch is refused before anything is stored. The flag
+defaults to false for every existing group, which is the recoverable cutover point: flipping it is
+a deliberate server-side step once the client rollout is complete, not a client action. While it is
+false, the group keeps its legacy plaintext behavior.
+
+The client seam is `GroupMessageCipherSession`: sealing first publishes (or reuses) this device's
+epoch key, then signs the group/epoch/sender/client/ciphertext/nonce context, and returns an explicit
+refusal — never plaintext — when the epoch moved, a member key changed, this account left, or a
+linked device's envelope did not open. Opening looks up the sender's pinned epoch key and verifies
+the signature before AEAD decryption, so a member holding the shared sender key still cannot
+impersonate another member.
+
+What is still missing before any group may be called encrypted: the repository does not call the
+session or the new RPC, Room has no `signature`/`group_epoch` columns, `message_details` does not
+expose those columns (so previews stay generic), and edits, deletions, replies, attachments, polls,
+search, notifications and the UI have no group path. None of this has run against the real Supabase
+project or the Android/iOS/Desktop crypto providers.
 
 Text, replies, edits, locations, stickers, attachments, previews, local search, rich notifications,
 forwards, deletions and polls must be audited. File bytes and file keys must be protected before

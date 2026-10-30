@@ -13,6 +13,7 @@ import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.NewAttachmentDto
 import com.metoly.metochat.core.network.message.dto.NewLocationDto
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
+import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.UnfurlLinkResponseDto
 import com.metoly.metochat.core.network.realtime.RealtimeTopics
@@ -124,6 +125,29 @@ internal class SupabaseMessageRemoteDataSource(
             )
             .decodeAs<JsonElement>()
         return singleRow(response, "send_encrypted_message")
+    }
+
+    override suspend fun sendGroupEncryptedMessage(
+        conversationId: String,
+        clientId: String,
+        request: SendGroupEncryptedMessageRequestDto,
+    ): MessageDto {
+        val response = supabase.postgrest
+            .rpc(
+                "send_group_encrypted_message",
+                buildJsonObject {
+                    put("p_conversation_id", conversationId)
+                    put("p_client_id", clientId)
+                    put("p_ciphertext", request.ciphertext)
+                    put("p_nonce", request.nonce)
+                    put("p_sender_key_id", request.senderKeyId)
+                    put("p_signature", request.signature)
+                    put("p_epoch", request.epoch)
+                    put("p_kind", request.kind)
+                },
+            )
+            .decodeAs<JsonElement>()
+        return singleRow(response, "send_group_encrypted_message")
     }
 
     override suspend fun fetchEncryptedMessages(

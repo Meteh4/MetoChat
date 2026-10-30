@@ -9,6 +9,7 @@ import com.metoly.metochat.core.network.message.dto.MessageChangesDto
 import com.metoly.metochat.core.network.message.dto.MessageCursorDto
 import com.metoly.metochat.core.network.message.dto.MessageDto
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
+import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import kotlin.time.Instant
 import kotlinx.coroutines.flow.Flow
@@ -45,6 +46,17 @@ public interface MessageRemoteDataSource {
         conversationId: String,
         clientId: String,
         request: SendEncryptedMessageRequestDto,
+    ): MessageDto
+
+    /**
+     * Stores a signed group ciphertext for the current membership epoch (idempotent per
+     * [clientId]) and returns the stored row. The server refuses a stale epoch and, once the group
+     * is switched on, any plaintext or unsigned row (ADR 0057).
+     */
+    public suspend fun sendGroupEncryptedMessage(
+        conversationId: String,
+        clientId: String,
+        request: SendGroupEncryptedMessageRequestDto,
     ): MessageDto
 
     /**

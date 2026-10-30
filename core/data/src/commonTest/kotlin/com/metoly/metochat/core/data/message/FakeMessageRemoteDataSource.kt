@@ -21,6 +21,7 @@ import com.metoly.metochat.core.network.message.dto.PollDto
 import com.metoly.metochat.core.network.message.dto.PollOptionDto
 import com.metoly.metochat.core.network.message.dto.ReactionDto
 import com.metoly.metochat.core.network.message.dto.SendEncryptedMessageRequestDto
+import com.metoly.metochat.core.network.message.dto.SendGroupEncryptedMessageRequestDto
 import com.metoly.metochat.core.network.message.dto.SendMessageRequestDto
 import kotlin.time.Instant
 import kotlinx.coroutines.CompletableDeferred
@@ -110,6 +111,35 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
             nonce = request.nonce,
             senderKeyId = request.senderKeyId,
             isEncrypted = true,
+            createdAt = Instant.fromEpochSeconds(clock++),
+        ).also { stored += it }
+    }
+
+    /** Group sends the fake accepted, in order, so a test can inspect epoch/signature transport. */
+    val sentGroupRequests = mutableListOf<SendGroupEncryptedMessageRequestDto>()
+
+    override suspend fun sendGroupEncryptedMessage(
+        conversationId: String,
+        clientId: String,
+        request: SendGroupEncryptedMessageRequestDto,
+    ): MessageDto {
+        sendGate?.await()
+        sendError?.let { throw it }
+        sentClientIds += clientId
+        sentGroupRequests += request
+        stored.firstOrNull { it.clientId == clientId }?.let { return it }
+        return MessageDto(
+            id = uuid(stored.size + 1),
+            conversationId = conversationId,
+            senderId = ME,
+            clientId = clientId,
+            kind = request.kind,
+            ciphertext = request.ciphertext,
+            nonce = request.nonce,
+            senderKeyId = request.senderKeyId,
+            isEncrypted = true,
+            signature = request.signature,
+            groupEpoch = request.epoch.toInt(),
             createdAt = Instant.fromEpochSeconds(clock++),
         ).also { stored += it }
     }
