@@ -678,8 +678,22 @@ internal fun burstSpecks(key: String, bounds: IntRect): List<BurstSpeck> {
     }
 }
 
-/** A row the burst layer may pop when it is deleted: still a bubble, and whose message it is. */
-internal class BurstRow(val key: String, val poppable: Boolean, val isMine: Boolean)
+/**
+ * A row the burst layer may pop when it is deleted: still a bubble, and whose message it is.
+ *
+ * [sending] separates the two ways a bubble can disappear: a message that is deleted pops, but a
+ * message that is still being sent and goes away was *cancelled* — it never left, so it goes back
+ * to the composer instead of coming apart (P7).
+ */
+internal class BurstRow(
+    val key: String,
+    val poppable: Boolean,
+    val isMine: Boolean,
+    val sending: Boolean = false,
+)
+
+/** A cancelled send on its way back to the composer: the bubble's last rectangle, in root coordinates. */
+internal class ActiveRecall(val id: String, val bounds: IntRect)
 
 /** A bubble mid-burst: its last bounds, its pieces and the colour they are drawn in. */
 internal class ActiveBurst(
@@ -715,6 +729,9 @@ internal class MessageBursts(
     /** Live bursts for the layer to draw; entries leave when their animation settles. */
     val active = mutableStateListOf<ActiveBurst>()
 
+    /** Cancelled sends on their way back to the composer (P7); entries leave when they land. */
+    val recalls = mutableStateListOf<ActiveRecall>()
+
     private val bounds = mutableMapOf<String, IntRect>()
     private var previous: List<BurstRow> = emptyList()
     private var spawns = 0
@@ -738,12 +755,19 @@ internal class MessageBursts(
         if (previous.isEmpty()) return
         val currentKeys = rows.mapTo(mutableSetOf()) { it.key }
         val current = rows.associateBy { it.key }
+        // One bubble leaving at a time is the cancel case. A whole screen of them going at once is
+        // the conversation being cleared, and that must not launch a flight per message.
+        val vanished = previous.filter { current[it.key]?.poppable != true }
         var stagger = 0
         for (row in previous) {
             if (!row.poppable) continue
             // Still a bubble: nothing to pop yet.
             if (current[row.key]?.poppable == true) continue
             val at = bounds[row.key] ?: continue
+            if (row.sending && vanished.size == 1) {
+                recalls += ActiveRecall(id = "${row.key}#${spawns++}", bounds = at)
+                continue
+            }
             val shards = burstShards(row.key, at, cornerRadiusPx)
             if (shards.isEmpty()) continue
             active += ActiveBurst(
@@ -766,6 +790,11 @@ internal class MessageBursts(
     /** Removes a settled burst; called once its animation has run. */
     fun retire(id: String) {
         active.removeAll { it.id == id }
+    }
+
+    /** Removes a recall that reached the composer; called once its animation has run. */
+    fun retireRecall(id: String) {
+        recalls.removeAll { it.id == id }
     }
 }
 

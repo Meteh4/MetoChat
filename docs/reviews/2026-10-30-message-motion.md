@@ -178,15 +178,24 @@ targets for a chat bubble.
 
 ### P7 — Cancelling a send should call the message back
 
-- **Today:** a sending message with files can be canceled; the row disappears.
-- **Proposal:** reverse the P4 flight — the bubble shrinks and travels back toward the composer's
-  trailing edge, ending as the composer's send button. Row removal still uses
-  `animateItem(fadeInSpec = null)`; the flight is a small overlay in the burst layer's style.
-- **Why:** the model the user holds is "it has not left yet". Cancelling by deletion says it
-  existed and died; cancelling by return says it never went. Costs one overlay and one
-  `Animatable` — the layer already exists and already knows how to draw over the list.
-- **Reduce motion:** the row simply disappears.
-- **Where:** `MessageBurstLayer` (reuse the overlay), `ChatScreen.kt` / `ChatViewModel.kt` (cancel).
+- **Before:** a sending message with files could be canceled and the row simply disappeared —
+  the same exit as a message that had been deleted, which says the opposite thing.
+- **Shipped:** a bubble that leaves while it is still **sending** does not pop: it shrinks into a
+  capsule and travels back to the composer's trailing corner, dissolving under the composer. The
+  distinction is made where the list already knows what left (`BurstRow.sending`, from
+  `MessageStatusUi.Sending`), it is drawn by a layer that is the burst layer's twin (one
+  `Animatable` per return, poses read in the draw phase, R-MOT-4), and the endpoint is the
+  composer's send button, computed from the layer's own bounds — the composer floats over the
+  layer, so the bubble slips under it instead of landing on top of it. A cancel that arrives with
+  a screenful of rows leaving at once (the conversation being cleared) keeps the ordinary pop: a
+  flight per message would be a swarm, so the return is for the single case it describes.
+- **Why:** the model the reader holds is "it has not left yet". Cancelling by deletion says it
+  existed and died; cancelling by return says it never went.
+- **Reduce motion / accessibility:** the bubble dissolves where it stood over one fast effects
+  spec; the row still leaves at the moment it is cancelled (R-MOT-8).
+- **Where:** `MessageBurst.kt` (`BurstRow.sending`, `ActiveRecall`, the spawn rule),
+  `MessageRecall.kt` (the layer and the flight), `MessageList.kt` (the sending flag and the
+  layer), `MessageBurstsTest.kt` (three cases: cancelled, sent, cleared).
 
 ### P8 — The quote you tap should be found, not just scrolled to
 
@@ -299,7 +308,7 @@ The research is as useful for what it rules out:
 | 3 | P4 directional arrivals — **done** | S | "feels sent" | P1 |
 | 4 | P6 reaction flown from the emoji that was tapped — **done** | M | continuity | — |
 | 5 | P9 unread count on the jump button + the "new messages" line — **done** | M | attention | — |
-| 6 | P7 cancel flight | M | continuity | P1, burst layer |
+| 6 | P7 cancel flight — **done** | M | continuity | P1, burst layer |
 | 7 | P10 upload honesty | M | trust | — |
 | 8 | P11 photo resolve | S | every conversation | decode state |
 | 9 | P3 retarget rule — **done** (R-MOT-10 + audit) | S | smoothness | — |

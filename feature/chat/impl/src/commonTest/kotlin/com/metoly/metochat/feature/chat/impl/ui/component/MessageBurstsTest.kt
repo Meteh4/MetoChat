@@ -372,6 +372,49 @@ class MessageBurstsTest {
         assertEquals(1f, burstDissolveAlpha(-0.4f))
     }
 
+    @Test
+    fun aCancelledSendGoesBackInsteadOfPopping() {
+        val bursts = MessageBursts(cornerRadiusPx = corner)
+        bursts.track("a", bubble)
+        bursts.update(listOf(BurstRow(key = "a", poppable = true, isMine = true, sending = true)))
+        // The user cancels the upload: the row leaves while the message is still on its way out,
+        // which is a return, not a death (P7).
+        bursts.update(emptyList())
+        assertTrue(bursts.active.isEmpty())
+        val recall = bursts.recalls.single()
+        assertEquals(bubble, recall.bounds)
+        bursts.retireRecall(recall.id)
+        assertTrue(bursts.recalls.isEmpty())
+    }
+
+    @Test
+    fun aSentMessageStillBurstsWhenItIsDeleted() {
+        val bursts = MessageBursts(cornerRadiusPx = corner)
+        bursts.track("a", bubble)
+        bursts.update(listOf(BurstRow(key = "a", poppable = true, isMine = true)))
+        bursts.update(emptyList())
+        assertTrue(bursts.recalls.isEmpty())
+        assertEquals(bubble, bursts.active.single().bounds)
+    }
+
+    @Test
+    fun clearingTheConversationDoesNotFlyEverySendingRowHome() {
+        val bursts = MessageBursts(cornerRadiusPx = corner)
+        bursts.track("a", bubble)
+        bursts.track("b", bubble)
+        bursts.update(
+            listOf(
+                BurstRow(key = "a", poppable = true, isMine = true, sending = true),
+                BurstRow(key = "b", poppable = true, isMine = true),
+            ),
+        )
+        // Two rows leaving in the same frame is a whole conversation going away; a return per
+        // message would be a swarm, so they keep the ordinary pop.
+        bursts.update(emptyList())
+        assertTrue(bursts.recalls.isEmpty())
+        assertEquals(2, bursts.active.size)
+    }
+
     /** The radius of the largest circle that fits in a convex polygon. */
     private fun innermost(points: List<Offset>): Float {
         val center = Offset(

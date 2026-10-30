@@ -64,6 +64,7 @@ import com.metoly.metochat.feature.chat.impl.ui.model.DaySeparatorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.GroupEventItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageStatusUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
@@ -308,6 +309,9 @@ internal fun MessageList(
                         key = it.key,
                         poppable = it.body.canPop(),
                         isMine = it.isMine,
+                        // A sending bubble that goes away was cancelled, not deleted: it goes
+                        // back to the composer instead of coming apart (P7).
+                        sending = it.status == MessageStatusUi.Sending,
                     )
                 }
             },
@@ -379,6 +383,9 @@ internal fun MessageList(
         // Popping bubbles float over the rows, in root coordinates; the layer is a plain drawing
         // canvas that never touches them back and never takes a pointer event.
         MessageBurstLayer(bursts, Modifier.matchParentSize())
+        // A cancelled send's bubble on its way back to the composer's send button: the same kind
+        // of layer, drawn under the composer so the bubble slips beneath it (P7).
+        MessageRecallLayer(bursts, Modifier.matchParentSize())
         // Reactions on their way from the picker to their bubble: drawn over the rows, just as
         // pointer-transparent, in window coordinates because the picker is its own window on
         // Android (R-MOT-9).
