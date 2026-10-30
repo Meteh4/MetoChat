@@ -23,7 +23,16 @@ envelope binds group, epoch, sender, recipient and recipient key fingerprint ins
 `GroupSenderKeyEnvelopeCodec` is only this building block, not the completed group protocol. The
 caller must source keys from authenticated and pinned identities, validate membership, verify
 sender keys, persist keys securely, and encrypt each message and attachment with a reviewed
-construction. It must refuse to send if any required member key is missing or untrusted.
+construction. `groupKeyRecipients` checks completeness against a supplied snapshot and refuses
+missing or unpinned keys; it cannot authenticate that snapshot by itself. The sender must refuse
+to send if any required member key is missing or untrusted.
+
+All group members know a sender key, so an AEAD tag under that key **cannot authenticate the
+sender against other members**. Group message and ballot ciphertexts must also carry an independently
+verified sender signature, bound to the group, epoch, sender, message identifier and ciphertext.
+A message-only shared MAC must never be presented as sender authentication. The existing P-256
+ECDH-only API does not provide those signatures; adding and reviewing a signing identity and its
+binding to the pinned member identity is a prerequisite, not an implementation detail.
 
 Membership changes and message acceptance must be serialized on the server: after removal commits,
 a message sealed against the preceding epoch must fail and be retried only after the sender has
