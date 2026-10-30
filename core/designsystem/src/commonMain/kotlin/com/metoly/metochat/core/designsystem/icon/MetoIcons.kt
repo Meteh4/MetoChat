@@ -101,7 +101,7 @@ import org.jetbrains.compose.resources.DrawableResource
 
 /**
  * Shared Phosphor Icons vectors (MIT; see `core/designsystem/licenses/Phosphor-MIT.txt`).
- * Regular weight is used by default; media controls and status indicators use fill where appropriate.
+ * Duotone weight uses the original 20% translucent layer beneath the main glyph.
  * Use with `painterResource(MetoIcons.X)`.
  */
 public object MetoIcons {
