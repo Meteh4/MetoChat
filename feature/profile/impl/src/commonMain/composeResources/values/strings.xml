@@ -235,6 +235,12 @@
         <item quantity="other">This device and %1$d others</item>
     </plurals>
     <string name="profile_devices_title">Devices</string>
+    <string name="profile_devices_overview_title">YOUR SESSIONS</string>
+    <string name="profile_devices_overview_hint">Review the devices signed in to your account and sign out any you do not recognize.</string>
+    <plurals name="profile_devices_overview_count">
+        <item quantity="one">%1$d device</item>
+        <item quantity="other">%1$d devices</item>
+    </plurals>
     <string name="profile_devices_current_section">THIS DEVICE</string>
     <string name="profile_devices_other_section">OTHER DEVICES</string>
     <string name="profile_devices_current_badge">This device</string>
