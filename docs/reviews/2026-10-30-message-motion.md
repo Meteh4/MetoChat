@@ -1,0 +1,273 @@
+<!--suppress SpellCheckingInspection -->
+# Message Motion — What to Add Next
+
+- **Date:** 2026-10-30
+- **Scope:** the message list, its bubbles, the composer, the media viewer and the chat's chrome.
+- **Status:** proposal. Nothing here is implemented; every item names the file it would touch.
+- **Method:** the chat's existing motion was audited first, then compared against Material 3's
+  motion physics, Apple's HIG motion guidance, WCAG 2.2.2 / 2.3.3 and NN/g's frequency test. What
+  follows is what survived.
+
+## The honest starting point
+
+This chat already animates more than most: arrivals rise and fade, deletions pop into pebbles,
+status ticks swap with a scale, a tombstone crossfades in, reactions pop and re-count, the
+composer swaps its send icon, the scroll-to-bottom button scales in, the theme reveals with an
+ink wipe, the poll bars grow, the voice button breathes, and long presses press the bubble in.
+
+So the gap is **not** "add animation". Three real gaps remain:
+
+1. **Continuity between surfaces.** A photo becomes a full-screen viewer by fading in from
+   nowhere; a message is sent by appearing at the bottom of the list with no relation to the
+   composer it left; a reaction appears on the chip you did not touch. The motion says *what*
+   changed but not *where it came from*.
+2. **An accessibility gate that does not exist yet.** `rememberIsReduceMotionEnabled()` is
+   `internal` and read only by `ThemeTransition.kt`. The burst, the arrivals, the typing dots and
+   every pop ignore it completely. That is a WCAG 2.3.3 / Apple HIG violation waiting for the
+   first vestibular-sensitive user.
+3. **Attention vocabulary.** There is a scroll-to-bottom button but no unread pill, no divider,
+   and no signal that a *jump* to a quoted message landed. The list is calm; it is also silent
+   about things the user came to see.
+
+## The four principles the list is built on
+
+| Principle | What it means here | Source |
+| --- | --- | --- |
+| **Spatial vs effects** | Movement, size and corner radius may overshoot; color and alpha may not. | [M3 motion physics](https://m3.material.io/styles/motion/overview/how-it-works) |
+| **Frequency beats beauty** | The more often a moment repeats, the *less* motion it gets. Sends, ticks and typing are the most frequent things in a chat. | [NN/g, *Animation for Attention and Comprehension*](https://www.nngroup.com/articles/animation-usability/), [Apple HIG Motion](https://developer.apple.com/design/human-interface-guidelines/motion) |
+| **Motion is optional** | A non-essential movement must be switchable off, and a burst/loop must survive that switch as a fade. | [WCAG 2.3.3](https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions.html), [WCAG 2.2.2](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html) |
+| **Never delay the hand** | Motion runs *beside* the next action, never in front of it: the keyboard opens, the list follows, the send lands while the bubble is still moving. | Apple HIG Motion, Nielsen's 100 ms / 1 s limits |
+
+M3's own transition pages still document the **legacy** easing system and say so; that is another
+reason to take durations from `MaterialTheme.motionScheme` (R-MOT-1) rather than copying M3's
+500/400/200 ms numbers into new code. Those numbers are ceilings for full-screen changes, not
+targets for a chat bubble.
+
+## Tier 1 — Correctness: the motion gate (do this first)
+
+### P1 — A real reduce-motion gate, exposed to features
+
+- **Today:** `internal expect fun rememberIsReduceMotionEnabled()` in
+  `core/designsystem/.../theme/SystemAppearance.kt`; consumed only by `ThemeTransition.kt`
+  (`hostReduceMotion`). Android reads `ANIMATOR_DURATION_SCALE == 0`, iOS observes
+  `UIAccessibilityReduceMotionStatusDidChange`, JVM returns a constant.
+- **Proposal:** make the read public — `rememberMetoReduceMotion(): Boolean` plus a
+  `LocalReduceMotion` local so a screen can branch once at the top — and add a tiny
+  `MetoMotion.reduceMotionSafe(spec)` helper that collapses any spec to a ≤120 ms effects fade.
+- **Then:** `MessageBurst` pops as a 120 ms dissolve of the bubble instead of 16 spinning
+  pebbles; arrivals keep their fade and lose the rise; reaction pops become fades; the typing
+  dots stop oscillating and show a static "typing…" (P2).
+- **Why:** M3's transition guidance says reduce-motion replaces slide/scale with a light fade and
+  turns off shape morph and parallax; WCAG 2.3.3 requires that interaction-triggered motion be
+  disable-able; Apple HIG lists the same switch. This is the one item on the list that is a
+  defect, not a feature.
+- **Where:** `core/designsystem/.../theme/SystemAppearance.*`, `MessageBurst.kt`,
+  `MessageList.kt`, `TypingIndicator.kt`, `ReactionChips.kt`.
+
+### P2 — One loop, and it must be able to stop
+
+- **Today:** `TypingIndicator.kt` runs three dots on `infiniteRepeatable` (450 ms tween, 150 ms
+  stagger, alpha floor 0.3). It is the only perpetual animation on screen and it never yields.
+- **Proposal:** keep it — a typing peer is the legitimate "waiting on someone else" case — but
+  (a) stop it under reduce motion, (b) stop it when the chat is not the active destination rather
+  than relying on composition lifetime, (c) keep the amplitude at or below the current alpha
+  range so it reads as breathing rather than blinking.
+- **Why:** WCAG 2.2.2 asks for pause/stop/hide on anything that moves for more than five seconds;
+  Apple HIG warns about slow perpetual oscillation (around 0.2 Hz) specifically because it is the
+  pattern that triggers vestibular discomfort.
+- **Where:** `TypingIndicator.kt`, `MessageList.kt` (the `KEY_TYPING` row).
+
+### P3 — Interruptions retarget, never restart
+
+- **Today:** one-shot `Animatable`s start in a keyed `LaunchedEffect` (correct), but there is no
+  rule about what happens when the target changes mid-flight — a bubble that is still rising when
+  it is deleted, a tick that changes twice inside one frame, a poll share that updates while the
+  bar is growing.
+- **Proposal:** R-MOT-10 below: a spring must be *retargeted* (`animateTo` on the same
+  `Animatable`, or `Animatable.snapTo` + new target), never recreated; and a state that changes
+  twice within one frame animates once, from where it is.
+- **Why:** this is what separates "animated" from "smooth". A restart reads as a glitch, and a
+  burst that restarts mid-air is worse than no burst.
+- **Where:** `MessageList.kt` (`rowAnimation`), `bubble/BubbleParts.kt` (status),
+  `bubble/ReactionChips.kt`, `MessageBurst.kt`.
+
+## Tier 2 — Continuity: where things come from
+
+### P4 — A send should look like it left the composer
+
+- **Today:** every arrival rises the same `ArrivalRise` and fades, whichever side it belongs to.
+- **Proposal:** give the arrival a direction. Own messages enter from the **end** side and from
+  below (12–16 dp, scale 0.96 → 1, `fastSpatialSpec`), because that is where the send button was;
+  peer messages enter from the **start** side with the existing rise and no scale. Nothing moves
+  more than 16 dp, nothing leaves the viewport.
+- **Why:** NN/g's second purpose for animation is *showing continuity between the states of an
+  object*; M3 calls the same idea the relationship between start and end state. A uniform rise
+  reads as "a row appeared"; a directional entrance reads as "the message you just sent landed".
+  It is also the cheapest change here — `rowAnimation` already knows whether it is an arrival.
+- **Reduce motion:** fade only, no offset.
+- **Where:** `MessageList.kt` (`rowAnimation`), `MessageArrivals.kt` (carries the side).
+
+### P5 — A photo should open *from* its thumbnail
+
+- **Today:** the media viewer fades and scales in as a screen; the thumbnail stays behind.
+- **Proposal:** `SharedTransitionLayout` + `Modifier.sharedBounds()` on the image between the
+  bubble and `MediaViewerScreen`; the black canvas and the chrome fade separately. This is the one
+  place in the app where a container transform is justified, because it is a hero moment that
+  happens rarely (M3's rule for the pattern).
+- **Why:** it is the single strongest expressive win available and the interaction where users
+  most expect continuity — the picture they tapped becomes the picture they see.
+- **Reduce motion:** plain crossfade of the same image at the same bounds, no bounds interpolation.
+- **Where:** `MediaViewerScreen.kt`, `component/media/*`, the chat destination's nav graph.
+  Gate: shared elements need the viewer inside the same `SharedTransitionLayout`, so this lands
+  with the navigation work, not as a drive-by edit.
+
+### P6 — A reaction should grow out of the emoji you tapped
+
+- **Today:** `ReactionChips` pops the chip in from its own center (`popsIn`, `Animatable` scale).
+- **Proposal:** pass the tapped emoji's root bounds out of `ReactionEmojiPicker` and start the chip
+  at that point — a miniature container transform: scale from ~0.4, translation from the picker
+  position to the chip slot, `fastSpatialSpec`, landing exactly when the chip's slot appears.
+- **Why:** the user's finger went to one emoji; the chip popping from an unrelated point breaks
+  the causal link the motion is supposed to explain. It also matches the picker's existing
+  press/rotation feedback (`ReactionEmojiCell.kt`), so the gesture and its result share one path.
+- **Reduce motion:** fade in place.
+- **Where:** `component/bubble/ReactionChips.kt`, `component/actions/ReactionEmojiPicker.kt`.
+
+### P7 — Cancelling a send should call the message back
+
+- **Today:** a sending message with files can be canceled; the row disappears.
+- **Proposal:** reverse the P4 flight — the bubble shrinks and travels back toward the composer's
+  trailing edge, ending as the composer's send button. Row removal still uses
+  `animateItem(fadeInSpec = null)`; the flight is a small overlay in the burst layer's style.
+- **Why:** the model the user holds is "it has not left yet". Cancelling by deletion says it
+  existed and died; cancelling by return says it never went. Costs one overlay and one
+  `Animatable` — the layer already exists and already knows how to draw over the list.
+- **Reduce motion:** the row simply disappears.
+- **Where:** `MessageBurstLayer` (reuse the overlay), `ChatScreen.kt` / `ChatViewModel.kt` (cancel).
+
+### P8 — The quote you tap should be found, not just scrolled to
+
+- **Today:** `isHighlighted` fades a tint in (`defaultEffectsSpec`) and stays until the tint
+  clears; the scroll has no motion of its own.
+- **Proposal:** when the highlight comes from a jump, run **two** tint pulses (up, down, up, down,
+  600 ms total) instead of a flat fade, and scroll with the theme's spatial spec.
+- **Why:** after a jump the eye needs a target; a static tint arrives at the same moment as the
+  scroll and gets lost in it. Two pulses is the minimum that reads as "here", and capping at two
+  keeps it inside WCAG 2.2.2 (not a perpetual blink).
+- **Reduce motion / accessibility:** one pulse under reduce motion; the tint's contrast must meet
+  the existing selection treatment so the message is identifiable without the pulse at all.
+- **Where:** `MessageBubble.kt` (`highlight`), `ChatScreen.kt` (jump).
+
+## Tier 3 — Attention and progress
+
+### P9 — An unread pill, with a number that rolls
+
+- **Today:** `ScrollToBottomButton` scales in when the list is away from the newest edge; it
+  shows no count and there is no divider for where reading stopped.
+- **Proposal:** turn the button into the unread pill when there are unseen messages: a small
+  count (reusing `ReactionChips`' `AnimatedContent` count-roll), a press that returns to the
+  newest edge, and a one-line "new messages" divider at the first unread row (expand + fade,
+  `fastSpatialSpec`). Entrance is a slide from under the top bar, not a bounce.
+- **Why:** this is the only place in a chat where grabbing attention is the *point* — the user
+  explicitly left the newest edge. Everywhere else motion should stay quiet.
+- **Reduce motion:** fade; the count changes without rolling.
+- **Where:** `ChatScreen.kt` (floating action slot), `MessageList.kt` (divider item).
+
+### P10 — Progress that is honest about time
+
+- **Today:** `UploadOverlay` fills a ring with `progress`, and spins while `progress == null`;
+  there is no percentage and no failed state of its own.
+- **Proposal:** keep the determinate ring, add a percentage once the upload passes ten seconds,
+  and give failure a transition rather than a swap — the thumbnail desaturates while the retry
+  control scales in. Retry itself presses with `fastSpatialSpec`.
+- **Why:** moving, determinate feedback is perceived as faster than a static wait (Harrison, Yeo &
+  Hudson, CHI 2010), and NN/g's response-time guidance puts a percentage on anything past ten
+  seconds. A spinner on a 40 MB video is a lie about how long it will take.
+- **Reduce motion:** the ring still fills (it is information, not decoration); the desaturation
+  becomes an instant tint.
+- **Where:** `bubble/BubbleParts.kt` (`UploadOverlay`), `MediaDownloads` states.
+
+### P11 — A photo should resolve, not pop
+
+- **Today:** media is drawn when it decodes; there is no blur-up and no crossfade at fixed bounds.
+- **Proposal:** hold the bubble's final size from the metadata, then crossfade the decoded image
+  over a low-resolution placeholder in ~120 ms (`fastEffectsSpec`), with the bubble's
+  `animateContentSize` unchanged.
+- **Why:** M3's skeleton-loader guidance is the same idea at a different scale: keep the layout
+  stable and let the content arrive into it. It is also the cheapest perceived-quality win in the
+  list — every photo in every conversation benefits once.
+- **Reduce motion:** the crossfade stays (it is an effects fade); only decorative motion is
+  dropped.
+- **Where:** the chat's image composable and its decode state.
+
+## Deliberately **not** proposed
+
+The research is as useful for what it rules out:
+
+- **No perpetual decoration in the list** — shimmer on empty rows, ambient gradients, looping
+  Lottie. WCAG 2.2.2 cannot be satisfied by a decoration nobody can pause, and NN/g's
+  peripheral-motion finding says it will steal attention from the messages.
+- **No parallax or tilt on scroll.** It is the classic vestibular trigger and it fights the
+  list's own scrolling.
+- **No bouncy spring on frequent transitions.** M3 says so explicitly for transitions in common
+  use; a send happens dozens of times an hour.
+- **No confetti / celebration on ordinary sends.** It stops being a reward at the second message.
+- **No motion that gates the next action** — nothing that must finish before the user can type,
+  send or scroll (Apple HIG).
+- **No per-row entrance on recycle.** Already covered by R-MOT-3; every new idea above must be
+  checked against it before it ships.
+- **No more than one primary motion per event.** Two things may move, but only one may be the
+  thing the eye follows.
+
+## Proposed rules for PROJECT_RULES §11.4
+
+| ID | Rule (draft) |
+| --- | --- |
+| **R-MOT-8** | App-authored motion reads `rememberMetoReduceMotion()` and degrades to a fade of at most 120 ms. Every one-shot choreography (the burst, an arrival, a pop) has a stated reduce-motion form; a choreography that cannot be expressed as a fade is not shipped. |
+| **R-MOT-9** | Entrances start from where the thing came from — the composer edge for an own message, the tapped emoji for a chip, the thumbnail for a viewer — travel no more than 24 dp, and never start outside the viewport. |
+| **R-MOT-10** | An interrupted animation retargets: the same `Animatable` is given the new target, never recreated; a value that changes twice in one frame animates once, from its current position. |
+| **R-MOT-11** | Waiting is shown honestly: determinate progress whenever the duration is known, a percentage past ten seconds, and a cancel or retry control. An indeterminate spinner is only for work whose length is genuinely unknown. |
+| **R-MOT-12** | At most one looping animation is on screen, it exists only while the app is waiting on someone else (a typing peer), and it stops under reduce motion. |
+
+## Order of work
+
+| # | Item | Effort | Value | Blocked by |
+| --- | --- | --- | --- | --- |
+| 1 | P1 reduce-motion gate + public API | S | accessibility defect | — |
+| 2 | P2 typing loop obeys the gate | S | accessibility | P1 |
+| 3 | P4 directional arrivals | S | "feels sent" | P1 |
+| 4 | P6 reaction from the tapped emoji | M | continuity | — |
+| 5 | P9 unread pill + divider | M | attention | — |
+| 6 | P7 cancel flight | M | continuity | P1, burst layer |
+| 7 | P10 upload honesty | M | trust | — |
+| 8 | P11 photo resolve | S | every conversation | decode state |
+| 9 | P3 retarget rule + tests | S | smoothness | — |
+| 10 | P8 jump pulse | S | findability | — |
+| 11 | P5 shared-bounds viewer | L | the "wow" | nav graph work |
+
+## How this gets verified
+
+- **Unit:** spec-selection tests (`MetoMotionTest`) asserting reduce-motion maps every choreography
+  to an effects fade, and that a retarget keeps the same `Animatable` (mirrors the existing
+  `MessageBurstsTest` style: pure math, no emulator).
+- **Frame budget:** the existing rule that animated values are read in draw phase (R-MOT-4) is the
+  testable part — a debug counter of compositions per gesture, with a ceiling.
+- **Manual matrix:** light/dark, reduce-motion on/off, 200 % text, RTL, and a 120 Hz device, for
+  each item — the same matrix the burst work used.
+- Animated screenshots are not available in this sandbox; previews would need a device.
+
+## Sources
+
+- [M3 — Motion physics system](https://m3.material.io/styles/motion/overview/how-it-works)
+- [M3 — Easing and duration](https://m3.material.io/styles/motion/easing-and-duration)
+- [M3 — Applying transitions](https://m3.material.io/styles/motion/transitions/applying-transitions)
+  (reduce motion → light fade, no bouncy springs in frequent transitions)
+- [M3 — Transition patterns](https://m3.material.io/styles/motion/transitions/transition-patterns)
+  (container transform for hero moments; M3 notes its transitions still use legacy easing)
+- [Apple HIG — Motion](https://developer.apple.com/design/human-interface-guidelines/motion)
+- [WCAG 2.2.2 — Pause, Stop, Hide](https://www.w3.org/WAI/WCAG22/Understanding/pause-stop-hide.html)
+- [WCAG 2.3.3 — Animation from Interactions](https://www.w3.org/WAI/WCAG22/Understanding/animation-from-interactions.html)
+- [NN/g — Animation for Attention and Comprehension](https://www.nngroup.com/articles/animation-usability/)
+- Harrison, Yeo & Hudson, *Faster Progress Bars: Manipulating Perceived Duration with Visual
+  Augmentations*, CHI 2010.
+- [Compose — Shared element transitions](https://developer.android.com/develop/ui/compose/animation/shared-elements)
