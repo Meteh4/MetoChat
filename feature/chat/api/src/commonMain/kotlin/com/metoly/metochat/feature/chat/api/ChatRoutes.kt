@@ -35,6 +35,10 @@ public data class LocationPickerRoute(val conversationId: String) : NavKey
 @Serializable
 public data class LocationViewerRoute(val latitude: Double, val longitude: Double, val label: String? = null) : NavKey
 
+/** Search within a conversation; query and results never enter the saved back stack. */
+@Serializable
+public data class ChatSearchRoute(val conversationId: String) : NavKey
+
 /** The signed-in user's starred messages across all conversations. */
 @Serializable
 public data object StarredMessagesRoute : NavKey
@@ -61,6 +65,7 @@ public data class ForwardMessageRoute(val sourceMessageId: String) : NavKey
 public val chatNavKeySerializers: SerializersModule = SerializersModule {
     polymorphic(NavKey::class) {
         subclass(ChatRoute::class, ChatRoute.serializer())
+        subclass(ChatSearchRoute::class, ChatSearchRoute.serializer())
         subclass(MediaViewerRoute::class, MediaViewerRoute.serializer())
         subclass(LocationPickerRoute::class, LocationPickerRoute.serializer())
         subclass(LocationViewerRoute::class, LocationViewerRoute.serializer())

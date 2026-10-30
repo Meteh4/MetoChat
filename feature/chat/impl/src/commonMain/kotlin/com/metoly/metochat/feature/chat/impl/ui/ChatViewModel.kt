@@ -14,11 +14,11 @@ import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.MessageMentions
 import com.metoly.metochat.core.domain.message.TypingTimings
-import com.metoly.metochat.core.domain.message.usecase.SealedTimelineOpener
 import com.metoly.metochat.core.domain.qrcode.QrCodeScanner
 import com.metoly.metochat.core.domain.qrcode.QrCodeScannerCallback
 import com.metoly.metochat.core.domain.validation.MessageDraftValidator
 import com.metoly.metochat.core.domain.validation.MessageLimits
+import com.metoly.metochat.core.domain.validation.MessageValidator
 import com.metoly.metochat.core.model.conversation.ConversationError
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.conversation.ConversationKind
@@ -28,25 +28,23 @@ import com.metoly.metochat.core.model.friend.FriendError
 import com.metoly.metochat.core.model.media.LocalFile
 import com.metoly.metochat.core.model.media.MediaSource
 import com.metoly.metochat.core.model.media.RecordingError
-import com.metoly.metochat.core.model.sticker.StickerBackupStatus
-import com.metoly.metochat.core.model.sticker.StickerLibraryError
-import com.metoly.metochat.core.model.sticker.StickerPack
-import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.message.ClientMessageId
 import com.metoly.metochat.core.model.message.ComposerDraft
+import com.metoly.metochat.core.model.message.MentionMember
 import com.metoly.metochat.core.model.message.Message
 import com.metoly.metochat.core.model.message.MessageContent
-import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
-import com.metoly.metochat.core.domain.validation.MessageValidator
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
-import com.metoly.metochat.core.model.message.MentionMember
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.ReplyPreview
 import com.metoly.metochat.core.model.message.isDeleted
 import com.metoly.metochat.core.model.message.toReplyPreview
+import com.metoly.metochat.core.model.sticker.StickerBackupStatus
+import com.metoly.metochat.core.model.sticker.StickerLibraryError
+import com.metoly.metochat.core.model.sticker.StickerPack
+import com.metoly.metochat.core.model.sticker.StickerRef
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.ui.paging.LoadMoreController
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
@@ -58,7 +56,6 @@ import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloadUi
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.media.fileKey
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachSource
-import com.metoly.metochat.core.ui.format.MediaFormatter
 import com.metoly.metochat.feature.chat.impl.ui.model.AttachmentKind
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ComposerLinkPreviewUi
@@ -66,30 +63,31 @@ import com.metoly.metochat.feature.chat.impl.ui.model.ComposerModeUi
 import com.metoly.metochat.feature.chat.impl.ui.model.ImageEditsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaEditorUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MediaFileUi
-import com.metoly.metochat.feature.chat.impl.ui.model.MentionCandidateUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageActionsUi
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageDeletionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.RecordingUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StagedAttachmentUi
-import com.metoly.metochat.feature.chat.impl.ui.model.VideoFrameUi
-import com.metoly.metochat.feature.chat.impl.ui.model.VideoPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerAssetUi
 import com.metoly.metochat.feature.chat.impl.ui.model.StickerPackUi
-import com.metoly.metochat.feature.chat.impl.ui.model.toUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoFrameUi
+import com.metoly.metochat.feature.chat.impl.ui.model.VideoPreviewUi
 import com.metoly.metochat.feature.chat.impl.ui.model.attachmentKindOf
 import com.metoly.metochat.feature.chat.impl.ui.model.buildChatItems
 import com.metoly.metochat.feature.chat.impl.ui.model.buildDrafts
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
+import com.metoly.metochat.feature.chat.impl.ui.model.toDomain
 import com.metoly.metochat.feature.chat.impl.ui.model.toGroupMemberNames
 import com.metoly.metochat.feature.chat.impl.ui.model.toLinkPreviewUi
-import com.metoly.metochat.feature.chat.impl.ui.model.toDomain
 import com.metoly.metochat.feature.chat.impl.ui.model.toMentionCandidates
 import com.metoly.metochat.feature.chat.impl.ui.model.toMentionNames
 import com.metoly.metochat.feature.chat.impl.ui.model.toReplyUi
+import com.metoly.metochat.feature.chat.impl.ui.model.toUi
 import com.metoly.metochat.feature.chat.impl.ui.sticker.BoundedLruCache
 import com.metoly.metochat.feature.chat.impl.ui.sticker.stickerMimeTypeOf
 import com.metoly.metochat.feature.chat.impl.ui.typing.toTypingSignals
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.Instant
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -109,16 +107,17 @@ import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
-import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
@@ -131,9 +130,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
-import kotlin.time.Duration.Companion.milliseconds
-import kotlin.time.Instant
-import kotlinx.datetime.LocalDate
 import kotlinx.datetime.TimeZone
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.UseSerializers
@@ -190,36 +186,9 @@ private data class LocalState(
     val activeStickerPackId: String? = null,
     val stickerEditor: StickerEditorUi? = null,
     val mediaEditor: MediaEditorUi? = null,
-    val search: SearchState = SearchState(),
     val pendingJumpMessageId: String? = null,
     val votingPollIds: ImmutableList<String> = persistentListOf(),
     val videoPreviews: ImmutableList<VideoPreviewUi> = persistentListOf(),
-)
-
-/**
- * The search of this chat: what the user asked for, what came back, and where the next page of
- * matches continues.
- *
- * @property isActive the search bar is open in place of the top bar.
- * @property query the term the results belong to; it follows the search box after the typing pause
- *   (R-PERF-10), and an empty one means the box is empty.
- * @property results the matches found so far, newest first.
- * @property cursor where the page after [results] continues; `null` before the first page arrived.
- * @property hasMore the server has more matches for [query].
- * @property isLoaded a page of [query] arrived (or failed): until then the term has no answer yet.
- * @property status the "next page" state; [LoadMoreStatus.Idle] while nothing is running.
- * @property failure why the last page failed, `null` when it did not.
- */
-@Serializable
-private data class SearchState(
-    val isActive: Boolean = false,
-    val query: String = "",
-    val results: ImmutableList<Message> = persistentListOf(),
-    val cursor: MessageCursor? = null,
-    val hasMore: Boolean = false,
-    val isLoaded: Boolean = false,
-    val status: LoadMoreStatus = LoadMoreStatus.Idle,
-    val failure: MessageError? = null,
 )
 
 /** [LocalState] with the paging status and connectivity. */
@@ -253,6 +222,8 @@ internal data class MessagesState(
     val items: ImmutableList<ChatItemUi> = persistentListOf(),
     val canLoadOlder: Boolean = false,
     val viewerId: String? = null,
+    /** Decrypted stored messages, kept in memory only for the encrypted chat's device search. */
+    val searchableMessages: ImmutableList<Message> = persistentListOf(),
 )
 
 /**
@@ -285,10 +256,11 @@ internal class ChatViewModel(
      */
     private val applicationScope: CoroutineScope,
     private val timeZone: () -> TimeZone = { TimeZone.currentSystemDefault() },
-    mappingDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    /** Timeline mapping runs here, off the UI thread. */
+    private val mappingDispatcher: CoroutineDispatcher = Dispatchers.Default,
     /** Recent renderable timelines of this account, shared with the next opening of the route. */
     private val openingCache: ChatOpeningCache = ChatOpeningCache(currentUserId = { null }),
-    /** What another screen asked of this chat (the contact info's "search in chat"). */
+    /** Ephemeral message-jump and share requests from other destinations. */
     private val chatIntents: ChatOpenIntents = ChatOpenIntents(),
     /**
      * The camera, for reading the peer's safety number off their screen instead of typing thirty-two
@@ -323,7 +295,6 @@ internal class ChatViewModel(
     private val _recording = MutableStateFlow<RecordingUi?>(null)
     private var recordingJob: Job? = null
     /** The page of chat search results on its way, `null` when nothing is being searched. */
-    private var searchJob: Job? = null
 
     /** The voice recording in progress, `null` when not recording. */
     val recording: StateFlow<RecordingUi?> = _recording.asStateFlow()
@@ -485,15 +456,7 @@ internal class ChatViewModel(
      * Every failed row stays visibly sealed, but one aggregate effect reports all of them instead
      * of filling the toast queue with an identical warning for every message.
      */
-    private val sealedTimeline = SealedTimelineOpener(
-        decryptMessage = { messageId -> useCases.decryptMessage(messageId) },
-        onFailure = { _, _ ->
-            if (!decryptionFailureReported) {
-                decryptionFailureReported = true
-                _effects.trySend(ChatEffect.ShowDecryptionError)
-            }
-        },
-    )
+    private val sealedTimeline = openingCache.timelineOpener(conversationId, useCases.decryptMessage)
 
     /** Ticks whenever the timeline has to be opened again — see [refreshTicks] use in [messages]. */
     private val refreshTicks = MutableStateFlow(0)
@@ -521,6 +484,10 @@ internal class ChatViewModel(
                 // Every sealed row this device can open, opened once per ciphertext (ADR 0048):
                 // the chat draws plaintext, and a row nobody can open stays visibly sealed.
                 val decrypted = sealedTimeline.open(timeline)
+                if (!decryptionFailureReported && decrypted.messages.any { it.content is MessageContent.Encrypted }) {
+                    decryptionFailureReported = true
+                    _effects.trySend(ChatEffect.ShowDecryptionError)
+                }
                 val opened = MessagesState(
                     isLoaded = timeline.isLoaded,
                     items = buildChatItems(
@@ -534,6 +501,7 @@ internal class ChatViewModel(
                     ),
                     canLoadOlder = timeline.hasOlderMessages,
                     viewerId = timeline.viewerId.value,
+                    searchableMessages = decrypted.messages.toImmutableList(),
                 )
                 openingCache.put(conversationId, opened)
                 opened
@@ -631,7 +599,6 @@ internal class ChatViewModel(
             activeStickerPackId = local.activeStickerPackId,
             stickerEditor = local.stickerEditor,
             mediaEditor = local.mediaEditor,
-            search = searchUi(search = local.search, preview = loaded?.preview, viewerId = messages.viewerId),
             pendingJumpMessageId = local.pendingJumpMessageId,
             votingPollIds = local.votingPollIds,
             isEncrypted = local.isEncrypted,
@@ -1128,7 +1095,6 @@ internal class ChatViewModel(
                         incomingShareIds.add(intent.id)
                         chatIntents.acknowledgeShare(intent)
                     }
-                    is ChatOpenIntent.Search -> if (chatIntents.consume(intent, clock.now())) openSearch()
                     is ChatOpenIntent.JumpToMessage -> if (chatIntents.consume(intent, clock.now())) openSearchResult(intent.messageId)
                 }
             }
@@ -1258,10 +1224,6 @@ internal class ChatViewModel(
             }
             ChatAction.OpenSearch -> openSearch()
             ChatAction.UnblockPeer -> unblockPeer()
-            ChatAction.CloseSearch -> closeSearch()
-            is ChatAction.SearchQueryChanged -> searchMessages(action.query)
-            ChatAction.LoadMoreSearchResults -> loadMoreSearchResults()
-            ChatAction.RetrySearch -> retrySearch()
             is ChatAction.OpenSearchResult -> openSearchResult(action.messageId)
             ChatAction.SearchJumpHandled -> localState.update { it.copy(pendingJumpMessageId = null) }
             is ChatAction.RequestForward -> requestForward(action.key)
@@ -2233,213 +2195,11 @@ internal class ChatViewModel(
         }
     }
 
-    /** Opens the search bar in place of the top bar, over a fresh (empty) search. */
-    private fun openSearch() {
-        // A sealed chat has nothing to search *for* on the server (ADR 0048 §2.6): the row has no
-        // body to match, so the bar is not opened and no query leaves the device.
-        if (localState.value.isEncrypted) return
-        cancelSearch()
-        localState.update { it.copy(search = SearchState(isActive = true), pendingJumpMessageId = null) }
-    }
+    /** Search owns its route; the chat only handles navigation and result jumps. */
+    private fun openSearch() { emit(ChatEffect.OpenSearch) }
 
-    /** Closes the search and drops what it found: the chat comes back as it was. */
-    private fun closeSearch() {
-        cancelSearch()
-        localState.update { it.copy(search = SearchState()) }
-    }
-
-    /**
-     * Searches the newest matches of [query]; an empty term drops the results (there is nothing to
-     * search for), a new one starts over. The answer to the previous term is dropped when it
-     * arrives late: the results shown always belong to the term in the box.
-     */
-    private fun searchMessages(query: String) {
-        val term = query.trim().take(SEARCH_QUERY_MAX_LENGTH)
-        val current = localState.value.search
-        if (current.query == term) return
-        cancelSearch()
-        localState.update { local ->
-            local.copy(
-                search = local.search.copy(
-                    query = term,
-                    results = persistentListOf(),
-                    cursor = null,
-                    hasMore = false,
-                    isLoaded = false,
-                    status = LoadMoreStatus.Idle,
-                    failure = null,
-                ),
-            )
-        }
-        if (term.isNotEmpty()) loadSearchPage(term, after = null)
-    }
-
-    /** The next page of matches, unless one is already running or the last one failed (R-PAGE-6). */
-    private fun loadMoreSearchResults() {
-        val search = localState.value.search
-        if (search.status != LoadMoreStatus.Idle || !search.hasMore) return
-        loadSearchPage(search.query, after = search.cursor)
-    }
-
-    /** Asks again for the page that failed: the first one when nothing arrived, else the next. */
-    private fun retrySearch() {
-        val search = localState.value.search
-        if (search.query.isEmpty() || search.status == LoadMoreStatus.Loading) return
-        loadSearchPage(search.query, after = search.cursor)
-    }
-
-    private fun loadSearchPage(query: String, after: MessageCursor?) {
-        localState.update { it.copy(search = it.search.copy(status = LoadMoreStatus.Loading, failure = null)) }
-        searchJob = viewModelScope.launch {
-            when (val result = useCases.searchMessages(conversationId, query, after)) {
-                is AppResult.Success -> localState.update { local ->
-                    // The term (or the whole search) changed while this page was on its way.
-                    if (local.search.query != query) local else local.copy(
-                        search = local.search.copy(
-                            results = (if (after == null) {
-                                result.data.items
-                            } else {
-                                local.search.results + result.data.items
-                            }).toImmutableList(),
-                            cursor = result.data.nextCursor,
-                            hasMore = result.data.hasMore,
-                            isLoaded = true,
-                            status = LoadMoreStatus.Idle,
-                        ),
-                    )
-                }
-                is AppResult.Failure -> localState.update { local ->
-                    if (local.search.query != query) local else local.copy(
-                        search = local.search.copy(
-                            isLoaded = true,
-                            status = LoadMoreStatus.Failed,
-                            failure = result.error,
-                        ),
-                    )
-                }
-            }
-            searchJob = null
-        }
-    }
-
-    /**
-     * Opens a match: the search closes and the timeline is asked to scroll to that message, which
-     * loads older pages until it is there ([ChatUiState.pendingJumpMessageId]).
-     */
     private fun openSearchResult(messageId: String) {
-        cancelSearch()
-        localState.update { it.copy(search = SearchState(), pendingJumpMessageId = messageId) }
-    }
-
-    private fun cancelSearch() {
-        searchJob?.cancel()
-        searchJob = null
-    }
-
-    /**
-     * The search as the screen shows it: every row carries the sender (in a group) with the day and
-     * the clock time of its message, resolved here rather than while drawing (R-PERF-8).
-     */
-    private fun searchUi(
-        search: SearchState,
-        preview: ConversationPreview?,
-        viewerId: String?,
-    ): ChatSearchUi {
-        val zone = timeZone()
-        val today = MetoDateTimeFormatter.localDate(clock.now(), zone)
-        val senderNames = if (preview?.kind == ConversationKind.Group) preview.toGroupMemberNames() else emptyMap()
-        val senderAvatars = when (preview?.kind) {
-            ConversationKind.Group -> preview.participants.associate { it.profile.id.value to it.profile.avatarUrl }
-            ConversationKind.Direct -> preview.peer?.let { mapOf(it.id.value to it.avatarUrl) } ?: emptyMap()
-            null -> emptyMap()
-        }
-        return ChatSearchUi(
-            isActive = search.isActive,
-            query = search.query,
-            results = search.results.map { message ->
-                message.toSearchResultUi(
-                    senderNames = senderNames,
-                    senderAvatars = senderAvatars,
-                    viewerId = viewerId,
-                    zone = zone,
-                    today = today,
-                )
-            }.toImmutableList(),
-            isSearching = search.status == LoadMoreStatus.Loading,
-            isLoaded = search.isLoaded,
-            hasMore = search.hasMore,
-            loadMoreStatus = search.status,
-            failure = search.failure,
-        )
-    }
-
-    /** One match as a row: who wrote it (in a group), what it says, the day and the time. */
-    private fun Message.toSearchResultUi(
-        senderNames: Map<String, String>,
-        senderAvatars: Map<String, String?>,
-        viewerId: String?,
-        zone: TimeZone,
-        today: LocalDate,
-    ): ChatSearchResultUi = ChatSearchResultUi(
-        messageId = id.value,
-        senderName = senderNames[senderId.value]?.takeIf { senderId.value != viewerId },
-        text = searchSnippet(),
-        day = MetoDateTimeFormatter.messageDay(MetoDateTimeFormatter.localDate(sentAt, zone), today),
-        time = MetoDateTimeFormatter.time(sentAt, zone),
-        isOwnMessage = viewerId != null && senderId.value == viewerId,
-        senderAvatarUrl = senderAvatars[senderId.value]?.takeIf { senderId.value != viewerId },
-        kind = searchResultKind(),
-        detail = searchDetail(),
-        thumbnailSource = searchThumbnail(),
-    )
-
-    private fun Message.searchResultKind(): ChatSearchResultKind = when (content) {
-        is MessageContent.Image, is MessageContent.MultiImage -> ChatSearchResultKind.Photo
-        is MessageContent.Video -> ChatSearchResultKind.Video
-        is MessageContent.Audio, is MessageContent.AudioFile -> ChatSearchResultKind.Audio
-        is MessageContent.Document -> ChatSearchResultKind.Document
-        is MessageContent.Location -> ChatSearchResultKind.Location
-        is MessageContent.Poll -> ChatSearchResultKind.Poll
-        else -> ChatSearchResultKind.Text
-    }
-
-    private fun Message.searchDetail(): String? = when (val current = content) {
-        is MessageContent.Text -> linkPreview?.domain
-        is MessageContent.Document -> current.document.fileName
-        is MessageContent.AudioFile -> current.audio.fileName
-        is MessageContent.Video -> current.video.durationMillis?.let(MediaFormatter::duration)
-        is MessageContent.Audio -> MediaFormatter.duration(current.audio.durationMillis)
-        else -> null
-    }
-
-    private fun Message.searchThumbnail(): MediaSource? = when (val current = content) {
-        is MessageContent.Image -> current.image.source
-        is MessageContent.MultiImage -> current.images.firstOrNull()?.source
-        is MessageContent.Video -> current.video.thumbnail
-        else -> null
-    }
-
-    /**
-     * The text of a match the way the chat shows it: the body of a text message (enriched with its
-     * unfurled link title when present), the caption of an attachment, or the question of a poll.
-     */
-    private fun Message.searchSnippet(): String? = when (val content = content) {
-        is MessageContent.Text -> {
-            val previewTitle = linkPreview?.title?.trim()?.takeIf { it.isNotEmpty() }
-            if (previewTitle != null && !content.body.contains(previewTitle, ignoreCase = true)) {
-                "$previewTitle · ${content.body}"
-            } else {
-                content.body
-            }
-        }
-        is MessageContent.Image -> content.caption
-        is MessageContent.MultiImage -> content.caption
-        is MessageContent.Video -> content.caption
-        is MessageContent.AudioFile -> content.caption
-        is MessageContent.Document -> content.caption
-        is MessageContent.Location -> content.label
-        is MessageContent.Poll -> content.poll.question
-        else -> null
+        localState.update { it.copy(pendingJumpMessageId = messageId) }
     }
 
     private fun emit(effect: ChatEffect) {
@@ -2496,9 +2256,6 @@ internal class ChatViewModel(
 
         /** Typing pause before asking `unfurl-link` for a live composer link preview (ADR 0045). */
         private const val COMPOSER_UNFURL_DEBOUNCE_MILLIS = 450L
-
-        /** The server searches at most this much of a term; the box is capped the same way. */
-        private const val SEARCH_QUERY_MAX_LENGTH = 64
 
         /** Level bars of the live recording meter. */
         const val RECORDING_LEVELS = 32

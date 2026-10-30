@@ -89,8 +89,6 @@ import com.metoly.metochat.feature.chat.impl.ui.attachment.rememberAttachmentPic
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.audio.rememberAudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.ArchivedChatBanner
-import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchBar
-import com.metoly.metochat.feature.chat.impl.ui.component.ChatSearchResults
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageCallbacks
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageList
@@ -188,6 +186,7 @@ internal class ChatNavigation(
     val onOpenLocation: (LocationViewerRoute) -> Unit,
     val onPickLocation: () -> Unit,
     val onOpenStarred: () -> Unit,
+    val onOpenSearch: () -> Unit = {},
     /** The contact info of the peer of a direct chat (ADR 0029). */
     val onOpenContact: (userId: String) -> Unit,
     /** The info of a group chat: its photo, name, members, notifications (ADR 0029). */
@@ -257,6 +256,7 @@ internal fun ChatDestination(
                 toastState.show(getString(confirmations))
             }
             is ChatEffect.RequestForward -> navigation.onForwardMessage(effect.messageId)
+            ChatEffect.OpenSearch -> navigation.onOpenSearch()
             ChatEffect.ChatDeleted -> navigation.onBack()
             ChatEffect.PeerUnblocked -> scope.launch {
                 toastState.show(getString(Res.string.chat_contact_toast_unblocked), MetoToastKind.Success)
@@ -377,9 +377,6 @@ internal fun ChatScreen(
     var isPollSheetOpen by rememberSaveable { mutableStateOf(false) }
     var openedSticker by remember { mutableStateOf<OpenedSticker?>(null) }
     var highlightedKey by remember { mutableStateOf<String?>(null) }
-    val searchFieldState = rememberTextFieldState()
-    val searchFocus = remember { FocusRequester() }
-    val searchListState = rememberLazyListState()
     val currentItems by rememberUpdatedState(state.items)
     val currentStickerAssets by rememberUpdatedState(state.stickerAssets)
     val currentScreenVisible by rememberUpdatedState(state.isScreenVisible)
@@ -406,16 +403,6 @@ internal fun ChatScreen(
     }
     val isSelectionMode = selectedMessageKeys.isNotEmpty()
     var isSelectedDeletionDialogVisible by remember { mutableStateOf(false) }
-    // Opening the search sends the keyboard into an empty box; closing it puts both away.
-    LaunchedEffect(state.search.isActive) {
-        searchFieldState.clearText()
-        if (state.search.isActive) {
-            isAttachMenuOpen = false
-            searchFocus.requestFocus()
-        } else {
-            keyboard?.hide()
-        }
-    }
     // The tint of a message the chat jumped to goes away by itself; a new jump restarts it.
     LaunchedEffect(highlightedKey) {
         val jumped = highlightedKey ?: return@LaunchedEffect
@@ -654,15 +641,6 @@ internal fun ChatScreen(
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     Box(modifier = Modifier.fillMaxSize().metoBackdropSource(chatBackdrop)) {
                         when {
-                            // Searching shows the matches in place of the conversation.
-                            state.search.isActive -> ChatSearchResults(
-                                state = state.search,
-                                listState = searchListState,
-                                onOpenResult = { messageId -> onAction(ChatAction.OpenSearchResult(messageId)) },
-                                onLoadMore = { onAction(ChatAction.LoadMoreSearchResults) },
-                                onRetry = { onAction(ChatAction.RetrySearch) },
-                                topInset = topBarInset,
-                            )
                             state.isUnavailable -> CenteredMessage(stringResource(Res.string.chat_unavailable))
                             state.isLoading -> MessageListPlaceholder(
                                 topInset = topBarInset,
@@ -699,20 +677,7 @@ internal fun ChatScreen(
                         val topBarModifier = Modifier
                             .align(Alignment.TopCenter)
                             .onSizeChanged { size -> topBarHeight = size.height }
-                        if (state.search.isActive) {
-                            ChatSearchBar(
-                                resultCount = state.search.results.size.takeIf {
-                                    state.search.isLoaded && state.search.results.isNotEmpty()
-                                },
-                                hasMoreResults = state.search.hasMore,
-                                isSearching = state.search.isSearching,
-                                fieldState = searchFieldState,
-                                focusRequester = searchFocus,
-                                onQueryChange = { query -> onAction(ChatAction.SearchQueryChanged(query)) },
-                                onClose = { onAction(ChatAction.CloseSearch) },
-                                modifier = topBarModifier,
-                            )
-                        } else if (isSelectionMode) {
+                        if (isSelectionMode) {
                             MessageSelectionTopBar(
                                 selectedCount = selectedMessages.size,
                                 canCopy = selectedCopyText.isNotEmpty(),
@@ -751,7 +716,6 @@ internal fun ChatScreen(
                                 modifier = topBarModifier,
                                 isEncrypted = state.isEncrypted,
                                 isVerified = state.security?.isVerified == true,
-                                canSearch = !state.isEncrypted,
                                 onOpenSecurity = state.security?.let {
                                     { onAction(ChatAction.OpenSecurityDialog) }
                                 },
@@ -762,7 +726,7 @@ internal fun ChatScreen(
                                 // One floating action over the list: the keyboard's own dismissal
                                 // while the field is being typed in (iOS), the jump to the latest
                                 // message otherwise (composerFloatingAction keeps them exclusive).
-                                if (!state.isUnavailable && !state.isLoading && !state.search.isActive) {
+                                if (!state.isUnavailable && !state.isLoading) {
                                     // Derived: recomposes only when visibility flips, not on every
                                     // scroll pixel (R-PERF-6).
                                     val isScrolledUp by remember(listState) {
@@ -795,7 +759,7 @@ internal fun ChatScreen(
                                         .padding(MetoSpacing.md),
                                 )
                             }
-                            if (state.isPeerBlocked && !state.isUnavailable && !state.search.isActive) {
+                            if (state.isPeerBlocked && !state.isUnavailable) {
                                 BlockedPeerBar(
                                     peerName = peerName,
                                     onUnblock = { onAction(ChatAction.UnblockPeer) },
@@ -803,7 +767,7 @@ internal fun ChatScreen(
                                         .fillMaxWidth()
                                         .onSizeChanged { size -> composerHeight = size.height },
                                 )
-                            } else if (!state.isUnavailable && !state.search.isActive) {
+                            } else if (!state.isUnavailable) {
                                 ChatComposer(
                                     state = composerState,
                                     attachments = state.attachments,
@@ -1115,7 +1079,7 @@ private suspend fun ChatEffect.message(): String = when (this) {
     is ChatEffect.PlayAudio, is ChatEffect.OpenFile, is ChatEffect.FillComposer,
     is ChatEffect.RestoreComposerDraft, ChatEffect.ChatDeleted, is ChatEffect.ConversationMuteChanged,
     is ChatEffect.StickerSaved, is ChatEffect.StickerAddedToPack, is ChatEffect.StickersImported,
-    ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked, is ChatEffect.RequestForward,
+    ChatEffect.StickerRemoved, ChatEffect.PeerUnblocked, is ChatEffect.RequestForward, ChatEffect.OpenSearch,
     // The E2EE effects are toasted by the screen (see the handler above), not reported as text.
     ChatEffect.ShowDecryptionError, is ChatEffect.KeyUntrusted,
     -> ""

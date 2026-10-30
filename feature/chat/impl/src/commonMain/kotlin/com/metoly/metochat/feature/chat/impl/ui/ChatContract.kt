@@ -93,77 +93,6 @@ internal data class StickerEditorUi(
 @Immutable
 internal class StickerCutoutUi(val revision: Int, val pngBytes: ByteArray)
 
-/** The content category of a search match, used to display an icon badge alongside the snippet. */
-@Serializable
-internal enum class ChatSearchResultKind {
-    Text,
-    Photo,
-    Video,
-    Audio,
-    Document,
-    Location,
-    Poll,
-}
-
-/**
- * One match of the chat search, ready for the results list.
- *
- * @property messageId the server id of the message, which is also the key of its timeline row: the
- *   result can be found in [ChatUiState.items] once it is loaded.
- * @property senderName who wrote it, for the results of a group chat; `null` for own messages and
- *   in a direct chat, where the row needs no name.
- * @property text the matched text, `null` when this kind of message has none to show.
- * @property day the day it was sent (Today, Yesterday, "3 October"), as the timeline labels it.
- * @property time the clock time ("14:05") it was sent at.
- * @property isOwnMessage `true` when the signed-in user sent this message.
- * @property senderAvatarUrl avatar URL of the sender when known.
- * @property kind the kind of message content that matched.
- * @property detail secondary metadata such as file name, duration, or option count.
- * @property thumbnailSource optional preview image for photo or video matches.
- */
-@Immutable
-@Serializable
-internal data class ChatSearchResultUi(
-    val messageId: String,
-    val senderName: String? = null,
-    val text: String? = null,
-    val day: DateLabel,
-    val time: String,
-    val isOwnMessage: Boolean = false,
-    val senderAvatarUrl: String? = null,
-    val kind: ChatSearchResultKind = ChatSearchResultKind.Text,
-    val detail: String? = null,
-    val thumbnailSource: MediaSource? = null,
-)
-
-/**
- * The search of this chat: the bar over the messages and the results it found.
- *
- * @property isActive the search bar is showing in place of the top bar and the results in place of
- *   the messages.
- * @property query the term the results belong to; it follows the box after the typing pause
- *   (R-PERF-10).
- * @property results the matches the server returned for [query], newest first.
- * @property isSearching a page of results is on its way.
- * @property isLoaded a page arrived (or its request failed): until then the results are not known
- *   and the bar shows a spinner instead of "no results".
- * @property hasMore more matches are waiting on the server.
- * @property loadMoreStatus the "next page of results" state: a spinner or a retry under the list.
- * @property failure why the last page failed, `null` when it did not.
- */
-@Immutable
-@Serializable
-internal data class ChatSearchUi(
-    val isActive: Boolean = false,
-    val query: String = "",
-    val results: ImmutableList<ChatSearchResultUi> = persistentListOf(),
-    val isSearching: Boolean = false,
-    val isLoaded: Boolean = false,
-    val hasMore: Boolean = false,
-    val loadMoreStatus: LoadMoreStatus = LoadMoreStatus.Idle,
-    val failure: MessageError? = null,
-)
-
 /**
  * The encryption of the open chat, as the screen shows it (ADR 0048 §2.2).
  *
@@ -229,8 +158,9 @@ internal data class ChatSecurityUi(
  * @property votingPollIds polls whose vote is on its way to the server (the answer already shows).
  * @property security the safety number of this chat, `null` while it is not end-to-end encrypted
  *   (a legacy plaintext chat, a group, or a new chat whose peer key is not pinned yet).
- * @property isEncrypted the chat is end-to-end encrypted: no link unfurl, no server-side search
- *   (ADR 0048 §2.6).
+ * @property isEncrypted the chat is end-to-end encrypted: no link unfurl and no server-side
+ *   search; its message search runs on the opened timeline on this device (ADR 0048 §2.6,
+ *   ADR 0054).
  */
 @Immutable
 @Serializable
@@ -276,7 +206,6 @@ internal data class ChatUiState(
     val activeStickerPackId: String? = null,
     val stickerEditor: StickerEditorUi? = null,
     val mediaEditor: MediaEditorUi? = null,
-    val search: ChatSearchUi = ChatSearchUi(),
     val pendingJumpMessageId: String? = null,
     val votingPollIds: ImmutableList<String> = persistentListOf(),
     val security: ChatSecurityUi? = null,
@@ -596,32 +525,13 @@ internal sealed interface ChatAction {
     @Serializable
     data class VisibilityChanged(val isVisible: Boolean) : ChatAction
 
-    /** "Search messages" in the overflow menu: the glass search bar replaces the top bar. */
+    /** "Search messages" in the overflow menu: opens the independent search destination. */
     @Serializable
     data object OpenSearch : ChatAction
 
     /** Lifts the block on the peer of this direct chat (ADR 0029). */
     @Serializable
     data object UnblockPeer : ChatAction
-
-    /** The X of the search bar: the search closes and the messages come back. */
-    @Serializable
-    data object CloseSearch : ChatAction
-
-    /**
-     * The search box text settled on [query] (the keystrokes stay in the field, R-PERF-10): an
-     * empty one clears the results, a new one restarts from the newest matches.
-     */
-    @Serializable
-    data class SearchQueryChanged(val query: String) : ChatAction
-
-    /** The results list reached its end: asks for the next page of matches. */
-    @Serializable
-    data object LoadMoreSearchResults : ChatAction
-
-    /** Asks again for the page of results that failed. */
-    @Serializable
-    data object RetrySearch : ChatAction
 
     /** The user picked the result [messageId]: the search closes and the chat jumps to it. */
     @Serializable
@@ -642,6 +552,9 @@ internal sealed interface ChatAction {
 
 @Serializable
 internal sealed interface ChatEffect {
+    /** Navigate to the conversation-scoped search destination. */
+    @Serializable
+    data object OpenSearch : ChatEffect
 
     @Serializable
     data class ShowMessageError(val error: MessageError) : ChatEffect

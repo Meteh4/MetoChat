@@ -32,11 +32,11 @@ class ChatShareIntentsTest {
     }
 
     @Test
-    fun searchRequestCannotReplacePendingShare() = runTest {
+    fun messageJumpCannotReplacePendingShare() = runTest {
         val intents = ChatOpenIntents()
         val target = ConversationId("target")
         intents.requestShare("share-2", target, "hello", emptyList(), emptyList(), listOf(file), time)
-        intents.requestSearch(ConversationId("other"), time)
+        intents.requestJumpToMessage(ConversationId("other"), "message", time)
         val received = intents.observe(target).first() as ChatOpenIntent.Share
         assertEquals(listOf(file), received.documents)
         intents.cancelShare(received.id)

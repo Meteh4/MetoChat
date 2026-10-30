@@ -10,9 +10,14 @@ import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.pager.HorizontalPager
@@ -209,6 +214,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
     val rotations = remember { mutableStateMapOf<String, Int>() }
     val replyState = rememberTextFieldState()
     var replyBarHeight by remember { mutableIntStateOf(0) }
+    var topBarHeight by remember { mutableIntStateOf(0) }
     // The video the chrome gives controls to: the settled page, when it is a video.
     var activeVideo by remember { mutableStateOf<VideoPlayback?>(null) }
     val onVideoActiveChange = remember {
@@ -220,6 +226,8 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
 
     val navigationBarInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
     val density = LocalDensity.current
+    val statusBarInset = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val contentTopInset = if (chromeVisible && topBarHeight > 0) with(density) { topBarHeight.toDp() } else statusBarInset
     val contentBottomInset = if (replyBarHeight > 0) with(density) { replyBarHeight.toDp() } else navigationBarInset
 
     Box(modifier = Modifier.fillMaxSize()) {
@@ -252,6 +260,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
                     pageKey = page.key,
                     audio = content,
                     isCurrent = { pagerState.settledPage == index },
+                    topInset = contentTopInset,
                     bottomInset = contentBottomInset,
                     onTap = toggleChrome,
                     onNeedPlayableUri = { actions.onAction(MediaViewerAction.ResolvePlayback(page.key)) },
@@ -269,6 +278,7 @@ private fun MediaPager(state: MediaViewerUiState, actions: MediaViewerActions, b
                 actions = actions,
                 onRotate = { key -> rotations[key] = (rotations[key] ?: 0) + 1 },
                 onReplyBarHeightChanged = { replyBarHeight = it },
+                onTopBarHeightChanged = { topBarHeight = it },
                 activeVideo = activeVideo,
                 videoInset = contentBottomInset,
             )
@@ -286,6 +296,7 @@ private fun BoxScope.MediaViewerChromeHost(
     actions: MediaViewerActions,
     onRotate: (key: String) -> Unit,
     onReplyBarHeightChanged: (Int) -> Unit,
+    onTopBarHeightChanged: (Int) -> Unit,
     activeVideo: VideoPlayback?,
     videoInset: Dp,
 ) {
@@ -307,6 +318,9 @@ private fun BoxScope.MediaViewerChromeHost(
             onShare = { key -> actions.onAction(MediaViewerAction.Share(key)) },
             onRotate = onRotate,
             onDelete = { key -> actions.onAction(MediaViewerAction.Delete(key)) },
+            modifier = Modifier
+                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal))
+                .onSizeChanged { onTopBarHeightChanged(it.height) },
         )
     }
 
@@ -316,7 +330,8 @@ private fun BoxScope.MediaViewerChromeHost(
         replyState = replyState,
         onSend = { key, text -> actions.onAction(MediaViewerAction.SendReply(key, text)) },
         onHeightChanged = onReplyBarHeightChanged,
-        modifier = Modifier.align(Alignment.BottomCenter),
+        modifier = Modifier.align(Alignment.BottomCenter)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
     )
 }
 
