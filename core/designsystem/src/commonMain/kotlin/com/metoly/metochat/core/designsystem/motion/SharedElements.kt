@@ -4,8 +4,6 @@ package com.metoly.metochat.core.designsystem.motion
 
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.ProvidableCompositionLocal
@@ -15,7 +13,7 @@ import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 
 /**
  * The layout that lets one destination hand an element to the next — the shell owns it, because the
- * shell is the only thing above every destination: [androidx.compose.animation.SharedTransitionLayout] around the nav host.
+ * shell is the only thing above every destination: a `SharedTransitionLayout` around the nav host.
  *
  * `null` outside one (a preview, a test, a screen drawn on its own): [metoSharedElement] then does
  * nothing and the destinations swap the way they did before.
@@ -45,9 +43,11 @@ public val LocalMetoSharedElements: ProvidableCompositionLocal<MetoSharedElement
  * Shares this element with the one on the destination it opens: the *same* [key] on both screens
  * turns the photo the user tapped into the photo they are looking at (P5, R-MOT-13).
  *
- * The bounds morph; the content is each screen's own, so the tile keeps its crop and the viewer
- * keeps the whole picture — a container transform, the one pattern M3 reserves for a hero moment
- * (m3.material.io: card → detail, used sparingly).
+ * It is `sharedElement` rather than `sharedBounds` because the two sides show the *same* picture,
+ * only bigger — and because only the target's content is drawn inside the moving bounds, the
+ * bubble's album and the list cannot clip the photo on its way out of them. A container transform
+ * of two different contents would need `sharedBounds` and would have to be drawn in the transition
+ * overlay to escape that clip; a hero image does not.
  *
  * Nothing happens without [key], without a `SharedTransitionLayout` above the destination, or under
  * reduce motion — there the two screens simply cross over, which is the same information without
@@ -59,16 +59,9 @@ public fun Modifier.metoSharedElement(key: Any?): Modifier {
     val elements = LocalMetoSharedElements.current ?: return this
     if (rememberMetoReduceMotion()) return this
     return with(elements.transition) {
-        sharedBounds(
+        sharedElement(
             sharedContentState = rememberSharedContentState(key = key),
             animatedVisibilityScope = elements.visibility,
-            enter = fadeIn(),
-            exit = fadeOut(),
-            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(),
-            // The bubble's tile is clipped by its album and the list, so the element that flies is
-            // drawn above them: a photo growing out of a bubble must not be cut off at the edge of
-            // the shape it is leaving.
-            renderInOverlay = true,
         )
     }
 }

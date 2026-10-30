@@ -139,10 +139,10 @@ targets for a chat bubble.
   (`LocalMetoSharedTransition`), each entry that wants it provides the pair of scopes Compose
   needs (`LocalMetoSharedElements`), and both sides call `Modifier.metoSharedElement(key)` with
   the *media page key* — the message's client id and the file's position, the same string the
-  viewer already uses to find the page it opened at. The bounds morph (`sharedBounds`, enter/exit
-  fade), the element is drawn in the transition overlay so neither the album's clip nor the
-  list's can cut the photo on its way out, and the viewer's own black canvas and chrome fade
-  underneath it.
+  viewer already uses to find the page it opened at. The bounds morph with `sharedElement`: both
+  sides carry the same picture, so only the opened page's content is drawn inside the moving
+  bounds — which is also why neither the album's clip nor the list's can cut the photo on its way
+  out of them — while the viewer's own black canvas and chrome fade underneath it.
 - **Why:** it is the single strongest expressive win available and the interaction where users
   most expect continuity — the picture they tapped becomes the picture they see. It is also the
   one container transform the app is allowed (R-MOT-13): a hero that happens rarely.
