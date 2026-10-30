@@ -9,9 +9,11 @@ import com.metoly.metochat.core.network.conversation.SupabaseConversationRemoteD
 import com.metoly.metochat.core.network.createMetoSupabaseClient
 import com.metoly.metochat.core.network.e2ee.DeviceKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.DeviceLinkRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.GroupKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.KeyBackupRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseDeviceKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseDeviceLinkRemoteDataSource
+import com.metoly.metochat.core.network.e2ee.SupabaseGroupKeyRemoteDataSource
 import com.metoly.metochat.core.network.e2ee.SupabaseKeyBackupRemoteDataSource
 import com.metoly.metochat.core.network.firebaseAndroidConfigFromBuildConfig
 import com.metoly.metochat.core.network.friend.FriendRemoteDataSource
@@ -60,6 +62,7 @@ public val networkModule: Module = module {
 
     // E2EE directory, encrypted link relay and password backup (ADR 0048/0052).
     singleOf(::SupabaseDeviceKeyRemoteDataSource) { bind<DeviceKeyRemoteDataSource>() }
+    singleOf(::SupabaseGroupKeyRemoteDataSource) { bind<GroupKeyRemoteDataSource>() }
     singleOf(::SupabaseDeviceLinkRemoteDataSource) { bind<DeviceLinkRemoteDataSource>() }
     singleOf(::SupabaseKeyBackupRemoteDataSource) { bind<KeyBackupRemoteDataSource>() }
 

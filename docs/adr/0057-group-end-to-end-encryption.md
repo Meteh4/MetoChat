@@ -47,9 +47,12 @@ keys automatically; any historical access policy requires an explicit separate d
 
 The currently deployed `group_sender_keys` scaffold publishes only public key material and does not
 implement secret delivery, atomic membership rotation or message encryption. Do not enable it as
-if it did. New migrations must add authenticated deliveries, enforce current-epoch writes, and
-handle retries/idempotency without exposing group keys or plaintext. Rollout and minimum-client
-version enforcement need an atomic, recoverable cutover across existing groups. Linked devices
+if it did. The proposed, not-yet-deployed `20261121120000_group_key_delivery` migration adds
+ciphertext-only per-recipient deliveries, membership and device-key epoch bumps and atomic,
+idempotent batch publication. It is not a complete group protocol: in particular message writes
+must still enforce the current epoch and refuse plaintext. Its device-key trigger conservatively
+rotates in ambiguous multi-identity cases and needs production load and concurrency testing.
+Rollout and minimum-client version enforcement need an atomic, recoverable cutover across existing groups. Linked devices
 share an account identity as in ADR 0052; restores, key changes, unknown/offline members and
 recipient verification need explicit failure/recovery flows.
 
