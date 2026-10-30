@@ -32,7 +32,10 @@ import org.jetbrains.compose.resources.painterResource
 
 private const val STATUS_DOT_FRACTION = 0.14f
 private const val PLACEHOLDER_ICON_FRACTION = 0.2f
+// The bottom-end point of the circular avatar, independent of the capped dot size.
+private const val STATUS_DOT_CENTER_FRACTION = 0.85f
 private val StatusDotGap = 2.dp
+private val MaxStatusDotRadius = 8.dp
 
 /**
  * Circular user or group avatar (R-IMG-8): the shared component that loads avatar images.
@@ -88,8 +91,8 @@ private fun Modifier.statusDot(isOnline: Boolean): Modifier = this
     .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
     .drawWithContent {
         drawContent()
-        val dotRadius = size.minDimension * STATUS_DOT_FRACTION
-        val center = Offset(x = size.width - dotRadius, y = size.height - dotRadius)
+        val dotRadius = (size.minDimension * STATUS_DOT_FRACTION).coerceAtMost(MaxStatusDotRadius.toPx())
+        val center = Offset(x = size.width * STATUS_DOT_CENTER_FRACTION, y = size.height * STATUS_DOT_CENTER_FRACTION)
         drawCircle(color = Color.Black, radius = dotRadius + StatusDotGap.toPx(), center = center, blendMode = BlendMode.Clear)
         drawCircle(
             color = if (isOnline) MetoPresenceColors.Online else MetoPresenceColors.Offline,
