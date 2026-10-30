@@ -3,7 +3,8 @@
 
 - **Date:** 2026-10-30
 - **Scope:** the message list, its bubbles, the composer, the media viewer and the chat's chrome.
-- **Status:** proposal. Nothing here is implemented; every item names the file it would touch.
+- **Status:** P1, P2 and P4 are implemented in this branch (see *What landed*); everything else is
+  still a proposal, and each item names the file it would touch.
 - **Method:** the chat's existing motion was audited first, then compared against Material 3's
   motion physics, Apple's HIG motion guidance, WCAG 2.2.2 / 2.3.3 and NN/g's frequency test. What
   follows is what survived.
@@ -15,19 +16,36 @@ status ticks swap with a scale, a tombstone crossfades in, reactions pop and re-
 composer swaps its send icon, the scroll-to-bottom button scales in, the theme reveals with an
 ink wipe, the poll bars grow, the voice button breathes, and long presses press the bubble in.
 
-So the gap is **not** "add animation". Three real gaps remain:
+So the gap is **not** "add animation". Three real gaps:
 
 1. **Continuity between surfaces.** A photo becomes a full-screen viewer by fading in from
-   nowhere; a message is sent by appearing at the bottom of the list with no relation to the
+   nowhere; a message was sent by appearing at the bottom of the list with no relation to the
    composer it left; a reaction appears on the chip you did not touch. The motion says *what*
-   changed but not *where it came from*.
-2. **An accessibility gate that does not exist yet.** `rememberIsReduceMotionEnabled()` is
-   `internal` and read only by `ThemeTransition.kt`. The burst, the arrivals, the typing dots and
-   every pop ignore it completely. That is a WCAG 2.3.3 / Apple HIG violation waiting for the
-   first vestibular-sensitive user.
+   changed but not *where it came from*. The sent half of this is closed below; the photo and the
+   reaction are not.
+2. **An accessibility gate that did not exist.** `rememberIsReduceMotionEnabled()` was `internal`
+   and read only by `ThemeTransition.kt`, so the burst, the arrivals, the typing dots and every pop
+   ignored it — a WCAG 2.3.3 / Apple HIG problem waiting for the first vestibular-sensitive user.
+   Closed below; the gate is now public and the loudest choreographies honour it.
 3. **Attention vocabulary.** There is a scroll-to-bottom button but no unread pill, no divider,
    and no signal that a *jump* to a quoted message landed. The list is calm; it is also silent
    about things the user came to see.
+
+## What landed
+
+| Item | Change | Files |
+| --- | --- | --- |
+| P1 | `rememberMetoReduceMotion()` and `LocalReduceMotion` are public; the platform read is observed instead of sampled (Android now watches `ANIMATOR_DURATION_SCALE` with a `ContentObserver`, so flipping "Remove animations" while the app is open takes effect without a restart). | `core/designsystem/.../theme/Motion.kt`, `SystemAppearance.*`, `ThemeTransition.kt` |
+| P1 | The burst dissolves in place under reduce motion (`burstDissolveAlpha`, one fast effects spec) instead of throwing pieces, droplets and a ring. | `MessageBurst.kt` |
+| P1 | A reaction chip fades in instead of popping; a delivery tick crossfades instead of scaling; the starred/edited labels fade instead of widening the meta row. | `ReactionChips.kt`, `BubbleParts.kt` |
+| P2 | The typing dots are drawn at rest under reduce motion — the chat's only perpetual animation is now stoppable (WCAG 2.2.2). | `TypingIndicator.kt` |
+| P4 | An own message enters from the end edge (12 dp out, 12 dp down, 0.96 → 1, growing from that corner); a peer's enters from the start with no scale. Both mirrored in RTL, both fade-only under reduce motion. | `MessageList.kt`, `MessageArrivals.kt` |
+| — | Rules **R-MOT-8** (the gate) and **R-MOT-9** (directional entrances) added; R-MOT-7 now states its reduced form. | `PROJECT_RULES.md` |
+
+A unit test pins the dissolve's ends (`theReducedBurstStartsAsTheBubbleAndFadesOut`). The sandbox has
+no Kotlin toolchain and no reachable Gradle distribution, so none of this was compiled here — the
+edits are checked by hand (brace balance, imports, symbol references) and the pure curves by the
+test that ships with them.
 
 ## The four principles the list is built on
 
@@ -47,10 +65,10 @@ targets for a chat bubble.
 
 ### P1 — A real reduce-motion gate, exposed to features
 
-- **Today:** `internal expect fun rememberIsReduceMotionEnabled()` in
+- **Before:** `internal expect fun rememberIsReduceMotionEnabled()` in
   `core/designsystem/.../theme/SystemAppearance.kt`; consumed only by `ThemeTransition.kt`
-  (`hostReduceMotion`). Android reads `ANIMATOR_DURATION_SCALE == 0`, iOS observes
-  `UIAccessibilityReduceMotionStatusDidChange`, JVM returns a constant.
+  (`hostReduceMotion`). Android read `ANIMATOR_DURATION_SCALE == 0` on every recomposition, iOS
+  observed `UIAccessibilityReduceMotionStatusDidChange`, JVM returned a constant.
 - **Proposal:** make the read public — `rememberMetoReduceMotion(): Boolean` plus a
   `LocalReduceMotion` local so a screen can branch once at the top — and add a tiny
   `MetoMotion.reduceMotionSafe(spec)` helper that collapses any spec to a ≤120 ms effects fade.
@@ -233,10 +251,10 @@ The research is as useful for what it rules out:
 
 | # | Item | Effort | Value | Blocked by |
 | --- | --- | --- | --- | --- |
-| 1 | P1 reduce-motion gate + public API | S | accessibility defect | — |
-| 2 | P2 typing loop obeys the gate | S | accessibility | P1 |
-| 3 | P4 directional arrivals | S | "feels sent" | P1 |
-| 4 | P6 reaction from the tapped emoji | M | continuity | — |
+| 1 | P1 reduce-motion gate + public API — **done** | S | accessibility defect | — |
+| 2 | P2 typing loop obeys the gate — **done** | S | accessibility | P1 |
+| 3 | P4 directional arrivals — **done** | S | "feels sent" | P1 |
+| 4 | P6 reaction from the tapped emoji (the reduce-motion half is done) | M | continuity | — |
 | 5 | P9 unread pill + divider | M | attention | — |
 | 6 | P7 cancel flight | M | continuity | P1, burst layer |
 | 7 | P10 upload honesty | M | trust | — |

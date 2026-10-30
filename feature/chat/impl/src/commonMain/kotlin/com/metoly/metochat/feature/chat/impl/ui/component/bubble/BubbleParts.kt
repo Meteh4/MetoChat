@@ -28,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontStyle
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_cancel_upload
 import com.metoly.metochat.feature.chat.impl.resources.chat_message_edited
@@ -65,11 +66,24 @@ internal fun MessageMeta(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val motion = MaterialTheme.motionScheme
+        // Reduce motion swaps the width change for a fade, so the meta row still reflows but does
+        // not grow sideways (R-MOT-8).
+        val reduceMotion = rememberMetoReduceMotion()
+        val growIn = if (reduceMotion) {
+            fadeIn(motion.fastEffectsSpec())
+        } else {
+            expandHorizontally(motion.fastSpatialSpec(), expandFrom = Alignment.End) + fadeIn(motion.fastEffectsSpec())
+        }
+        val growOut = if (reduceMotion) {
+            fadeOut(motion.fastEffectsSpec())
+        } else {
+            shrinkHorizontally(motion.fastSpatialSpec(), shrinkTowards = Alignment.End) + fadeOut(motion.fastEffectsSpec())
+        }
         // Shown as is when the row appears; slides in when the message is starred on screen.
         AnimatedVisibility(
             visible = isStarred,
-            enter = expandHorizontally(motion.fastSpatialSpec(), expandFrom = Alignment.End) + fadeIn(motion.fastEffectsSpec()),
-            exit = shrinkHorizontally(motion.fastSpatialSpec(), shrinkTowards = Alignment.End) + fadeOut(motion.fastEffectsSpec()),
+            enter = growIn,
+            exit = growOut,
         ) {
             Icon(
                 painter = painterResource(MetoIcons.Star),
@@ -81,8 +95,8 @@ internal fun MessageMeta(
         // Shown as is when the row appears; slides in when the message is edited on screen.
         AnimatedVisibility(
             visible = isEdited,
-            enter = expandHorizontally(motion.fastSpatialSpec(), expandFrom = Alignment.End) + fadeIn(motion.fastEffectsSpec()),
-            exit = shrinkHorizontally(motion.fastSpatialSpec(), shrinkTowards = Alignment.End) + fadeOut(motion.fastEffectsSpec()),
+            enter = growIn,
+            exit = growOut,
         ) {
             Text(
                 text = stringResource(Res.string.chat_message_edited),
@@ -93,12 +107,17 @@ internal fun MessageMeta(
         }
         Text(text = time, style = MaterialTheme.typography.labelSmall, color = color.copy(alpha = SECONDARY_CONTENT_ALPHA))
         if (status != null) {
-            // Sending → sent → seen: each new tick pops in over the previous one.
+            // Sending → sent → seen: each new tick pops in over the previous one — or, under reduce
+            // motion, simply replaces it (R-MOT-8). The state still has to reach the eye.
             AnimatedContent(
                 targetState = status,
                 transitionSpec = {
-                    (scaleIn(motion.fastSpatialSpec(), initialScale = STATUS_ENTER_SCALE) + fadeIn(motion.fastEffectsSpec()))
-                        .togetherWith(fadeOut(motion.fastEffectsSpec()))
+                    if (reduceMotion) {
+                        fadeIn(motion.fastEffectsSpec()).togetherWith(fadeOut(motion.fastEffectsSpec()))
+                    } else {
+                        (scaleIn(motion.fastSpatialSpec(), initialScale = STATUS_ENTER_SCALE) + fadeIn(motion.fastEffectsSpec()))
+                            .togetherWith(fadeOut(motion.fastEffectsSpec()))
+                    }
                 },
                 contentAlignment = Alignment.Center,
                 label = "messageStatus",

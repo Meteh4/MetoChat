@@ -89,7 +89,7 @@ public actual fun rememberDeviceSystemDarkTheme(): Boolean {
 }
 
 @Composable
-internal actual fun rememberIsReduceMotionEnabled(): Boolean {
+internal actual fun rememberPlatformReduceMotion(): Boolean {
     var reduceMotion by remember { mutableStateOf(UIAccessibilityIsReduceMotionEnabled()) }
     DisposableEffect(Unit) {
         val center = NSNotificationCenter.defaultCenter

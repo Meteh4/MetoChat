@@ -360,6 +360,18 @@ class MessageBurstsTest {
         assertEquals(1, bursts.active.size)
     }
 
+    @Test
+    fun theReducedBurstStartsAsTheBubbleAndFadesOut() {
+        // Reduce motion replaces the pop with a dissolve, and the dissolve has the same first
+        // frame as the pop: the bubble the row drew, at full strength (R-MOT-7, R-MOT-8).
+        assertEquals(1f, burstDissolveAlpha(0f))
+        assertTrue(burstDissolveAlpha(0.5f) < 0.6f && burstDissolveAlpha(0.5f) > 0.4f)
+        assertEquals(0f, burstDissolveAlpha(1f))
+        // Nothing overshoots, so the bubble never gets brighter or comes back.
+        assertEquals(0f, burstDissolveAlpha(1.4f))
+        assertEquals(1f, burstDissolveAlpha(-0.4f))
+    }
+
     /** The radius of the largest circle that fits in a convex polygon. */
     private fun innermost(points: List<Offset>): Float {
         val center = Offset(points.sumOf { it.x.toDouble() }.toFloat() / points.size, points.sumOf { it.y.toDouble() }.toFloat() / points.size)

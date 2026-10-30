@@ -3,6 +3,13 @@
 package com.metoly.metochat.feature.chat.impl.ui.component
 
 /**
+ * The edge an arriving row comes from (R-MOT-9): its own side. A message the user sent is drawn at
+ * the end and enters from the end — from the composer it just left; everything else enters from
+ * the start, where the conversation itself is reading from.
+ */
+internal enum class ArrivalSide { Start, End }
+
+/**
  * One frame of bookkeeping about rows that just arrived at the newest edge of the list: a live
  * message (sent or received) or the typing indicator popping in — as opposed to older history
  * pages loading at the tail, or the conversation first appearing on screen. Rows read

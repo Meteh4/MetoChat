@@ -31,14 +31,17 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoShimmer
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
@@ -104,19 +107,31 @@ private fun MessageBodyUi.kindIndex(): Int = when (this) {
 /** How far below its resting place an arriving row starts before it rises into place. */
 private val ArrivalRise = 12.dp
 
+/** How far towards its own edge an arriving row starts before it slides into place (R-MOT-9). */
+private val ArrivalShift = 12.dp
+
+/** How small a sent message is when it lands, as if it had just left the composer. */
+private const val ARRIVAL_ENTER_SCALE = 0.96f
+
 /**
  * Inserted, removed and moved rows animate their placement and fade out, but **do not fade in**
  * through `animateItem`: a row that appears while the list scrolls to it can keep the alpha of
  * its fade-in at 0 and stay invisible, leaving an empty gap until it is recomposed.
  *
- * A row that just arrived ([isArrival], see [MessageArrivals]) instead fades in and rises into
+ * A row that just arrived ([isArrival], see [MessageArrivals]) instead fades in and settles into
  * place through its own animation, exactly once; a row that merely scrolls into view gets
  * neither. The two alpha animations live in nested graphics layers and multiply, which is what
  * should happen when a row is deleted while it is still arriving.
+ *
+ * The settle has a direction ([arrivalSide]): a message the user just sent comes in from the
+ * composer's side, small and from the end edge, so the list says the message *left* the composer
+ * rather than appeared out of nothing; a peer's message comes in from the start. Neither travels
+ * more than [ArrivalShift] / [ArrivalRise], so nothing enters from outside the viewport.
  */
 @Composable
 private fun LazyItemScope.rowAnimation(
     isArrival: Boolean = false,
+    arrivalSide: ArrivalSide = ArrivalSide.Start,
     fadeOutOnRemoval: Boolean = true,
 ): Modifier {
     // A message bubble is popped by the burst layer, which paints the bubble for the first frames
@@ -129,15 +144,33 @@ private fun LazyItemScope.rowAnimation(
     }
     if (!isArrival) return animated
     val motion = MaterialTheme.motionScheme
+    // Reduce motion keeps the fade and drops the travel: the row still has to appear, it just
+    // appears where it belongs instead of flying in (R-MOT-8).
+    val reduceMotion = rememberMetoReduceMotion()
+    // The offset and the transform origin are physical, the side is logical: a sent bubble grows
+    // from whichever edge its own side is on in this layout direction.
+    val fromRight = (arrivalSide == ArrivalSide.End) ==
+        (LocalLayoutDirection.current == LayoutDirection.Ltr)
+    val origin = TransformOrigin(if (fromRight) 1f else 0f, 1f)
     val alpha = remember { Animatable(0f) }
-    val rise = remember { Animatable(1f) }
+    val settle = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
         launch { alpha.animateTo(1f, motion.defaultEffectsSpec<Float>()) }
-        launch { rise.animateTo(0f, motion.defaultSpatialSpec<Float>()) }
+        if (!reduceMotion) launch { settle.animateTo(1f, motion.defaultSpatialSpec<Float>()) }
     }
     return animated.graphicsLayer {
         this.alpha = alpha.value
-        translationY = rise.value * ArrivalRise.toPx()
+        if (reduceMotion) return@graphicsLayer
+        // The row grows out of the corner it came from, which reads as arriving rather than
+        // being placed.
+        transformOrigin = origin
+        val travel = 1f - settle.value
+        translationX = (if (fromRight) 1f else -1f) * travel * ArrivalShift.toPx()
+        translationY = travel * ArrivalRise.toPx()
+        // Only a message that left the composer grows: a peer's message is placed, not thrown.
+        val scale = if (arrivalSide == ArrivalSide.End) 1f - travel * (1f - ARRIVAL_ENTER_SCALE) else 1f
+        scaleX = scale
+        scaleY = scale
     }
 }
 
@@ -276,6 +309,7 @@ internal fun MessageList(
                         isOpeningDocument = item.key == openingDocumentKey,
                         modifier = rowAnimation(
                             isArrival = isArrival,
+                            arrivalSide = if (item.isMine) ArrivalSide.End else ArrivalSide.Start,
                             fadeOutOnRemoval = item.body is MessageBodyUi.Sticker,
                         ),
                         // The bubble reports its own bounds, in root coordinates, so the burst starts

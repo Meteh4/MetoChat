@@ -322,7 +322,7 @@ public fun MetoThemeTransitionHost(
     val controller = remember { ThemeTransitionController() }
     val hostScope = rememberCoroutineScope()
     val hostState = remember { HostThemeDisplayState(darkTheme, darkThemeOverride) }
-    val reduceMotion = rememberIsReduceMotionEnabled()
+    val reduceMotion = rememberMetoReduceMotion()
     val density = LocalDensity.current.density
     val rimColor = if (darkTheme) DarkColorScheme.primary else LightColorScheme.primary
     val request = RevealRequest(darkTheme, darkThemeOverride, reduceMotion, density, rimColor)

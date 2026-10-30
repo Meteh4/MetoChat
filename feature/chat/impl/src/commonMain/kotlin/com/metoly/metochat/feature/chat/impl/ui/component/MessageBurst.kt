@@ -32,6 +32,7 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.unit.IntRect
+import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import kotlinx.coroutines.delay
 import kotlin.math.PI
 import kotlin.math.abs
@@ -784,6 +785,11 @@ internal fun MessageBurstLayer(bursts: MessageBursts, modifier: Modifier = Modif
     ) {
         if (active.isNotEmpty()) {
             val motion = MaterialTheme.motionScheme
+            // The burst is the loudest movement in the app, so it is the first thing reduce motion
+            // takes away: the bubble still leaves at the moment it is deleted, it just dissolves
+            // instead of coming apart (R-MOT-8).
+            val reduceMotion = rememberMetoReduceMotion()
+            val spec = if (reduceMotion) motion.fastEffectsSpec<Float>() else motion.defaultSpatialSpec<Float>()
             for (burst in active) {
                 key(burst.id) {
                     val progress = remember { Animatable(0f) }
@@ -791,7 +797,7 @@ internal fun MessageBurstLayer(bursts: MessageBursts, modifier: Modifier = Modif
                     val body = if (burst.isMine) colors.primaryContainer else colors.surfaceContainerHigh
                     LaunchedEffect(burst.id) {
                         if (burst.staggerMs > 0) delay(burst.staggerMs)
-                        progress.animateTo(1f, motion.defaultSpatialSpec<Float>())
+                        progress.animateTo(1f, spec)
                         bursts.retire(burst.id)
                     }
                     Spacer(
@@ -799,7 +805,7 @@ internal fun MessageBurstLayer(bursts: MessageBursts, modifier: Modifier = Modif
                             .matchParentSize()
                             .drawBehind {
                                 translate(-origin.x, -origin.y) {
-                                    drawBurst(burst, body, progress.value)
+                                    drawBurst(burst, body, progress.value, reduceMotion)
                                 }
                             },
                     )
@@ -809,9 +815,15 @@ internal fun MessageBurstLayer(bursts: MessageBursts, modifier: Modifier = Modif
     }
 }
 
-private fun DrawScope.drawBurst(burst: ActiveBurst, body: Color, progress: Float) {
+private fun DrawScope.drawBurst(
+    burst: ActiveBurst,
+    body: Color,
+    progress: Float,
+    reduceMotion: Boolean,
+) {
     // The pieces and the splash travel outwards, so a bubble just off screen still paints into it:
-    // the burst is culled only once the whole spray is out of view.
+    // the burst is culled only once the whole spray is out of view. A dissolve stays where the
+    // bubble was, so it needs no room around it.
     val margin = max(burst.bounds.width, burst.bounds.height) * BURST_CULL_MARGIN
     val viewport = IntRect(
         left = (burst.bounds.left - margin).roundToInt(),
@@ -825,6 +837,15 @@ private fun DrawScope.drawBurst(burst: ActiveBurst, body: Color, progress: Float
         burst.bounds.left + burst.bounds.width / 2f,
         burst.bounds.top + burst.bounds.height / 2f,
     )
+    if (reduceMotion) {
+        // No pieces, no ring, no droplets: the bubble's own outline fades where it stood, which is
+        // the most a vestibular-sensitive reader can be asked to see on a deletion.
+        drawPath(
+            roundedRectPath(burst, center, 1f),
+            body.copy(alpha = burstDissolveAlpha(progress)),
+        )
+        return
+    }
     // The bubble does not have to be drawn under the pieces: they still hold its own corners until
     // they move, and the light it gives off before it breaks is painted on their own faces. The ring
     // is the only thing that lives between them.
@@ -858,6 +879,13 @@ private fun DrawScope.drawBurst(burst: ActiveBurst, body: Color, progress: Float
         )
     }
 }
+
+/**
+ * How opaque the bubble is while it dissolves under reduce motion: it starts as the bubble the row
+ * drew and is gone at the end of one fast effects spec. Kept as pure math (and in the tests) for
+ * the same reason the pops are — the first frame has to be the bubble, not a hole.
+ */
+internal fun burstDissolveAlpha(progress: Float): Float = 1f - progress.coerceIn(0f, 1f)
 
 /** The ring the pop throws off, drawn as the bubble's own rounded outline growing away. */
 private fun DrawScope.drawBubbleRipple(

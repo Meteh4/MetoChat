@@ -45,6 +45,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_react
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_remove_reaction
@@ -109,8 +110,11 @@ private fun ReactionChip(reaction: ReactionUi, popsIn: Boolean, enabled: Boolean
         label = "reactionBorder",
     )
     val haptics = rememberMetoHaptics()
+    // Reduce motion keeps the chip's arrival as a fade: the reaction still has to appear, it just
+    // does not pop (R-MOT-8).
+    val reduceMotion = rememberMetoReduceMotion()
     val appearance = remember { Animatable(if (popsIn) 0f else 1f) }
-    val appearanceSpec = motion.fastSpatialSpec<Float>()
+    val appearanceSpec = if (reduceMotion) motion.fastEffectsSpec<Float>() else motion.fastSpatialSpec<Float>()
     LaunchedEffect(appearance) {
         if (appearance.value < 1f) appearance.animateTo(1f, appearanceSpec)
     }
@@ -138,10 +142,11 @@ private fun ReactionChip(reaction: ReactionUi, popsIn: Boolean, enabled: Boolean
             modifier = Modifier
                 .graphicsLayer {
                     val progress = appearance.value
+                    alpha = progress.coerceIn(0f, 1f)
+                    if (reduceMotion) return@graphicsLayer
                     val scale = CHIP_ENTER_SCALE + (1f - CHIP_ENTER_SCALE) * progress
                     scaleX = scale
                     scaleY = scale
-                    alpha = progress.coerceIn(0f, 1f)
                 }
                 .clip(CircleShape)
                 .drawBehind {

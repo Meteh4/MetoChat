@@ -35,6 +35,9 @@ public expect fun PlatformThemeOverrideEffect(darkThemeOverride: Boolean?)
 @Composable
 public expect fun rememberDeviceSystemDarkTheme(): Boolean
 
-/** Returns `true` when the user enabled the operating system's Reduce / Remove Motion setting. */
+/**
+ * Reads the device's own Reduce / Remove Motion setting. Screens do not call this: they call the
+ * public [rememberMetoReduceMotion], which also honours [LocalReduceMotion] (R-MOT-8).
+ */
 @Composable
-internal expect fun rememberIsReduceMotionEnabled(): Boolean
+internal expect fun rememberPlatformReduceMotion(): Boolean

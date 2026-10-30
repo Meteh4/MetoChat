@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_typing_indicator_description
 import org.jetbrains.compose.resources.stringResource
@@ -44,21 +45,33 @@ private val IndicatorShape = RoundedCornerShape(
 /**
  * Three bouncing dots in a peer bubble. The animation is read in the draw / layer phase only,
  * so it never recomposes (R-PERF-5).
+ *
+ * This is the chat's only perpetual animation, which is exactly the case WCAG 2.2.2 asks to be
+ * stoppable: under reduce motion the dots are drawn at rest instead of blinking (R-MOT-8). The
+ * dots already stop when the row leaves composition — a chat that is not open has nothing to
+ * animate — so no second switch is needed.
  */
 @Composable
 internal fun TypingIndicator(modifier: Modifier = Modifier) {
     val description = stringResource(Res.string.chat_typing_indicator_description)
-    val transition = rememberInfiniteTransition(label = "Typing")
-    val phases: List<State<Float>> = List(DOT_COUNT) { index ->
-        transition.animateFloat(
-            initialValue = 0f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = BOUNCE_MILLIS, delayMillis = index * DOT_DELAY_MILLIS),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "TypingDot$index",
-        )
+    val reduceMotion = rememberMetoReduceMotion()
+    // A null phase is a dot at rest: nothing to read in the layer phase, so it never recomposes
+    // and the dot is simply drawn fully lit where it belongs.
+    val phases: List<State<Float>?> = if (reduceMotion) {
+        List(DOT_COUNT) { null }
+    } else {
+        val transition = rememberInfiniteTransition(label = "Typing")
+        List(DOT_COUNT) { index ->
+            transition.animateFloat(
+                initialValue = 0f,
+                targetValue = 1f,
+                animationSpec = infiniteRepeatable(
+                    animation = tween(durationMillis = BOUNCE_MILLIS, delayMillis = index * DOT_DELAY_MILLIS),
+                    repeatMode = RepeatMode.Reverse,
+                ),
+                label = "TypingDot$index",
+            )
+        }
     }
     val dotColor = MaterialTheme.colorScheme.onSurfaceVariant
 
@@ -77,6 +90,7 @@ internal fun TypingIndicator(modifier: Modifier = Modifier) {
                         modifier = Modifier
                             .size(DotSize)
                             .graphicsLayer {
+                                if (phase == null) return@graphicsLayer
                                 translationY = -BounceHeight.toPx() * phase.value
                                 alpha = MIN_DOT_ALPHA + (1f - MIN_DOT_ALPHA) * phase.value
                             }
