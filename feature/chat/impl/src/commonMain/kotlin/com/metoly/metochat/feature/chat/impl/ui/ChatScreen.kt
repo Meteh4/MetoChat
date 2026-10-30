@@ -158,6 +158,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_error_unknown
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_muted
 import com.metoly.metochat.feature.chat.impl.resources.chat_notifications_unmuted
 import com.metoly.metochat.feature.chat.impl.resources.chat_reply_original_not_loaded
+import com.metoly.metochat.feature.chat.impl.resources.chat_scroll_to_bottom_unread
 import com.metoly.metochat.feature.chat.impl.resources.chat_search_result_missing
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_animation_too_long
 import com.metoly.metochat.feature.chat.impl.resources.chat_sticker_error_cutout_unavailable
