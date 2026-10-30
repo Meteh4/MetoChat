@@ -62,6 +62,19 @@ flows. Sender keys live in the device-local key store beside the identity key, s
 identity and bounded to the newest 16 epochs per sender; re-keying cannot grow the database without
 limit, and an epoch this device never held is unreadable rather than guessed. A losing device must recover the winning self-envelope rather than replace its key.
 
+The sender-key distributor that exists next to those primitives is deliberately strict. It builds a
+fresh key only after a complete snapshot, refuses to publish if any member lacks a key, if a member
+key no longer matches its locally accepted pin, or if the server names a different key for this
+account. One envelope per member — the sender included — is sealed before anything is sent, and the
+whole batch is published or nothing is; a rejected publish leaves no key behind, so no message can
+be sealed against an epoch the server did not accept. Member keys are accepted on first use and a
+change fails closed until a user confirms it; that detects substitution after first contact but
+cannot protect the first contact itself. Linked devices of the same account open only the
+account-addressed envelope, and a losing device adopts the winner's key instead of replacing it.
+Reading a peer's sender key requires that peer's pin. None of this is connected to message send,
+attachments, polls, notifications or the UI yet, and none of it has been run against the real
+Supabase project or the platform crypto providers.
+
 Text, replies, edits, locations, stickers, attachments, previews, local search, rich notifications,
 forwards, deletions and polls must be audited. File bytes and file keys must be protected before
 upload. Group polls need independently authenticated encrypted ballots and local counts; the

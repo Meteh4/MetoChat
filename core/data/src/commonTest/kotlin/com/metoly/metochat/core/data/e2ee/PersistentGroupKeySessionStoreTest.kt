@@ -82,12 +82,12 @@ class PersistentGroupKeySessionStoreTest {
         assertNull(store.read("group", 1, "alice", "identity-a"))
         keys.write(
             "group-sender-key:v1:group:alice:identity-a",
-            "v1|1|AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=|${signing.publicKey}",
+            "v1|1|AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8|${signing.publicKey}",
         )
         assertNull(store.read("group", 1, "alice", "identity-a"))
         keys.write(
             "group-sender-key:v1:group:alice:identity-a",
-            "v1|1|AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8=|${signing.publicKey}|",
+            "v1|1|AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8|${signing.publicKey}|",
         )
         assertNotNull(store.read("group", 1, "alice", "identity-a"))
     }

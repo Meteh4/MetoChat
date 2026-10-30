@@ -32,12 +32,12 @@ public class GroupSenderKeyMaterial(
  * the sender), and prevent plaintext fallback. The untrusted server can withhold or equivocate
  * about membership and deliveries. Do not use this alone to advertise group E2EE.
  */
-public class GroupSenderKeyEnvelopeCodec(private val crypto: CryptoPlatform) {
+public class GroupSenderKeyEnvelopeCodec(private val crypto: CryptoPlatform) : GroupSenderKeyEnvelopes {
     private val json: Json = Json { ignoreUnknownKeys = false }
     private val signatures = GroupMessageSignature()
 
     /** Returns null for invalid inputs or a failed pairwise encryption. Never accepts partial keys. */
-    public fun seal(context: GroupSenderKeyContext, material: GroupSenderKeyMaterial, recipientPublicKey: String): EncryptedMessage? {
+    override fun seal(context: GroupSenderKeyContext, material: GroupSenderKeyMaterial, recipientPublicKey: String): EncryptedMessage? {
         if (!context.valid() || material.encryptionKey.size != KEY_SIZE || !material.signingPublicKey.validSigningKey() ||
             recipientPublicKey.isBlank()
         ) return null
@@ -74,7 +74,7 @@ public class GroupSenderKeyEnvelopeCodec(private val crypto: CryptoPlatform) {
      * Opens only this installation's delivery from the expected pinned sender. Context is supplied
      * by the caller's verified group state, not inferred from unauthenticated transport metadata.
      */
-    public fun open(envelope: EncryptedMessage, context: GroupSenderKeyContext, expectedSenderKey: String): GroupSenderKeyMaterial? {
+    override fun open(envelope: EncryptedMessage, context: GroupSenderKeyContext, expectedSenderKey: String): GroupSenderKeyMaterial? {
         if (!context.valid() || expectedSenderKey.isBlank() || envelope.senderKeyId.isBlank() ||
             envelope.ciphertext.length > MAX_CIPHERTEXT_CHARS || envelope.nonce.length > 256 ||
             envelope.senderKeyId.length > 256

@@ -17,8 +17,9 @@ import kotlinx.coroutines.sync.withLock
  * the oldest epochs means an epoch this device never held is unreadable rather than guessed.
  *
  * The value is a small, strictly validated text record rather than a serialized object graph, so a
- * corrupted or truncated row reads as missing instead of as a partly trusted key. Only base64
- * fields appear (never `|`), and every size, epoch and duplicate is checked on both sides.
+ * corrupted or truncated row reads as missing instead of as a partly trusted key. Only unpadded
+ * URL-safe Base64 fields appear (never `|`), and every size, epoch and duplicate is checked on both
+ * sides.
  */
 internal class PersistentGroupKeySessionStore(
     private val keyStore: CryptoKeyStore,
@@ -45,8 +46,8 @@ internal class PersistentGroupKeySessionStore(
         material: GroupSenderKeyMaterial,
     ) {
         val name = entryName(groupId, epoch, senderId, identityKeyId) ?: return
-        if (material.encryptionKey.size != KEY_SIZE || !material.signingPublicKey.validBase64() ||
-            (material.signingPrivateKey != null && !material.signingPrivateKey.validBase64())
+        if (material.encryptionKey.size != KEY_SIZE || !material.signingPublicKey.validEncoded() ||
+            (material.signingPrivateKey != null && !material.signingPrivateKey.validEncoded())
         ) return
         val added = Stored(
             encryptionKey = Bytes.encode(material.encryptionKey),
@@ -74,8 +75,8 @@ internal class PersistentGroupKeySessionStore(
          */
         fun toMaterial(): GroupSenderKeyMaterial? {
             val key = runCatching { Bytes.decode(encryptionKey) }.getOrNull() ?: return null
-            if (key.size != KEY_SIZE || !signingPublicKey.validBase64()) return null
-            if (signingPrivateKey != null && !signingPrivateKey.validBase64()) return null
+            if (key.size != KEY_SIZE || !signingPublicKey.validEncoded()) return null
+            if (signingPrivateKey != null && !signingPrivateKey.validEncoded()) return null
             return GroupSenderKeyMaterial(key, signingPublicKey, signingPrivateKey)
         }
     }
@@ -89,8 +90,9 @@ internal class PersistentGroupKeySessionStore(
         const val MAX_ID_LENGTH = 128
         const val MAX_FIELD_LENGTH = 2048
 
-        fun String.validBase64(): Boolean = isNotBlank() && length <= MAX_FIELD_LENGTH && length % 4 == 0 &&
-            all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '+' || it == '/' || it == '=' }
+        /** URL-safe, unpadded Base64 as produced by `Bytes.encode` (never standard Base64). */
+        fun String.validEncoded(): Boolean = isNotBlank() && length <= MAX_FIELD_LENGTH &&
+            all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }
 
         fun String.validId(): Boolean = isNotBlank() && length <= MAX_ID_LENGTH &&
             all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' || it == '_' }
