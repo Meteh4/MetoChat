@@ -11,6 +11,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 import kotlin.time.TestTimeSource
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 
 class ThemeTransitionTest {
 
@@ -90,4 +92,22 @@ class ThemeTransitionTest {
         assertTrue(committed)
         assertEquals(tap, controller.consumeTapOrigin())
     }
+
+    @Test
+    fun `missing compose planes commits selection and preserves tap origin`() {
+        if (usesNativeWindowReveal) return
+        val controller = ThemeTransitionController().apply {
+            hostScope = CoroutineScope(Dispatchers.Unconfined)
+        }
+        val tap = Offset(420f, 960f)
+        var committed = false
+
+        controller.dispatchThemeSelection(tap) { committed = true }
+
+        assertTrue(committed)
+        assertTrue(!controller.isPendingCapture)
+        assertTrue(!controller.isPreArmedWaitingForCommit)
+        assertEquals(tap, controller.consumeTapOrigin())
+    }
+
 }

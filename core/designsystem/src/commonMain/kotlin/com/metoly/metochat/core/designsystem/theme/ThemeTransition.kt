@@ -60,6 +60,7 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 
 internal const val REVEAL_DURATION_MILLIS: Int = 420
 internal const val STAR_ORIGIN_X_FRACTION: Float = 0.12f
@@ -71,6 +72,7 @@ private const val MIN_INITIAL_RADIUS_PX = 0.5f
 private const val RIM_PEAK_ALPHA = 0.24f
 private const val MIN_VISIBLE_ALPHA = 0.005f
 private val OrphanPreArmCleanupDelay = 500.milliseconds
+private val PlaneCaptureTimeout = 250.milliseconds
 private val RimStrokeWidth = 1.5.dp
 
 /**
@@ -105,6 +107,7 @@ public class ThemeTransitionController internal constructor(
     internal var isPreArmedWaitingForCommit: Boolean = false
     internal var activeNativeReveal: PlatformWindowRevealHandle? = null
     internal var armedBarFlipFraction: Float = 0f
+    private var preCapturedComposeSetup: RevealSetup? = null
 
     internal var isPendingCapture: Boolean by mutableStateOf(false)
     internal var isRevealing: Boolean by mutableStateOf(false)
@@ -131,9 +134,9 @@ public class ThemeTransitionController internal constructor(
     }
 
     /**
-     * Captures and displays the native `UIWindow` snapshot curtain **before** [onCommitSelection]
-     * mutates any ViewModel/DataStore state on iOS, preventing intermediate icon/subtitle changes
-     * or `CAMetalLayer` direct-scanout blinks from ever reaching the display.
+     * Captures the current window surfaces **before** [onCommitSelection] mutates preference
+     * state, so the root and any modal sheets start the reveal from the same old-theme frame.
+     * iOS uses a native window curtain; Android and Desktop capture Compose planes.
      */
     public fun dispatchThemeSelection(
         originOnScreen: Offset?,
@@ -143,8 +146,19 @@ public class ThemeTransitionController internal constructor(
             recordTapOrigin(originOnScreen)
         }
         val scope = hostScope
-        if (!usesNativeWindowReveal || scope == null || hostReduceMotion) {
+        if (scope == null || hostReduceMotion) {
             onCommitSelection()
+            return
+        }
+        if (!usesNativeWindowReveal) {
+            // The sheet's selection and the root theme are collected independently. Freeze and
+            // capture all windows before changing either, otherwise Android can snapshot a hybrid
+            // frame with the new selection already visible on the old theme.
+            if (isRevealing) {
+                onCommitSelection()
+            } else {
+                preArmComposeSelection(scope, onCommitSelection)
+            }
             return
         }
         preArmJob?.cancel()
@@ -171,6 +185,38 @@ public class ThemeTransitionController internal constructor(
                 onCommitSelection = onCommitSelection,
             )
         }
+    }
+
+    private fun preArmComposeSelection(scope: CoroutineScope, onCommitSelection: () -> Unit) {
+        preArmJob?.cancel()
+        finishReveal()
+        isPreArmedWaitingForCommit = true
+        isPendingCapture = true
+        val origin = consumeTapOrigin()
+        preArmJob = scope.launch {
+            val setup = withTimeoutOrNull(PlaneCaptureTimeout) { prepareComposePlanesReveal(tapOrigin = origin) }
+            if (setup == null) {
+                // A missing/slow window must never keep the picker frozen or lose the selection.
+                finishReveal()
+                origin?.let(::recordTapOrigin)
+                onCommitSelection()
+                return@launch
+            }
+            preCapturedComposeSetup = setup
+            onCommitSelection()
+            // System may resolve to the already displayed theme, or the preference write may fail.
+            // In either case do not leave an invisible curtain holding stale content indefinitely.
+            delay(OrphanPreArmCleanupDelay)
+            if (isPreArmedWaitingForCommit) finishReveal()
+        }
+    }
+
+    internal fun claimPreCapturedComposeSetup(): RevealSetup? {
+        val setup = preCapturedComposeSetup
+        if (!isPreArmedWaitingForCommit || setup == null) return null
+        claimPreArmedCurtain()
+        preCapturedComposeSetup = null
+        return setup
     }
 
     private suspend fun runPreArmedCommitSequence(
@@ -236,6 +282,7 @@ public class ThemeTransitionController internal constructor(
     internal fun finishReveal(disposeNativeOverlay: Boolean = true) {
         isPreArmedWaitingForCommit = false
         isPendingCapture = false
+        preCapturedComposeSetup = null
         isRevealing = false
         barsDarkTheme = null
         revealMaxRadius = 0f
@@ -287,7 +334,8 @@ public fun MetoThemeTransitionHost(
 
     // On Android/Desktop, freeze plane draw on Frame -1's display list while toImageBitmap() runs.
     if (!usesNativeWindowReveal) {
-        controller.isPendingCapture = darkTheme != hostState.displayedDarkTheme && !reduceMotion
+        controller.isPendingCapture = !reduceMotion &&
+            (controller.isPreArmedWaitingForCommit || darkTheme != hostState.displayedDarkTheme)
     }
 
     PlatformThemeOverrideEffect(darkThemeOverride = hostState.displayedOverride)
@@ -449,6 +497,7 @@ private suspend fun ThemeTransitionController.runComposePlaneTransition(
     state: HostThemeDisplayState,
     req: RevealRequest,
 ) {
+    val preCaptured = claimPreCapturedComposeSetup()
     val tapOrigin = consumeTapOrigin()
     val scaleFactor = currentCoroutineContext()[MotionDurationScale]?.scaleFactor ?: 1f
     val skipReveal = req.darkTheme == state.displayedDarkTheme || req.reduceMotion || scaleFactor == 0f
@@ -456,7 +505,9 @@ private suspend fun ThemeTransitionController.runComposePlaneTransition(
         null
     } else {
         try {
-            prepareComposePlanesReveal(tapOrigin = tapOrigin)
+            preCaptured?.takeIf { hasValidPlaneSnapshots() } ?: withTimeoutOrNull(PlaneCaptureTimeout) {
+                prepareComposePlanesReveal(tapOrigin = tapOrigin ?: preCaptured?.originOnScreen)
+            }
         } finally {
             isPendingCapture = false
         }
@@ -516,7 +567,7 @@ private suspend fun ThemeTransitionController.runSweepAnimation(
     finishReveal()
 }
 
-private class RevealSetup(
+internal class RevealSetup(
     val originOnScreen: Offset,
     val boundsOnScreen: Rect,
     val maxRadius: Float,
@@ -544,25 +595,30 @@ private suspend fun ThemeTransitionController.prepareComposePlanesReveal(
     }
 }
 
-private suspend fun ThemeTransitionController.captureAllPlanes(): Boolean = coroutineScope {
-    val activePlanes = planes.filter { it.isCapturable }
-    if (activePlanes.isEmpty()) {
-        false
-    } else {
-        val captured = activePlanes.map { plane ->
-            async { plane to plane.captureSnapshot() }
-        }.awaitAll()
-        var anyCaptured = false
-        captured.forEach { (plane, result) ->
-            if (result != null) {
-                plane.installSnapshot(bitmap = result.first, capturedSize = result.second)
-                anyCaptured = true
-            } else {
-                plane.clearSnapshot()
-            }
-        }
-        anyCaptured
+private fun ThemeTransitionController.hasValidPlaneSnapshots(): Boolean =
+    planes.isNotEmpty() && planes.all { plane ->
+        plane.isCapturable && plane.snapshot != null && plane.capturedSize == plane.size
     }
+
+private suspend fun ThemeTransitionController.captureAllPlanes(): Boolean = coroutineScope {
+    val activePlanes = planes.toList()
+    // A partial capture makes one window change instantly while another reveals. Prefer a clean
+    // immediate switch when a newly opened sheet is not ready or any readback fails.
+    if (activePlanes.isEmpty() || activePlanes.any { !it.isCapturable }) return@coroutineScope false
+    val captured = activePlanes.map { plane ->
+        async { plane to plane.captureSnapshot() }
+    }.awaitAll()
+    val complete = activePlanes.size == planes.size && activePlanes.all { it in planes } &&
+        captured.all { (plane, result) -> result != null && result.second == plane.size }
+    if (!complete) {
+        activePlanes.forEach(TransitionPlaneHandle::clearSnapshot)
+        return@coroutineScope false
+    }
+    captured.forEach { (plane, result) ->
+        checkNotNull(result)
+        plane.installSnapshot(bitmap = result.first, capturedSize = result.second)
+    }
+    true
 }
 
 private fun ThemeTransitionController.unionScreenBounds(): Rect? {
