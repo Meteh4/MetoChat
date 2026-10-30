@@ -214,6 +214,30 @@ internal class SupabaseMessageRemoteDataSource(
         return singleRow(response, "edit_encrypted_message")
     }
 
+    override suspend fun editGroupEncryptedMessage(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+        signature: String,
+        epoch: Int,
+    ): MessageDto {
+        val response = supabase.postgrest
+            .rpc(
+                "edit_group_encrypted_message",
+                buildJsonObject {
+                    put("p_message_id", messageId)
+                    put("p_ciphertext", ciphertext)
+                    put("p_nonce", nonce)
+                    put("p_sender_key_id", senderKeyId)
+                    put("p_signature", signature)
+                    put("p_epoch", epoch)
+                },
+            )
+            .decodeAs<JsonElement>()
+        return singleRow(response, "edit_group_encrypted_message")
+    }
+
     override suspend fun deleteMessageForEveryone(messageId: String): List<String> {
         val response = supabase.postgrest
             .rpc("delete_message_for_everyone", buildJsonObject { put("p_message_id", messageId) })

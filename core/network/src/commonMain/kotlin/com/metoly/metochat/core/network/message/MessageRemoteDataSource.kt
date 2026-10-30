@@ -90,6 +90,19 @@ public interface MessageRemoteDataSource {
     ): MessageDto
 
     /**
+     * Replaces the ciphertext of an own *group* sealed message — re-sealed for the group's current
+     * epoch and signed again (ADR 0057). The server refuses it outside an enabled group.
+     */
+    public suspend fun editGroupEncryptedMessage(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+        signature: String,
+        epoch: Int,
+    ): MessageDto
+
+    /**
      * Deletes an own message for everyone. Returns the Storage paths of its files, which the caller
      * deletes (empty when it had none or was already deleted).
      */

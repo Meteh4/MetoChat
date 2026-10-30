@@ -564,6 +564,12 @@ internal class OfflineFirstMessageRepository(
         content: MessageContent.Encrypted,
         text: String?,
     ) {
+        // A group row is opened, edited and sealed again for the group's current epoch (ADR 0057);
+        // it can never be re-sealed with a direct-chat key, and vice versa.
+        if (content.groupEpoch != null) {
+            editGroupEncrypted(message, content, text)
+            return
+        }
         val peerKey = e2ee.pinnedPeerKey(message.conversationId)
         if (peerKey == null) throw MessagePreparationException(MessageError.EncryptionFailed)
         val peerKeys = e2ee.peerKeys(message.conversationId)
@@ -596,6 +602,55 @@ internal class OfflineFirstMessageRepository(
             ciphertext = sealed.ciphertext,
             nonce = sealed.nonce,
             senderKeyId = sealed.senderKeyId,
+        ).toDomain()
+        storeIfPresent(updated)
+    }
+
+    /**
+     * The edit of a group-sealed row: open it with the sender's epoch key, replace the body inside
+     * the envelope, seal and sign it again for the current epoch.
+     *
+     * Every failure is the edit's failure — an expired epoch, a missing key, a signature that does
+     * not verify or a refused publish — so an edit is never written as something the group cannot
+     * read.
+     */
+    private suspend fun editGroupEncrypted(
+        message: Message,
+        content: MessageContent.Encrypted,
+        text: String?,
+    ) {
+        val session = groupSession ?: throw MessagePreparationException(MessageError.EncryptionFailed)
+        val epoch = content.groupEpoch ?: throw MessagePreparationException(MessageError.EncryptionFailed)
+        val signature = content.signature ?: throw MessagePreparationException(MessageError.EncryptionFailed)
+        val groupId = message.conversationId.value
+        val clientId = message.clientId.value
+        val plaintext = session.open(
+            groupId = groupId,
+            epoch = epoch,
+            senderId = message.senderId.value,
+            clientId = clientId,
+            ciphertext = content.ciphertext,
+            nonce = content.nonce,
+            signature = signature,
+        ) ?: throw MessagePreparationException(MessageError.DecryptionFailed)
+        val context = SealedContent.Context(conversationId = groupId, clientId = clientId)
+        val opened = when (val result = SealedContent.open(plaintext, context)) {
+            is SealedContent.Opened.Content -> result.content
+            is SealedContent.Opened.RawText -> MessageContent.Text(result.text)
+            is SealedContent.Opened.Refused ->
+                throw MessagePreparationException(MessageError.DecryptionFailed)
+        }
+        val sealed = session.seal(groupId, clientId, SealedContent.encode(opened.withEditedText(text), context))
+        if (sealed !is GroupMessageSeal.Sealed || sealed.epoch > Int.MAX_VALUE) {
+            throw MessagePreparationException(MessageError.EncryptionFailed)
+        }
+        val updated = remote.editGroupEncryptedMessage(
+            messageId = message.id.value,
+            ciphertext = sealed.message.ciphertext,
+            nonce = sealed.message.nonce,
+            senderKeyId = sealed.senderKeyId,
+            signature = sealed.message.signature,
+            epoch = sealed.epoch.toInt(),
         ).toDomain()
         storeIfPresent(updated)
     }

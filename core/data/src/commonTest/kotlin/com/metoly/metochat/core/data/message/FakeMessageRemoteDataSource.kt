@@ -226,6 +226,29 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
         }
     }
 
+    override suspend fun editGroupEncryptedMessage(
+        messageId: String,
+        ciphertext: String,
+        nonce: String,
+        senderKeyId: String,
+        signature: String,
+        epoch: Int,
+    ): MessageDto {
+        actionError?.let { throw it }
+        editedCiphertexts += ciphertext
+        return update(messageId) {
+            it.copy(
+                ciphertext = ciphertext,
+                nonce = nonce,
+                senderKeyId = senderKeyId,
+                signature = signature,
+                groupEpoch = epoch,
+                isEncrypted = true,
+                editedAt = Instant.fromEpochSeconds(clock++),
+            )
+        }
+    }
+
     override suspend fun deleteMessageForEveryone(messageId: String): List<String> {
         actionError?.let { throw it }
         val paths = stored.first { it.id == messageId }.attachments.flatMap { listOfNotNull(it.storagePath, it.thumbnailPath) }
