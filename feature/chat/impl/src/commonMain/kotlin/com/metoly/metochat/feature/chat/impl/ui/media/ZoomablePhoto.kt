@@ -20,6 +20,7 @@ import androidx.compose.ui.unit.toSize
 import coil3.compose.AsyncImage
 import coil3.compose.LocalPlatformContext
 import coil3.request.ImageRequest
+import com.metoly.metochat.core.designsystem.motion.metoSharedElement
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_media_photo

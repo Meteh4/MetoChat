@@ -2,10 +2,16 @@
 
 package com.metoly.metochat.feature.chat.impl.navigation
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.navigation3.runtime.EntryProviderScope
 import androidx.navigation3.runtime.NavKey
+import androidx.navigation3.ui.LocalNavAnimatedContentScope
+import com.metoly.metochat.core.designsystem.motion.LocalMetoSharedElements
+import com.metoly.metochat.core.designsystem.motion.LocalMetoSharedTransition
+import com.metoly.metochat.core.designsystem.motion.MetoSharedElements
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.core.navigation.Navigator
 import com.metoly.metochat.core.navigation.SceneMetadata
@@ -71,7 +77,9 @@ internal class ChatEntryProviderInstaller(
                     onForwardMessage = { messageId -> navigator.navigate(ForwardMessageRoute(messageId)) },
                 )
             }
-            ChatDestination(conversationId = route.conversationId, navigation = navigation)
+            ChatSharedElements {
+                ChatDestination(conversationId = route.conversationId, navigation = navigation)
+            }
             // A widget opened this chat at one specific message (ADR 0049 §5). The message id is
             // deliberately NOT part of the route: routes are saved in the back stack, so a restored
             // app would replay a stale jump. The ephemeral handoff is taken once here and passed to
@@ -119,7 +127,9 @@ internal class ChatEntryProviderInstaller(
             StarredMessagesDestination(onBack = goBack, onOpenConversation = showConversation)
         }
         entry<MediaViewerRoute> { route ->
-            MediaViewerDestination(route = route, onClose = goBack)
+            ChatSharedElements {
+                MediaViewerDestination(route = route, onClose = goBack)
+            }
         }
         entry<LocationPickerRoute> { route ->
             LocationPickerDestination(conversationId = route.conversationId, onClose = goBack)
@@ -136,6 +146,26 @@ internal class ChatEntryProviderInstaller(
                 onClose = goBack,
                 onOpenConversation = showConversation,
             )
+        }
+    }
+
+    /**
+     * Gives a destination the shell's shared element scopes (P5): the photo in a bubble and the
+     * viewer it opens then move as one element. A host without a `SharedTransitionLayout` — a
+     * preview, a test, a screen drawn on its own — draws the destination unchanged.
+     */
+    @Composable
+    private fun ChatSharedElements(content: @Composable () -> Unit) {
+        val transition = LocalMetoSharedTransition.current ?: run {
+            content()
+            return
+        }
+        // Only inside a NavEntry: it throws outside one, so it is read after the scope check.
+        val visibility = LocalNavAnimatedContentScope.current
+        CompositionLocalProvider(
+            LocalMetoSharedElements provides MetoSharedElements(transition, visibility),
+        ) {
+            content()
         }
     }
 

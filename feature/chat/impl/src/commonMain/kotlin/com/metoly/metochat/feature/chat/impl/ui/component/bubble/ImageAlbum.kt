@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.unit.Dp
 import coil3.compose.AsyncImagePainter
 import coil3.compose.rememberAsyncImagePainter
+import com.metoly.metochat.core.designsystem.motion.metoSharedElement
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.model.media.MediaSource
@@ -71,6 +72,11 @@ internal fun ImageAlbum(
     onOpen: (index: Int) -> Unit,
     onDownload: (image: ImageUi, isAutomatic: Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    /**
+     * The message's client id: the tiles are then the same elements the media viewer pages, so a
+     * photo the user taps grows into the viewer instead of being replaced by it (P5).
+     */
+    sharedKeyPrefix: String? = null,
 ) {
     Column(modifier = modifier.width(MediaBubbleWidth), verticalArrangement = Arrangement.spacedBy(Gap)) {
         when (images.size) {
@@ -85,9 +91,20 @@ internal fun ImageAlbum(
                     onClick = { onOpen(0) },
                     onDownload = { automatic -> onDownload(images[0], automatic) },
                     modifier = Modifier.fillMaxWidth().aspectRatio(ratio),
+                    sharedKey = sharedKey(sharedKeyPrefix, 0),
                 )
             }
-            2 -> AlbumRow(images, 0..1, TallCell, downloads, autoDownload, enabled, onOpen, onDownload)
+            2 -> AlbumRow(
+                images = images,
+                indices = 0..1,
+                height = TallCell,
+                downloads = downloads,
+                autoDownload = autoDownload,
+                enabled = enabled,
+                onOpen = onOpen,
+                onDownload = onDownload,
+                sharedKeyPrefix = sharedKeyPrefix,
+            )
             3 -> {
                 AlbumTile(
                     image = images[0],
@@ -97,26 +114,54 @@ internal fun ImageAlbum(
                     onClick = { onOpen(0) },
                     onDownload = { automatic -> onDownload(images[0], automatic) },
                     modifier = Modifier.fillMaxWidth().height(TallCell),
+                    sharedKey = sharedKey(sharedKeyPrefix, 0),
                 )
-                AlbumRow(images, 1..2, ShortCell, downloads, autoDownload, enabled, onOpen, onDownload)
+                AlbumRow(
+                    images = images,
+                    indices = 1..2,
+                    height = ShortCell,
+                    downloads = downloads,
+                    autoDownload = autoDownload,
+                    enabled = enabled,
+                    onOpen = onOpen,
+                    onDownload = onDownload,
+                    sharedKeyPrefix = sharedKeyPrefix,
+                )
             }
             else -> {
-                AlbumRow(images, 0..1, ShortCell, downloads, autoDownload, enabled, onOpen, onDownload)
                 AlbumRow(
-                    images,
-                    2..3,
-                    ShortCell,
-                    downloads,
-                    autoDownload,
-                    enabled,
-                    onOpen,
-                    onDownload,
+                    images = images,
+                    indices = 0..1,
+                    height = ShortCell,
+                    downloads = downloads,
+                    autoDownload = autoDownload,
+                    enabled = enabled,
+                    onOpen = onOpen,
+                    onDownload = onDownload,
+                    sharedKeyPrefix = sharedKeyPrefix,
+                )
+                AlbumRow(
+                    images = images,
+                    indices = 2..3,
+                    height = ShortCell,
+                    downloads = downloads,
+                    autoDownload = autoDownload,
+                    enabled = enabled,
+                    onOpen = onOpen,
+                    onDownload = onDownload,
+                    sharedKeyPrefix = sharedKeyPrefix,
                     hiddenCount = images.size - MAX_TILES,
                 )
             }
         }
     }
 }
+
+/**
+ * The key the media viewer uses for the same file: the message's client id and the file's position
+ * ([onOpen] hands the viewer exactly this index). `null` for a message that is not being shared.
+ */
+private fun sharedKey(prefix: String?, index: Int): Any? = prefix?.let { "$it:$index" }
 
 @Composable
 private fun AlbumRow(
@@ -128,6 +173,7 @@ private fun AlbumRow(
     enabled: Boolean,
     onOpen: (index: Int) -> Unit,
     onDownload: (image: ImageUi, isAutomatic: Boolean) -> Unit,
+    sharedKeyPrefix: String? = null,
     hiddenCount: Int = 0,
 ) {
     Row(modifier = Modifier.fillMaxWidth().height(height), horizontalArrangement = Arrangement.spacedBy(Gap)) {
@@ -142,6 +188,7 @@ private fun AlbumRow(
                     onClick = { onOpen(index) },
                     onDownload = { automatic -> onDownload(image, automatic) },
                     modifier = Modifier.fillMaxSize(),
+                    sharedKey = sharedKey(sharedKeyPrefix, index),
                 )
                 if (index == indices.last && hiddenCount > 0) {
                     Box(
@@ -206,6 +253,7 @@ private fun AlbumTile(
     onClick: () -> Unit,
     onDownload: (isAutomatic: Boolean) -> Unit,
     modifier: Modifier,
+    sharedKey: Any? = null,
 ) {
     val download = downloads.stateOf(image.source)
     val localPath = (download as? MediaDownloadUi.Downloaded)?.localPath
@@ -223,7 +271,9 @@ private fun AlbumTile(
 
     PictureWithGlassControl(
         hasControl = model == null,
+        // The shared element goes on first, so the bounds it hands over are the tile's own.
         modifier = modifier
+            .metoSharedElement(sharedKey)
             .background(MaterialTheme.colorScheme.surfaceVariant)
             // A photo that is not here yet has its download button to answer, not the viewer.
             .clickable(enabled = enabled && model != null, onClick = onClick),

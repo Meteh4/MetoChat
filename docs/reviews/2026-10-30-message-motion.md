@@ -132,17 +132,27 @@ targets for a chat bubble.
 
 ### P5 — A photo should open *from* its thumbnail
 
-- **Today:** the media viewer fades and scales in as a screen; the thumbnail stays behind.
-- **Proposal:** `SharedTransitionLayout` + `Modifier.sharedBounds()` on the image between the
-  bubble and `MediaViewerScreen`; the black canvas and the chrome fade separately. This is the one
-  place in the app where a container transform is justified, because it is a hero moment that
-  happens rarely (M3's rule for the pattern).
+- **Before:** the media viewer faded and scaled in as a whole screen; the thumbnail stayed behind
+  and the photo appeared as a different object in a different place.
+- **Shipped:** the tile in the bubble and the page in the viewer are **one element**. The shell
+  wraps the nav host in a `SharedTransitionLayout` and hands the scope down
+  (`LocalMetoSharedTransition`), each entry that wants it provides the pair of scopes Compose
+  needs (`LocalMetoSharedElements`), and both sides call `Modifier.metoSharedElement(key)` with
+  the *media page key* — the message's client id and the file's position, the same string the
+  viewer already uses to find the page it opened at. The bounds morph (`sharedBounds`, enter/exit
+  fade), the element is drawn in the transition overlay so neither the album's clip nor the
+  list's can cut the photo on its way out, and the viewer's own black canvas and chrome fade
+  underneath it.
 - **Why:** it is the single strongest expressive win available and the interaction where users
-  most expect continuity — the picture they tapped becomes the picture they see.
-- **Reduce motion:** plain crossfade of the same image at the same bounds, no bounds interpolation.
-- **Where:** `MediaViewerScreen.kt`, `component/media/*`, the chat destination's nav graph.
-  Gate: shared elements need the viewer inside the same `SharedTransitionLayout`, so this lands
-  with the navigation work, not as a drive-by edit.
+  most expect continuity — the picture they tapped becomes the picture they see. It is also the
+  one container transform the app is allowed (R-MOT-13): a hero that happens rarely.
+- **Reduce motion / accessibility:** under reduce motion, and anywhere the layout is not provided
+  (a preview, a test, a screen on its own), `metoSharedElement` adds nothing and the destinations
+  swap exactly as before; the same information arrives without a journey (R-MOT-8).
+- **Where:** `shared/…/navigation/RootNavigation.kt` (`SharedTransitionLayout`),
+  `core/designsystem/…/motion/SharedElements.kt` (the scopes and `metoSharedElement`),
+  `ChatEntryProviderInstaller.kt` (the chat and viewer entries), `bubble/ImageAlbum.kt`,
+  `media/ZoomablePhoto.kt`, `media/MediaViewerScreen.kt`.
 
 ### P6 — A reaction should come from where it was given
 
@@ -313,7 +323,7 @@ The research is as useful for what it rules out:
 | 8 | P11 photo resolve | S | every conversation | decode state |
 | 9 | P3 retarget rule — **done** (R-MOT-10 + audit) | S | smoothness | — |
 | 10 | P8 jump pulse — **done** | S | findability | — |
-| 11 | P5 shared-bounds viewer | L | the "wow" | nav graph work |
+| 11 | P5 shared-bounds viewer — **done** | L | the "wow" | nav graph work |
 
 ## How this gets verified
 

@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.navigation
 
+import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
@@ -35,6 +36,7 @@ import com.metoly.metochat.core.designsystem.decoration.LocalMetoOverlayBackdrop
 import com.metoly.metochat.core.designsystem.decoration.MetoStarBackdrop
 import com.metoly.metochat.core.designsystem.decoration.metoBackdropSource
 import com.metoly.metochat.core.designsystem.decoration.rememberMetoBackdropState
+import com.metoly.metochat.core.designsystem.motion.LocalMetoSharedTransition
 import com.metoly.metochat.core.navigation.EntryProviderInstaller
 import com.metoly.metochat.core.navigation.LocalNavEntryProvider
 import com.metoly.metochat.core.navigation.Navigator
@@ -109,21 +111,29 @@ internal fun RootNavigation(root: RootState, appViewModel: AppViewModel) {
         LocalNavEntryProvider provides entryProvider,
     ) {
         GraphContainer(root = root) { contentAlignment ->
-            NavDisplay(
-                backStack = backStack,
-                onBack = { navigator.goBack() },
-                contentAlignment = contentAlignment,
-                entryDecorators = listOf(
-                    rememberSaveableStateHolderNavEntryDecorator(),
-                    rememberViewModelStoreNavEntryDecorator(),
-                ),
-                sceneStrategies = sceneStrategies,
-                sizeTransform = transitions.sizeTransform,
-                transitionSpec = { transitions.forward() },
-                popTransitionSpec = { transitions.backward() },
-                predictivePopTransitionSpec = { transitions.backward() },
-                entryProvider = entryProvider,
-            )
+            // One layout above every destination, so a destination can hand an element to the next
+            // one (a photo from its bubble into the viewer, P5). Destinations that are not given
+            // the scope simply do not share anything.
+            SharedTransitionLayout {
+                CompositionLocalProvider(LocalMetoSharedTransition provides this) {
+                    NavDisplay(
+                        backStack = backStack,
+                        onBack = { navigator.goBack() },
+                        contentAlignment = contentAlignment,
+                        entryDecorators = listOf(
+                            rememberSaveableStateHolderNavEntryDecorator(),
+                            rememberViewModelStoreNavEntryDecorator(),
+                        ),
+                        sceneStrategies = sceneStrategies,
+                        sharedTransitionScope = this,
+                        sizeTransform = transitions.sizeTransform,
+                        transitionSpec = { transitions.forward() },
+                        popTransitionSpec = { transitions.backward() },
+                        predictivePopTransitionSpec = { transitions.backward() },
+                        entryProvider = entryProvider,
+                    )
+                }
+            }
             if (root == RootState.Main) shares.firstOrNull()?.takeUnless { it.id in inTransit }?.let { incoming ->
                 ShareChooser(
                     share = incoming,
