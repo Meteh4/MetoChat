@@ -201,4 +201,5 @@ private fun MessagePoll.toPollUi(): PollUi = PollUi(
     question = question,
     multiple = multiple,
     options = options.map { PollOptionUi(it.id, it.text, it.votes, it.selected) }.toImmutableList(),
+    votesAvailable = votesAvailable,
 )

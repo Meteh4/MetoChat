@@ -37,7 +37,12 @@ public class EncryptedPollBallotCodec(private val crypto: CryptoPlatform) {
                 optionIds = optionIds,
             )
             val bytes = json.encodeToString(Payload.serializer(), payload).encodeToByteArray()
-            crypto.encryptSession(peerKey, bytes)
+            if (bytes.size > MAX_PAYLOAD_BYTES) return null
+            // Fixed-size plaintext hides how many choices were selected (including withdrawal)
+            // from the ballot ciphertext length. JSON permits trailing ASCII whitespace.
+            val padded = ByteArray(MAX_PAYLOAD_BYTES) { ' '.code.toByte() }
+            bytes.copyInto(padded)
+            crypto.encryptSession(peerKey, padded)
         }.getOrNull()
     }
 
@@ -51,7 +56,9 @@ public class EncryptedPollBallotCodec(private val crypto: CryptoPlatform) {
         context: PollBallotContext,
         expectedAuthorKey: String,
     ): AuthenticatedPollVote? {
-        if (!context.valid() || expectedAuthorKey.isBlank() || sealed.senderKeyId.isBlank()) return null
+        if (!context.valid() || expectedAuthorKey.isBlank() || sealed.senderKeyId.isBlank() ||
+            sealed.ciphertext.length > 65536 || sealed.nonce.length > 256 || sealed.senderKeyId.length > 256
+        ) return null
         return runCatching {
             if (crypto.fingerprintOf(expectedAuthorKey) != sealed.senderKeyId) return null
             val bytes = crypto.decryptSession(sealed, expectedSenderKeys = listOf(expectedAuthorKey))

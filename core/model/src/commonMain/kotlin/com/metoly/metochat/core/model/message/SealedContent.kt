@@ -176,12 +176,9 @@ public fun MessageContent.withEditedText(text: String?): MessageContent = when (
 /**
  * Whether [content] can be sealed *without* leaving part of it in the clear (ADR 0048 §2.6).
  *
- * What is refused, deliberately, is content whose plaintext lives *outside* the message row:
- *
- * - **polls** — the question and the options are written to the poll tables so the server can
- *   count the votes, which a ciphertext does not allow;
- * - **system rows, deleted placeholders, unknown kinds and already-sealed rows** — nothing to
- *   seal, or nothing this version understands.
+ * Poll contents can be sealed; encrypted ballots travel separately and are tallied on-device.
+ * System rows, deleted placeholders, unknown kinds and already-sealed rows are refused: there is
+ * nothing to seal, or nothing this version understands.
  *
  * Everything else is sealable — including media — but only once its files are sealed too: an
  * attachment whose [MediaSource.Remote] carries a [FileKey] is ciphertext in Storage, so the whole
@@ -194,6 +191,7 @@ public val MessageContent.isSealableEndToEnd: Boolean
     get() = when (this) {
         is MessageContent.Text,
         is MessageContent.Location,
+        is MessageContent.Poll,
         -> true
 
         is MessageContent.Image -> image.source.isSealedFile
@@ -209,7 +207,6 @@ public val MessageContent.isSealableEndToEnd: Boolean
             is StickerArt.Uploaded -> sticker.image.source.isSealedFile
         }
 
-        is MessageContent.Poll,
         is MessageContent.System,
         MessageContent.Unsupported,
         MessageContent.Deleted,

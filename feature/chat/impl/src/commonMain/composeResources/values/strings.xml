@@ -420,6 +420,7 @@
     <string name="chat_poll_discard_confirm">Discard</string>
     <string name="chat_poll_discard_keep">Keep editing</string>
     <!-- The poll in the chat: the card, its answers and the vote. -->
+    <string name="chat_poll_results_unavailable">Poll results are unavailable. Try again later.</string>
     <string name="chat_poll_title">Poll</string>
     <string name="chat_poll_single_hint">Choose one answer</string>
     <string name="chat_poll_multiple_hint">Choose one or more answers</string>

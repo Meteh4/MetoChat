@@ -244,7 +244,7 @@ internal class E2eeKeyManager(
     }
 
     /** The peer of [conversationId]: the stored row, or the designation of a chat not synced yet. */
-    private suspend fun peerIdOf(conversationId: ConversationId): String? =
+    internal suspend fun peerIdOf(conversationId: ConversationId): String? =
         conversationOf(conversationId.value)?.peerId
             ?: metadata.get(DESIGNATED_PREFIX + conversationId.value)?.takeIf { it.isNotBlank() }
 

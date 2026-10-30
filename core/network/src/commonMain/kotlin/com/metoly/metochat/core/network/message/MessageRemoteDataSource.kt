@@ -2,6 +2,7 @@
 
 package com.metoly.metochat.core.network.message
 
+import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
@@ -96,6 +97,14 @@ public interface MessageRemoteDataSource {
 
     /** Replaces the signed-in user's votes on a poll (`vote_poll`). */
     public suspend fun votePoll(messageId: String, optionIds: List<String>)
+
+    /** Opaque ballots for the requested encrypted polls. */
+    public suspend fun fetchEncryptedPollBallots(conversationId: String, messageIds: List<String>): List<EncryptedPollBallotDto> =
+        throw UnsupportedOperationException("Encrypted polls are not supported")
+
+    /** Replaces this participant's encrypted ballot, including an encrypted withdrawal. */
+    public suspend fun setEncryptedPollBallot(messageId: String, ciphertext: String, nonce: String, senderKeyId: String): Unit =
+        throw UnsupportedOperationException("Encrypted polls are not supported")
 
     /**
      * Forwards a stored message into another conversation with a fresh `client_id`.

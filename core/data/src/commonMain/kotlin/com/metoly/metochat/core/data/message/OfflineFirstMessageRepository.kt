@@ -27,6 +27,10 @@ import com.metoly.metochat.core.database.dao.MetadataDao
 import com.metoly.metochat.core.database.dao.PagingStateDao
 import com.metoly.metochat.core.database.entity.MessageEntity
 import com.metoly.metochat.core.database.entity.MetadataEntity
+import com.metoly.metochat.core.domain.message.AuthenticatedPollVote
+import com.metoly.metochat.core.domain.message.EncryptedPollBallotCodec
+import com.metoly.metochat.core.domain.message.PollBallotContext
+import com.metoly.metochat.core.domain.message.tallyEncryptedPoll
 import com.metoly.metochat.core.domain.message.MessageActionPolicy
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.core.domain.message.repository.MessageRepository
@@ -41,6 +45,7 @@ import com.metoly.metochat.core.model.message.MessageCursor
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.MessageError
 import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
 import com.metoly.metochat.core.model.message.MessageReaction
 import com.metoly.metochat.core.model.message.MessageTimeline
 import com.metoly.metochat.core.model.message.OutgoingMessage
@@ -67,8 +72,10 @@ import kotlin.time.Duration.Companion.seconds
 import kotlin.time.Instant
 import kotlin.uuid.Uuid
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
@@ -84,6 +91,7 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.flow.updateAndGet
 import kotlinx.coroutines.launch
@@ -146,12 +154,14 @@ internal class OfflineFirstMessageRepository(
     private val applicationScope: CoroutineScope,
     private val clock: Clock,
     private val newClientId: () -> String = { Uuid.random().toString() },
+    private val cryptoDispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) : MessageRepository {
 
     private inner class ConversationStore(val userId: String, val conversationId: ConversationId) {
 
         /** Unconfirmed messages, newest first. */
         val outgoing = MutableStateFlow<List<OutgoingMessage>>(emptyList())
+        val ballotRefresh = MutableStateFlow(0)
 
         /** Last decoded device window, replayed immediately when this chat is opened again. */
         val stored = MutableStateFlow<PagedList<Message>?>(null)
@@ -248,8 +258,86 @@ internal class OfflineFirstMessageRepository(
 
     override fun observeMessages(conversationId: ConversationId): Flow<AppResult<MessageTimeline, MessageError>> =
         owner.userId.flatMapLatest { userId ->
-            if (userId == null) emptyFlow() else watch(store(userId, conversationId))
+            if (userId == null) emptyFlow() else {
+                // A ballot is not a message row. Re-read it on every realtime signal, including
+                // reconnects, even when the message timeline itself is unchanged.
+                val currentStore = store(userId, conversationId)
+                combine(watch(currentStore), remote.messageChanges(conversationId.value).onStart { emit(Unit) },
+                    currentStore.ballotRefresh, network.isOnline) { result, _, _, _ -> result }
+                    .mapLatest { result ->
+                        when (result) {
+                            is AppResult.Success -> if (result.data.messages.none { it.content is MessageContent.Encrypted }) {
+                                result
+                            } else {
+                                AppResult.Success(withContext(cryptoDispatcher) {
+                                    openEncryptedPolls(conversationId, userId, result.data)
+                                })
+                            }
+                            is AppResult.Failure -> result
+                        }
+                    }
+            }
         }
+
+    /** Open only poll content in memory; all stored message rows stay ciphertext. */
+    private suspend fun openEncryptedPolls(conversationId: ConversationId, viewerId: String, timeline: MessageTimeline): MessageTimeline {
+        val encrypted = timeline.messages.filter { message ->
+            val content = message.content as? MessageContent.Encrypted
+            content != null && (content.kindHint == null || content.kindHint == MessageKind.Poll)
+        }
+        if (encrypted.isEmpty()) return timeline
+        val peerId = e2ee.peerIdOf(conversationId) ?: return timeline
+        val peerKey = e2ee.peerKeys(conversationId).singleOrNull() ?: return timeline
+        val ownKey = crypto.identityOrNull()?.publicKey ?: return timeline
+        val pollMessages = encrypted.mapNotNull { message ->
+            val authorKey = when (message.senderId.value) {
+                viewerId -> ownKey
+                peerId -> peerKey
+                else -> return@mapNotNull null
+            }
+            val poll = openEncryptedPoll(message, authorKey) ?: return@mapNotNull null
+            message to poll.copy(votesAvailable = false, options = poll.options.map { it.copy(votes = 0, selected = false) })
+        }
+        if (pollMessages.isEmpty()) return timeline
+        val pollIds = pollMessages.map { it.first.id.value }.toSet()
+        val ballotRows = if (network.isOnline.value) suspendRunCatching {
+            pollIds.toList().chunked(100).flatMap { remote.fetchEncryptedPollBallots(conversationId.value, it) }
+        }.getOrNull() else null
+        val codec = EncryptedPollBallotCodec(crypto)
+        val participants = setOf(viewerId, peerId)
+        val opened = pollMessages.associate { (message, poll) ->
+            val rows = ballotRows?.filter { it.messageId == message.id.value }
+            val ballots = mutableListOf<AuthenticatedPollVote>()
+            var valid = rows != null
+            rows?.forEach { row ->
+                val key = when (row.voterId) { viewerId -> ownKey; peerId -> peerKey; else -> null }
+                val ballot = key?.let {
+                    codec.open(EncryptedMessage(row.ciphertext, row.nonce, row.senderKeyId),
+                        PollBallotContext(conversationId.value, message.id.value, row.voterId), it)
+                }
+                if (ballot == null) valid = false else ballots += ballot
+            }
+            val result = if (valid && ballots.map { it.voterId }.distinct().size == ballots.size) {
+                tallyEncryptedPoll(poll, ballots, participants, viewerId)?.copy(votesAvailable = true)
+            } else null
+            message.id.value to MessageContent.Poll(result ?: poll)
+        }
+        return timeline.copy(messages = timeline.messages.map { message ->
+            opened[message.id.value]?.let { message.copy(content = it) } ?: message
+        })
+    }
+
+    /** Opens a poll only if the row's author matches the authenticated ciphertext key. */
+    private fun openEncryptedPoll(message: Message, expectedAuthorKey: String): com.metoly.metochat.core.model.message.MessagePoll? {
+        val content = message.content as? MessageContent.Encrypted ?: return null
+        return runCatching {
+            if (content.senderKeyId.isBlank() || crypto.fingerprintOf(expectedAuthorKey) != content.senderKeyId) return null
+            val plain = crypto.decryptSession(EncryptedMessage(content.ciphertext, content.nonce, content.senderKeyId),
+                expectedSenderKeys = listOf(expectedAuthorKey))
+            val opened = SealedContent.open(plain, SealedContent.Context(message.conversationId.value, message.clientId.value))
+            ((opened as? SealedContent.Opened.Content)?.content as? MessageContent.Poll)?.poll
+        }.getOrNull()
+    }
 
     override suspend fun loadOlderMessages(conversationId: ConversationId): EmptyResult<MessageError> {
         val userId = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
@@ -300,8 +388,8 @@ internal class OfflineFirstMessageRepository(
      * Seals [content] — the whole message, not only its text — for the peer key the conversation
      * is pinned to (ADR 0048).
      *
-     * `null` when this content cannot be sealed end to end ([isSealableEndToEnd] — a poll, which
-     * the server has to tally, or a file that was uploaded in the clear), when there is no peer key,
+     * `null` when this content cannot be sealed end to end ([isSealableEndToEnd] — for example,
+     * a file uploaded in the clear), when there is no peer key,
      * or when sealing fails: the caller then fails the message instead of sending it in the clear.
      */
     private fun seal(
@@ -525,8 +613,8 @@ internal class OfflineFirstMessageRepository(
         }
 
     /**
-     * The answer shows at once: the stored poll is counted as if the vote were in, the server's
-     * counts replace that right after, and the earlier copy comes back if the server refuses.
+     * Plaintext polls show an optimistic vote and restore it on failure. Encrypted polls send a
+     * sealed ballot and refresh the locally derived result only after the server confirms it.
      */
     override suspend fun voteOnPoll(
         conversationId: ConversationId,
@@ -536,6 +624,10 @@ internal class OfflineFirstMessageRepository(
         if (owner.userId.value == null) return AppResult.Failure(MessageError.SessionExpired)
         if (!network.isOnline.value) return AppResult.Failure(MessageError.Network)
         val before = messages.get(messageId.value)
+        val stored = before?.toDomain()
+        if (stored?.content is MessageContent.Encrypted) {
+            return voteEncryptedPoll(conversationId, stored, optionIds)
+        }
         val previewed = before?.toDomain()?.withVotes(optionIds)?.toEntity()
         if (previewed != null) messages.upsert(listOf(previewed))
         suspendRunCatching { remote.votePoll(messageId.value, optionIds) }.onFailure { error ->
@@ -547,6 +639,26 @@ internal class OfflineFirstMessageRepository(
         suspendRunCatching { syncChanges(conversationId.value) }
             .onFailure { log.w(it) { "Refreshing a voted poll failed; the next sync catches up" } }
         return AppResult.Success(Unit)
+    }
+
+    private suspend fun voteEncryptedPoll(conversationId: ConversationId, message: Message, optionIds: List<String>): EmptyResult<MessageError> {
+        val viewer = owner.userId.value ?: return AppResult.Failure(MessageError.SessionExpired)
+        if (message.conversationId != conversationId) return AppResult.Failure(MessageError.MessageNotFound)
+        val peer = e2ee.peerIdOf(conversationId) ?: return AppResult.Failure(MessageError.EncryptionFailed)
+        val key = e2ee.peerKeys(conversationId).singleOrNull() ?: return AppResult.Failure(MessageError.EncryptionFailed)
+        val ownKey = crypto.identityOrNull()?.publicKey ?: return AppResult.Failure(MessageError.EncryptionFailed)
+        val authorKey = when (message.senderId.value) { viewer -> ownKey; peer -> key; else -> return AppResult.Failure(MessageError.EncryptionFailed) }
+        val poll = openEncryptedPoll(message, authorKey) ?: return AppResult.Failure(MessageError.EncryptionFailed)
+        if (optionIds.size != optionIds.distinct().size || optionIds.any { id -> poll.options.none { it.id == id } } ||
+            (!poll.multiple && optionIds.size > 1)
+        ) return AppResult.Failure(MessageError.InvalidPoll)
+        val ballot = EncryptedPollBallotCodec(crypto).seal(PollBallotContext(conversationId.value, message.id.value, viewer), optionIds, key)
+            ?: return AppResult.Failure(MessageError.EncryptionFailed)
+        return suspendRunCatching {
+            remote.setEncryptedPollBallot(message.id.value, ballot.ciphertext, ballot.nonce, ballot.senderKeyId)
+            existingStore(conversationId)?.ballotRefresh?.update { it + 1 }
+            AppResult.Success(Unit)
+        }.getOrElse { error -> AppResult.Failure(error.toMessageError()) }
     }
 
     /** This message with the user's poll choices set to [optionIds]; `null` for anything but a poll. */
@@ -984,10 +1096,13 @@ internal class OfflineFirstMessageRepository(
                 val e2eeState = e2ee.stateFor(store.conversationId)
                 if (e2eeState.isE2ee) {
                     // An E2EE conversation never carries plaintext: only sealed content is sent,
-                    // and a kind that cannot be sealed (a poll, whose options the server has to
-                    // count) fails visibly rather than leaking its content to the server.
+                    // and a kind that cannot be sealed fails rather than leaking its content.
+                    val contentToSeal = when (val content = plan.content) {
+                        is MessageContent.Poll -> content.copy(poll = content.poll.copy(votesAvailable = false))
+                        else -> content
+                    }
                     val sealedContent = store.sealed.value[clientId]
-                        ?: seal(plan.content, e2eeState.peerKey, store.conversationId, clientId)
+                        ?: seal(contentToSeal, e2eeState.peerKey, store.conversationId, clientId)
                             ?.also { copy -> store.sealed.update { it + (clientId to copy) } }
                     if (sealedContent == null) {
                         log.w { "E2EE conversation: content could not be sealed, refusing to send" }

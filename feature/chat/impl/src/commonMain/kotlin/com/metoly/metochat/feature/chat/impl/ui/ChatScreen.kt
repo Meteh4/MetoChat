@@ -784,7 +784,7 @@ internal fun ChatScreen(
                                     actions = composerActions,
                                     isOffline = state.isOffline,
                                     composerLinkPreview = state.composerLinkPreview,
-                                    canPoll = !state.isEncrypted,
+                                    canPoll = true,
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .onSizeChanged { size -> composerHeight = size.height },

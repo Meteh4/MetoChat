@@ -22,6 +22,22 @@ class EncryptedPollBallotTest {
     }
 
     @Test
+    fun ballotLengthDoesNotRevealNumberOfSelections() = runTest {
+        val alice = CryptoPlatform().also { it.ensureIdentity() }
+        val bob = CryptoPlatform().also { it.ensureIdentity() }
+        val writer = EncryptedPollBallotCodec(alice)
+        val context = PollBallotContext("conversation", "poll", "alice")
+        val key = bob.identityOrNull()!!.publicKey
+        val withdrawal = assertNotNull(writer.seal(context, emptyList(), key))
+        val one = assertNotNull(writer.seal(context, listOf("a"), key))
+        val several = assertNotNull(writer.seal(context, listOf("a", "b"), key))
+        assertEquals(withdrawal.ciphertext.length, one.ciphertext.length)
+        assertEquals(one.ciphertext.length, several.ciphertext.length)
+        assertEquals(AuthenticatedPollVote("alice", listOf("a", "b")),
+            EncryptedPollBallotCodec(bob).open(several, context, alice.identityOrNull()!!.publicKey))
+    }
+
+    @Test
     fun rejectsRebindingAndUntrustedAuthor() = runTest {
         val alice = CryptoPlatform().also { it.ensureIdentity() }
         val bob = CryptoPlatform().also { it.ensureIdentity() }

@@ -91,6 +91,7 @@ internal fun MessageDto.toContent(): MessageContent {
             ciphertext = ciphertext.orEmpty(),
             nonce = nonce.orEmpty(),
             senderKeyId = senderKeyId.orEmpty(),
+            kindHint = messageKindOf(kind),
         )
     }
     val caption = body?.takeIf { it.isNotBlank() }

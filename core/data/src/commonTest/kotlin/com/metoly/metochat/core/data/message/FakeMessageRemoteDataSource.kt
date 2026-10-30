@@ -10,6 +10,7 @@ import com.metoly.metochat.core.model.auth.AuthState
 import com.metoly.metochat.core.model.auth.AuthUser
 import com.metoly.metochat.core.network.message.MessageRemoteDataSource
 import com.metoly.metochat.core.network.message.dto.AttachmentDto
+import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
@@ -232,6 +233,20 @@ internal class FakeMessageRemoteDataSource : MessageRemoteDataSource {
     override suspend fun votePoll(messageId: String, optionIds: List<String>) {
         actionError?.let { throw it }
         votes += messageId to optionIds
+    }
+
+    val encryptedBallots = mutableListOf<EncryptedPollBallotDto>()
+    var ballotFetchError: Throwable? = null
+
+    override suspend fun fetchEncryptedPollBallots(conversationId: String, messageIds: List<String>): List<EncryptedPollBallotDto> {
+        ballotFetchError?.let { throw it }
+        return encryptedBallots.filter { it.messageId in messageIds }
+    }
+
+    override suspend fun setEncryptedPollBallot(messageId: String, ciphertext: String, nonce: String, senderKeyId: String) {
+        actionError?.let { throw it }
+        encryptedBallots.removeAll { it.messageId == messageId && it.voterId == ME }
+        encryptedBallots += EncryptedPollBallotDto(messageId, ME, ciphertext, nonce, senderKeyId)
     }
 
     override suspend fun fetchStarredMessages(beforeCreatedAt: String?, limit: Int): List<MessageDto> = emptyList()

@@ -67,6 +67,8 @@ public sealed interface MessageContent {
         val ciphertext: String,
         val nonce: String,
         val senderKeyId: String,
+        /** Untrusted public kind metadata; content must still be authenticated after opening. */
+        val kindHint: MessageKind? = null,
     ) : MessageContent
 }
 

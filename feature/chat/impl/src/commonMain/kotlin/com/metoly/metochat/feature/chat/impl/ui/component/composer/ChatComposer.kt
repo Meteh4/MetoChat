@@ -130,7 +130,7 @@ internal fun ChatComposer(
     actions: ComposerActions,
     isOffline: Boolean = false,
     composerLinkPreview: ComposerLinkPreviewUi? = null,
-    /** The chat is end-to-end encrypted: a poll's options cannot be counted there (ADR 0048 §2.6). */
+    /** Whether the attachment picker offers polls in this conversation. */
     canPoll: Boolean = true,
     modifier: Modifier = Modifier,
 ) {

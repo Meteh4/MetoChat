@@ -24,7 +24,10 @@ import com.metoly.metochat.core.data.media.VideoInspector
 import com.metoly.metochat.core.data.media.VideoTranscoder
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.CONVERSATION
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.ME
+import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.PEER
 import com.metoly.metochat.core.data.message.FakeMessageRemoteDataSource.Companion.TARGET
+import com.metoly.metochat.core.domain.message.EncryptedPollBallotCodec
+import com.metoly.metochat.core.domain.message.PollBallotContext
 import com.metoly.metochat.core.domain.validation.MessageLimits
 import com.metoly.metochat.core.model.conversation.ConversationId
 import com.metoly.metochat.core.model.location.GeoPoint
@@ -46,6 +49,7 @@ import com.metoly.metochat.core.model.message.OutgoingMessageStatus
 import com.metoly.metochat.core.model.message.toReplyPreview
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.database.entity.MetadataEntity
+import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
 import com.metoly.metochat.core.network.message.dto.MessageKindDto
 import io.ktor.client.plugins.HttpRequestTimeoutException
 import kotlin.test.Test
@@ -149,6 +153,7 @@ class OfflineFirstMessageRepositoryTest {
                 override fun now(): Instant = Instant.fromEpochSeconds(0)
             },
             newClientId = { "client-${++nextClientId}" },
+            cryptoDispatcher = StandardTestDispatcher(testScheduler),
         )
     }
 
@@ -993,6 +998,58 @@ class OfflineFirstMessageRepositoryTest {
 
         assertEquals(AppResult.Failure(MessageError.Unknown), result)
         assertEquals(poll, latest.messages.single())
+    }
+
+    @Test
+    fun encryptedPollIsSealedAndVotesAreAuthenticatedAndTalliedLocally() = runTest {
+        val peer = CryptoPlatform().also { it.ensureIdentity() }
+        cryptoPlatform.ensureIdentity()
+        metadata.put(MetadataEntity(E2eeKeyManager.PEER_KEY_PREFIX + conversationId.value, peer.identityOrNull()!!.publicKey))
+        metadata.put(MetadataEntity(E2eeKeyManager.DESIGNATED_PREFIX + conversationId.value, PEER))
+        val repository = repository()
+        observe(repository)
+        repository.sendMessage(conversationId, MessageDraft.Poll("Lunch?", listOf("Pizza", "Sushi"), multiple = false))
+        runCurrent()
+
+        val stored = remote.stored.single()
+        assertTrue(stored.isEncrypted)
+        assertEquals(MessageKindDto.POLL, stored.kind)
+        assertNull(stored.body)
+        assertTrue(remote.sentRequests.isEmpty())
+        val poll = latest.messages.single()
+        assertEquals("Lunch?", (poll.content as MessageContent.Poll).poll.question)
+        assertTrue((poll.content as MessageContent.Poll).poll.votesAvailable)
+        val option = poll.pollOptions().first().id
+        assertEquals(AppResult.Success(Unit), repository.voteOnPoll(conversationId, poll.id, listOf(option)))
+        runCurrent()
+        assertTrue(remote.votes.isEmpty())
+        assertEquals(listOf(1, 0), latest.messages.single().pollOptions().map { it.votes })
+        assertEquals(listOf(true, false), latest.messages.single().pollOptions().map { it.selected })
+
+        val context = PollBallotContext(conversationId.value, poll.id.value, PEER)
+        val peerBallot = assertNotNull(EncryptedPollBallotCodec(peer).seal(context, listOf(option), cryptoPlatform.identityOrNull()!!.publicKey))
+        remote.encryptedBallots += EncryptedPollBallotDto(poll.id.value, PEER, peerBallot.ciphertext, peerBallot.nonce, peerBallot.senderKeyId)
+        remote.changes.emit(Unit)
+        runCurrent()
+        assertEquals(listOf(2, 0), latest.messages.single().pollOptions().map { it.votes })
+        assertEquals(AppResult.Success(Unit), repository.voteOnPoll(conversationId, poll.id, emptyList()))
+        runCurrent()
+        assertEquals(listOf(1, 0), latest.messages.single().pollOptions().map { it.votes })
+        assertTrue(latest.messages.single().pollOptions().none { it.selected })
+
+        // A row claiming the peer but sealed by another key cannot be counted.
+        val peerIndex = remote.encryptedBallots.indexOfFirst { it.voterId == PEER }
+        val realPeerBallot = remote.encryptedBallots[peerIndex]
+        remote.encryptedBallots[peerIndex] = realPeerBallot.copy(senderKeyId = cryptoPlatform.identityOrNull()!!.keyId)
+        remote.changes.emit(Unit)
+        runCurrent()
+        assertFalse((latest.messages.single().content as MessageContent.Poll).poll.votesAvailable)
+        remote.encryptedBallots[peerIndex] = realPeerBallot
+
+        remote.ballotFetchError = rejected
+        remote.changes.emit(Unit)
+        runCurrent()
+        assertFalse((latest.messages.single().content as MessageContent.Poll).poll.votesAvailable)
     }
 
     private fun Message.pollOptions(): List<MessagePollOption> = (content as MessageContent.Poll).poll.options

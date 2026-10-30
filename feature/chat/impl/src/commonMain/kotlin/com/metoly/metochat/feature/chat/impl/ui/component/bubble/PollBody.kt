@@ -39,6 +39,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_poll_single_hint
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_votes
 import com.metoly.metochat.feature.chat.impl.resources.chat_poll_withdraw
+import com.metoly.metochat.feature.chat.impl.resources.chat_poll_results_unavailable
 import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import com.metoly.metochat.feature.chat.impl.ui.model.PollOptionUi
 import com.metoly.metochat.feature.chat.impl.ui.model.PollUi
@@ -77,7 +78,7 @@ internal fun PollBody(
     val totalVotes = poll.options.sumOf { it.votes }
     val leadingVotes = poll.options.maxOfOrNull { it.votes } ?: 0
     val hasVoted = poll.options.any { it.selected }
-    val enabled = message.messageId != null && interactive
+    val enabled = message.messageId != null && interactive && poll.votesAvailable
 
     Column(
         modifier = Modifier.width(PollWidth).padding(horizontal = MetoSpacing.xxs, vertical = MetoSpacing.xxs),
@@ -93,7 +94,7 @@ internal fun PollBody(
                 .padding(PollCardPadding),
             verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
         ) {
-            PollHeader(totalVotes = totalVotes)
+            PollHeader(totalVotes = totalVotes, available = poll.votesAvailable)
             Text(
                 text = poll.question,
                 style = MaterialTheme.typography.titleMedium,
@@ -107,6 +108,10 @@ internal fun PollBody(
                 style = MaterialTheme.typography.bodySmall,
                 color = colors.onSurfaceVariant,
             )
+            if (!poll.votesAvailable) {
+                Text(stringResource(Res.string.chat_poll_results_unavailable), style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant)
+            }
             Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
                 poll.options.forEach { option ->
                     PollOptionRow(
@@ -146,7 +151,7 @@ internal fun PollBody(
 
 /** The "Poll" badge with the total of votes sliding as it changes (R-MOT-2). */
 @Composable
-private fun PollHeader(totalVotes: Int) {
+private fun PollHeader(totalVotes: Int, available: Boolean) {
     val colors = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(
@@ -171,7 +176,7 @@ private fun PollHeader(totalVotes: Int) {
             )
         }
         Spacer(modifier = Modifier.weight(1f))
-        PollCount(value = totalVotes) { shown ->
+        if (available) PollCount(value = totalVotes) { shown ->
             Text(
                 text = pluralStringResource(Res.plurals.chat_poll_votes, shown, shown),
                 style = MaterialTheme.typography.labelSmall,

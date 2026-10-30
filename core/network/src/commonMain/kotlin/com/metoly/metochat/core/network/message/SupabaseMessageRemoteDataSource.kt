@@ -4,6 +4,7 @@ package com.metoly.metochat.core.network.message
 
 import com.metoly.metochat.core.network.SupabaseCredentials
 import com.metoly.metochat.core.network.SupabaseJson
+import com.metoly.metochat.core.network.message.dto.EncryptedPollBallotDto
 import com.metoly.metochat.core.network.message.dto.CreatePollRequestDto
 import com.metoly.metochat.core.network.message.dto.LinkPreviewDto
 import com.metoly.metochat.core.network.message.dto.MessageChangesDto
@@ -251,6 +252,21 @@ internal class SupabaseMessageRemoteDataSource(
                 put("p_option_ids", json.encodeToJsonElement(ListSerializer(String.serializer()), optionIds))
             },
         )
+    }
+
+    override suspend fun fetchEncryptedPollBallots(conversationId: String, messageIds: List<String>): List<EncryptedPollBallotDto> =
+        supabase.postgrest.rpc("get_encrypted_poll_ballots", buildJsonObject {
+            put("p_conversation_id", conversationId)
+            put("p_message_ids", json.encodeToJsonElement(ListSerializer(String.serializer()), messageIds))
+        }).decodeList<EncryptedPollBallotDto>()
+
+    override suspend fun setEncryptedPollBallot(messageId: String, ciphertext: String, nonce: String, senderKeyId: String) {
+        supabase.postgrest.rpc("set_encrypted_poll_ballot", buildJsonObject {
+            put("p_message_id", messageId)
+            put("p_ciphertext", ciphertext)
+            put("p_nonce", nonce)
+            put("p_sender_key_id", senderKeyId)
+        })
     }
 
     override suspend fun forwardMessage(sourceMessageId: String, targetConversationId: String, clientId: String): MessageDto {
