@@ -242,6 +242,8 @@ private fun GroupRow(
             nickname = group.title.ifBlank { stringResource(Res.string.groups_group_untitled) },
             fullName = null,
             avatarUrl = null,
+            groupId = group.id,
+            ambientImageKey = group.photoPath,
             avatar = {
                 GroupPhotoAvatar(
                     photoPath = group.photoPath,

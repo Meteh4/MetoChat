@@ -42,6 +42,8 @@ private val PersonAvatarColors = listOf(
     Color(0xFFF1C6C4), Color(0xFFFFD4AC), Color(0xFFE9D99F), Color(0xFFBDE1C4),
     Color(0xFFB9DFDF), Color(0xFFC1D9F4), Color(0xFFD6CBF0), Color(0xFFF0C7DC),
 )
+internal fun avatarPaletteColor(key: String): Color = PersonAvatarColors[personAvatarColorIndex(key)]
+
 private val PersonAvatarGlyph = Color(0xFF242631)
 
 /** Stable across platforms and sessions; never derive this from a mutable display name. */
@@ -76,10 +78,11 @@ public fun MetoAvatar(
     userId: String? = null,
     groupId: String? = null,
 ) {
+    val ambientImageCallback = LocalAmbientAvatarImage.current
     val imageModel: Any? = imageSource ?: imageUrl
     // Group and user identities are explicit; loading and not-yet-created groups stay neutral.
     val colorKey = avatarColorKey(userId, groupId, placeholderPainter != null)
-    val placeholderColor = colorKey?.let { PersonAvatarColors[personAvatarColorIndex(it)] }
+    val placeholderColor = colorKey?.let(::avatarPaletteColor)
     Box(
         modifier = modifier
             .size(size)
@@ -104,6 +107,7 @@ public fun MetoAvatar(
                     model = imageModel,
                     contentDescription = contentDescription,
                     contentScale = ContentScale.Crop,
+                    onSuccess = { state -> ambientImageCallback?.invoke(state.result.image) },
                     modifier = Modifier.fillMaxSize(),
                 )
             }

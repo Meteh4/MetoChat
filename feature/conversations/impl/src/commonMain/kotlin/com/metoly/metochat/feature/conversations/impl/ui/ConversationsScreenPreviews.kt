@@ -17,6 +17,7 @@ import kotlinx.collections.immutable.toPersistentList
 private val PreviewConversations = persistentListOf(
     ConversationItemUi(
         id = "1",
+        peerId = "jane",
         nickname = "@jane",
         fullName = "Jane Doe",
         avatarUrl = null,
@@ -28,6 +29,7 @@ private val PreviewConversations = persistentListOf(
     ),
     ConversationItemUi(
         id = "2",
+        peerId = "marcus",
         nickname = "@marcus",
         fullName = "Marcus Vance",
         avatarUrl = null,
@@ -38,6 +40,7 @@ private val PreviewConversations = persistentListOf(
     ),
     ConversationItemUi(
         id = "3",
+        peerId = "alex",
         nickname = "@alex_k",
         fullName = null,
         avatarUrl = null,
@@ -47,6 +50,7 @@ private val PreviewConversations = persistentListOf(
     ),
     ConversationItemUi(
         id = "4",
+        peerId = "claire",
         nickname = "@claire",
         fullName = "Claire Bennett",
         avatarUrl = null,
