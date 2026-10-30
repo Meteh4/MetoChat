@@ -29,6 +29,10 @@ import com.metoly.metochat.core.model.message.MessageId
  * the server cannot copy and nobody else could open. It is read here, and the copy goes out through
  * the send path like any message this device writes — sealed again for the conversation it lands in
  * (ADR 0048 §2.3).
+ *
+ * The same is true the other way round: when the *target* conversation seals its messages — an E2EE
+ * chat, or a group the server has switched on (ADR 0057) — a server-side copy would store the
+ * message in the clear there, so a plaintext source is re-sent through the send path as well.
  */
 public class ForwardMessageUseCase(
     private val repository: MessageRepository,
@@ -50,6 +54,13 @@ public class ForwardMessageUseCase(
                 is AppResult.Success -> decrypted.data
             }
             return when (val draft = resentDraftOf(opened, downloadMedia)) {
+                is AppResult.Failure -> AppResult.Failure(draft.error)
+                is AppResult.Success -> sendMessage(targetConversationId, draft.data)
+            }
+        }
+        if (repository.requiresSealedSend(targetConversationId)) {
+            // Nothing plaintext may be written into the target: seal the copy on this device.
+            return when (val draft = resentDraftOf(source.content, downloadMedia)) {
                 is AppResult.Failure -> AppResult.Failure(draft.error)
                 is AppResult.Success -> sendMessage(targetConversationId, draft.data)
             }

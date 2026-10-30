@@ -103,6 +103,14 @@ An edit re-seals the row for the group's current epoch and signs it again
 replaces; `message_details` now carries `signature` and `group_epoch`, without which a reaction, a
 star or an edit would hand the device a row that no longer says it is a group ciphertext.
 
+A forward into a group that seals its messages is re-sent from the device instead of being copied
+by the server (`requiresSealedSend`), so a plaintext message forwarded into such a group cannot land
+there in the clear.
+
+Rollout state: every group in the project is enabled, so a client that cannot seal a group message
+fails visibly and must be updated. A membership event stays exempt from the guard — the server
+already owns the member list, and sealing it would need a key from the member who was just removed.
+
 What is still missing before any group may be called encrypted: a group poll is refused (its ballot
 has no group design yet), the chat-list preview of a group shows the generic "encrypted message"
 label (the list RPC carries a preview only for direct chats), and search, notifications and the UI

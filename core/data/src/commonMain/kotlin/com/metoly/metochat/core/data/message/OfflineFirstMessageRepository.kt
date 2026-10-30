@@ -490,6 +490,15 @@ internal class OfflineFirstMessageRepository(
     }
 
     /**
+     * Whether a send to [conversationId] would be sealed: an E2EE direct chat, or a group the server
+     * has switched on (ADR 0057). Used by the actions that would otherwise ask the server to write
+     * the row itself — a forward must re-send through the sealed path instead of copying.
+     */
+    override suspend fun requiresSealedSend(conversationId: ConversationId): Boolean =
+        e2ee.stateFor(conversationId).isE2ee ||
+            (groupGate != null && groupSession != null && groupGate.isEnabled(conversationId.value))
+
+    /**
      * The peer keys [conversationId] is pinned to (ADR 0048). Empty for a plaintext conversation.
      *
      * A ciphertext in the conversation is proof that it is encrypted, so this also pins the peer

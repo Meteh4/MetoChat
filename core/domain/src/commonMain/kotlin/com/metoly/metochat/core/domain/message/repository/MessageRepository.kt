@@ -108,6 +108,17 @@ public interface MessageRepository {
      */
     public suspend fun openGroupContent(message: Message): MessageContent? = null
 
+    /**
+     * Whether anything sent to [conversationId] has to travel sealed (ADR 0048, ADR 0057).
+     *
+     * The send path decides this for itself; the answer is needed by the actions that would
+     * otherwise let the server make the row — forwarding copies a stored row server-side, which in
+     * a sealed conversation would store a plaintext copy. The default answers `false`, which only
+     * means "this implementation does not know": a plaintext row in an encrypted group is still
+     * refused by the server (EG013), so the worst case is a visible failure, never a downgrade.
+     */
+    public suspend fun requiresSealedSend(conversationId: ConversationId): Boolean = false
+
     public suspend fun storedMessage(messageId: MessageId): Message?
 
     /**

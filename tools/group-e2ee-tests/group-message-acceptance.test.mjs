@@ -38,6 +38,7 @@ for (const name of [
   "20261122120000_group_message_acceptance.sql",
   "20261123120000_group_e2ee_state.sql",
   "20261124120000_group_e2ee_rollout.sql",
+  "20261126120000_group_e2ee_system_rows.sql",
 ]) {
   const path = fileURLToPath(
     new URL(`../../supabase/migrations/${name}`, import.meta.url),
@@ -308,5 +309,25 @@ assert.equal(
 );
 await fails(db.query("select set_group_e2ee_enabled($1,true)", [direct]), "conversation_not_found");
 await fails(db.query("select set_group_e2ee_enabled($1,null)", [group]), "invalid_group_message");
+
+// Membership events still land in an encrypted group: they are the server's record of who is in
+// it, and the row that says somebody joined must not need a key from the member who was removed.
+await db.query(
+  "insert into messages (conversation_id, sender_id, client_id, kind, body) values ($1,$2,gen_random_uuid(),'system',$3)",
+  [group, bob, JSON.stringify({ event: "member_added", actor_name: "Alice", member_name: "Bob" })],
+);
+const events = await db.query(
+  "select count(*)::int as n from messages where conversation_id=$1 and kind='system'",
+  [group],
+);
+assert.equal(events.rows[0].n, 1);
+// A user message still may not be stored in the clear there.
+await fails(
+  db.query(
+    "insert into messages (conversation_id, sender_id, client_id, kind, body) values ($1,$2,gen_random_uuid(),'text','leak')",
+    [group, bob],
+  ),
+  "group_encryption_required",
+);
 
 console.log("Group message acceptance isolated PostgreSQL tests passed");
