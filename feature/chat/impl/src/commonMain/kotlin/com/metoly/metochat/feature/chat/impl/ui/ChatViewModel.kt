@@ -809,7 +809,7 @@ internal class ChatViewModel(
         val mode = local.composerMode
         if (mode is ComposerModeUi.Editing) return mode
         val reply = local.replyTo ?: return ComposerModeUi.Compose
-        val live = timeline.replayCache.lastOrNull()?.messages?.firstOrNull { it.id == reply.messageId }
+        val live = openedMessage(reply.messageId)
         val preview = live?.toReplyPreview() ?: reply
         return ComposerModeUi.Replying(preview.toReplyUi(viewerId ?: preview.senderId, names))
     }
@@ -826,7 +826,9 @@ internal class ChatViewModel(
         val current = actions ?: return null
         val messageId = current.messageId ?: return current
         val latest = timeline.replayCache.lastOrNull() ?: return current
-        val live = latest.messages.firstOrNull { it.id.value == messageId } ?: return current
+        // The opened row, not the stored one: a sealed row reports no edit and no copy, and the
+        // sheet would drop both while it is open.
+        val live = openedMessage(MessageId(messageId)) ?: return current
         if (live.isDeleted) {
             return current.copy(
                 reactions = persistentListOf(),
@@ -1594,7 +1596,7 @@ internal class ChatViewModel(
         }
         localState.update { it.copy(composerMode = ComposerModeUi.Compose) }
         composerEdits.tryEmit(false)
-        val message = storedMessage(MessageId(editing.messageId))
+        val message = openedMessage(MessageId(editing.messageId))
         if (message != null && MessageActionPolicy.editableText(message) == text.trim()) {
             // Nothing changed: the edit is simply over, and the field goes back to the draft.
             restoreDraftAfterEdit()
@@ -1617,7 +1619,7 @@ internal class ChatViewModel(
 
     private fun openMessageActions(key: String) {
         val current = timeline.replayCache.lastOrNull() ?: return
-        val stored = current.messages.firstOrNull { it.itemKey() == key }
+        val stored = openedMessage(key)
         val actions = if (stored != null) {
             val viewer = current.viewerId
             val canReact = MessageActionPolicy.canReact(stored)
@@ -1739,8 +1741,7 @@ internal class ChatViewModel(
 
     private fun startReply(key: String) {
         localState.update { it.copy(messageActions = null) }
-        val current = timeline.replayCache.lastOrNull() ?: return
-        val message = current.messages.firstOrNull { it.itemKey() == key } ?: return
+        val message = openedMessage(key) ?: return
         if (!MessageActionPolicy.canReply(message)) return
         val preview = message.toReplyPreview()
         val wasEditing = localState.value.composerMode is ComposerModeUi.Editing
@@ -1758,7 +1759,7 @@ internal class ChatViewModel(
     private fun startEdit(messageId: String) {
         localState.update { it.copy(messageActions = null) }
         val current = timeline.replayCache.lastOrNull() ?: return
-        val message = current.messages.firstOrNull { it.id.value == messageId } ?: return
+        val message = openedMessage(MessageId(messageId)) ?: return
         if (!MessageActionPolicy.canEdit(message, current.viewerId, clock.now())) {
             emit(ChatEffect.ShowMessageError(MessageError.ActionNotAllowed))
             return
@@ -1940,7 +1941,22 @@ internal class ChatViewModel(
         emit(ChatEffect.RequestForward(stored.id.value))
     }
 
-    private fun storedMessage(id: MessageId): Message? = timeline.replayCache.lastOrNull()?.messages?.firstOrNull { it.id == id }
+    /**
+     * A stored message as this device reads it (ADR 0048): the opened rows the chat draws, so the
+     * action policy sees the text a quote, an edit or a copy works on. Every chat seals its
+     * messages now (ADR 0057), so asking the stored timeline would hand the policy a ciphertext —
+     * and an edit or a copy the rules allow would never be offered at all.
+     *
+     * The stored timeline is the fallback for a row the opened page does not hold yet (a message
+     * that arrived since the last emission) and for one nobody could open, which stays sealed.
+     */
+    private fun openedMessage(predicate: (Message) -> Boolean): Message? =
+        messages.value.searchableMessages.firstOrNull(predicate)
+            ?: timeline.replayCache.lastOrNull()?.messages?.firstOrNull(predicate)
+
+    private fun openedMessage(id: MessageId): Message? = openedMessage { it.id == id }
+
+    private fun openedMessage(key: String): Message? = openedMessage { it.itemKey() == key }
 
     /**
      * Stages picked files, leaving out duplicates, files over the size limit and any beyond the
