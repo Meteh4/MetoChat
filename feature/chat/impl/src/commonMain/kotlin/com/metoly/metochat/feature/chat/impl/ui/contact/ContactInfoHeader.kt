@@ -66,6 +66,7 @@ internal fun ContactHeader(
         val canOpen = profile?.avatarUrl != null
         MetoAvatar(
             imageUrl = profile?.avatarUrl,
+            userId = profile?.userId,
             contentDescription = null,
             size = HeaderAvatarSize,
             isOnline = if (profile == null) null else isOnline,

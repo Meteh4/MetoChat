@@ -91,7 +91,7 @@ internal fun ProfileHeader(state: ProfileUiState, onAction: (ProfileAction) -> U
             editContentDescription = stringResource(Res.string.profile_avatar_edit),
             isBusy = state.isAvatarUpdating,
         ) { size ->
-            MetoAvatar(imageUrl = state.avatarUrl, contentDescription = null, size = size)
+            MetoAvatar(imageUrl = state.avatarUrl, contentDescription = null, size = size, userId = state.userId)
         }
         Spacer(Modifier.height(MetoSpacing.sm))
         state.nickname?.let { Text(text = it, style = MaterialTheme.typography.titleLarge) }

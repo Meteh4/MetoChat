@@ -97,6 +97,6 @@ private fun LazyListScope.readerSection(
         key = { reader -> "$keyPrefix:${reader.userId}" },
         contentType = { CONTENT_TYPE_READER },
     ) { reader ->
-        UserTile(title = reader.name, avatarUrl = reader.avatarUrl)
+        UserTile(title = reader.name, avatarUrl = reader.avatarUrl, userId = reader.userId)
     }
 }

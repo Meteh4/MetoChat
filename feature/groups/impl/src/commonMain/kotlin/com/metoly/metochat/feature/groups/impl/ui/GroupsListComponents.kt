@@ -7,6 +7,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -26,16 +27,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.conversation.LastMessagePreview
 import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import com.metoly.metochat.core.ui.time.asString
+import com.metoly.metochat.core.ui.tab.OnTabReselected
 import com.metoly.metochat.core.ui.user.UserListItem
 import com.metoly.metochat.core.ui.user.UserListItemPlaceholder
 import com.metoly.metochat.feature.groups.impl.resources.Res
@@ -67,6 +71,7 @@ private const val CONTENT_TYPE_PLACEHOLDER = "placeholder"
 private const val CONTENT_TYPE_GROUP = "group"
 private const val CONTENT_TYPE_LOAD_MORE = "load_more"
 private const val KEY_LOAD_MORE = "load_more"
+private const val SCROLL_TO_TOP_JUMP_INDEX = 10
 private val LINE_BREAKS = Regex("\\s*[\\r\\n]+\\s*")
 
 @Composable
@@ -77,6 +82,10 @@ internal fun GroupList(
     onAction: (GroupsAction) -> Unit,
 ) {
     val listState = rememberLazyListState()
+    OnTabReselected {
+        if (listState.firstVisibleItemIndex > SCROLL_TO_TOP_JUMP_INDEX) listState.scrollToItem(SCROLL_TO_TOP_JUMP_INDEX)
+        listState.animateScrollToItem(0)
+    }
     LoadMoreNearEnd(
         listState = listState,
         canLoadMore = state.canLoadMore && !state.isLoading,
@@ -175,14 +184,28 @@ private fun GroupRow(
                 group.senderName ?: stringResource(Res.string.groups_preview_unknown_sender)
             }
             val label = groupMessageLabel(message)
-            Text(
-                text = if (message.kind == MessageKind.System) label else "$sender: $label",
-                style = MaterialTheme.typography.bodyMedium,
-                fontWeight = if (unread) FontWeight.SemiBold else null,
-                color = if (unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(MetoSpacing.xs),
+            ) {
+                if (message.kind != MessageKind.System) {
+                    val avatarSize = with(LocalDensity.current) { MaterialTheme.typography.bodyMedium.fontSize.toDp() }
+                    MetoAvatar(
+                        imageUrl = group.senderAvatarUrl,
+                        userId = message.senderId.value,
+                        contentDescription = null,
+                        size = avatarSize,
+                    )
+                }
+                Text(
+                    text = if (message.kind == MessageKind.System) label else "$sender: $label",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = if (unread) FontWeight.SemiBold else null,
+                    color = if (unread) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
         }
     }
     Surface(

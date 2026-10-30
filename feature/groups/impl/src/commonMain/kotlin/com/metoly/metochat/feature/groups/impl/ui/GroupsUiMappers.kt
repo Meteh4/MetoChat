@@ -21,6 +21,7 @@ internal fun ConversationPreview.toGroupRowUi(currentUserId: UserId?, now: Insta
         photoPath = groupPhotoPath,
         lastMessage = lastMessage,
         senderName = sender?.let { it.displayName?.takeIf(String::isNotBlank) ?: "@${it.username}" },
+        senderAvatarUrl = sender?.avatarUrl,
         isLastMessageMine = currentUserId != null && lastMessage?.senderId == currentUserId,
         timestamp = MetoDateTimeFormatter.listTimestamp(
             lastMessage?.sentAt ?: lastActivityAt,

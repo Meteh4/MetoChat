@@ -240,6 +240,7 @@ internal class ProfileViewModel(
             val fullName = profile?.displayName ?: user?.displayName
             val (firstName, lastName) = profile.names(fullName)
             ProfileUiState(
+                userId = profile?.id?.value ?: user?.id,
                 username = profile?.username,
                 nickname = profile?.username?.let { "@$it" },
                 fullName = fullName,

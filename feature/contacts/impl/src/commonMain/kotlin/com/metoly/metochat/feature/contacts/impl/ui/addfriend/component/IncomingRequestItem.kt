@@ -47,6 +47,7 @@ internal fun IncomingRequestItem(
     UserTile(
         title = request.requester.displayName,
         avatarUrl = request.requester.avatarUrl,
+        userId = request.requester.id,
         modifier = modifier,
         supportingText = request.requester.handle,
         trailing = {

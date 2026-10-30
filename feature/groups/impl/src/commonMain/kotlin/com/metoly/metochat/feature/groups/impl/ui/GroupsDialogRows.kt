@@ -81,6 +81,7 @@ internal fun GroupFriendSelectionRow(
     UserTile(
         title = friend.title,
         avatarUrl = friend.avatarUrl,
+        userId = friend.id,
         supportingText = friend.handle,
         isOnline = friend.isOnline,
         onClick = {
@@ -115,6 +116,7 @@ internal fun GroupMemberRow(
     UserTile(
         title = member.title,
         avatarUrl = member.avatarUrl,
+        userId = member.id,
         supportingText = member.handle,
         isOnline = if (isCurrentUser) null else member.isOnline,
         onClick = onOpen,

@@ -73,6 +73,7 @@ internal fun MyUsernameTile(me: ContactUi, onCopy: () -> Unit, modifier: Modifie
     UserTile(
         title = me.nickname,
         avatarUrl = me.avatarUrl,
+        userId = me.id,
         modifier = modifier,
         supportingText = stringResource(Res.string.add_friend_me_hint),
         onClick = onCopy,

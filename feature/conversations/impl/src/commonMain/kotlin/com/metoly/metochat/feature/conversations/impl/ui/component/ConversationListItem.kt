@@ -103,6 +103,7 @@ internal fun ConversationListItem(
         {
             MetoAvatar(
                 imageUrl = conversation.avatarUrl,
+                userId = conversation.peerId,
                 contentDescription = null,
                 isOnline = conversation.isOnline,
                 modifier = Modifier.clickable(
@@ -132,6 +133,7 @@ internal fun ConversationListItem(
                 nickname = conversation.nickname,
                 fullName = conversation.fullName,
                 avatarUrl = conversation.avatarUrl,
+                userId = conversation.peerId,
                 isOnline = conversation.isOnline,
                 supportingContent = supportingContent,
                 trailingContent = trailingContent,

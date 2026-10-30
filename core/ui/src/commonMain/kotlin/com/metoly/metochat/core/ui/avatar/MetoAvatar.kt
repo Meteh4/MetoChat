@@ -37,6 +37,20 @@ private const val STATUS_DOT_CENTER_FRACTION = 0.85f
 private val StatusDotGap = 2.dp
 private val MaxStatusDotRadius = 8.dp
 
+// Light, distinct surfaces paired with a dark glyph for contrast in either theme.
+private val PersonAvatarColors = listOf(
+    Color(0xFFF1C6C4), Color(0xFFFFD4AC), Color(0xFFE9D99F), Color(0xFFBDE1C4),
+    Color(0xFFB9DFDF), Color(0xFFC1D9F4), Color(0xFFD6CBF0), Color(0xFFF0C7DC),
+)
+private val PersonAvatarGlyph = Color(0xFF242631)
+
+/** Stable across platforms and sessions; never derive this from a mutable display name. */
+internal fun personAvatarColorIndex(userId: String): Int {
+    var hash = 2166136261u
+    userId.forEach { character -> hash = (hash xor character.code.toUInt()) * 16777619u }
+    return (hash % PersonAvatarColors.size.toUInt()).toInt()
+}
+
 /**
  * Circular user or group avatar (R-IMG-8): the shared component that loads avatar images.
  *
@@ -44,6 +58,7 @@ private val MaxStatusDotRadius = 8.dp
  * [MediaSource.Remote] values use the app's authenticated Coil interceptor; with [isOnline]
  * non-null, a status dot sits on the bottom-end edge inside a transparent ring that is *cut out*
  * of the avatar ([BlendMode.Clear] on an offscreen layer), so it reads well on any background.
+ * [userId] selects a stable placeholder color for people; omit it for groups or unknown users.
  */
 @Composable
 public fun MetoAvatar(
@@ -54,8 +69,12 @@ public fun MetoAvatar(
     isOnline: Boolean? = null,
     imageSource: MediaSource? = null,
     placeholderPainter: Painter? = null,
+    userId: String? = null,
 ) {
     val imageModel: Any? = imageSource ?: imageUrl
+    // Only people with known IDs get a color; group glyphs and loading placeholders stay neutral.
+    val personColor = userId?.takeIf { it.isNotBlank() && placeholderPainter == null }
+        ?.let { PersonAvatarColors[personAvatarColorIndex(it)] }
     Box(
         modifier = modifier
             .size(size)
@@ -65,13 +84,13 @@ public fun MetoAvatar(
             modifier = Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.surfaceVariant),
+                .background(personColor ?: MaterialTheme.colorScheme.surfaceVariant),
             contentAlignment = Alignment.Center,
         ) {
             Icon(
                 painter = placeholderPainter ?: painterResource(MetoIcons.Person),
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = if (personColor != null) PersonAvatarGlyph else MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.fillMaxSize().padding(size * PLACEHOLDER_ICON_FRACTION),
             )
             if (imageModel != null) {

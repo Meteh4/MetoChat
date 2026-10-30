@@ -108,7 +108,7 @@ private fun SelectedFriendChip(
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.xxs),
     ) {
         Box {
-            MetoAvatar(imageUrl = friend.avatarUrl, contentDescription = null, size = MetoSpacing.touchTarget)
+            MetoAvatar(imageUrl = friend.avatarUrl, contentDescription = null, size = MetoSpacing.touchTarget, userId = friend.id)
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)

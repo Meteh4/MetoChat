@@ -35,6 +35,7 @@ public fun UserListItem(
     supportingContent: (@Composable () -> Unit)? = null,
     trailingContent: (@Composable RowScope.() -> Unit)? = null,
     avatar: (@Composable () -> Unit)? = null,
+    userId: String? = null,
 ) {
     Row(
         modifier = modifier.padding(horizontal = MetoSpacing.md, vertical = MetoSpacing.sm),
@@ -44,7 +45,7 @@ public fun UserListItem(
         if (avatar != null) {
             avatar()
         } else {
-            MetoAvatar(imageUrl = avatarUrl, contentDescription = null, isOnline = isOnline)
+            MetoAvatar(imageUrl = avatarUrl, contentDescription = null, isOnline = isOnline, userId = userId)
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(

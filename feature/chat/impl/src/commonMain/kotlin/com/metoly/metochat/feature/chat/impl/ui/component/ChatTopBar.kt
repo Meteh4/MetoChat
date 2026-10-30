@@ -346,6 +346,7 @@ private fun PeerPill(
             } else {
                 MetoAvatar(
                     imageUrl = peer?.avatarUrl,
+                    userId = peer?.userId,
                     contentDescription = null,
                     size = AvatarSize,
                     isOnline = if (peer == null) null else isPeerOnline,

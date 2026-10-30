@@ -41,6 +41,7 @@ internal data class GroupRowUi(
     val photoPath: String? = null,
     val lastMessage: LastMessagePreview? = null,
     val senderName: String? = null,
+    val senderAvatarUrl: String? = null,
     val isLastMessageMine: Boolean = false,
     val timestamp: DateLabel? = null,
 )

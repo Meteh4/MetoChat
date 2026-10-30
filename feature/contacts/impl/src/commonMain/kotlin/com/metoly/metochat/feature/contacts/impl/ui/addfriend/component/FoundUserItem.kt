@@ -48,6 +48,7 @@ internal fun FoundUserItem(
     UserTile(
         title = foundUser.user.displayName,
         avatarUrl = foundUser.user.avatarUrl,
+        userId = foundUser.user.id,
         modifier = modifier,
         supportingText = foundUser.user.handle,
         onClick = onSendRequestClick.takeIf { canSend },

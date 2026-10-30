@@ -11,6 +11,12 @@ import androidx.compose.ui.tooling.preview.Preview
 import com.metoly.metochat.core.designsystem.component.MetoToastState
 import com.metoly.metochat.core.designsystem.theme.MetoChatTheme
 import com.metoly.metochat.core.model.conversation.ConversationRole
+import com.metoly.metochat.core.model.conversation.LastMessagePreview
+import com.metoly.metochat.core.model.message.MessageId
+import com.metoly.metochat.core.model.message.MessageKind
+import com.metoly.metochat.core.model.user.UserId
+import com.metoly.metochat.core.ui.time.DateLabel
+import kotlin.time.Instant
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.toImmutableList
@@ -21,6 +27,15 @@ private val PreviewGroups = persistentListOf(
         title = "Design Circle",
         memberCount = 8,
         unreadCount = 3,
+        senderName = "Riley",
+        lastMessage = LastMessagePreview(
+            id = MessageId("preview-message"),
+            senderId = UserId("riley"),
+            kind = MessageKind.Text,
+            text = "See you tomorrow!",
+            sentAt = Instant.parse("2026-10-08T14:05:00Z"),
+        ),
+        timestamp = DateLabel.Text("14:05"),
     ),
     GroupRowUi(
         id = "weekend-hikers",

@@ -19,7 +19,7 @@ import kotlin.time.Instant
 
 class GroupRowMapperTest {
     private val now = Instant.parse("2026-10-08T14:05:00Z")
-    private val sender = UserProfile(UserId("sender"), "jane", displayName = "Jane")
+    private val sender = UserProfile(UserId("sender"), "jane", displayName = "Jane", avatarUrl = "https://example.com/avatar.jpg")
     private val message = LastMessagePreview(MessageId("message"), sender.id, MessageKind.Text, "Hello", now)
     private val group = ConversationPreview(
         id = ConversationId("group"), peer = null, lastActivityAt = now,
@@ -31,6 +31,7 @@ class GroupRowMapperTest {
     fun mapsSenderAndMessage() {
         val row = group.toGroupRowUi(UserId("viewer"), now)
         assertEquals("Jane", row.senderName)
+        assertEquals(sender.avatarUrl, row.senderAvatarUrl)
         assertEquals(message, row.lastMessage)
         assertFalse(row.isLastMessageMine)
     }
@@ -40,6 +41,7 @@ class GroupRowMapperTest {
         assertTrue(group.toGroupRowUi(sender.id, now).isLastMessageMine)
         val unknown = group.copy(participants = emptyList()).toGroupRowUi(null, now)
         assertNull(unknown.senderName)
+        assertNull(unknown.senderAvatarUrl)
         assertFalse(unknown.isLastMessageMine)
         assertNull(group.copy(lastMessage = null).toGroupRowUi(null, now).lastMessage)
     }
