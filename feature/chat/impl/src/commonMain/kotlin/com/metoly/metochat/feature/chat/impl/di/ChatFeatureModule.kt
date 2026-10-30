@@ -25,6 +25,7 @@ import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerUseCases
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaViewerViewModel
 import com.metoly.metochat.feature.chat.impl.ui.media.gallery.ConversationMediaViewModel
+import com.metoly.metochat.feature.chat.impl.ui.ChatSearchViewModel
 import com.metoly.metochat.feature.chat.impl.ui.starred.StarredMessagesViewModel
 import org.koin.core.module.Module
 import org.koin.core.module.dsl.factoryOf
@@ -54,7 +55,6 @@ val chatFeatureModule: Module = module {
             observeOnlineUsers = get(),
             observeUserPresence = get(),
             loadOlderMessages = get(),
-            searchMessages = get(),
             sendMessage = get(),
             retryMessage = get(),
             discardMessage = get(),
@@ -97,6 +97,13 @@ val chatFeatureModule: Module = module {
             openingCache = get(),
             chatIntents = get(),
             qrCodeScanner = get(),
+        )
+    }
+    viewModel { (conversationId: String) ->
+        ChatSearchViewModel(
+            conversationId = ConversationId(conversationId), observeMessages = get(),
+            observeConversation = get(), searchMessages = get(), decryptMessage = get(),
+            security = get(), openingCache = get(), clock = get(),
         )
     }
     viewModel { (conversationId: String, clientId: String, position: Int) ->
@@ -157,7 +164,6 @@ val chatFeatureModule: Module = module {
             initialConversationId = conversationId?.let(::ConversationId),
             useCases = get(),
             clock = get(),
-            chatIntents = get(),
         )
     }
     viewModel { (conversationId: String) ->

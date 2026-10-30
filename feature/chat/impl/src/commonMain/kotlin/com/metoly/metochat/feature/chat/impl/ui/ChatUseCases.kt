@@ -33,7 +33,6 @@ import com.metoly.metochat.core.domain.message.usecase.ObserveTypingUsersUseCase
 import com.metoly.metochat.core.domain.message.usecase.ReadComposerDraftUseCase
 import com.metoly.metochat.core.domain.message.usecase.RetryMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SaveComposerDraftUseCase
-import com.metoly.metochat.core.domain.message.usecase.SearchMessagesUseCase
 import com.metoly.metochat.core.domain.message.usecase.SendMessageUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageReactionUseCase
 import com.metoly.metochat.core.domain.message.usecase.SetMessageStarUseCase
@@ -54,7 +53,6 @@ internal class ChatUseCases(
     val observeOnlineUsers: ObserveOnlineUsersUseCase,
     val observeUserPresence: ObserveUserPresenceUseCase,
     val loadOlderMessages: LoadOlderMessagesUseCase,
-    val searchMessages: SearchMessagesUseCase,
     val sendMessage: SendMessageUseCase,
     val retryMessage: RetryMessageUseCase,
     val discardMessage: DiscardMessageUseCase,

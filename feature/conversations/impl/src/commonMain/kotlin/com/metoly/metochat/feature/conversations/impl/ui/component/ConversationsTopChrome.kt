@@ -84,8 +84,9 @@ private val ClearIconSize = 18.dp
  * over the list scrolling under them — a title pill and round glass buttons, or, while the list is
  * being searched, a glass search field in the title's place — and under that row the filter chips
  * (R-COMP-54), the list's tabs. The glass is tinted ([MetoGlassDefaults.chromeTint]) and blurs the
- * nearest `LocalMetoBackdropState`; the chrome has no background of its own. The chips are solid
- * `MetoFilterChip`s, not glass: the glass stays the chrome's language alone.
+ * nearest `LocalMetoBackdropState`; the chrome has no background of its own. The chips are
+ * `MetoFilterChip`s: neutral pills at rest, with the bottom bar's selection lens on the chosen
+ * one. Each chip owns its lens' backdrop and never reads the page's (R-COMP-54, ADR 0053).
  *
  * @param isSearching the search bar holds the title row's place.
  * @param filter the filter pill that is chosen.

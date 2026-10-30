@@ -11,6 +11,8 @@ import com.metoly.metochat.core.navigation.Navigator
 import com.metoly.metochat.core.navigation.SceneMetadata
 import com.metoly.metochat.core.domain.widget.PendingMessageJump
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.feature.chat.api.ChatSearchRoute
+import com.metoly.metochat.feature.chat.impl.ui.ChatSearchDestination
 import com.metoly.metochat.feature.chat.api.ChatRoute
 import com.metoly.metochat.feature.chat.api.ContactInfoRoute
 import com.metoly.metochat.feature.chat.api.ConversationMediaRoute
@@ -62,6 +64,7 @@ internal class ChatEntryProviderInstaller(
                     },
                     onOpenLocation = navigator::navigate,
                     onPickLocation = { navigator.navigate(LocationPickerRoute(route.conversationId)) },
+                    onOpenSearch = { navigator.navigate(ChatSearchRoute(route.conversationId)) },
                     onOpenStarred = { navigator.navigate(StarredMessagesRoute) },
                     onOpenContact = { userId -> navigator.navigate(ContactInfoRoute(userId, route.conversationId)) },
                     onOpenGroup = { navigator.navigate(GroupInfoRoute(route.conversationId)) },
@@ -102,6 +105,16 @@ internal class ChatEntryProviderInstaller(
                 },
             )
         }
+        entry<ChatSearchRoute> { route ->
+            ChatSearchDestination(
+                conversationId = route.conversationId,
+                onBack = goBack,
+                onOpenResult = { messageId ->
+                    chatOpenIntents.requestJumpToMessage(ConversationId(route.conversationId), messageId, clock.now())
+                    showConversation(route.conversationId)
+                },
+            )
+        }
         entry<StarredMessagesRoute> {
             StarredMessagesDestination(onBack = goBack, onOpenConversation = showConversation)
         }
@@ -129,7 +142,7 @@ internal class ChatEntryProviderInstaller(
     private fun contactInfoNavigation(navigator: Navigator, showConversation: (String) -> Unit) = ContactInfoNavigation(
         onBack = { navigator.goBack() },
         onOpenConversation = showConversation,
-        onSearchConversation = showConversation,
+        onSearchConversation = { navigator.navigate(ChatSearchRoute(it)) },
         onConversationDeleted = { conversationId ->
             // The chat under this screen is gone with its messages: both are left (without the
             // chat in the stack, only this screen is).

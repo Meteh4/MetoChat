@@ -39,7 +39,6 @@ import com.metoly.metochat.core.model.presence.PresenceVisibility
 import com.metoly.metochat.core.model.user.UserId
 import com.metoly.metochat.core.model.user.UserProfile
 import com.metoly.metochat.core.ui.time.PresenceStatusLabel
-import com.metoly.metochat.feature.chat.impl.ui.ChatOpenIntents
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeConversationRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeFriendRepository
 import com.metoly.metochat.feature.chat.impl.ui.fake.FakeMessageRepository
@@ -221,7 +220,6 @@ class ContactInfoViewModelTest {
             clock = object : Clock {
                 override fun now(): Instant = now
             },
-            chatIntents = ChatOpenIntents(),
         )
     }
 }

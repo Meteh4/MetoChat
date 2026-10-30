@@ -169,20 +169,17 @@ private val PreviewSearchResults = persistentListOf(
 @Preview
 @Composable
 private fun ChatSearchPreview() {
-    ChatPreview(
-        ChatUiState(
-            peer = PreviewPeer,
-            isPeerOnline = true,
-            isLoading = false,
-            items = PreviewItems,
-            search = ChatSearchUi(
-                isActive = true,
-                query = "there",
-                results = PreviewSearchResults,
-                isLoaded = true,
-                hasMore = true,
-            ),
-        ),
-        darkTheme = true,
-    )
+    MetoChatTheme {
+        ChatSearchScreen(ChatSearchUi(query = "there", results = PreviewSearchResults,
+            isLoaded = true, hasMore = true), {}, {}, {})
+    }
+}
+
+@Preview
+@Composable
+private fun ChatEncryptedDeviceSearchPreview() {
+    MetoChatTheme {
+        ChatSearchScreen(ChatSearchUi(isLocal = true, localHistoryLimited = true,
+            query = "there", results = PreviewSearchResults, isLoaded = true), {}, {}, {})
+    }
 }

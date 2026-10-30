@@ -287,14 +287,14 @@ is sent back to the server, written to the database or logged; every failure kee
 wording above. The iOS Notification Service Extension is a separate, later phase. This does not
 change the rule above: `send-push` still sees no plaintext and still attaches no sealed file.
 
-Two features are *turned off* in an encrypted chat rather than degraded, because both hand content
-to the server:
+One feature is *turned off* in an encrypted chat because it hands content to the server, and one
+is moved to the device:
 
 - **Link previews** — unfurling a URL asks the server to fetch it, so the composer offers none and
   clears a preview it already had;
-- **Chat search** — the server matches on `body`, which a sealed row does not have, so the entry is
-  hidden and no query is sent. (A local search over the pages this device holds is a follow-up,
-  §4.)
+- **Chat search** — the server matches on `body`, which a sealed row does not have, so no query is
+  sent to `search_messages`. The menu entry stays available and searches the opened timeline on
+  this device, with its loaded-only scope visible ([ADR 0054](0054-encrypted-chat-device-search.md)).
 
 ### 2.7 Offline-first / Room, and what is plaintext on the device
 
@@ -429,8 +429,8 @@ The chat and the media gallery open sealed rows through one `SealedTimelineOpene
   thread and caches the result in memory. The gallery, the starred list, the edit path and the
   forward path all open sealed rows the same way, so an encrypted chat behaves like any other.
 - Push stays generic and the chat list names a sealed message instead of showing an empty line;
-  search and link previews are switched off in an encrypted chat rather than answered with
-  something the server cannot know (§2.6).
+  link previews are switched off in an encrypted chat, and message search runs on the device
+  rather than asking the server to match ciphertext (§2.6, ADR 0054).
 - Sending in an E2EE conversation can fail (`EncryptionFailed`) where plaintext sending would not
   have: polls, and a peer that has not published a key yet.
 - Media in an E2EE conversation costs one download per file per device before it renders: the
@@ -447,6 +447,7 @@ The chat and the media gallery open sealed rows through one `SealedTimelineOpene
   sketched in `20261112120000_e2ee_group_sessions.sql` is applied and **inert** — no client code
   writes to it, no grants beyond the RPCs — and the migration header says so. Either the feature
   lands, or those tables are dropped in a migration of their own.
-- **Searching an encrypted chat on the device**: the decrypted timeline is already in memory, so a
-  local search over the stored pages is the honest version of the server-side one.
+- **Full-history encrypted search**: the current device search covers the opened timeline only
+  (ADR 0054). Searching older history without sending the query to the server would need a
+  device-side ciphertext scan/index and a clear cost/coverage contract.
 - **Security sign-off** by security-architect and security-appsec-engineer before merge to `main`.
