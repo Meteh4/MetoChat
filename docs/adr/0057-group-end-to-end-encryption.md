@@ -1,0 +1,62 @@
+# ADR 0057: Group end-to-end encryption rollout
+
+## Status
+
+Proposed; **not implemented or enabled**. The current group sender-key SQL is inert and does not
+provide group encryption. Do not display an encrypted-group indicator or block legacy group
+messages until the whole protocol and cutover have passed security and integration tests.
+
+## Product decision
+
+Encrypt new content in existing groups as well as newly created groups. Existing plaintext history
+remains plaintext and readable; it is not retroactively encrypted. The cutover must be visible and
+new messages must never silently fall back to plaintext. Old clients must update: after the cutover
+the server must reject their plaintext sends instead of creating a mixed-security conversation.
+The existing direct-chat protocol and legacy plaintext history must remain readable.
+
+## Required design
+
+Each group membership change advances a monotonically increasing epoch. Each sender creates a
+fresh, cryptographically random sender key for every epoch and distributes it only to the current
+members, using an authenticated pairwise envelope for each recipient, including the sender. The
+envelope binds group, epoch, sender, recipient and recipient key fingerprint inside the ciphertext;
+`GroupSenderKeyEnvelopeCodec` is only this building block, not the completed group protocol. The
+caller must source keys from authenticated and pinned identities, validate membership, verify
+sender keys, persist keys securely, and encrypt each message and attachment with a reviewed
+construction. It must refuse to send if any required member key is missing or untrusted.
+
+Membership changes and message acceptance must be serialized on the server: after removal commits,
+a message sealed against the preceding epoch must fail and be retried only after the sender has
+obtained the new membership and rotated its key. This prevents accidental use of an old key under
+normal server operation. A removed member retains any plaintext, attachments and old keys already
+received, so past access cannot be revoked. A newly added member must not receive previous epochs'
+keys automatically; any historical access policy requires an explicit separate design.
+
+The currently deployed `group_sender_keys` scaffold publishes only public key material and does not
+implement secret delivery, atomic membership rotation or message encryption. Do not enable it as
+if it did. New migrations must add authenticated deliveries, enforce current-epoch writes, and
+handle retries/idempotency without exposing group keys or plaintext. Rollout and minimum-client
+version enforcement need an atomic, recoverable cutover across existing groups. Linked devices
+share an account identity as in ADR 0052; restores, key changes, unknown/offline members and
+recipient verification need explicit failure/recovery flows.
+
+Text, replies, edits, locations, stickers, attachments, previews, local search, rich notifications,
+forwards, deletions and polls must be audited. File bytes and file keys must be protected before
+upload. Group polls need independently authenticated encrypted ballots and local counts; the
+currently proposed direct-only poll migration is not group support. Until a content type is
+implemented securely, refuse it visibly instead of using the plaintext API. No UI may claim that an
+entire group is encrypted before these paths and the server's downgrade protection are in place.
+
+## Security boundaries and verification
+
+The service still sees membership, routing and timing. A malicious server can withhold or replay
+messages, deliveries or membership state and can equivocate about membership without a transparency
+mechanism; epoch checks alone cannot prevent this. As with ADR 0048, do not claim Signal/WhatsApp
+protocol equivalence, forward secrecy or post-compromise recovery without independently reviewed
+protocols that actually provide them.
+
+Before rollout, run cross-platform tests for concurrent sends and removals, adds, offline/reconnect,
+missing and changed member keys, malicious/replayed/rebound deliveries, direct and group poll
+regressions, files, deletion, account switching, linked devices and old-client downgrade attempts.
+Test migrations and RLS on an isolated project, then perform two-or-more-device end-to-end tests and
+obtain security review. A database schema parse is not a substitute for these checks.
