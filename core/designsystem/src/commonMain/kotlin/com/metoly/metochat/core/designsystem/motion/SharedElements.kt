@@ -3,7 +3,6 @@
 package com.metoly.metochat.core.designsystem.motion
 
 import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -16,7 +15,7 @@ import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 
 /**
  * The layout that lets one destination hand an element to the next — the shell owns it, because the
- * shell is the only thing above every destination: [SharedTransitionLayout] around the nav host.
+ * shell is the only thing above every destination: [androidx.compose.animation.SharedTransitionLayout] around the nav host.
  *
  * `null` outside one (a preview, a test, a screen drawn on its own): [metoSharedElement] then does
  * nothing and the destinations swap the way they did before.
@@ -50,7 +49,7 @@ public val LocalMetoSharedElements: ProvidableCompositionLocal<MetoSharedElement
  * keeps the whole picture — a container transform, the one pattern M3 reserves for a hero moment
  * (m3.material.io: card → detail, used sparingly).
  *
- * Nothing happens without [key], without a [SharedTransitionLayout] above the destination, or under
+ * Nothing happens without [key], without a `SharedTransitionLayout` above the destination, or under
  * reduce motion — there the two screens simply cross over, which is the same information without
  * the journey (R-MOT-8).
  */
