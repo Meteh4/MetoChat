@@ -162,7 +162,7 @@ internal fun ProfileDataExportSheetContent(
         ) {
             MetoIconDisc(
                 icon = MetoIcons.Download,
-                tint = MetoSettingColors.DataExport,
+                tint = MetoSettingColors.Profile,
             )
             ProfileSheetHeader(
                 title = stringResource(Res.string.profile_data_export_title),
@@ -232,7 +232,7 @@ internal fun ProfileDataExportSheetContent(
             MetoSettingTile(
                 title = stringResource(Res.string.profile_data_export_delivery_in_app_title),
                 icon = MetoIcons.Download,
-                tint = MetoSettingColors.DataExport,
+                tint = MetoSettingColors.Profile,
                 supportingText = stringResource(Res.string.profile_data_export_delivery_in_app_subtitle),
                 enabled = optionsEnabled,
                 selected = inAppSelected,
@@ -244,7 +244,7 @@ internal fun ProfileDataExportSheetContent(
             MetoSettingTile(
                 title = stringResource(Res.string.profile_data_export_delivery_email_title),
                 icon = MetoIcons.Mail,
-                tint = MetoSettingColors.DataExport,
+                tint = MetoSettingColors.Profile,
                 supportingText = stringResource(Res.string.profile_data_export_delivery_email_subtitle),
                 enabled = optionsEnabled,
                 selected = emailSelected,
@@ -319,7 +319,7 @@ private fun DataExportJobStatusCard(
                         -> CircularProgressIndicator(
                             modifier = Modifier.size(20.dp),
                             strokeWidth = 2.5.dp,
-                            color = MetoSettingColors.DataExport,
+                            color = MetoSettingColors.Profile,
                         )
                         DataExportStatus.READY -> Icon(
                             painter = painterResource(MetoIcons.CheckCircle),
@@ -461,7 +461,7 @@ private fun IncludedDataRow(
         Icon(
             painter = painterResource(icon),
             contentDescription = null,
-            tint = MetoSettingColors.DataExport,
+            tint = MetoSettingColors.Profile,
             modifier = Modifier.size(18.dp),
         )
         Text(
