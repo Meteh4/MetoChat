@@ -2,10 +2,57 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.component
 
+import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageBodyUi
+import com.metoly.metochat.feature.chat.impl.ui.model.MessageItemUi
 import kotlin.test.Test
 import kotlin.test.assertEquals
 
 class MessageArrivalsTest {
+
+    private fun message(key: String, isMine: Boolean = false) = MessageItemUi(
+        key = key,
+        clientId = key,
+        body = MessageBodyUi.Text("hello"),
+        time = "12:00",
+        isMine = isMine,
+        status = null,
+        isFirstInGroup = true,
+        isLastInGroup = true,
+    )
+
+    private fun rows(vararg keys: String): List<ChatItemUi> = keys.map { message(it) }
+
+    @Test
+    fun atTheNewestEdgeNothingIsUnseen() {
+        assertEquals(0, unseenMessageCount(rows("a", "b"), isScrolledUp = false, anchorKey = "a"))
+    }
+
+    @Test
+    fun everyMessageNewerThanTheAnchorCounts() {
+        // The anchor is the newest row the reader had at the bottom; the list is newest-first, so
+        // everything above it arrived while they were away.
+        assertEquals(2, unseenMessageCount(rows("c", "b", "a", "z"), isScrolledUp = true, anchorKey = "a"))
+    }
+
+    @Test
+    fun aMissingAnchorReportsNothingRatherThanTheWholeList() {
+        // The anchor was deleted: there is no boundary left, and counting everything would call
+        // the history "new".
+        assertEquals(0, unseenMessageCount(rows("c", "b", "a"), isScrolledUp = true, anchorKey = "gone"))
+        assertEquals(0, unseenMessageCount(rows("c", "b", "a"), isScrolledUp = true, anchorKey = null))
+    }
+
+    @Test
+    fun aMessageSentFromAnotherDeviceCountsToo() {
+        val items = listOf(message("b", isMine = true), message("a"))
+        assertEquals(1, unseenMessageCount(items, isScrolledUp = true, anchorKey = "a"))
+    }
+
+    @Test
+    fun theNewestRowItselfIsNotUnseen() {
+        assertEquals(0, unseenMessageCount(rows("a", "b", "c"), isScrolledUp = true, anchorKey = "a"))
+    }
 
     @Test
     fun whenTheConversationFirstOpensNothingArrives() {

@@ -3,8 +3,8 @@
 
 - **Date:** 2026-10-30
 - **Scope:** the message list, its bubbles, the composer, the media viewer and the chat's chrome.
-- **Status:** P1, P2 and P4 are implemented in this branch (see *What landed*); everything else is
-  still a proposal, and each item names the file it would touch.
+- **Status:** P1, P2, P4 and the badge half of P9 are implemented in this branch (see *What
+  landed*); everything else is still a proposal, and each item names the file it would touch.
 - **Method:** the chat's existing motion was audited first, then compared against Material 3's
   motion physics, Apple's HIG motion guidance, WCAG 2.2.2 / 2.3.3 and NN/g's frequency test. What
   follows is what survived.
@@ -40,9 +40,11 @@ So the gap is **not** "add animation". Three real gaps:
 | P1 | A reaction chip fades in instead of popping; a delivery tick crossfades instead of scaling; the starred/edited labels fade instead of widening the meta row. | `ReactionChips.kt`, `BubbleParts.kt` |
 | P2 | The typing dots are drawn at rest under reduce motion — the chat's only perpetual animation is now stoppable (WCAG 2.2.2). | `TypingIndicator.kt` |
 | P4 | An own message enters from the end edge (12 dp out, 12 dp down, 0.96 → 1, growing from that corner); a peer's enters from the start with no scale. Both mirrored in RTL, both fade-only under reduce motion. | `MessageList.kt`, `MessageArrivals.kt` |
+| P9 | The jump-to-latest button wears the number of messages that arrived while the reader was away; the count rolls over as more arrive, and the button's description says the number aloud. The "new messages" divider is still open. | `ChatScreen.kt`, `MessageArrivals.kt` |
 | — | Rules **R-MOT-8** (the gate) and **R-MOT-9** (directional entrances) added; R-MOT-7 now states its reduced form. | `PROJECT_RULES.md` |
 
-A unit test pins the dissolve's ends (`theReducedBurstStartsAsTheBubbleAndFadesOut`). The sandbox has
+Unit tests pin the dissolve's ends (`theReducedBurstStartsAsTheBubbleAndFadesOut`) and the unread
+count's boundaries (`unseenMessageCount`, in `MessageArrivalsTest`). The sandbox has
 no Kotlin toolchain and no reachable Gradle distribution, so none of this was compiled here — the
 edits are checked by hand (brace balance, imports, symbol references) and the pure curves by the
 test that ships with them.
@@ -178,18 +180,22 @@ targets for a chat bubble.
 
 ## Tier 3 — Attention and progress
 
-### P9 — An unread pill, with a number that rolls
+### P9 — An unread count, with a number that rolls
 
-- **Today:** `ScrollToBottomButton` scales in when the list is away from the newest edge; it
-  shows no count and there is no divider for where reading stopped.
-- **Proposal:** turn the button into the unread pill when there are unseen messages: a small
-  count (reusing `ReactionChips`' `AnimatedContent` count-roll), a press that returns to the
-  newest edge, and a one-line "new messages" divider at the first unread row (expand + fade,
-  `fastSpatialSpec`). Entrance is a slide from under the top bar, not a bounce.
+- **Before:** `ScrollToBottomButton` scaled in when the list was away from the newest edge; it said
+  nothing about how much had arrived, and there was no divider for where reading stopped.
+- **Shipped:** the button now wears the count of messages newer than the last row the reader had at
+  the bottom — frozen while they are away, following the list while they are at the newest edge, so
+  the auto-scroll that follows a new message never leaves a count behind (`unseenMessageCount`,
+  pure and tested). The disc grows out of the button's corner and the number rolls upwards as more
+  arrive (the same `AnimatedContent` count-roll `ReactionChips` uses), and the button's own
+  description becomes "Jump to the latest message, N new messages", so the badge is not read twice.
+- **Still open:** the one-line divider at the first unread row — it needs a row in the chat's item
+  model, which is a domain-shaped change rather than a motion one.
 - **Why:** this is the only place in a chat where grabbing attention is the *point* — the user
-  explicitly left the newest edge. Everywhere else motion should stay quiet.
-- **Reduce motion:** fade; the count changes without rolling.
-- **Where:** `ChatScreen.kt` (floating action slot), `MessageList.kt` (divider item).
+  explicitly left the newest edge. Everywhere else motion stays quiet.
+- **Reduce motion:** the badge and the rolling number are fades (R-MOT-8).
+- **Where:** `ChatScreen.kt` (`ScrollToBottomButton`, `NewMessageBadge`), `MessageArrivals.kt`.
 
 ### P10 — Progress that is honest about time
 
@@ -255,7 +261,7 @@ The research is as useful for what it rules out:
 | 2 | P2 typing loop obeys the gate — **done** | S | accessibility | P1 |
 | 3 | P4 directional arrivals — **done** | S | "feels sent" | P1 |
 | 4 | P6 reaction from the tapped emoji (the reduce-motion half is done) | M | continuity | — |
-| 5 | P9 unread pill + divider | M | attention | — |
+| 5 | P9 unread count on the jump button — **done** (divider still open) | M | attention | — |
 | 6 | P7 cancel flight | M | continuity | P1, burst layer |
 | 7 | P10 upload honesty | M | trust | — |
 | 8 | P11 photo resolve | S | every conversation | decode state |
