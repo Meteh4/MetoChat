@@ -5,6 +5,7 @@ package com.metoly.metochat.feature.profile.impl.ui
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,7 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.SheetValue
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -30,16 +30,20 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.metoly.metochat.core.designsystem.component.MetoGlassModalBottomSheet
+import com.metoly.metochat.core.designsystem.component.MetoGlassSurface
 import com.metoly.metochat.core.designsystem.component.MetoIconDisc
 import com.metoly.metochat.core.designsystem.component.MetoPrimaryButton
 import com.metoly.metochat.core.designsystem.component.MetoRadioButton
@@ -63,6 +67,10 @@ import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_de
 import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_delivery_in_app_title
 import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_delivery_section
 import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_description
+import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_details_collapsed
+import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_details_expanded
+import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_hero_subtitle
+import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_included_summary
 import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_download_action
 import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_downloading_action
 import com.metoly.metochat.feature.profile.impl.resources.profile_data_export_expires_at
@@ -156,26 +164,7 @@ internal fun ProfileDataExportSheetContent(
         modifier = modifier,
         verticalArrangement = Arrangement.spacedBy(MetoSpacing.md),
     ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
-        ) {
-            MetoIconDisc(
-                icon = MetoIcons.Download,
-                tint = MetoSettingColors.Profile,
-            )
-            ProfileSheetHeader(
-                title = stringResource(Res.string.profile_data_export_title),
-                subtitle = stringResource(Res.string.profile_data_export_privacy_caption),
-                modifier = Modifier.weight(1f),
-            )
-        }
-
-        Text(
-            text = stringResource(Res.string.profile_data_export_description),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
+        DataExportHero()
 
         if (latestJob != null) {
             DataExportJobStatusCard(
@@ -189,37 +178,10 @@ internal fun ProfileDataExportSheetContent(
             )
         }
 
-        Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.xs)) {
-            MetoSectionCaption(title = stringResource(Res.string.profile_data_export_included_section))
-            DataExportGlassCard {
-                Column(
-                    modifier = Modifier.padding(MetoSpacing.md),
-                    verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
-                ) {
-                    IncludedDataRow(
-                        icon = MetoIcons.Person,
-                        text = stringResource(Res.string.profile_data_export_included_profile),
-                    )
-                    IncludedDataRow(
-                        icon = MetoIcons.Groups,
-                        text = stringResource(Res.string.profile_data_export_included_social),
-                    )
-                    IncludedDataRow(
-                        icon = MetoIcons.ChatBubble,
-                        text = stringResource(Res.string.profile_data_export_included_messages),
-                    )
-                    IncludedDataRow(
-                        icon = MetoIcons.Description,
-                        text = stringResource(Res.string.profile_data_export_included_media),
-                    )
-                }
-            }
-        }
-
         val nextAllowedAt = latestJob?.nextAllowedRequestAt
         val isRateLimited = nextAllowedAt != null && nextAllowedAt > now && latestJob.status != DataExportStatus.FAILED
         val hasActiveJob = latestJob?.isActive == true
-        val optionsEnabled = !sheet.isRequesting && !hasActiveJob
+        val optionsEnabled = !sheet.isRequesting && !sheet.isDownloading && !sheet.isRefreshing && !hasActiveJob
 
         Column(
             modifier = Modifier
@@ -275,10 +237,100 @@ internal fun ProfileDataExportSheetContent(
                 },
             ),
             onClick = { onAction(ProfileAction.SubmitDataExportRequest) },
-            enabled = !sheet.isRequesting && !hasActiveJob && !isRateLimited,
+            enabled = !sheet.isRequesting && !sheet.isDownloading && !sheet.isRefreshing && !hasActiveJob && !isRateLimited,
             loading = sheet.isRequesting,
         )
+        DataExportIncludedSection()
         Spacer(Modifier.height(MetoSpacing.lg))
+    }
+}
+
+/** A short orientation followed by the archive and expiry details, kept together as one card. */
+@Composable
+private fun DataExportHero() {
+    Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.md)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md),
+        ) {
+            MetoIconDisc(icon = MetoIcons.Download, tint = MetoSettingColors.Profile, size = MetoSpacing.floatingActionButtonSize)
+            ProfileSheetHeader(
+                title = stringResource(Res.string.profile_data_export_title),
+                subtitle = stringResource(Res.string.profile_data_export_hero_subtitle),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        MetoGlassSurface(
+            modifier = Modifier.fillMaxWidth(),
+            tint = MetoSettingColors.Profile.copy(alpha = 0.07f),
+        ) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(MetoSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(MetoSpacing.md),
+            ) {
+                Text(
+                    text = stringResource(Res.string.profile_data_export_description),
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurface,
+                )
+                Row(
+                    verticalAlignment = Alignment.Top,
+                    horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+                ) {
+                    Icon(
+                        painter = painterResource(MetoIcons.Schedule),
+                        contentDescription = null,
+                        tint = MetoSettingColors.Profile,
+                        modifier = Modifier.size(MetoSpacing.lg),
+                    )
+                    Text(
+                        text = stringResource(Res.string.profile_data_export_privacy_caption),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
+        }
+    }
+}
+
+/** The four full scope descriptions remain available without pushing the primary action away. */
+@Composable
+private fun DataExportIncludedSection() {
+    var expanded by rememberSaveable { mutableStateOf(false) }
+    val expandedLabel = stringResource(
+        if (expanded) Res.string.profile_data_export_details_expanded else Res.string.profile_data_export_details_collapsed,
+    )
+    Column(verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm)) {
+        MetoSettingTile(
+            title = stringResource(Res.string.profile_data_export_included_section),
+            supportingText = stringResource(Res.string.profile_data_export_included_summary),
+            icon = MetoIcons.Description,
+            tint = MetoSettingColors.Profile,
+            onClick = { expanded = !expanded },
+            modifier = Modifier.semantics { stateDescription = expandedLabel },
+            trailing = {
+                Icon(
+                    painter = painterResource(MetoIcons.KeyboardArrowDown),
+                    contentDescription = null,
+                    modifier = Modifier.size(MetoSpacing.xl).graphicsLayer { rotationZ = if (expanded) 180f else 0f },
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            },
+        )
+        AnimatedVisibility(visible = expanded) {
+            DataExportGlassCard {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(MetoSpacing.lg),
+                    verticalArrangement = Arrangement.spacedBy(MetoSpacing.md),
+                ) {
+                    IncludedDataRow(MetoIcons.Person, stringResource(Res.string.profile_data_export_included_profile))
+                    IncludedDataRow(MetoIcons.Groups, stringResource(Res.string.profile_data_export_included_social))
+                    IncludedDataRow(MetoIcons.ChatBubble, stringResource(Res.string.profile_data_export_included_messages))
+                    IncludedDataRow(MetoIcons.Description, stringResource(Res.string.profile_data_export_included_media))
+                }
+            }
+        }
     }
 }
 
@@ -303,8 +355,8 @@ private fun DataExportJobStatusCard(
         MetoSectionCaption(title = stringResource(Res.string.profile_data_export_status_section))
         DataExportGlassCard {
             Column(
-                modifier = Modifier.padding(MetoSpacing.md),
-                verticalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
+                modifier = Modifier.fillMaxWidth().padding(MetoSpacing.lg),
+                verticalArrangement = Arrangement.spacedBy(MetoSpacing.md),
             ) {
                 Row(
                     modifier = Modifier.semantics(mergeDescendants = true) {
@@ -314,30 +366,30 @@ private fun DataExportJobStatusCard(
                     horizontalArrangement = Arrangement.spacedBy(MetoSpacing.sm),
                 ) {
                     when (effectiveStatus) {
-                        DataExportStatus.PENDING,
-                        DataExportStatus.PROCESSING,
-                        -> CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            strokeWidth = 2.5.dp,
-                            color = MetoSettingColors.Profile,
-                        )
-                        DataExportStatus.READY -> Icon(
-                            painter = painterResource(MetoIcons.CheckCircle),
-                            contentDescription = null,
+                        DataExportStatus.PENDING, DataExportStatus.PROCESSING -> Box(
+                            modifier = Modifier.size(MetoSpacing.touchTarget),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(MetoSpacing.xl),
+                                strokeWidth = 2.5.dp,
+                                color = MetoSettingColors.Profile,
+                            )
+                        }
+                        DataExportStatus.READY -> MetoIconDisc(
+                            icon = MetoIcons.CheckCircle,
                             tint = MetoSettingColors.Members,
-                            modifier = Modifier.size(20.dp),
+                            size = MetoSpacing.touchTarget,
                         )
-                        DataExportStatus.EXPIRED -> Icon(
-                            painter = painterResource(MetoIcons.Schedule),
-                            contentDescription = null,
+                        DataExportStatus.EXPIRED -> MetoIconDisc(
+                            icon = MetoIcons.Schedule,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp),
+                            size = MetoSpacing.touchTarget,
                         )
-                        DataExportStatus.FAILED -> Icon(
-                            painter = painterResource(MetoIcons.Error),
-                            contentDescription = null,
+                        DataExportStatus.FAILED -> MetoIconDisc(
+                            icon = MetoIcons.Error,
                             tint = MaterialTheme.colorScheme.error,
-                            modifier = Modifier.size(20.dp),
+                            size = MetoSpacing.touchTarget,
                         )
                     }
                     Text(
@@ -435,16 +487,12 @@ private fun DataExportJobStatusCard(
 private fun DataExportGlassCard(
     content: @Composable () -> Unit,
 ) {
-    Surface(
-        shape = MaterialTheme.shapes.large,
-        color = MaterialTheme.colorScheme.surfaceContainerLow,
-        modifier = Modifier
-            .fillMaxWidth()
-            .border(
-                width = MetoBorder.width,
-                color = MetoBorder.color,
-                shape = MaterialTheme.shapes.large,
-            ),
+    MetoGlassSurface(
+        modifier = Modifier.fillMaxWidth().border(
+            width = MetoBorder.width,
+            color = MetoBorder.color,
+            shape = MaterialTheme.shapes.large,
+        ),
         content = content,
     )
 }
