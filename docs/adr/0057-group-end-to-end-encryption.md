@@ -111,10 +111,14 @@ Rollout state: every group in the project is enabled, so a client that cannot se
 fails visibly and must be updated. A membership event stays exempt from the guard — the server
 already owns the member list, and sealing it would need a key from the member who was just removed.
 
+Media in a group takes the same path as a direct sealed chat: the file is uploaded as ciphertext
+and the key that opens it travels inside the sealed content, so a caption is never private while the
+photo beside it is readable by the server.
+
 What is still missing before any group may be called encrypted: a group poll is refused (its ballot
 has no group design yet), the chat-list preview of a group shows the generic "encrypted message"
-label (the list RPC carries a preview only for direct chats), and search, notifications and the UI
-have no group path, `message_details` does not expose the signature/epoch columns (previews stay generic),
+label (the list RPC carries a preview only for direct chats), and search and notifications have no
+group path, `message_details` does not expose the signature/epoch columns (previews stay generic),
 and the repository-level group send has no automated test yet. The switch itself is
 `set_group_e2ee_enabled(group, enabled)` — callable only by the service role, so an app cannot opt a
 group in; it returns the previous value and rotates the key epoch only when the value actually

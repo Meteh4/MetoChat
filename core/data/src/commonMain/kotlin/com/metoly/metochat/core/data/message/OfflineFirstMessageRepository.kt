@@ -489,14 +489,17 @@ internal class OfflineFirstMessageRepository(
         }
     }
 
+    /** Whether this app seals sends to [conversationId] with a group epoch key (ADR 0057). */
+    private suspend fun groupSendsSealed(conversationId: ConversationId): Boolean =
+        groupGate != null && groupSession != null && groupGate.isEnabled(conversationId.value)
+
     /**
      * Whether a send to [conversationId] would be sealed: an E2EE direct chat, or a group the server
      * has switched on (ADR 0057). Used by the actions that would otherwise ask the server to write
      * the row itself — a forward must re-send through the sealed path instead of copying.
      */
     override suspend fun requiresSealedSend(conversationId: ConversationId): Boolean =
-        e2ee.stateFor(conversationId).isE2ee ||
-            (groupGate != null && groupSession != null && groupGate.isEnabled(conversationId.value))
+        e2ee.stateFor(conversationId).isE2ee || groupSendsSealed(conversationId)
 
     /**
      * The peer keys [conversationId] is pinned to (ADR 0048). Empty for a plaintext conversation.
@@ -1052,7 +1055,10 @@ internal class OfflineFirstMessageRepository(
         val plan = initial.plan ?: prepare(store, clientId, initial.draft) ?: return
         // Resolved from local state only (a pinned peer key or a chat created as E2EE), so it works
         // offline: an encrypted conversation must not upload a plain file and then fail the seal.
-        val sealed = e2ee.isEndToEnd(store.conversationId)
+        // A group the server has switched on takes the same path: its files are sealed with a key
+        // that travels inside the sealed content (ADR 0057), so a caption is not private while the
+        // photo next to it is readable by the server.
+        val sealed = e2ee.isEndToEnd(store.conversationId) || groupSendsSealed(store.conversationId)
         repeat(MAX_COMMIT_ATTEMPTS) { attempt ->
             upload(store, clientId, plan, sealed)
             try {
