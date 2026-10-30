@@ -103,6 +103,15 @@ internal object RemoteErrorCodes {
     /** Device-link request has already been completed or consumed (EE013). */
     const val E2EE_DEVICE_LINK_CONSUMED: String = "EE013"
 
+    /** Group-key publication must refresh membership and regenerate keys (EG011). */
+    const val GROUP_E2EE_STALE_EPOCH: String = "EG011"
+
+    /** This sender/epoch already has an immutable, different key batch (EG012). */
+    const val GROUP_E2EE_ALREADY_PUBLISHED: String = "EG012"
+
+    /** A group E2EE RPC was called without a session (EG401). */
+    const val GROUP_E2EE_NOT_AUTHENTICATED: String = "EG401"
+
     /** An E2EE RPC was called without a session (EE401). */
     const val E2EE_NOT_AUTHENTICATED: String = "EE401"
 }

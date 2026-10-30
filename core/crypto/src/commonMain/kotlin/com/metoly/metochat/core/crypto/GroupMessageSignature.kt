@@ -17,7 +17,7 @@ public data class GroupMessageSignatureContext(
     val clientId: String,
 )
 
-/** An independent group signing key; its private half must never leave the sender's device. */
+/** An independent group signing key; its private half may travel only in a self-addressed encrypted envelope. */
 public class GroupSigningKeyPair(public val publicKey: String, public val privateKey: String)
 
 /**
@@ -37,6 +37,21 @@ public class GroupMessageSignature {
             publicKey = Bytes.encode(pair.publicKey.encodeToByteArrayBlocking(EC.PublicKey.Format.DER)),
             privateKey = Bytes.encode(pair.privateKey.encodeToByteArrayBlocking(EC.PrivateKey.Format.DER)),
         )
+    }
+
+    /** Validates a recovered private/public signing pair without exposing a reusable signature. */
+    public fun isKeyPair(privateKey: String, publicKey: String): Boolean {
+        if (privateKey.isBlank() || privateKey.length > MAX_KEY_CHARS || publicKey.isBlank() || publicKey.length > MAX_KEY_CHARS) return false
+        return runCatching {
+            val private = ecdsa.privateKeyDecoder(EC.Curve.P256)
+                .decodeFromByteArrayBlocking(EC.PrivateKey.Format.DER, Bytes.decode(privateKey))
+            val public = ecdsa.publicKeyDecoder(EC.Curve.P256)
+                .decodeFromByteArrayBlocking(EC.PublicKey.Format.DER, Bytes.decode(publicKey))
+            // This unframed, domain-separated input cannot be interpreted as a group message.
+            val challenge = KEY_CHECK_DOMAIN.encodeToByteArray()
+            val signature = private.signatureGenerator(SHA256, ECDSA.SignatureFormat.DER).generateSignatureBlocking(challenge)
+            public.signatureVerifier(SHA256, ECDSA.SignatureFormat.DER).tryVerifySignatureBlocking(challenge, signature)
+        }.getOrDefault(false)
     }
 
     /** Signs ciphertext and context, or returns null for malformed inputs. */
@@ -76,6 +91,7 @@ public class GroupMessageSignature {
 
     private companion object {
         const val DOMAIN = "MetoChat group message signature v1"
+        const val KEY_CHECK_DOMAIN = "MetoChat group signing key validation v1"
         const val MAX_ID_CHARS = 128
         const val MAX_CIPHERTEXT_CHARS = 65535
         const val MAX_NONCE_CHARS = 256

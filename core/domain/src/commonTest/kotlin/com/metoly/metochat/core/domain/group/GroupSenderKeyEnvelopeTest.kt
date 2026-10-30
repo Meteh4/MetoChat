@@ -32,6 +32,9 @@ class GroupSenderKeyEnvelopeTest {
         val opened = assertNotNull(reader.open(envelope, context, aliceKey))
         assertContentEquals(key, opened.encryptionKey)
         assertEquals(signingKey.publicKey, opened.signingPublicKey)
+        assertNull(opened.signingPrivateKey)
+        assertNull(GroupSenderKeyEnvelopeCodec(alice).seal(context,
+            GroupSenderKeyMaterial(key, signingKey.publicKey, signingKey.privateKey), bobKey))
         val signatures = GroupMessageSignature()
         val messageContext = GroupMessageSignatureContext("group", 1, "alice", "message")
         val signature = assertNotNull(signatures.sign(messageContext, "ciphertext", "nonce", signingKey.privateKey))
@@ -61,15 +64,26 @@ class GroupSenderKeyEnvelopeTest {
         val codec = GroupSenderKeyEnvelopeCodec(alice)
         val context = GroupSenderKeyContext("group", 1, "alice", "alice")
         val ownKey = alice.identityOrNull()!!.publicKey
-        val signingKey = GroupMessageSignature().generateKeyPair().publicKey
-        assertNull(codec.seal(context, GroupSenderKeyMaterial(ByteArray(31), signingKey), ownKey))
-        assertNull(codec.seal(context, GroupSenderKeyMaterial(ByteArray(32), ""), ownKey))
-        assertNull(codec.seal(context.copy(epoch = 0), GroupSenderKeyMaterial(ByteArray(32), signingKey), ownKey))
-        assertNull(codec.seal(context.copy(groupId = ""), GroupSenderKeyMaterial(ByteArray(32), signingKey), ownKey))
+        val signing = GroupMessageSignature().generateKeyPair()
         val key = ByteArray(32) { 7 }
-        val self = assertNotNull(codec.seal(context, GroupSenderKeyMaterial(key, signingKey), ownKey))
+        val material = GroupSenderKeyMaterial(key, signing.publicKey, signing.privateKey)
+        assertNull(codec.seal(context, GroupSenderKeyMaterial(ByteArray(31), signing.publicKey, signing.privateKey), ownKey))
+        assertNull(codec.seal(context, GroupSenderKeyMaterial(key, "", signing.privateKey), ownKey))
+        assertNull(codec.seal(context, GroupSenderKeyMaterial(key, signing.publicKey), ownKey))
+        assertNull(codec.seal(context, GroupSenderKeyMaterial(key, signing.publicKey, GroupMessageSignature().generateKeyPair().privateKey), ownKey))
+        assertNull(codec.seal(context.copy(epoch = 0), material, ownKey))
+        assertNull(codec.seal(context.copy(groupId = ""), material, ownKey))
+        val other = CryptoPlatform().also { it.ensureIdentity() }
+        assertNull(codec.seal(context, material, other.identityOrNull()!!.publicKey))
+        val self = assertNotNull(codec.seal(context, material, ownKey))
         val opened = assertNotNull(codec.open(self, context, ownKey))
         assertContentEquals(key, opened.encryptionKey)
-        assertEquals(signingKey, opened.signingPublicKey)
+        assertEquals(signing.publicKey, opened.signingPublicKey)
+        assertEquals(signing.privateKey, opened.signingPrivateKey)
+        assertNull(GroupSenderKeyEnvelopeCodec(other).open(self, context, ownKey))
+        val linked = CryptoPlatform().also { it.importKeyBundleAsLinkedDevice(alice.exportKeyBundle()) }
+        val recovered = assertNotNull(GroupSenderKeyEnvelopeCodec(linked).open(self, context, ownKey))
+        assertEquals(signing.privateKey, recovered.signingPrivateKey)
+        assertContentEquals(key, recovered.encryptionKey)
     }
 }

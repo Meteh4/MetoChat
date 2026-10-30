@@ -34,7 +34,10 @@ A message-only shared MAC must never be presented as sender authentication. The 
 `GroupMessageCipher` combines authenticated encryption with the separate P-256 signing key in
 `GroupMessageSignature`; the signature and ciphertext are bound to the group, epoch, sender and
 client message ID. The key distribution envelope carries the signing public key alongside the
-encryption key, bound to the sender's pinned identity, group and epoch. These components are not
+encryption key, bound to the sender's pinned identity, group and epoch. Only the self-addressed
+envelope carries the signing private key, encrypted to the sender's account identity; this allows
+linked devices with that shared identity to recover the sender's existing epoch key. Peer envelopes
+must never contain it. The private/public signing pair is checked before it is accepted. These components are not
 yet connected to message transport or secure key storage. Full integration and security review
 are prerequisites, not implementation details.
 
@@ -53,8 +56,9 @@ idempotent batch publication. It is not a complete group protocol: in particular
 must still enforce the current epoch and refuse plaintext. Its device-key trigger conservatively
 rotates in ambiguous multi-identity cases and needs production load and concurrency testing.
 Rollout and minimum-client version enforcement need an atomic, recoverable cutover across existing groups. Linked devices
-share an account identity as in ADR 0052; restores, key changes, unknown/offline members and
-recipient verification need explicit failure/recovery flows.
+share an account identity as in ADR 0052; restores, key changes, unknown/offline members,
+concurrent publication by linked devices and recipient verification need explicit failure/recovery
+flows. A losing device must recover the winning self-envelope rather than replace its key.
 
 Text, replies, edits, locations, stickers, attachments, previews, local search, rich notifications,
 forwards, deletions and polls must be audited. File bytes and file keys must be protected before

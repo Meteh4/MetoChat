@@ -16,9 +16,10 @@ private const val DOMAIN_ERROR_CLASS = "MC"
 /**
  * E2EE RPCs raise `EE…` SQLSTATE codes instead of `MC…`
  * (`supabase/migrations/20261111120000_e2ee_messaging.sql`, `…_e2ee_key_exchange.sql`). They are
- * still domain refusals, not infrastructure failures, so both prefixes are recognized.
+ * still domain refusals, not infrastructure failures. Group key delivery adds the `EG…` class.
  */
 private const val E2EE_ERROR_CLASS = "EE"
+private const val GROUP_E2EE_ERROR_CLASS = "EG"
 
 /** Infrastructure-level classification of a failed Supabase call, shared by the feature error mappers. */
 @Serializable
@@ -55,7 +56,7 @@ private val SchemaOutdatedCodes = setOf("PGRST202", "PGRST204", "PGRST205", "428
 
 private val log = Logger.withTag("Supabase")
 
-private fun postgrestFailure(code: String?, statusCode: Int): RemoteFailure = when {
+internal fun postgrestFailure(code: String?, statusCode: Int): RemoteFailure = when {
     code in SchemaOutdatedCodes -> {
         log.e {
             "Database schema is out of date ($code): apply the SQL files in supabase/migrations " +
@@ -65,7 +66,8 @@ private fun postgrestFailure(code: String?, statusCode: Int): RemoteFailure = wh
     }
     code == RemoteErrorCodes.NOT_AUTHENTICATED ||
         code == RemoteErrorCodes.E2EE_NOT_AUTHENTICATED ||
+        code == RemoteErrorCodes.GROUP_E2EE_NOT_AUTHENTICATED ||
         statusCode == HTTP_UNAUTHORIZED -> RemoteFailure.SessionExpired
-    code != null && (code.startsWith(DOMAIN_ERROR_CLASS) || code.startsWith(E2EE_ERROR_CLASS)) -> RemoteFailure.Domain(code)
+    code != null && (code.startsWith(DOMAIN_ERROR_CLASS) || code.startsWith(E2EE_ERROR_CLASS) || code.startsWith(GROUP_E2EE_ERROR_CLASS)) -> RemoteFailure.Domain(code)
     else -> RemoteFailure.Unknown
 }

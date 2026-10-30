@@ -4,6 +4,7 @@ package com.metoly.metochat.core.domain.group
 
 import com.metoly.metochat.core.crypto.CryptoPlatform
 import com.metoly.metochat.core.crypto.EncryptedMessage
+import com.metoly.metochat.core.crypto.GroupMessageSignature
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
 
@@ -15,8 +16,12 @@ public data class GroupSenderKeyContext(
     val recipientId: String,
 )
 
-/** The secret and corresponding independently generated public signing key for one sender/epoch. */
-public class GroupSenderKeyMaterial(public val encryptionKey: ByteArray, public val signingPublicKey: String)
+/** Sender/epoch keys. The signing private key is present only in a self-addressed delivery. */
+public class GroupSenderKeyMaterial(
+    public val encryptionKey: ByteArray,
+    public val signingPublicKey: String,
+    public val signingPrivateKey: String? = null,
+)
 
 /**
  * Seals a group sender key for one member using the existing authenticated pairwise session.
@@ -29,6 +34,7 @@ public class GroupSenderKeyMaterial(public val encryptionKey: ByteArray, public 
  */
 public class GroupSenderKeyEnvelopeCodec(private val crypto: CryptoPlatform) {
     private val json: Json = Json { ignoreUnknownKeys = false }
+    private val signatures = GroupMessageSignature()
 
     /** Returns null for invalid inputs or a failed pairwise encryption. Never accepts partial keys. */
     public fun seal(context: GroupSenderKeyContext, material: GroupSenderKeyMaterial, recipientPublicKey: String): EncryptedMessage? {
@@ -36,6 +42,17 @@ public class GroupSenderKeyEnvelopeCodec(private val crypto: CryptoPlatform) {
             recipientPublicKey.isBlank()
         ) return null
         return runCatching {
+            val isSelf = context.senderId == context.recipientId
+            if (isSelf) {
+                val ownIdentity = crypto.identityOrNull() ?: return null
+                if (crypto.fingerprintOf(recipientPublicKey) != ownIdentity.keyId ||
+                    material.signingPrivateKey == null ||
+                    !signatures.isKeyPair(material.signingPrivateKey, material.signingPublicKey)
+                ) return null
+            } else if (material.signingPrivateKey != null) {
+                // Never place the sender's signing private key in another member's envelope.
+                return null
+            }
             val payload = Payload(
                 version = FORMAT_VERSION,
                 groupId = context.groupId,
@@ -45,6 +62,7 @@ public class GroupSenderKeyEnvelopeCodec(private val crypto: CryptoPlatform) {
                 recipientKeyId = crypto.fingerprintOf(recipientPublicKey),
                 key = material.encryptionKey,
                 signingPublicKey = material.signingPublicKey,
+                signingPrivateKey = material.signingPrivateKey,
             )
             val bytes = json.encodeToString(Payload.serializer(), payload).encodeToByteArray()
             if (bytes.size > MAX_PAYLOAD_BYTES) return null
@@ -73,7 +91,15 @@ public class GroupSenderKeyEnvelopeCodec(private val crypto: CryptoPlatform) {
                 payload.recipientId != context.recipientId || payload.recipientKeyId != identity.keyId ||
                 payload.key.size != KEY_SIZE || !payload.signingPublicKey.validSigningKey()
             ) return null
-            GroupSenderKeyMaterial(payload.key, payload.signingPublicKey)
+            val isSelf = context.senderId == context.recipientId
+            if (isSelf) {
+                if (payload.signingPrivateKey == null ||
+                    !signatures.isKeyPair(payload.signingPrivateKey, payload.signingPublicKey)
+                ) return null
+            } else if (payload.signingPrivateKey != null) {
+                return null
+            }
+            GroupSenderKeyMaterial(payload.key, payload.signingPublicKey, payload.signingPrivateKey)
         }.getOrNull()
     }
 
@@ -87,10 +113,11 @@ public class GroupSenderKeyEnvelopeCodec(private val crypto: CryptoPlatform) {
         val recipientKeyId: String,
         val key: ByteArray,
         val signingPublicKey: String,
+        val signingPrivateKey: String?,
     )
 
     private companion object {
-        const val FORMAT_VERSION = 2
+        const val FORMAT_VERSION = 3
         const val KEY_SIZE = 32
         const val MAX_ID_LENGTH = 128
         const val MAX_CIPHERTEXT_CHARS = 65536
