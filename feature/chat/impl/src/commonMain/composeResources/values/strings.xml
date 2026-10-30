@@ -33,6 +33,7 @@
     <string name="chat_message_retry">Try again</string>
     <string name="chat_message_delete">Delete</string>
     <string name="chat_empty">No messages yet. Say hello!</string>
+    <string name="chat_new_messages">New messages</string>
     <string name="chat_unavailable">This chat is not available.</string>
     <string name="chat_composer_video_too_large">A video is too large to send. Open it to keep less, or remove it.</string>
     <string name="chat_error_network">Couldn't reach the server. Check your connection.</string>

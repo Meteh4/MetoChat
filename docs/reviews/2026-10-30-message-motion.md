@@ -3,8 +3,8 @@
 
 - **Date:** 2026-10-30
 - **Scope:** the message list, its bubbles, the composer, the media viewer and the chat's chrome.
-- **Status:** P1, P2, P4, P6 and the badge half of P9 are implemented in this branch (see *What
-  landed*); everything else is still a proposal, and each item names the file it would touch.
+- **Status:** P1, P2, P4, P6 and P9 are implemented in this branch (see *What landed*); everything
+  else is still a proposal, and each item names the file it would touch.
 - **Revision (same day):** P6 was finished as the literal flight — the ghost chip and its overlay
   layer (`ReactionFlights.kt`) replaced the bottom-edge approximation described below.
 - **Method:** the chat's existing motion was audited first, then compared against Material 3's
@@ -43,7 +43,7 @@ So the gap is **not** "add animation". Three real gaps:
 | P2 | The typing dots are drawn at rest under reduce motion — the chat's only perpetual animation is now stoppable (WCAG 2.2.2). | `TypingIndicator.kt` |
 | P4 | An own message enters from the end edge (12 dp out, 12 dp down, 0.96 → 1, growing from that corner); a peer's enters from the start with no scale. Both mirrored in RTL, both fade-only under reduce motion. | `MessageList.kt`, `MessageArrivals.kt` |
 | P6 | A reaction given from the picker is carried to its bubble by a ghost chip that lifts off the tapped emoji, arcs over the message and settles on the slot; the chip then fades in where the ghost stopped. Anything that arrives without a flight grows out of its own bottom edge, 35 ms apart. | `ReactionFlights.kt`, `ReactionChips.kt`, `ReactionEmojiCell.kt` |
-| P9 | The jump-to-latest button wears the number of messages that arrived while the reader was away; the count rolls over as more arrive, and the button's description says the number aloud. The "new messages" divider is still open. | `ChatScreen.kt`, `MessageArrivals.kt` |
+| P9 | The jump-to-latest button wears the number of messages that arrived while the reader was away, and the list marks where they start with a "New messages" line drawn from the same anchor; the count rolls over as more arrive, and the button's description says the number aloud. | `ChatScreen.kt`, `MessageList.kt`, `MessageArrivals.kt` |
 | — | Rules **R-MOT-8** (the gate) and **R-MOT-9** (directional entrances) added; R-MOT-7 now states its reduced form. | `PROJECT_RULES.md` |
 
 Unit tests pin the dissolve's ends (`theReducedBurstStartsAsTheBubbleAndFadesOut`) and the unread
@@ -213,12 +213,21 @@ targets for a chat bubble.
   pure and tested). The disc grows out of the button's corner and the number rolls upwards as more
   arrive (the same `AnimatedContent` count-roll `ReactionChips` uses), and the button's own
   description becomes "Jump to the latest message, N new messages", so the badge is not read twice.
-- **Still open:** the one-line divider at the first unread row — it needs a row in the chat's item
-  model, which is a domain-shaped change rather than a motion one.
+- **The line in the list:** a hairline rule with "New messages" in the accent colour, drawn between
+  the row that was newest when the reader last had the bottom and the rows that arrived after it.
+  It turned out not to need a row in the chat's item model: the anchor is UI state
+  (`seenNewestKey`, already carried for the badge), so `MessageList` inserts one extra `LazyColumn`
+  row at the anchor's index — keyed, its own content type, no `ChatItemUi` and no mapper change. It
+  exists only when the anchor is not itself the newest row, so the jump button (which scrolls to
+  index 0) still lands on the newest message; and when the reader reaches the bottom it *folds*
+  (`expandVertically`/`shrinkVertically` over `fastSpatialSpec`) instead of being removed, so the
+  rows below it slide rather than jump. One anchor, two readers of it: the badge counts, the line
+  points.
 - **Why:** this is the only place in a chat where grabbing attention is the *point* — the user
   explicitly left the newest edge. Everywhere else motion stays quiet.
-- **Reduce motion:** the badge and the rolling number are fades (R-MOT-8).
-- **Where:** `ChatScreen.kt` (`ScrollToBottomButton`, `NewMessageBadge`), `MessageArrivals.kt`.
+- **Reduce motion:** the badge, the rolling number and the line's fold are fades (R-MOT-8).
+- **Where:** `ChatScreen.kt` (`ScrollToBottomButton`, `NewMessageBadge`), `MessageList.kt`
+  (`NewMessagesDivider`), `MessageArrivals.kt`.
 
 ### P10 — Progress that is honest about time
 
@@ -284,7 +293,7 @@ The research is as useful for what it rules out:
 | 2 | P2 typing loop obeys the gate — **done** | S | accessibility | P1 |
 | 3 | P4 directional arrivals — **done** | S | "feels sent" | P1 |
 | 4 | P6 reaction flown from the emoji that was tapped — **done** | M | continuity | — |
-| 5 | P9 unread count on the jump button — **done** (divider still open) | M | attention | — |
+| 5 | P9 unread count on the jump button + the "new messages" line — **done** | M | attention | — |
 | 6 | P7 cancel flight | M | continuity | P1, burst layer |
 | 7 | P10 upload honesty | M | trust | — |
 | 8 | P11 photo resolve | S | every conversation | decode state |

@@ -660,6 +660,21 @@ internal fun ChatScreen(
                 val density = LocalDensity.current
                 val topBarInset = remember(density) { { with(density) { topBarHeight.toDp() } } }
                 val composerInset = remember(density) { { with(density) { composerHeight.toDp() } } }
+                // Derived: recomposes only when visibility flips, not on every scroll pixel
+                // (R-PERF-6).
+                val isScrolledUp by remember(listState) {
+                    derivedStateOf { listState.firstVisibleItemIndex > SCROLL_TO_BOTTOM_THRESHOLD }
+                }
+                // The newest row the reader last had at the bottom: everything above it arrived
+                // while they were reading further up, and both the jump-to-latest button and the
+                // line in the list count from it. The anchor follows the list while they are at the
+                // newest edge, so the auto-scroll that follows a new message never leaves a count —
+                // or a line — behind.
+                val newestKey = state.items.firstOrNull()?.key
+                var seenNewestKey by rememberSaveable { mutableStateOf<String?>(null) }
+                LaunchedEffect(newestKey, isScrolledUp) {
+                    if (!isScrolledUp) seenNewestKey = newestKey
+                }
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     Box(modifier = Modifier.fillMaxSize().metoBackdropSource(chatBackdrop)) {
                         when {
@@ -687,6 +702,8 @@ internal fun ChatScreen(
                                         // The message whose overflow sheet is open stays tinted.
                                         highlightedKey = highlightedKey ?: state.messageActions?.key,
                                         selectedMessageKeys = selectedMessageKeys,
+                                        unreadAnchorKey = seenNewestKey,
+                                        showUnreadDivider = isScrolledUp,
                                         topInset = topBarInset,
                                         bottomInset = composerInset,
                                     )
@@ -751,21 +768,6 @@ internal fun ChatScreen(
                                 // while the field is being typed in (iOS), the jump to the latest
                                 // message otherwise (composerFloatingAction keeps them exclusive).
                                 if (!state.isUnavailable && !state.isLoading) {
-                                    // Derived: recomposes only when visibility flips, not on every
-                                    // scroll pixel (R-PERF-6).
-                                    val isScrolledUp by remember(listState) {
-                                        derivedStateOf { listState.firstVisibleItemIndex > SCROLL_TO_BOTTOM_THRESHOLD }
-                                    }
-                                    // The newest row the reader last had at the bottom: everything
-                                    // above it arrived while they were reading further up, and the
-                                    // jump-to-latest button counts it. The anchor follows the list
-                                    // while they are at the newest edge, so the auto-scroll that
-                                    // follows a new message never leaves a count behind.
-                                    val newestKey = state.items.firstOrNull()?.key
-                                    var seenNewestKey by rememberSaveable { mutableStateOf<String?>(null) }
-                                    LaunchedEffect(newestKey, isScrolledUp) {
-                                        if (!isScrolledUp) seenNewestKey = newestKey
-                                    }
                                     // A handful of rows, counted on recomposition rather than
                                     // stored: the list is the only source of truth for what is new.
                                     val unseenCount = unseenMessageCount(state.items, isScrolledUp, seenNewestKey)

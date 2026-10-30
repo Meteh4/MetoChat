@@ -2,12 +2,19 @@
 
 package com.metoly.metochat.feature.chat.impl.ui.component
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -16,10 +23,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyItemScope
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
@@ -31,6 +38,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onPlaced
@@ -45,6 +53,8 @@ import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.ui.paging.LoadMoreFooter
 import com.metoly.metochat.core.ui.paging.LoadMoreNearEnd
 import com.metoly.metochat.core.ui.paging.LoadMoreStatus
+import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_new_messages
 import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.media.MediaDownloads
 import com.metoly.metochat.feature.chat.impl.ui.model.ChatItemUi
@@ -56,9 +66,13 @@ import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
+import org.jetbrains.compose.resources.stringResource
 
 private const val KEY_TYPING = "typing"
 private const val KEY_LOADING_OLDER = "loading_older"
+
+/** The line between what the reader has seen and what arrived while they were further up. */
+private const val KEY_NEW_MESSAGES = "new-messages"
 
 // Integer content types avoid constructing concatenated strings as LazyColumn queries row types.
 private const val CONTENT_TYPE_DAY = 0
@@ -70,6 +84,9 @@ private const val MESSAGE_SIDE_VARIANTS = 2
 private const val MESSAGE_REPLY_VARIANTS = 2
 private const val CONTENT_TYPE_GROUP_EVENT = CONTENT_TYPE_MESSAGE_BASE +
     MESSAGE_BODY_KIND_COUNT * MESSAGE_SIDE_VARIANTS * MESSAGE_REPLY_VARIANTS
+
+/** Past every message variant, like the other rows that are not bubbles. */
+private const val CONTENT_TYPE_NEW_MESSAGES = CONTENT_TYPE_GROUP_EVENT + 1
 
 /** Rows are reused only between bubbles of the same side and kind (similar layouts). */
 internal fun ChatItemUi.contentType(): Int = when (this) {
@@ -215,6 +232,8 @@ private class MessageListPadding(private val topInset: () -> Dp, private val bot
  * The conversation, newest at the bottom (`reverseLayout`, index 0 = newest). Rows are keyed, so
  * a new message composes one row and leaves the others untouched (PROJECT_RULES §12.3).
  *
+ * @param unreadAnchorKey the row that was newest when the reader last had the bottom of the list;
+ *   [showUnreadDivider] marks the rows above it, the ones that arrived while they were further up.
  * @param topInset The height of what floats over the top of the list, e.g., the top bar.
  * @param bottomInset The height of what floats over the bottom of the list, e.g., the composer.
  */
@@ -235,6 +254,8 @@ internal fun MessageList(
     peerName: String,
     highlightedKey: String?,
     selectedMessageKeys: Set<String>,
+    unreadAnchorKey: String? = null,
+    showUnreadDivider: Boolean = false,
     modifier: Modifier = Modifier,
     topInset: () -> Dp = { 0.dp },
     bottomInset: () -> Dp = { 0.dp },
@@ -258,6 +279,17 @@ internal fun MessageList(
     }
     val arrivals = remember { MessageArrivals() }
     arrivals.publish(rows)
+
+    // Where the rows the reader has not read start. The anchor is the row that was newest the last
+    // time they had the bottom, so everything above it in the list arrived while they were reading
+    // further up — the same rows the jump-to-latest button counts.
+    val unreadIndex = remember(items, unreadAnchorKey) {
+        // Only where there is something to point at: an anchor that is still the newest row has no
+        // new messages above it, and an extra row at the bottom of the list would put the newest
+        // message out of reach of the jump button.
+        val anchor = if (unreadAnchorKey == null) -1 else items.indexOfFirst { it.key == unreadAnchorKey }
+        if (anchor > 0) anchor else -1
+    }
 
     // A deleted bubble pops at the bubble's last bounds (R-MOT-7): the bubble reports where it was
     // laid out and a key that vanishes bursts exactly once. The corner radius comes from the bubble
@@ -293,35 +325,44 @@ internal fun MessageList(
                     TypingIndicator(modifier = rowAnimation(isArrival))
                 }
             }
-            items(items = items, key = { it.key }, contentType = { it.contentType() }) { item ->
-                val isArrival = remember(item.key) { arrivals.isArriving(item.key) }
-                when (item) {
-                    is MessageItemUi -> MessageBubble(
-                        message = item,
-                        peerName = peerName,
-                        isHighlighted = item.key == highlightedKey,
-                        isSelected = item.key in selectedMessageKeys,
-                        isSelectionMode = selectedMessageKeys.isNotEmpty(),
-                        callbacks = callbacks,
-                        playback = playback,
-                        downloads = downloads,
-                        listState = listState,
-                        isOpeningDocument = item.key == openingDocumentKey,
-                        modifier = rowAnimation(
-                            isArrival = isArrival,
-                            arrivalSide = if (item.isMine) ArrivalSide.End else ArrivalSide.Start,
-                            fadeOutOnRemoval = item.body is MessageBodyUi.Sticker,
-                        ),
-                        // The bubble reports its own bounds, in root coordinates, so the burst starts
-                        // exactly where the bubble was even while the list is scrolled. A row that
-                        // cannot pop (a sticker, a tombstone) keeps the bounds it had as a bubble, so
-                        // the message it no longer shows still pops where it used to be.
-                        onBubbleBounds = { bounds ->
-                            if (item.body.canPop()) bursts.track(item.key, bounds)
-                        },
-                    )
-                    is GroupEventItemUi -> GroupEventRow(event = item, modifier = rowAnimation(isArrival))
-                    is DaySeparatorUi -> DaySeparator(separator = item, modifier = rowAnimation(isArrival))
+            items.forEachIndexed { index, row ->
+                // The line the reader looks for when they come back up: it sits where the rows they
+                // had already seen end, so it moves with the anchor rather than with the scroll.
+                if (index == unreadIndex) {
+                    item(key = KEY_NEW_MESSAGES, contentType = CONTENT_TYPE_NEW_MESSAGES) {
+                        NewMessagesDivider(visible = showUnreadDivider, modifier = rowAnimation())
+                    }
+                }
+                item(key = row.key, contentType = row.contentType()) {
+                    val isArrival = remember(row.key) { arrivals.isArriving(row.key) }
+                    when (row) {
+                        is MessageItemUi -> MessageBubble(
+                            message = row,
+                            peerName = peerName,
+                            isHighlighted = row.key == highlightedKey,
+                            isSelected = row.key in selectedMessageKeys,
+                            isSelectionMode = selectedMessageKeys.isNotEmpty(),
+                            callbacks = callbacks,
+                            playback = playback,
+                            downloads = downloads,
+                            listState = listState,
+                            isOpeningDocument = row.key == openingDocumentKey,
+                            modifier = rowAnimation(
+                                isArrival = isArrival,
+                                arrivalSide = if (row.isMine) ArrivalSide.End else ArrivalSide.Start,
+                                fadeOutOnRemoval = row.body is MessageBodyUi.Sticker,
+                            ),
+                            // The bubble reports its own bounds, in root coordinates, so the burst
+                            // starts exactly where the bubble was even while the list is scrolled. A
+                            // row that cannot pop (a sticker, a tombstone) keeps the bounds it had as
+                            // a bubble, so the message it no longer shows still pops where it was.
+                            onBubbleBounds = { bounds ->
+                                if (row.body.canPop()) bursts.track(row.key, bounds)
+                            },
+                        )
+                        is GroupEventItemUi -> GroupEventRow(event = row, modifier = rowAnimation(isArrival))
+                        is DaySeparatorUi -> DaySeparator(separator = row, modifier = rowAnimation(isArrival))
+                    }
                 }
             }
             if (loadOlderStatus != LoadMoreStatus.Idle) {
@@ -340,6 +381,64 @@ internal fun MessageList(
             ReactionFlightLayer(flights, Modifier.matchParentSize())
         }
     }
+}
+
+/** How strongly the rule of the new-message line takes the accent colour. */
+private const val NEW_MESSAGES_RULE_ALPHA = 0.4f
+
+/**
+ * The line between what the reader has seen and what arrived while they were reading further up —
+ * the rows the jump-to-latest button counts, marked where they start.
+ *
+ * It folds away instead of being removed: the row stays in the list as long as the anchor does, so
+ * reaching the bottom (where there is nothing left to point at) slides the rows that follow it
+ * rather than re-keying them. Under reduce motion the row appears with a fade and no fold (R-MOT-8).
+ */
+@Composable
+private fun NewMessagesDivider(visible: Boolean, modifier: Modifier = Modifier) {
+    val motion = MaterialTheme.motionScheme
+    val reduceMotion = rememberMetoReduceMotion()
+    val enter = if (reduceMotion) {
+        fadeIn(motion.fastEffectsSpec())
+    } else {
+        expandVertically(motion.fastSpatialSpec()) + fadeIn(motion.fastEffectsSpec())
+    }
+    val exit = if (reduceMotion) {
+        fadeOut(motion.fastEffectsSpec())
+    } else {
+        shrinkVertically(motion.fastSpatialSpec()) + fadeOut(motion.fastEffectsSpec())
+    }
+    AnimatedVisibility(visible = visible, enter = enter, exit = exit, modifier = modifier) {
+        NewMessagesRule()
+    }
+}
+
+@Composable
+private fun NewMessagesRule() {
+    val accent = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = MetoSpacing.lg, vertical = MetoSpacing.sm),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Rule(accent)
+        Text(
+            text = stringResource(Res.string.chat_new_messages),
+            style = MaterialTheme.typography.labelMedium,
+            color = accent,
+            modifier = Modifier.padding(horizontal = MetoSpacing.md),
+        )
+        Rule(accent)
+    }
+}
+
+@Composable
+private fun RowScope.Rule(accent: Color) {
+    Box(
+        modifier = Modifier
+            .weight(1f)
+            .height(1.dp)
+            .background(accent.copy(alpha = NEW_MESSAGES_RULE_ALPHA)),
+    )
 }
 
 /**
