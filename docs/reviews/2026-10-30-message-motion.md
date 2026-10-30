@@ -169,7 +169,7 @@ targets for a chat bubble.
   - The ghost is the real chip: same `labelMedium` glyph, same `sm`/`xxs` padding, so the handoff
     is a fade, not a jump. Window coordinates (not root) are what makes the picker's window and the
     list's window agree.
-  - A flight never blocks a reaction: unclaimed for 260 ms → released and the chip pops in
+  - A flight never blocks a reaction: unclaimed for 400 ms → released and the chip pops in
     normally; the chip itself gives up after 700 ms (`FLIGHT_HOLD_MILLIS`) whatever happens.
 - **Reduce motion:** nothing flies and nothing pops — no flight is launched, the chip fades in place
   (R-MOT-8).
@@ -271,7 +271,7 @@ The research is as useful for what it rules out:
 | ID | Rule (draft) |
 | --- | --- |
 | **R-MOT-8** | App-authored motion reads `rememberMetoReduceMotion()` and degrades to a fade of at most 120 ms. Every one-shot choreography (the burst, an arrival, a pop) has a stated reduce-motion form; a choreography that cannot be expressed as a fade is not shipped. |
-| **R-MOT-9** | Entrances start from where the thing came from — the composer edge for an own message, the tapped emoji for a chip, the thumbnail for a viewer — travel no more than 24 dp, and never start outside the viewport. **Shipped** for rows, and for a reaction as a ghost chip that may cross the whole screen (the chip's travel *is* the relationship), with a 260 ms / 700 ms give-up on both halves of the handoff. |
+| **R-MOT-9** | Entrances start from where the thing came from — the composer edge for an own message, the tapped emoji for a chip, the thumbnail for a viewer — travel no more than 24 dp, and never start outside the viewport. **Shipped** for rows, and for a reaction as a ghost chip that may cross the whole screen (the chip's travel *is* the relationship), with a 400 ms / 700 ms give-up on both halves of the handoff. |
 | **R-MOT-10** | An interrupted animation retargets: the same `Animatable` is given the new target, never recreated; a value that changes twice in one frame animates once, from its current position. |
 | **R-MOT-11** | Waiting is shown honestly: determinate progress whenever the duration is known, a percentage past ten seconds, and a cancel or retry control. An indeterminate spinner is only for work whose length is genuinely unknown. |
 | **R-MOT-12** | At most one looping animation is on screen, it exists only while the app is waiting on someone else (a typing peer), and it stops under reduce motion. |

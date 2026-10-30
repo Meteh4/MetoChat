@@ -127,8 +127,8 @@ internal val LocalReactionFlights = staticCompositionLocalOf<ReactionFlights?> {
 /** A flight that nobody claimed by now is not going to be: the chip it belonged to is gone. */
 private val STALE_FLIGHT = 3.seconds
 
-/** How long the layer waits for the chip to report where it landed. */
-private const val TARGET_WAIT_MILLIS = 260L
+/** How long the layer waits for the chip to appear and report where it landed. */
+private const val TARGET_WAIT_MILLIS = 400L
 
 /** The most a chip may stay invisible waiting for its ghost: cover both waits and the flight. */
 internal const val FLIGHT_HOLD_MILLIS = 700L
