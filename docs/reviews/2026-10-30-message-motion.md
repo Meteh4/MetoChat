@@ -102,17 +102,17 @@ targets for a chat bubble.
 
 ### P3 — Interruptions retarget, never restart
 
-- **Today:** one-shot `Animatable`s start in a keyed `LaunchedEffect` (correct), but there is no
-  rule about what happens when the target changes mid-flight — a bubble that is still rising when
-  it is deleted, a tick that changes twice inside one frame, a poll share that updates while the
-  bar is growing.
-- **Proposal:** R-MOT-10 below: a spring must be *retargeted* (`animateTo` on the same
-  `Animatable`, or `Animatable.snapTo` + new target), never recreated; and a state that changes
-  twice within one frame animates once, from where it is.
+- **Shipped as a rule:** **R-MOT-10** is in `PROJECT_RULES.md` — an interrupted animation is given
+  the new target on the same `Animatable`, never re-created under a new key, and a value that
+  changes twice in one frame animates once from where it is. The audit behind it: every one-shot
+  entrance in the chat already starts in a `LaunchedEffect` keyed on the *thing*, not on the value
+  it animates (`rowAnimation`, the burst, the chip, the tick), and every value that tracks state
+  goes through `AnimatedContent` / `AnimatedVisibility`, which retarget by construction. The three
+  named risks are therefore covered, and the rule is what keeps the next entrance written that way.
 - **Why:** this is what separates "animated" from "smooth". A restart reads as a glitch, and a
   burst that restarts mid-air is worse than no burst.
-- **Where:** `MessageList.kt` (`rowAnimation`), `bubble/BubbleParts.kt` (status),
-  `bubble/ReactionChips.kt`, `MessageBurst.kt`.
+- **Where:** `PROJECT_RULES.md` §11.4; the code it governs is `MessageList.kt` (`rowAnimation`),
+  `bubble/BubbleParts.kt` (status), `bubble/ReactionChips.kt`, `MessageBurst.kt`.
 
 ## Tier 2 — Continuity: where things come from
 
@@ -190,16 +190,20 @@ targets for a chat bubble.
 
 ### P8 — The quote you tap should be found, not just scrolled to
 
-- **Today:** `isHighlighted` fades a tint in (`defaultEffectsSpec`) and stays until the tint
-  clears; the scroll has no motion of its own.
-- **Proposal:** when the highlight comes from a jump, run **two** tint pulses (up, down, up, down,
-  600 ms total) instead of a flat fade, and scroll with the theme's spatial spec.
+- **Shipped:** a message the chat **jumped** to no longer just fades a tint in: it pulses twice
+  (on, off, on, resting on the second beat — 640 ms by `keyframes`, no loop) and the tint is then
+  let go, where the old flat highlight sat for 1.5 s. The pulse is the *jump's* signal and is
+  passed down as its own key (`jumpedKey`), so the tint a message wears while its action sheet is
+  open is still a quiet fade. The `Animatable` is read in the draw phase, so the row never
+  recomposes per frame (R-MOT-4).
 - **Why:** after a jump the eye needs a target; a static tint arrives at the same moment as the
   scroll and gets lost in it. Two pulses is the minimum that reads as "here", and capping at two
   keeps it inside WCAG 2.2.2 (not a perpetual blink).
-- **Reduce motion / accessibility:** one pulse under reduce motion; the tint's contrast must meet
-  the existing selection treatment so the message is identifiable without the pulse at all.
-- **Where:** `MessageBubble.kt` (`highlight`), `ChatScreen.kt` (jump).
+- **Reduce motion / accessibility:** one pulse under reduce motion (320 ms); the tint keeps the
+  same `HIGHLIGHT_ALPHA` contrast it always had, so the message is identifiable without the pulse
+  at all. Two beats is also the cap — WCAG 2.2.2 has nothing to stop, because nothing loops.
+- **Where:** `MessageBubble.kt` (`isJumpedTo`, `JUMP_PULSE_MILLIS`), `MessageList.kt`,
+  `ChatScreen.kt` (`HIGHLIGHT_MILLIS`).
 
 ## Tier 3 — Attention and progress
 
@@ -298,8 +302,8 @@ The research is as useful for what it rules out:
 | 6 | P7 cancel flight | M | continuity | P1, burst layer |
 | 7 | P10 upload honesty | M | trust | — |
 | 8 | P11 photo resolve | S | every conversation | decode state |
-| 9 | P3 retarget rule + tests | S | smoothness | — |
-| 10 | P8 jump pulse | S | findability | — |
+| 9 | P3 retarget rule — **done** (R-MOT-10 + audit) | S | smoothness | — |
+| 10 | P8 jump pulse — **done** | S | findability | — |
 | 11 | P5 shared-bounds viewer | L | the "wow" | nav graph work |
 
 ## How this gets verified

@@ -194,7 +194,8 @@ import org.koin.core.parameter.parametersOf
 private const val SCROLL_TO_BOTTOM_THRESHOLD = 3
 
 /** How long a message stays tinted after jumping to it from a quote. */
-private const val HIGHLIGHT_MILLIS = 1_500L
+// Long enough for the jump's two tint pulses (P8), not long enough to sit on the message.
+private const val HIGHLIGHT_MILLIS = 700L
 
 /** Where the chat screen leads. */
 @Immutable
@@ -702,6 +703,7 @@ internal fun ChatScreen(
                                         // The message whose overflow sheet is open stays tinted.
                                         highlightedKey = highlightedKey ?: state.messageActions?.key,
                                         selectedMessageKeys = selectedMessageKeys,
+                                        jumpedKey = highlightedKey,
                                         unreadAnchorKey = seenNewestKey,
                                         showUnreadDivider = isScrolledUp,
                                         topInset = topBarInset,

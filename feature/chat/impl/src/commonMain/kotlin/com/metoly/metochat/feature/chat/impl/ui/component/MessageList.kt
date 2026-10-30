@@ -234,6 +234,7 @@ private class MessageListPadding(private val topInset: () -> Dp, private val bot
  * The conversation, newest at the bottom (`reverseLayout`, index 0 = newest). Rows are keyed, so
  * a new message composes one row and leaves the others untouched (PROJECT_RULES §12.3).
  *
+ * @param jumpedKey the row the chat just scrolled to: its tint pulses instead of resting (P8).
  * @param unreadAnchorKey the row that was newest when the reader last had the bottom of the list;
  *   [showUnreadDivider] marks the rows above it, the ones that arrived while they were further up.
  * @param topInset The height of what floats over the top of the list, e.g., the top bar.
@@ -256,6 +257,7 @@ internal fun MessageList(
     peerName: String,
     highlightedKey: String?,
     selectedMessageKeys: Set<String>,
+    jumpedKey: String? = null,
     unreadAnchorKey: String? = null,
     showUnreadDivider: Boolean = false,
     modifier: Modifier = Modifier,
@@ -342,6 +344,7 @@ internal fun MessageList(
                             message = row,
                             peerName = peerName,
                             isHighlighted = row.key == highlightedKey,
+                            isJumpedTo = row.key == jumpedKey,
                             isSelected = row.key in selectedMessageKeys,
                             isSelectionMode = selectedMessageKeys.isNotEmpty(),
                             callbacks = callbacks,

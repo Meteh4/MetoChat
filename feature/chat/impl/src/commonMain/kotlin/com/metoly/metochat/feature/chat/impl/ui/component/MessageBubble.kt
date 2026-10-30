@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.keyframes
 import androidx.compose.animation.core.MutableTransitionState
 import androidx.compose.animation.core.rememberTransition
 import androidx.compose.animation.expandVertically
@@ -70,6 +71,7 @@ import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.haptics.rememberMetoHaptics
 import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
+import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.core.domain.message.MessageLinks
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_link_open_domain
@@ -126,6 +128,9 @@ private const val MENTION_VIEWER_ALPHA = 0.18f
 private const val SENDING_ALPHA = 0.7f
 private const val HIGHLIGHT_ALPHA = 0.18f
 
+/** How long a jumped-to message pulses its tint before the chat lets it go (P8). */
+private const val JUMP_PULSE_MILLIS = 640
+
 /** A long-pressed bubble dips to this scale and springs back. */
 private const val PRESSED_SCALE = 0.96f
 private const val REACTIONS_ENTER_SCALE = 0.5f
@@ -160,7 +165,9 @@ private val MediaInset = MetoSpacing.xxs
  * when a row merely scrolls into view.
  *
  * @param peerName fallback label shown when a quoted sender name is unavailable.
- * @param isHighlighted tinted while its actions are open, and briefly after jumping to it from a quote.
+ * @param isHighlighted tinted while its actions are open.
+ * @param isJumpedTo briefly after the chat scrolled to it from a quote or a search result: the tint
+ *   pulses instead of resting, because the eye has just been moved and needs a target (P8).
  * @param isSelected whether this message is in the current multi-selection.
  * @param isSelectionMode whether taps select messages instead of activating their content.
  * @param onBubbleBounds where the bubble itself was laid out, in root coordinates — the burst that
@@ -171,6 +178,7 @@ internal fun MessageBubble(
     message: MessageItemUi,
     peerName: String,
     isHighlighted: Boolean,
+    isJumpedTo: Boolean,
     isSelected: Boolean,
     isSelectionMode: Boolean,
     callbacks: MessageCallbacks,
@@ -228,17 +236,48 @@ internal fun MessageBubble(
     // the reader by name, say so once, as a state of the bubble (F-19).
     val mentionsViewer = textBody?.mentions?.any { it.isViewer } == true
     val mentionDescription = stringResource(Res.string.chat_message_mentions_you)
-    val highlight by animateColorAsState(
+    // Read in the draw phase; the row is not recomposed while a tint moves.
+    val restingHighlight = animateColorAsState(
         targetValue = if (isHighlighted) colors.primary.copy(alpha = HIGHLIGHT_ALPHA) else Color.Transparent,
         animationSpec = motion.defaultEffectsSpec(),
         label = "highlight",
     )
+    // A jump moves the whole screen first: a tint that faded in at the same moment would be lost in
+    // the scroll, so it pulses twice and rests on the second beat (P8). Under reduce motion it
+    // pulses once — the information stays, the repetition does not.
+    val reduceMotion = rememberMetoReduceMotion()
+    val pulse = remember { Animatable(0f) }
+    LaunchedEffect(isJumpedTo) {
+        if (!isJumpedTo) return@LaunchedEffect
+        pulse.snapTo(0f)
+        pulse.animateTo(
+            targetValue = 0f,
+            animationSpec = keyframes {
+                durationMillis = if (reduceMotion) JUMP_PULSE_MILLIS / 2 else JUMP_PULSE_MILLIS
+                if (reduceMotion) {
+                    1f at JUMP_PULSE_MILLIS / 6
+                    0f at JUMP_PULSE_MILLIS / 3
+                } else {
+                    1f at JUMP_PULSE_MILLIS / 6
+                    0f at JUMP_PULSE_MILLIS / 3
+                    1f at JUMP_PULSE_MILLIS / 2
+                    0f at JUMP_PULSE_MILLIS * 4 / 5
+                }
+            },
+        )
+    }
 
     Row(
         // The tint is read while drawing: the highlight animation does not recompose the row.
         modifier = modifier
             .fillMaxWidth()
-            .drawBehind { drawRect(highlight) }
+            .drawBehind {
+                if (isJumpedTo) {
+                    drawRect(colors.primary.copy(alpha = HIGHLIGHT_ALPHA * pulse.value))
+                } else {
+                    drawRect(restingHighlight.value)
+                }
+            }
             .padding(top = if (message.isFirstInGroup) MetoSpacing.sm else MetoSpacing.xxs),
         horizontalArrangement = if (message.isMine) Arrangement.End else Arrangement.Start,
     ) {
