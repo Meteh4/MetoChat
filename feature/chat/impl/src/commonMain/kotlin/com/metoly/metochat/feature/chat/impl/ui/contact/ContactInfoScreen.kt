@@ -254,7 +254,8 @@ private fun ContactInfoSections(
                 ContactNotificationsTile(
                     muteEnd = state.muteEnd,
                     enabled = state.busy == null,
-                    onSetMuted = { muted -> onAction(ContactInfoAction.SetMuted(muted)) },
+                    onUnmute = { onAction(ContactInfoAction.Unmute) },
+                    onMuteFor = { duration -> onAction(ContactInfoAction.MuteFor(duration)) },
                 )
             }
             ContactGroupsSection(groups = state.groupsInCommon, onOpenGroup = navigation.onOpenConversation)

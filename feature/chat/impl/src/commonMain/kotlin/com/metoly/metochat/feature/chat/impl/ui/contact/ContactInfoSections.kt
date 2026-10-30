@@ -17,6 +17,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -24,6 +28,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import com.metoly.metochat.core.designsystem.component.MetoDropdownMenu
 import com.metoly.metochat.core.designsystem.component.MetoDisclosureRow
 import com.metoly.metochat.core.designsystem.component.MetoGlassToggle
 import com.metoly.metochat.core.designsystem.component.MetoSectionCaption
@@ -32,6 +37,8 @@ import com.metoly.metochat.core.designsystem.icon.MetoIcons
 import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.model.media.MediaSource
+import com.metoly.metochat.core.model.notification.MuteDuration
+import com.metoly.metochat.feature.chat.impl.ui.component.actions.label
 import com.metoly.metochat.core.ui.avatar.MetoAvatar
 import com.metoly.metochat.core.ui.time.asString
 import com.metoly.metochat.feature.chat.impl.resources.Res
@@ -54,6 +61,7 @@ import com.metoly.metochat.feature.chat.impl.resources.chat_contact_starred_titl
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_one
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_untitled
+import com.metoly.metochat.feature.chat.impl.resources.chat_mute_menu_mentions_note
 import kotlinx.collections.immutable.ImmutableList
 import org.jetbrains.compose.resources.painterResource
 import org.jetbrains.compose.resources.stringResource
@@ -144,10 +152,13 @@ private fun RecentMediaStrip(items: ImmutableList<ContactMediaThumbUi>, onOpen: 
 internal fun ContactNotificationsTile(
     muteEnd: MuteEndUi?,
     enabled: Boolean,
-    onSetMuted: (Boolean) -> Unit,
+    onUnmute: () -> Unit,
+    onMuteFor: (MuteDuration) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val isMuted = muteEnd != null
+    var isDurationMenuOpen by remember { mutableStateOf(false) }
+    val toggle = { if (isMuted) onUnmute() else isDurationMenuOpen = true }
     val supporting = when (muteEnd) {
         null -> stringResource(Res.string.chat_contact_notifications_on)
         MuteEndUi.Forever -> stringResource(Res.string.chat_contact_notifications_muted)
@@ -161,15 +172,34 @@ internal fun ContactNotificationsTile(
     MetoSettingTile(
         title = stringResource(Res.string.chat_contact_notifications_title),
         modifier = modifier,
-        onClick = { if (enabled) onSetMuted(!isMuted) },
+        onClick = { if (enabled) toggle() },
         icon = if (isMuted) MetoIcons.NotificationsOff else MetoIcons.Notifications,
         tint = MetoSettingColors.Notifications,
         supportingText = supporting,
         enabled = enabled,
         trailing = {
-            MetoGlassToggle(checked = !isMuted, onCheckedChange = { on -> onSetMuted(!on) }, enabled = enabled)
+            Box {
+                MetoGlassToggle(checked = !isMuted, onCheckedChange = { toggle() }, enabled = enabled)
+                ContactMuteDurationMenu(
+                    expanded = isDurationMenuOpen,
+                    onDismiss = { isDurationMenuOpen = false },
+                    onSelect = onMuteFor,
+                )
+            }
         },
     )
+}
+
+/** The same anchored mute duration menu is used by the profile tile and quick action. */
+@Composable
+internal fun ContactMuteDurationMenu(expanded: Boolean, onDismiss: () -> Unit, onSelect: (MuteDuration) -> Unit) {
+    MetoDropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
+        MuteDuration.entries.forEach { duration ->
+            item(duration.label(), onClick = { onSelect(duration) })
+        }
+        // Muting a chat does not necessarily silence mentions (ADR 0040).
+        item(Res.string.chat_mute_menu_mentions_note, enabled = false, onClick = {})
+    }
 }
 
 /** The groups both are members of, each a tile that opens the group; a quiet line when there are none. */

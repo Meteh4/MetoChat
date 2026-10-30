@@ -153,9 +153,6 @@ internal data class CommonGroupUi(
 @Serializable
 internal sealed interface ContactDialog {
     @Serializable
-    data object MuteDuration : ContactDialog
-
-    @Serializable
     data object ConfirmBlock : ContactDialog
 
     @Serializable
@@ -191,9 +188,9 @@ internal sealed interface ContactInfoAction {
     @Serializable
     data object SearchInChat : ContactInfoAction
 
-    /** The notifications switch: off asks for how long, on unmutes. */
+    /** Turn notifications back on; muting requires a duration. */
     @Serializable
-    data class SetMuted(val muted: Boolean) : ContactInfoAction
+    data object Unmute : ContactInfoAction
 
     @Serializable
     data class MuteFor(val duration: MuteDuration) : ContactInfoAction

@@ -165,7 +165,7 @@ internal fun MuteConversationDialog(
     }
 }
 
-private fun MuteDuration.label(): StringResource = when (this) {
+internal fun MuteDuration.label(): StringResource = when (this) {
     MuteDuration.OneHour -> Res.string.chat_mute_one_hour
     MuteDuration.EightHours -> Res.string.chat_mute_eight_hours
     MuteDuration.OneWeek -> Res.string.chat_mute_one_week

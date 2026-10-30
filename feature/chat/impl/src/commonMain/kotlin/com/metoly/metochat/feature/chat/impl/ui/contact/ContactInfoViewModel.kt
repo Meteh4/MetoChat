@@ -155,10 +155,7 @@ internal class ContactInfoViewModel(
             ContactInfoAction.CloseAvatar -> local.update { it.copy(isAvatarOpen = false) }
             ContactInfoAction.Message -> message()
             ContactInfoAction.SearchInChat -> searchInChat()
-            is ContactInfoAction.SetMuted -> when {
-                action.muted -> openDialog(ContactDialog.MuteDuration)
-                else -> setMuted(null)
-            }
+            ContactInfoAction.Unmute -> setMuted(null)
             is ContactInfoAction.MuteFor -> setMuted(action.duration)
             ContactInfoAction.AddFriend -> addFriend()
             is ContactInfoAction.AnswerRequest -> answerRequest(action.accept)
@@ -192,7 +189,7 @@ internal class ContactInfoViewModel(
             ContactDialog.ConfirmUnblock -> setBlocked(false)
             ContactDialog.ConfirmRemoveFriend -> removeFriend()
             ContactDialog.ConfirmDeleteChat -> deleteChat()
-            ContactDialog.MuteDuration, ContactDialog.Report, null -> Unit
+            ContactDialog.Report, null -> Unit
         }
     }
 

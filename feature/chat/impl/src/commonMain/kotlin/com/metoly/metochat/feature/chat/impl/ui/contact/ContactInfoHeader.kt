@@ -5,6 +5,7 @@ package com.metoly.metochat.feature.chat.impl.ui.contact
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,6 +16,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -172,6 +176,7 @@ internal fun ContactQuickActions(
 ) {
     val hasChat = state.conversationId != null
     val canMessage = hasChat || state.relationship == RelationshipUi.Friends
+    var isMuteMenuOpen by remember { mutableStateOf(false) }
     Row(
         modifier = modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.spacedBy(MetoSpacing.md, Alignment.CenterHorizontally),
@@ -195,17 +200,24 @@ internal fun ContactQuickActions(
                 onClick = { onAction(ContactInfoAction.SearchInChat) },
                 modifier = Modifier.width(ActionWidth),
             )
-            MetoLabeledIconButton(
-                icon = if (state.isMuted) MetoIcons.NotificationsOff else MetoIcons.Notifications,
-                label = stringResource(
-                    if (state.isMuted) Res.string.chat_contact_action_unmute else Res.string.chat_contact_action_mute,
-                ),
-                tint = MetoSettingColors.Notifications,
-                onClick = { onAction(ContactInfoAction.SetMuted(!state.isMuted)) },
-                enabled = state.busy != ContactBusy.Mute,
-                selected = state.isMuted,
-                modifier = Modifier.width(ActionWidth),
-            )
+            Box {
+                MetoLabeledIconButton(
+                    icon = if (state.isMuted) MetoIcons.NotificationsOff else MetoIcons.Notifications,
+                    label = stringResource(
+                        if (state.isMuted) Res.string.chat_contact_action_unmute else Res.string.chat_contact_action_mute,
+                    ),
+                    tint = MetoSettingColors.Notifications,
+                    onClick = { if (state.isMuted) onAction(ContactInfoAction.Unmute) else isMuteMenuOpen = true },
+                    enabled = state.busy != ContactBusy.Mute,
+                    selected = state.isMuted,
+                    modifier = Modifier.width(ActionWidth),
+                )
+                ContactMuteDurationMenu(
+                    expanded = isMuteMenuOpen,
+                    onDismiss = { isMuteMenuOpen = false },
+                    onSelect = { duration -> onAction(ContactInfoAction.MuteFor(duration)) },
+                )
+            }
         }
     }
 }

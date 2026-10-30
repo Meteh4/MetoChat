@@ -235,6 +235,7 @@
     <string name="chat_muted">Notifications are muted</string>
     <string name="chat_mute_dialog_title">Mute notifications of this chat</string>
     <!-- Under the title: a mute silences chatter, not a call by name (ADR 0040). -->
+    <string name="chat_mute_menu_mentions_note">Mentions may still notify you</string>
     <string name="chat_mute_dialog_mentions_note">Mentions still reach you unless you turn them off in Settings.</string>
     <string name="chat_mute_one_hour">For 1 hour</string>
     <string name="chat_mute_eight_hours">For 8 hours</string>
