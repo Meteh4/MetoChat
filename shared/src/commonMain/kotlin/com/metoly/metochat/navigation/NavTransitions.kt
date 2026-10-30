@@ -3,7 +3,6 @@
 package com.metoly.metochat.navigation
 
 import androidx.compose.animation.ContentTransform
-import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
@@ -48,9 +47,15 @@ internal sealed interface NavTransitions {
      * long as the element is over it — the bubble the photo came out of is what the eye follows,
      * and a bubble fading out behind its own photo reads as two of them. The new screen fades in on
      * top of it over exactly the time the element needs to land ([HERO_TRAVEL_MILLIS]).
+     *
+     * The old screen's fade is therefore a one-frame drop at the very end: it holds its last frame
+     * for the whole travel and is gone in the next one, which is the public way to say "keep this
+     * on screen until the transition is over" — the platform's own
+     * `ExitTransition.KeepUntilTransitionsFinished` is internal.
      */
     fun hero(): ContentTransform =
-        fadeIn(tween(HERO_TRAVEL_MILLIS)) togetherWith ExitTransition.KeepUntilTransitionsFinished
+        fadeIn(tween(HERO_TRAVEL_MILLIS)) togetherWith
+            fadeOut(tween(durationMillis = 1, delayMillis = HERO_TRAVEL_MILLIS - 1))
 
     /** Material "shared axis X"-style transitions for regular full-screen destinations. */
     object SharedAxis : NavTransitions {

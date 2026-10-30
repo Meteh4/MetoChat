@@ -148,7 +148,7 @@ targets for a chat bubble.
   while the same photo was flying towards the viewer — two pictures on two paths for one gesture.
   The viewer is now a `HeroDestination`, `Navigator` remembers whether the step it just made was
   one, and the shell gives that step a **crossfade** instead of the slide: the chat stays where it
-  is, whole, until the photo lands (`ExitTransition.KeepUntilTransitionsFinished`), and the viewer
+  is, whole, until the photo lands (the old screen's fade is a one-frame drop at the very end, so it holds its last frame for the whole travel), and the viewer
   fades in over it for exactly as long as the element's own bounds animation runs
   (`HERO_TRAVEL_MILLIS`, 350 ms, shared by both). Every other destination keeps the graph's
   transitions; nothing about this is global.
