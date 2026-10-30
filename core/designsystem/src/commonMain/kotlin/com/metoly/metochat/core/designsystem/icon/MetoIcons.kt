@@ -100,7 +100,8 @@ import com.metoly.metochat.core.designsystem.resources.ic_zoom_out
 import org.jetbrains.compose.resources.DrawableResource
 
 /**
- * Shared vector icons (Material Icons). Two-tone variants draw their light layer at 30% alpha.
+ * Shared Phosphor Icons vectors (MIT; see `core/designsystem/licenses/Phosphor-MIT.txt`).
+ * Regular weight is used by default; media controls and status indicators use fill where appropriate.
  * Use with `painterResource(MetoIcons.X)`.
  */
 public object MetoIcons {
