@@ -141,6 +141,7 @@ private fun StoredMediaFile.toFileUi(timeZone: TimeZone, today: LocalDate): Stor
         fileName = fileName,
         kind = kind,
         size = MediaFormatter.fileSize(sizeBytes),
+        sizeBytes = sizeBytes,
         downloadedAt = MetoDateTimeFormatter.listTimestamp(moment, timeZone, today),
         savedToDevice = savedToDevice,
     )

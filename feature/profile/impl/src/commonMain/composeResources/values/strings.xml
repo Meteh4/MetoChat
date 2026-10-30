@@ -134,7 +134,18 @@
     <!-- Storage: the files this device downloaded from its conversations (ADR 0014). -->
     <string name="profile_storage_row">Storage and files</string>
     <string name="profile_storage_row_description">What this device keeps of your chats, and the space it takes.</string>
-    <string name="storage_title">Storage</string>
+    <string name="storage_title">Storage and files</string>
+    <string name="storage_used_label">Downloaded to this device</string>
+    <string name="storage_files_section">Downloaded files</string>
+    <string name="storage_types_section">By file type</string>
+    <string name="storage_filter_all">All</string>
+    <string name="storage_filter_photos">Photos</string>
+    <string name="storage_filter_videos">Videos</string>
+    <string name="storage_filter_audio">Audio</string>
+    <string name="storage_filter_documents">Documents</string>
+    <string name="storage_no_filter_results">No downloaded files of this type.</string>
+    <string name="storage_manage">Manage files</string>
+    <string name="storage_selection_hint">Select the files you want to remove from this device.</string>
     <string name="storage_back">Back</string>
     <string name="storage_select">Select files</string>
     <string name="storage_close_selection">Clear the selection</string>

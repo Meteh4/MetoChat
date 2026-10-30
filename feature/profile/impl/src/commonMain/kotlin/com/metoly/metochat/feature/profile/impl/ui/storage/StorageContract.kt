@@ -19,6 +19,7 @@ import kotlinx.serialization.UseSerializers
  * @property path identifies the file across messages: the same photo forwarded into two chats is
  *   one file here, and deleting it deletes one copy.
  * @property size its size on this device, e.g. "4.9 MB".
+ * @property sizeBytes the actual size, used to calculate the storage breakdown.
  * @property downloadedAt the day it arrived, symbolic so the row can say "Today" in any language.
  * @property savedToDevice it was also saved to the device gallery, which the list says out loud:
  *   the device holds it twice, once for the app and once for the user, and deleting it here leaves
@@ -33,6 +34,7 @@ internal data class StoredFileUi(
     val size: String,
     val downloadedAt: DateLabel,
     val savedToDevice: Boolean,
+    val sizeBytes: Long = 0L,
 )
 
 /**

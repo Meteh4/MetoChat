@@ -95,7 +95,35 @@ class StorageViewModelTest {
         assertEquals(listOf("c/u/1/0.jpg", "c/u/2/0.mp4"), state.files.map { it.path })
         assertEquals("8.5 MB", state.summary)
         assertEquals(listOf("475 KB", "8.0 MB"), state.files.map { it.size })
+        assertEquals(listOf(486_000L, 8_400_000L), state.files.map { it.sizeBytes })
+        assertEquals(
+            listOf(StorageKindSummary(MediaFileKind.Image, 1, 486_000), StorageKindSummary(MediaFileKind.Video, 1, 8_400_000)),
+            storageBreakdown(state.files),
+        )
         assertEquals(listOf(DateLabel.Today, DateLabel.Today), state.files.map { it.downloadedAt })
+    }
+
+    @Test
+    fun storageBreakdownGroupsRealBytesAndHandlesZeroSize() {
+        fun stored(path: String, kind: MediaFileKind, bytes: Long) = StoredFileUi(
+            path = path,
+            fileName = path,
+            kind = kind,
+            size = "0 B",
+            downloadedAt = DateLabel.Today,
+            savedToDevice = false,
+            sizeBytes = bytes,
+        )
+        val files = listOf(
+            stored("a", MediaFileKind.Image, 120),
+            stored("b", MediaFileKind.Image, 80),
+            stored("c", MediaFileKind.Document, 0),
+        )
+        assertEquals(
+            listOf(StorageKindSummary(MediaFileKind.Image, 2, 200), StorageKindSummary(MediaFileKind.Document, 1, 0)),
+            storageBreakdown(files),
+        )
+        assertTrue(storageBreakdown(emptyList()).isEmpty())
     }
 
     @Test
