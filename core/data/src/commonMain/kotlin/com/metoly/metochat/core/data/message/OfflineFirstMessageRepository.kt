@@ -436,6 +436,9 @@ internal class OfflineFirstMessageRepository(
         clientId: ClientMessageId,
     ): MessageContent.Encrypted? {
         if (!content.isSealableEndToEnd) return null
+        // A group poll has no group-authenticated ballot yet (ADR 0057), so voting could never be
+        // read back by the members; it is refused instead of stored as an unreadable question.
+        if (content is MessageContent.Poll) return null
         val session = groupSession ?: return null
         val context = SealedContent.Context(
             conversationId = conversationId.value,
