@@ -32,20 +32,25 @@ class MessageBurstsTest {
     fun smallBubblesComeApartIntoFewerPieces() {
         assertTrue(burstPieceCount(IntRect(0, 0, 200, 40)) < burstPieceCount(bubble))
         assertTrue(burstPieceCount(IntRect(0, 0, 2000, 2000)) >= burstPieceCount(bubble))
-        // Two pieces per sector, and the sector count stays inside the declared bounds.
+        // A handful of pieces for a word, a couple of dozen for a photo, never more than that.
         val pieces = shards().size
-        assertTrue(pieces >= 16 && pieces <= 28, "unexpected piece count: $pieces")
+        assertTrue(pieces >= 8 && pieces <= 28, "unexpected piece count: $pieces")
+        val big = burstShards("msg-1", IntRect(0, 0, 1200, 900), corner).size
+        assertTrue(big >= pieces, "a big bubble must not break into fewer pieces: $big")
     }
 
     @Test
     fun thePiecesTileTheBubbleTheyComeFrom() {
         // The first frame of the burst must be indistinguishable from the bubble that just left:
-        // the pieces cover its rounded rectangle, not just a circle around it.
-        // The fan's chords cut the four rounded corners a little, so a few percent is expected;
-        // everything else — every straight edge — is covered exactly.
+        // the pieces cover its rounded rectangle — corners and straight edges — not just a circle
+        // around it. Only the eights of a degree the outline's corners lose show up as a deficit.
         val coverage = burstCoverage(shards(), bubble, corner)
-        assertTrue(coverage > 0.95f, "the pieces cover only $coverage of the bubble")
+        assertTrue(coverage > 0.98f, "the pieces cover only $coverage of the bubble")
         assertTrue(coverage <= 1.01f, "the pieces cover more than the bubble: $coverage")
+        // And the same holds when the bubble is a tall photo rather than a line of text.
+        val photo = IntRect(0, 0, 260, 320)
+        val photoCoverage = burstCoverage(burstShards("msg-photo", photo, corner), photo, corner)
+        assertTrue(photoCoverage > 0.98f, "the photo's pieces cover only $photoCoverage of it")
     }
 
     @Test
@@ -57,6 +62,28 @@ class MessageBurstsTest {
                         point.y >= bubble.top - 1f && point.y <= bubble.bottom + 1f,
                     "a piece starts at $point, outside $bubble",
                 )
+            }
+        }
+    }
+
+    @Test
+    fun onlyTheSurfaceThatWasTheBubbleKeepsAGlassRim() {
+        // The edge of the bubble survives the break as a bright rim on the pieces that had it; the
+        // cuts made inside the bubble stay flat, so the shards read as broken glass, not as shapes
+        // outlined all around like stickers.
+        val all = shards()
+        assertTrue(all.any { it.rims.isNotEmpty() }, "no piece kept the bubble's edge")
+        for (shard in all) {
+            val onEdge = shard.points.filter { outlineDistanceOf(it, bubble, corner) > -0.75f }
+            if (onEdge.isEmpty()) {
+                assertTrue(shard.rims.isEmpty(), "a piece cut inside the bubble must stay flat: $shard")
+            } else {
+                assertTrue(shard.rims.isNotEmpty(), "a piece on the bubble's edge must keep it: $shard")
+            }
+            val rimmed = shard.rims.flatten()
+            assertEquals(onEdge.size, rimmed.size, "a rim is the piece's own edge, not a copy of it")
+            for (point in rimmed) {
+                assertTrue(outlineDistanceOf(point, bubble, corner) > -0.75f, "a rim point is off the bubble: $point")
             }
         }
     }
@@ -117,7 +144,7 @@ class MessageBurstsTest {
             gravity = 20f,
             delay = 0.12f,
             tint = 0f,
-            isShell = true,
+            rims = emptyList(),
         )
         val waiting = delayed.pose(0.05f)
         assertEquals(delayed.points, waiting.pointsOf(delayed))
@@ -143,8 +170,10 @@ class MessageBurstsTest {
     @Test
     fun theRingStartsInvisibleAndExpandsAway() {
         assertEquals(0f, shockwavePose(0.02f).alpha, 0.001f)
-        val early = shockwavePose(0.15f)
-        val late = shockwavePose(0.45f)
+        // It starts after the bubble has swelled and is gone before the pieces are.
+        assertEquals(1f, shockwavePose(0.1f).expansion)
+        val early = shockwavePose(0.18f)
+        val late = shockwavePose(0.36f)
         assertTrue(late.expansion > early.expansion)
         assertTrue(shockwavePose(1f).expansion > late.expansion)
         assertTrue(late.alpha < early.alpha)
