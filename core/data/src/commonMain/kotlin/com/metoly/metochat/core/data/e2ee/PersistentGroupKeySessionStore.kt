@@ -2,10 +2,10 @@
 
 package com.metoly.metochat.core.data.e2ee
 
-import com.metoly.metochat.core.crypto.Bytes
 import com.metoly.metochat.core.crypto.CryptoKeyStore
 import com.metoly.metochat.core.domain.group.GroupKeySessionStore
 import com.metoly.metochat.core.domain.group.GroupSenderKeyMaterial
+import kotlin.io.encoding.Base64
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
@@ -46,13 +46,15 @@ internal class PersistentGroupKeySessionStore(
         material: GroupSenderKeyMaterial,
     ) {
         val name = entryName(groupId, epoch, senderId, identityKeyId) ?: return
-        if (material.encryptionKey.size != KEY_SIZE || !material.signingPublicKey.validEncoded() ||
-            (material.signingPrivateKey != null && !material.signingPrivateKey.validEncoded())
-        ) return
+        // Locals keep the public API properties out of a smart cast, which another module forbids.
+        val signingPublicKey = material.signingPublicKey
+        val signingPrivateKey = material.signingPrivateKey
+        if (material.encryptionKey.size != KEY_SIZE || !signingPublicKey.validEncoded()) return
+        if (signingPrivateKey != null && !signingPrivateKey.validEncoded()) return
         val added = Stored(
-            encryptionKey = Bytes.encode(material.encryptionKey),
-            signingPublicKey = material.signingPublicKey,
-            signingPrivateKey = material.signingPrivateKey,
+            encryptionKey = encodeBytes(material.encryptionKey),
+            signingPublicKey = signingPublicKey,
+            signingPrivateKey = signingPrivateKey,
         )
         mutex.withLock {
             val kept = ((decode(keyStore.read(name)) ?: emptyMap()) + (epoch to added))
@@ -71,13 +73,14 @@ internal class PersistentGroupKeySessionStore(
     ) {
         /**
          * Returns null for anything that is not a usable sender key. A private signing key is kept
-         * only when it is present; whether the caller may use it is decided by envelope verification.
+         * only when it is valid; whether the caller may use it is decided by envelope verification.
          */
         fun toMaterial(): GroupSenderKeyMaterial? {
-            val key = runCatching { Bytes.decode(encryptionKey) }.getOrNull() ?: return null
+            val key = decodeBytes(encryptionKey) ?: return null
             if (key.size != KEY_SIZE || !signingPublicKey.validEncoded()) return null
-            if (signingPrivateKey != null && !signingPrivateKey.validEncoded()) return null
-            return GroupSenderKeyMaterial(key, signingPublicKey, signingPrivateKey)
+            val privateKey = signingPrivateKey
+            if (privateKey != null && !privateKey.validEncoded()) return null
+            return GroupSenderKeyMaterial(key, signingPublicKey, privateKey)
         }
     }
 
@@ -90,7 +93,14 @@ internal class PersistentGroupKeySessionStore(
         const val MAX_ID_LENGTH = 128
         const val MAX_FIELD_LENGTH = 2048
 
-        /** URL-safe, unpadded Base64 as produced by `Bytes.encode` (never standard Base64). */
+        /** The same encoding the crypto layer uses at the storage/RPC boundary. */
+        val base64: Base64 = Base64.UrlSafe.withPadding(Base64.PaddingOption.ABSENT)
+
+        fun encodeBytes(bytes: ByteArray): String = base64.encode(bytes)
+
+        fun decodeBytes(text: String): ByteArray? = runCatching { base64.decode(text) }.getOrNull()
+
+        /** URL-safe, unpadded Base64 as produced by [encodeBytes] (never standard Base64). */
         fun String.validEncoded(): Boolean = isNotBlank() && length <= MAX_FIELD_LENGTH &&
             all { it in 'A'..'Z' || it in 'a'..'z' || it in '0'..'9' || it == '-' || it == '_' }
 
