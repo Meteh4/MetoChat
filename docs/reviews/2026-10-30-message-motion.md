@@ -5,6 +5,8 @@
 - **Scope:** the message list, its bubbles, the composer, the media viewer and the chat's chrome.
 - **Status:** P1, P2, P4, P6 and the badge half of P9 are implemented in this branch (see *What
   landed*); everything else is still a proposal, and each item names the file it would touch.
+- **Revision (same day):** P6 was finished as the literal flight — the ghost chip and its overlay
+  layer (`ReactionFlights.kt`) replaced the bottom-edge approximation described below.
 - **Method:** the chat's existing motion was audited first, then compared against Material 3's
   motion physics, Apple's HIG motion guidance, WCAG 2.2.2 / 2.3.3 and NN/g's frequency test. What
   follows is what survived.
@@ -40,7 +42,7 @@ So the gap is **not** "add animation". Three real gaps:
 | P1 | A reaction chip fades in instead of popping; a delivery tick crossfades instead of scaling; the starred/edited labels fade instead of widening the meta row. | `ReactionChips.kt`, `BubbleParts.kt` |
 | P2 | The typing dots are drawn at rest under reduce motion — the chat's only perpetual animation is now stoppable (WCAG 2.2.2). | `TypingIndicator.kt` |
 | P4 | An own message enters from the end edge (12 dp out, 12 dp down, 0.96 → 1, growing from that corner); a peer's enters from the start with no scale. Both mirrored in RTL, both fade-only under reduce motion. | `MessageList.kt`, `MessageArrivals.kt` |
-| P6 | A reaction chip grows out of its own bottom edge and rises onto the row, with a 35 ms stagger when a set arrives together. The literal flight from the tapped emoji was dropped — see the P6 section for why. | `ReactionChips.kt` |
+| P6 | A reaction given from the picker is carried to its bubble by a ghost chip that lifts off the tapped emoji, arcs over the message and settles on the slot; the chip then fades in where the ghost stopped. Anything that arrives without a flight grows out of its own bottom edge, 35 ms apart. | `ReactionFlights.kt`, `ReactionChips.kt`, `ReactionEmojiCell.kt` |
 | P9 | The jump-to-latest button wears the number of messages that arrived while the reader was away; the count rolls over as more arrive, and the button's description says the number aloud. The "new messages" divider is still open. | `ChatScreen.kt`, `MessageArrivals.kt` |
 | — | Rules **R-MOT-8** (the gate) and **R-MOT-9** (directional entrances) added; R-MOT-7 now states its reduced form. | `PROJECT_RULES.md` |
 
@@ -147,19 +149,32 @@ targets for a chat bubble.
 - **Before:** `ReactionChips` popped the chip in from its own center (`popsIn`, `Animatable` scale).
 - **Proposal (original):** pass the tapped emoji's root bounds out of `ReactionEmojiPicker` and fly
   the chip from that point to its slot — a miniature container transform.
-- **Shipped:** the chip grows out of its own **bottom edge** and rises 10 dp onto the row, and a set
-  of reactions given together lands 35 ms apart (R-MOT-5). Under reduce motion it fades in place.
-- **Why not the literal flight:** two facts kill it. The picker lives inside
-  `MetoGlassModalBottomSheet`, which is its own window on Android, so "the same coordinates" would
-  have to be reconstructed across windows; and the chip's row is wrapped in
-  `AnimatedVisibility(expandVertically(clip = true))`, which clips its content to its own bounds —
-  a chip translated from the sheet would be cut off at the row and appear in mid-air anyway. The
-  bottom edge is the honest approximation: the picker, like the composer, is always below the
-  message, so "from below" is where the reaction came from. A true flight needs an overlay layer in
-  root coordinates (the burst's mechanism) drawing a ghost chip — a bigger change than this row
-  deserves today.
-- **Reduce motion:** fade in place, no rise, no scale (R-MOT-8).
-- **Where:** `component/bubble/ReactionChips.kt`.
+- **Shipped (1):** the chip grows out of its own **bottom edge** and rises 10 dp onto the row, and a
+  set of reactions given together lands 35 ms apart (R-MOT-5). This is now the fallback: it covers
+  every reaction that did not come from this device's picker (a peer's, or one given before the
+  screen was opened) and every arrival the flight gives up on.
+- **Shipped (2), the literal flight:** the two facts that killed the naive version — the picker is
+  its own window on Android, and the chips row clips its content — do not kill the effect, they
+  only rule out translating *the chip itself*. So the reaction travels as a **ghost chip** drawn in
+  an overlay over the list (`ReactionFlightLayer`, the burst layer's mechanism), and the real chip
+  waits for it, invisible, then fades in on the same spot:
+  - `ReactionEmojiCell` reports its `boundsInWindow()` and, on tap, hands that point to a
+    `ReactionFlights` holder (`launch(emoji, from)`).
+  - The chip that appears for that emoji `take()`s the newest unclaimed flight for it and reports
+    its own centre in window coordinates — the layer's aim point. Chips compose before they are
+    drawn, which is why the claim happens in composition and the aim in layout.
+  - The layer interpolates the ghost between the two points with a shallow arc
+    (`GhostArc = MetoSpacing.xl`), in the layer phase only, and fades it in over the first third of
+    the arc — the start of the flight is behind the sheet, and behind the composer.
+  - The ghost is the real chip: same `labelMedium` glyph, same `sm`/`xxs` padding, so the handoff
+    is a fade, not a jump. Window coordinates (not root) are what makes the picker's window and the
+    list's window agree.
+  - A flight never blocks a reaction: unclaimed for 260 ms → released and the chip pops in
+    normally; the chip itself gives up after 700 ms (`FLIGHT_HOLD_MILLIS`) whatever happens.
+- **Reduce motion:** nothing flies and nothing pops — no flight is launched, the chip fades in place
+  (R-MOT-8).
+- **Where:** `component/ReactionFlights.kt`, `component/bubble/ReactionChips.kt`,
+  `component/actions/ReactionEmojiCell.kt`, `component/MessageList.kt`, `ui/ChatScreen.kt`.
 
 ### P7 — Cancelling a send should call the message back
 
@@ -256,7 +271,7 @@ The research is as useful for what it rules out:
 | ID | Rule (draft) |
 | --- | --- |
 | **R-MOT-8** | App-authored motion reads `rememberMetoReduceMotion()` and degrades to a fade of at most 120 ms. Every one-shot choreography (the burst, an arrival, a pop) has a stated reduce-motion form; a choreography that cannot be expressed as a fade is not shipped. |
-| **R-MOT-9** | Entrances start from where the thing came from — the composer edge for an own message, the tapped emoji for a chip, the thumbnail for a viewer — travel no more than 24 dp, and never start outside the viewport. |
+| **R-MOT-9** | Entrances start from where the thing came from — the composer edge for an own message, the tapped emoji for a chip, the thumbnail for a viewer — travel no more than 24 dp, and never start outside the viewport. **Shipped** for rows, and for a reaction as a ghost chip that may cross the whole screen (the chip's travel *is* the relationship), with a 260 ms / 700 ms give-up on both halves of the handoff. |
 | **R-MOT-10** | An interrupted animation retargets: the same `Animatable` is given the new target, never recreated; a value that changes twice in one frame animates once, from its current position. |
 | **R-MOT-11** | Waiting is shown honestly: determinate progress whenever the duration is known, a percentage past ten seconds, and a cancel or retry control. An indeterminate spinner is only for work whose length is genuinely unknown. |
 | **R-MOT-12** | At most one looping animation is on screen, it exists only while the app is waiting on someone else (a typing peer), and it stops under reduce motion. |
@@ -268,7 +283,7 @@ The research is as useful for what it rules out:
 | 1 | P1 reduce-motion gate + public API — **done** | S | accessibility defect | — |
 | 2 | P2 typing loop obeys the gate — **done** | S | accessibility | P1 |
 | 3 | P4 directional arrivals — **done** | S | "feels sent" | P1 |
-| 4 | P6 reaction from the edge it was given at — **done** (literal flight dropped) | M | continuity | — |
+| 4 | P6 reaction flown from the emoji that was tapped — **done** | M | continuity | — |
 | 5 | P9 unread count on the jump button — **done** (divider still open) | M | attention | — |
 | 6 | P7 cancel flight | M | continuity | P1, burst layer |
 | 7 | P10 upload honesty | M | trust | — |

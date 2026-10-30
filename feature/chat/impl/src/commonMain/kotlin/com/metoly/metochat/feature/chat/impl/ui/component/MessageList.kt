@@ -333,6 +333,11 @@ internal fun MessageList(
         // Popping bubbles float over the rows, in root coordinates; the layer is a plain drawing
         // canvas that never touches them back and never takes a pointer event.
         MessageBurstLayer(bursts, Modifier.matchParentSize())
+        // Reactions on their way from the picker to their bubble: drawn over the same rows, in the
+        // same coordinates, and just as pointer-transparent (R-MOT-9).
+        LocalReactionFlights.current?.let { flights ->
+            ReactionFlightLayer(flights, Modifier.matchParentSize())
+        }
     }
 }
 

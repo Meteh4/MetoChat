@@ -104,11 +104,13 @@ import com.metoly.metochat.feature.chat.impl.ui.audio.AudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.audio.rememberAudioPlayback
 import com.metoly.metochat.feature.chat.impl.ui.component.ArchivedChatBanner
 import com.metoly.metochat.feature.chat.impl.ui.component.ChatTopBar
+import com.metoly.metochat.feature.chat.impl.ui.component.LocalReactionFlights
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageCallbacks
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageList
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListFollowState
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageListPlaceholder
 import com.metoly.metochat.feature.chat.impl.ui.component.MessageSelectionTopBar
+import com.metoly.metochat.feature.chat.impl.ui.component.ReactionFlights
 import com.metoly.metochat.feature.chat.impl.ui.component.SeenBySheet
 import com.metoly.metochat.feature.chat.impl.ui.component.unseenMessageCount
 import com.metoly.metochat.feature.chat.impl.ui.component.actions.ChatDeletionDialog
@@ -390,6 +392,9 @@ internal fun ChatScreen(
     var isAttachMenuOpen by rememberSaveable { mutableStateOf(false) }
     // Whether the message field holds focus (the software keyboard is up with it).
     var isComposerFocused by remember { mutableStateOf(false) }
+    // Reactions travel from the picker to their bubble: one holder per screen, shared by the sheet
+    // that launches a flight and the list that lands it (R-MOT-9).
+    val reactionFlights = remember { ReactionFlights() }
     var isStickerSheetOpen by stickerSheetState
     var isPollSheetOpen by rememberSaveable { mutableStateOf(false) }
     var openedSticker by remember { mutableStateOf<OpenedSticker?>(null) }
@@ -664,26 +669,28 @@ internal fun ChatScreen(
                                 bottomInset = composerInset,
                             )
                             else -> {
-                                MessageList(
-                                    items = state.items,
-                                    isPeerTyping = state.isPeerTyping,
-                                    canLoadOlder = state.canLoadOlder,
-                                    loadOlderStatus = state.loadOlderStatus,
-                                    listState = listState,
-                                    followState = followState,
-                                    onLoadOlder = onLoadOlder,
-                                    onRetryLoadOlder = onRetryLoadOlder,
-                                    callbacks = callbacks,
-                                    playback = playback,
-                                    downloads = downloads,
-                                    openingDocumentKey = state.openingDocumentKey,
-                                    peerName = peerName,
-                                    // The message whose overflow sheet is open stays tinted.
-                                    highlightedKey = highlightedKey ?: state.messageActions?.key,
-                                    selectedMessageKeys = selectedMessageKeys,
-                                    topInset = topBarInset,
-                                    bottomInset = composerInset,
-                                )
+                                CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
+                                    MessageList(
+                                        items = state.items,
+                                        isPeerTyping = state.isPeerTyping,
+                                        canLoadOlder = state.canLoadOlder,
+                                        loadOlderStatus = state.loadOlderStatus,
+                                        listState = listState,
+                                        followState = followState,
+                                        onLoadOlder = onLoadOlder,
+                                        onRetryLoadOlder = onRetryLoadOlder,
+                                        callbacks = callbacks,
+                                        playback = playback,
+                                        downloads = downloads,
+                                        openingDocumentKey = state.openingDocumentKey,
+                                        peerName = peerName,
+                                        // The message whose overflow sheet is open stays tinted.
+                                        highlightedKey = highlightedKey ?: state.messageActions?.key,
+                                        selectedMessageKeys = selectedMessageKeys,
+                                        topInset = topBarInset,
+                                        bottomInset = composerInset,
+                                    )
+                                }
                                 if (state.items.isEmpty() && !state.isPeerTyping) {
                                     CenteredMessage(stringResource(Res.string.chat_empty))
                                 }
@@ -905,24 +912,26 @@ internal fun ChatScreen(
         SeenBySheet(receipt = receipt, onDismiss = { seenByState.value = null })
     }
     state.messageActions?.let { actions ->
-        MessageActionsSheet(
-            actions = actions,
-            onAction = onAction,
-            onCopied = {
-                // Android 13+ confirms copies itself; a second message would only repeat it.
-                if (showsSystemCopyConfirmation) {
-                    haptics.success()
-                } else {
-                    scope.launch { toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success) }
-                }
-            },
-            onOpenInViewer = { clientId ->
-                // The viewer plays it itself; two players at once would talk over each other.
-                playback.pause()
-                navigation.onOpenMedia(clientId, 0)
-            },
-            isOffline = state.isOffline,
-        )
+        CompositionLocalProvider(LocalReactionFlights provides reactionFlights) {
+            MessageActionsSheet(
+                actions = actions,
+                onAction = onAction,
+                onCopied = {
+                    // Android 13+ confirms copies itself; a second message would only repeat it.
+                    if (showsSystemCopyConfirmation) {
+                        haptics.success()
+                    } else {
+                        scope.launch { toastState.show(getString(Res.string.chat_copied), MetoToastKind.Success) }
+                    }
+                },
+                onOpenInViewer = { clientId ->
+                    // The viewer plays it itself; two players at once would talk over each other.
+                    playback.pause()
+                    navigation.onOpenMedia(clientId, 0)
+                },
+                isOffline = state.isOffline,
+            )
+        }
     }
     state.messageDeletion?.let { deletion ->
         MessageDeletionDialog(

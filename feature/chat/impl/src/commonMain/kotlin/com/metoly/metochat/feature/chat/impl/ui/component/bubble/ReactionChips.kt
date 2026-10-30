@@ -7,6 +7,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -29,7 +30,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -40,6 +43,8 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -50,6 +55,8 @@ import com.metoly.metochat.core.designsystem.theme.rememberMetoReduceMotion
 import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_react
 import com.metoly.metochat.feature.chat.impl.resources.chat_actions_remove_reaction
+import com.metoly.metochat.feature.chat.impl.ui.component.FLIGHT_HOLD_MILLIS
+import com.metoly.metochat.feature.chat.impl.ui.component.LocalReactionFlights
 import com.metoly.metochat.feature.chat.impl.ui.model.ReactionUi
 import kotlinx.collections.immutable.ImmutableList
 import kotlinx.coroutines.delay
@@ -70,16 +77,12 @@ private const val CHIP_STAGGER_MILLIS = 35L
  * Reactions under a bubble, one chip per emoji with its count. The user's own reaction is
  * outlined; tapping a chip gives that reaction, or takes it back when it is the user's.
  *
- * Motion: a reaction given while the message is on screen rises onto the row — the chip grows out
- * of its own bottom edge, which is the edge nearest the picker it came from, instead of out of its
- * centre in mid-air; several given at once land 35 ms apart (R-MOT-5). Counts roll up or down and
- * the own-reaction colors fade. Chips already there when the row appears (also when it is scrolled
- * back into view) are shown as they are.
- *
- * The chip is not flown across the screen from the tapped emoji: the picker is a sheet in its own
- * window, and this row clips its content, so a chip translated that far would be cut off at the
- * row's bounds and read as appearing in mid-air anyway. The bottom edge is the honest approximation
- * — the picker, like the composer, is always below the message.
+ * Motion: a reaction given from the picker is carried here by a ghost chip, which crosses the
+ * screen from the tapped emoji and settles on the slot this chip occupies — so the chip waits for
+ * it, invisible, and then shows itself where the ghost left off (R-MOT-9). A reaction that arrives
+ * any other way (a peer's, or one given before this screen was open) grows out of its own bottom
+ * edge, the edge nearest the picker, instead of out of its centre in mid-air; several given at once
+ * land 35 ms apart (R-MOT-5). Counts roll up or down and the own-reaction colors fade.
  */
 @Composable
 internal fun ReactionChips(
@@ -140,9 +143,29 @@ private fun ReactionChip(
     )
     val haptics = rememberMetoHaptics()
     // Reduce motion keeps the chip's arrival as a fade: the reaction still has to appear, it just
-    // does not pop (R-MOT-8).
+    // does not pop — or fly (R-MOT-8).
     val reduceMotion = rememberMetoReduceMotion()
-    val appearance = remember { Animatable(if (popsIn) 0f else 1f) }
+    // A reaction given from the picker is already in the air: a ghost chip is travelling here, and
+    // this chip is where it lands. Taking the flight before the chip is drawn lets the chip wait
+    // for it, invisible, and show itself exactly where the ghost stopped.
+    val flights = LocalReactionFlights.current
+    val flight = remember { if (reduceMotion) null else flights?.take(reaction.emoji) }
+    var flightLost by remember { mutableStateOf(false) }
+    LaunchedEffect(flight) {
+        val pending = flight ?: return@LaunchedEffect
+        // The ghost never reported back — the row was recycled, or the flight was dropped. A
+        // reaction is never worth losing for the sake of a handoff.
+        delay(FLIGHT_HOLD_MILLIS)
+        flightLost = true
+        pending.release()
+    }
+    val awaitingGhost = flight != null && !flight.landed && !flightLost
+    val arrival = animateFloatAsState(
+        if (awaitingGhost) 0f else 1f,
+        motion.fastEffectsSpec(),
+        label = "reactionArrival",
+    )
+    val appearance = remember { Animatable(if (popsIn && flight == null) 0f else 1f) }
     val appearanceSpec = if (reduceMotion) motion.fastEffectsSpec<Float>() else motion.fastSpatialSpec<Float>()
     LaunchedEffect(appearance) {
         if (appearance.value < 1f) {
@@ -167,14 +190,16 @@ private fun ReactionChip(
             .semantics {
                 contentDescription = description
                 selected = reaction.isMine
-            },
+            }
+            // The ghost needs somewhere to aim for; the chip's centre is where it stops.
+            .onGloballyPositioned { coordinates -> flight?.aim(coordinates.boundsInWindow().center) },
         contentAlignment = Alignment.Center,
     ) {
         Row(
             modifier = Modifier
                 .graphicsLayer {
                     val progress = appearance.value
-                    alpha = progress.coerceIn(0f, 1f)
+                    alpha = progress.coerceIn(0f, 1f) * arrival.value
                     if (reduceMotion) return@graphicsLayer
                     val scale = CHIP_ENTER_SCALE + (1f - CHIP_ENTER_SCALE) * progress
                     // It grows up out of the row from its bottom edge, not out of its centre: the
