@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.domain.message.usecase
 
 import com.metoly.metochat.core.common.AppResult
+import com.metoly.metochat.core.common.suspendRunCatching
 import com.metoly.metochat.core.crypto.CryptoError
 import com.metoly.metochat.core.crypto.CryptoException
 import com.metoly.metochat.core.crypto.CryptoPlatform
@@ -53,9 +54,22 @@ public class DecryptMessageUseCase(
             return AppResult.Success(opened)
         }
 
-        // The keys this conversation is pinned to: a message sealed by any other key is refused
-        // with KeyUntrusted instead of being displayed as the peer's text (ADR 0048).
-        val peerKeys = runCatching { repository.e2eePeerKeys(stored.conversationId) }.getOrDefault(emptyList())
+        // `sender_id` comes from the server; the conversation's participants come from local
+        // account/conversation state. A relabelled self-copy must never become a peer message, nor
+        // may a peer ciphertext be shown as our own. If the peer/account cannot be resolved, show
+        // no plaintext rather than trusting a server-authored row label (ADR 0048 §2.3.1).
+        val participants = suspendRunCatching { repository.directMessageParticipants(stored.conversationId) }
+            .getOrNull() ?: return AppResult.Failure(MessageError.KeyUntrusted)
+        if (participants.self == participants.peer) return AppResult.Failure(MessageError.KeyUntrusted)
+        val expectedSelfCopy = when (stored.senderId) {
+            participants.self -> true
+            participants.peer -> false
+            else -> return AppResult.Failure(MessageError.KeyUntrusted)
+        }
+
+        // No pin (or a failed lookup) is an empty allowed-key list, never an unrestricted sender.
+        // Own copies remain readable, but only when the locally resolved sender really is us.
+        val peerKeys = suspendRunCatching { repository.e2eePeerKeys(stored.conversationId) }.getOrDefault(emptyList())
 
         val plaintext = withContext(dispatcher) {
             runCatching {
@@ -66,6 +80,7 @@ public class DecryptMessageUseCase(
                         senderKeyId = content.senderKeyId,
                     ),
                     expectedSenderKeys = peerKeys,
+                    expectedSelfCopy = expectedSelfCopy,
                 )
             }
         }

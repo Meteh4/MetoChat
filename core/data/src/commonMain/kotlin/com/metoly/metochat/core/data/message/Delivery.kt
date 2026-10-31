@@ -13,12 +13,17 @@ import kotlinx.serialization.Serializable
  *
  * @property plan `null` until the files are prepared.
  * @property uploadedPaths files already in Storage.
- * @property committing `send_message` was called at least once: the server may have stored the
- *   message, so it can no longer be discarded.
+ * @property committing an RPC is in flight: the server may store the message. A failed attempt
+ *   clears this flag so the user can manage the draft; the durable key binding still prevents an
+ *   unsafe retry under the same client id.
  * @property replyTo the message being quoted (also shown on the outgoing bubble after a restart).
  * @property mediaKeys the key of every file uploaded as ciphertext (ADR 0048 §2.6), by Storage
  *   path. Stored here — before the object is uploaded — so a retry re-seals with the same key and a
  *   restart can still finish the message; a key that is lost turns its object into garbage.
+ * @property encryptedForPeerKey the recipient of a direct encrypted RPC already attempted under
+ *   this client id. Re-sending the same id to a different key could silently return an old server
+ *   row; keep this across restarts and refuse that retry rather than switching recipients.
+ * @property encryptedSenderKeyId the identity that made that attempt, for the same reason.
  */
 @Serializable
 internal data class Delivery(
@@ -28,4 +33,6 @@ internal data class Delivery(
     val committing: Boolean = false,
     val replyTo: ReplyPreview? = null,
     val mediaKeys: Map<String, FileKey> = emptyMap(),
+    val encryptedForPeerKey: String? = null,
+    val encryptedSenderKeyId: String? = null,
 )

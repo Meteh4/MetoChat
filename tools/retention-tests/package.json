@@ -1,0 +1,11 @@
+{
+  "name": "metochat-retention-sql-tests",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node retention-hidden.test.mjs"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "0.4.4"
+  }
+}

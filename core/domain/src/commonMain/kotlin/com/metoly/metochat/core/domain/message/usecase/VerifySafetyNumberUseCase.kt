@@ -24,24 +24,23 @@ public class VerifySafetyNumberUseCase(private val crypto: CryptoPlatform) {
         deviceFingerprint: DeviceFingerprint,
         enteredSafetyNumber: String,
     ): TrustDecision {
-        // Compared whole: a prefix match would let a number that merely starts the same be
-        // accepted (and would halve what an attacker has to find).
-        val expected = normalize(deviceFingerprint.fingerprint)
-        val entered = normalize(enteredSafetyNumber)
-        return if (entered.isNotEmpty() && expected.isNotEmpty() && entered == expected) {
+        return if (deviceFingerprint.userId.value.isNotBlank() &&
+            SafetyNumberComparison.matches(deviceFingerprint.fingerprint, enteredSafetyNumber)
+        ) {
             TrustDecision.Trusted
         } else {
             TrustDecision.Untrusted
         }
     }
 
-    /** Marks a device as trusted after a successful comparison (TOFU Unknown → Trusted). */
-    public suspend fun trustDevice(deviceFingerprint: DeviceFingerprint): TrustDecision {
+    /** Persist only after a complete comparison; merely calling this method is not verification. */
+    public suspend fun trustDevice(
+        deviceFingerprint: DeviceFingerprint,
+        enteredSafetyNumber: String,
+    ): TrustDecision {
+        val comparison = verify(deviceFingerprint, enteredSafetyNumber)
+        if (comparison != TrustDecision.Trusted) return comparison
         crypto.setDeviceTrusted(deviceFingerprint, trusted = true)
         return crypto.trustDevice(deviceFingerprint)
     }
-
-    /** Spaces, dashes and lower case are the user's business, not part of the number. */
-    private fun normalize(safetyNumber: String): String =
-        safetyNumber.filter { char -> char.isLetterOrDigit() }.uppercase()
 }

@@ -11,8 +11,10 @@ import com.metoly.metochat.core.model.user.UserId
  * Manages trust decisions for remote devices (ADR 0048).
  *
  * Trust-on-first-use (TOFU): the first sighting of a device is [TrustDecision.Unknown]; explicit
- * user verification upgrades it to [TrustDecision.Trusted]. The pins that actually protect the
- * conversation are the peer keys it was activated with — this is the *user-facing* badge over them.
+ * user verification upgrades it to [TrustDecision.Trusted] for that peer account and key pair.
+ * Unscoped legacy trust records are ignored. The pin protects against *later* substitutions;
+ * the badge only establishes first-contact identity when the number came from the peer through
+ * an independent channel.
  */
 public class DeviceTrustUseCase(private val crypto: CryptoPlatform) {
 

@@ -48,6 +48,7 @@ import com.metoly.metochat.feature.chat.impl.resources.Res
 import com.metoly.metochat.feature.chat.impl.resources.chat_contact_open
 import com.metoly.metochat.feature.chat.impl.resources.chat_delete_chat
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_unverified
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_unverified_label
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verified
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many
 import com.metoly.metochat.feature.chat.impl.resources.chat_group_member_count_many_online
@@ -383,6 +384,16 @@ private fun PeerPill(
                                 },
                                 modifier = Modifier.size(MutedIconSize),
                             )
+                            if (!isVerified && !peer.isGroup) {
+                                // Colour alone is not a warning: first-use keys need an explicit
+                                // visible label until the safety numbers are compared out of band.
+                                Text(
+                                    text = stringResource(Res.string.chat_e2ee_unverified_label),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                )
+                            }
                         }
                         if (isMuted) {
                             Icon(

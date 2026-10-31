@@ -191,6 +191,50 @@ public class CryptoInteropTest {
     }
 
     @Test
+    public fun anEmptyPinRefusesPeerMessagesButStillOpensTheSendersOwnCopy() = runTest {
+        val alice = device()
+        val bob = device()
+        val fromAlice = alice.encryptSession(bob.identityOrNull()!!.publicKey, "hello".encodeToByteArray())
+
+        val refused = assertFailsWith<CryptoException> {
+            bob.decryptSession(fromAlice, expectedSenderKeys = emptyList())
+        }
+        assertEquals(CryptoError.KeyUntrusted, refused.error)
+        assertEquals(
+            "hello",
+            bob.decryptSession(fromAlice, expectedSenderKeys = listOf(alice.identityOrNull()!!.publicKey)).decodeToString(),
+        )
+
+        val fromBob = bob.encryptSession(alice.identityOrNull()!!.publicKey, "own copy".encodeToByteArray())
+        assertEquals("own copy", bob.decryptSession(fromBob, expectedSenderKeys = emptyList()).decodeToString())
+    }
+
+    @Test
+    public fun aCiphertextHeaderMustMatchTheLocallyExpectedSenderRole() = runTest {
+        val mine = device()
+        val peer = device()
+        val myKey = mine.identityOrNull()!!.publicKey
+        val peerKey = peer.identityOrNull()!!.publicKey
+        val selfCopy = mine.encryptSession(peerKey, "from me".encodeToByteArray())
+        val fromPeer = peer.encryptSession(myKey, "from peer".encodeToByteArray())
+
+        assertEquals("from me", mine.decryptSession(selfCopy, listOf(peerKey), expectedSelfCopy = true).decodeToString())
+        assertEquals("from peer", mine.decryptSession(fromPeer, listOf(peerKey), expectedSelfCopy = false).decodeToString())
+        assertEquals(
+            CryptoError.KeyUntrusted,
+            assertFailsWith<CryptoException> {
+                mine.decryptSession(selfCopy, listOf(peerKey), expectedSelfCopy = false)
+            }.error,
+        )
+        assertEquals(
+            CryptoError.KeyUntrusted,
+            assertFailsWith<CryptoException> {
+                mine.decryptSession(fromPeer, listOf(peerKey), expectedSelfCopy = true)
+            }.error,
+        )
+    }
+
+    @Test
     public fun encryptFailsWithoutAnIdentity() {
         val platform = CryptoPlatform()
         val error = assertFailsWith<CryptoException> {
@@ -282,6 +326,91 @@ public class CryptoInteropTest {
 
         platform.setDeviceTrusted(fingerprint, trusted = false)
         assertEquals(TrustDecision.Unknown, platform.trustDevice(fingerprint))
+    }
+
+    @Test
+    public fun verificationIsScopedToThePeerAndPersistsOnlyForThatPeer() = runTest {
+        val store = InMemoryCryptoKeyStore()
+        val platform = CryptoPlatform(store)
+        platform.ensureIdentity()
+        val peer = device()
+        val number = platform.safetyNumberOf(peer.identityOrNull()!!.publicKey)!!
+        val alice = DeviceFingerprint(UserId("alice"), "", number)
+        val someoneElse = alice.copy(userId = UserId("someone-else"))
+
+        platform.setDeviceTrusted(alice, trusted = true)
+        assertEquals(TrustDecision.Trusted, platform.trustDevice(alice))
+        assertEquals(TrustDecision.Unknown, platform.trustDevice(someoneElse))
+        assertEquals(TrustDecision.Unknown, platform.trustDevice(alice.copy(userId = UserId(""))))
+        assertEquals(
+            TrustDecision.Unknown,
+            platform.trustDevice(DeviceFingerprint(UserId("stranger"), "", platform.identityOrNull()!!.keyId)),
+        )
+
+        val restarted = CryptoPlatform(store).also { it.ensureIdentity() }
+        assertEquals(TrustDecision.Trusted, restarted.trustDevice(alice))
+        assertEquals(TrustDecision.Unknown, restarted.trustDevice(someoneElse))
+    }
+
+    @Test
+    public fun aFailedTrustWriteDoesNotShowVerifiedInMemory() = runTest {
+        val delegate = InMemoryCryptoKeyStore()
+        val failingStore = object : CryptoKeyStore by delegate {
+            override suspend fun write(name: String, value: String) {
+                if (name == "e2ee_trusted_devices") throw IllegalStateException("trust storage unavailable")
+                delegate.write(name, value)
+            }
+        }
+        val platform = CryptoPlatform(failingStore)
+        platform.ensureIdentity()
+        val fingerprint = DeviceFingerprint(UserId("peer"), "", "A".repeat(32))
+
+        assertFailsWith<IllegalStateException> { platform.setDeviceTrusted(fingerprint, trusted = true) }
+        assertEquals(TrustDecision.Unknown, platform.trustDevice(fingerprint))
+    }
+
+    @Test
+    public fun aFailedMismatchWriteStillBlocksThisProcessFromSending() = runTest {
+        val delegate = InMemoryCryptoKeyStore()
+        var failRevocation = false
+        val store = object : CryptoKeyStore by delegate {
+            override suspend fun write(name: String, value: String) {
+                if (failRevocation && name == "e2ee_trusted_devices") throw IllegalStateException("storage unavailable")
+                delegate.write(name, value)
+            }
+        }
+        val crypto = CryptoPlatform(store)
+        crypto.ensureIdentity()
+        val peer = device()
+        val fingerprint = DeviceFingerprint(UserId("peer"), "", crypto.safetyNumberOf(peer.identityOrNull()!!.publicKey)!!)
+        crypto.setDeviceTrusted(fingerprint, trusted = true)
+        assertEquals(TrustDecision.Trusted, crypto.trustDevice(fingerprint))
+
+        failRevocation = true
+        assertFailsWith<IllegalStateException> { crypto.setDeviceTrusted(fingerprint, trusted = false) }
+        assertEquals(TrustDecision.Untrusted, crypto.trustDevice(fingerprint))
+        // After recovery the rejection can be persisted; no longer depend on the in-memory guard.
+        failRevocation = false
+        crypto.setDeviceTrusted(fingerprint, trusted = false)
+        assertEquals(TrustDecision.Unknown, crypto.trustDevice(fingerprint))
+        assertEquals(TrustDecision.Unknown, CryptoPlatform(delegate).also { it.ensureIdentity() }.trustDevice(fingerprint))
+    }
+
+    @Test
+    public fun oldUnscopedVerificationCannotBeMistakenForAComparedPeer() = runTest {
+        val store = InMemoryCryptoKeyStore()
+        val platform = CryptoPlatform(store)
+        platform.ensureIdentity()
+        val peer = device()
+        val number = platform.safetyNumberOf(peer.identityOrNull()!!.publicKey)!!
+        // Previous versions wrote bare safety numbers; there is no peer id to restore from them.
+        store.write("e2ee_trusted_devices", "[\"$number\"]")
+        val restarted = CryptoPlatform(store).also { it.ensureIdentity() }
+        val fingerprint = DeviceFingerprint(UserId("alice"), "", number)
+
+        assertEquals(TrustDecision.Unknown, restarted.trustDevice(fingerprint))
+        restarted.setDeviceTrusted(fingerprint, trusted = true)
+        assertEquals(TrustDecision.Trusted, restarted.trustDevice(fingerprint))
     }
 
     /**

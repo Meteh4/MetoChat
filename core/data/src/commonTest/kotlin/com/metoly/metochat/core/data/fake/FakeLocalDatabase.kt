@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.fake
 
 import com.metoly.metochat.core.data.connectivity.NetworkMonitor
+import com.metoly.metochat.core.data.e2ee.E2eeKeyManager
 import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.database.LocalTransactions
 import com.metoly.metochat.core.database.dao.ComposerDraftDao
@@ -121,10 +122,14 @@ internal class FakeMediaFileDao : MediaFileDao {
 internal class FakeMetadataDao : MetadataDao {
 
     val rows = MutableStateFlow<Map<String, String>>(emptyMap())
+    var failDesignations: Boolean = false
 
     override suspend fun get(name: String): String? = rows.value[name]
 
     override suspend fun put(entry: MetadataEntity) {
+        if (failDesignations && entry.name.startsWith(E2eeKeyManager.DESIGNATED_PREFIX)) {
+            throw IllegalStateException("Designation storage unavailable")
+        }
         rows.update { it + (entry.name to entry.value) }
     }
 
@@ -137,6 +142,7 @@ internal class FakeMetadataDao : MetadataDao {
 internal class FakeOutboxDao : OutboxDao {
 
     val rows = MutableStateFlow<Map<String, OutboxEntity>>(emptyMap())
+    var failWrites: Boolean = false
 
     private val oldestFirst = compareBy<OutboxEntity> { it.createdAtMicros }.thenBy { it.clientId }
 
@@ -149,6 +155,7 @@ internal class FakeOutboxDao : OutboxDao {
     override suspend fun get(clientId: String): OutboxEntity? = rows.value[clientId]
 
     override suspend fun upsert(message: OutboxEntity) {
+        if (failWrites) throw IllegalStateException("Outbox storage unavailable")
         rows.update { current -> current + (message.clientId to message) }
     }
 

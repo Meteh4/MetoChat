@@ -320,15 +320,20 @@ internal class OfflineFirstConversationRepository(
         suspendRunCatching { remote.createDirectConversation(friendId.value) }.fold(
             onSuccess = { id ->
                 val conversationId = ConversationId(id)
-                // A new chat is end-to-end encrypted (ADR 0048). The designation is awaited, so a
-                // message sent the instant the chat opens is already sealed; the peer key is pinned
-                // in the background (it needs the network), and the next send retries when that
-                // failed — the chat never falls back to plaintext. A conversation that already has
-                // history is not converted, which keeps legacy chats exactly as they were.
-                suspendRunCatching { e2ee.designate(conversationId, friendId.value) }
+                // A new chat is end-to-end encrypted (ADR 0048). The designation is awaited and
+                // must persist before we let the composer open: a failed write is not a plaintext
+                // fallback. The peer key is pinned in the background (it needs the network), and
+                // verification is still required before the first send. Existing history is not
+                // converted, which keeps legacy chats exactly as they were.
+                val designation = suspendRunCatching { e2ee.designate(conversationId, friendId.value) }
                     .onFailure { error -> log.w(error) { "Marking $conversationId as E2EE failed" } }
-                pinPeerKey(conversationId)
-                AppResult.Success(conversationId)
+                if (designation.isFailure) {
+                    // Do not hand a newly created chat to the composer as a plaintext fallback.
+                    AppResult.Failure(ConversationError.Unknown)
+                } else {
+                    pinPeerKey(conversationId)
+                    AppResult.Success(conversationId)
+                }
             },
             onFailure = { error ->
                 log.w(error) { "Creating a direct conversation failed" }

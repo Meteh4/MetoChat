@@ -326,7 +326,7 @@
     <string name="retention_tombstones_label">Deleted messages</string>
     <string name="retention_tombstones_description">Deletion markers are kept temporarily so other devices can sync the change before they are cleaned up.</string>
     <string name="retention_hidden_label">Messages hidden from view</string>
-    <string name="retention_hidden_description">Hidden-message markers are retained temporarily. This is not permanent deletion; a message may appear again after its marker expires.</string>
+    <string name="retention_hidden_description">Delete for me hides a message from your view, not from anyone else\'s. It stays hidden while the message exists; its marker is removed when the message or your account is deleted.</string>
     <string name="retention_storage_label">Unused attachments</string>
     <string name="retention_storage_description">Unreferenced chat media is periodically cleaned up on the server.</string>
 

@@ -9,6 +9,7 @@ import com.metoly.metochat.core.crypto.EncryptedMessage
 import com.metoly.metochat.core.data.fake.FakeLocalDataOwner
 import com.metoly.metochat.core.data.fake.FakeMessageRepository
 import com.metoly.metochat.core.data.fake.FakeNetworkMonitor
+import com.metoly.metochat.core.domain.message.repository.DirectMessageParticipants
 import com.metoly.metochat.core.domain.message.usecase.DecryptMessageUseCase
 import com.metoly.metochat.core.domain.notification.repository.NotificationRepository
 import com.metoly.metochat.core.model.conversation.ConversationError
@@ -134,6 +135,7 @@ class OfflineFirstRichPushPreviewTest {
         val row = message(ciphertext.toContent())
         val repository = FakeMessageRepository()
         repository.peerKeys = listOf(theirs.identityOrNull()?.publicKey.orEmpty())
+        repository.participants = DirectMessageParticipants(UserId(USER_ID), UserId(PEER_ID))
         repository.timeline = flow {
             // The pager writes the row to Room before its window emits it.
             repository.stored = row
@@ -174,6 +176,7 @@ class OfflineFirstRichPushPreviewTest {
         val repository = FakeMessageRepository().apply {
             stored = message(ciphertext.toContent())
             peerKeys = listOf(otherKey)
+            participants = DirectMessageParticipants(UserId(USER_ID), UserId(PEER_ID))
         }
         val access = OfflineFirstPushMessageAccess(repository, DecryptMessageUseCase(mine, repository))
 
@@ -230,6 +233,7 @@ class OfflineFirstRichPushPreviewTest {
         val repository = FakeMessageRepository().apply {
             stored = row
             peerKeys = listOf(theirs.identityOrNull()?.publicKey.orEmpty())
+            participants = DirectMessageParticipants(UserId(USER_ID), UserId(PEER_ID))
         }
         return OfflineFirstPushMessageAccess(repository, DecryptMessageUseCase(mine, repository))
     }

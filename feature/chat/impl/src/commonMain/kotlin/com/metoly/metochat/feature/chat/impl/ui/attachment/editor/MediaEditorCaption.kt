@@ -46,7 +46,7 @@ internal fun MediaEditorBottomBar(
     onRemove: (key: String) -> Unit,
     onMove: (key: String, toIndex: Int) -> Unit,
     onAddMore: () -> Unit,
-    onSend: (caption: String) -> Unit,
+    onSend: (caption: String) -> Boolean,
     modifier: Modifier = Modifier,
 ) {
     Column(modifier = modifier.fillMaxWidth()) {
@@ -75,8 +75,7 @@ internal fun MediaEditorBottomBar(
             action = {
                 FilledIconButton(
                     onClick = {
-                        onSend(captionState.text.toString())
-                        captionState.clearText()
+                        if (onSend(captionState.text.toString())) captionState.clearText()
                     },
                     enabled = items.isNotEmpty(),
                 ) {

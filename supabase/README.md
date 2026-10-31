@@ -287,6 +287,33 @@ so avatar URLs can be cached forever. See [ADR 0017](../docs/adr/0017-profile-ed
 
 Broadcast payloads are only refresh signals; the app re-reads through the RPCs above. `friendships` stays in the `supabase_realtime` publication (Postgres Changes as refresh signals). See [ADR 0002](../docs/adr/0002-messaging-architecture.md) for the design.
 
+### Delete-for-me retention
+
+Apply migrations in order with the Supabase CLI, but review the pending migration list before
+`supabase db push`: it may include other future-dated features in this repository. The
+`20261108120000_retention_job.sql` migration originally expired per-user hidden markers after
+90 days; `20261129120000_preserve_message_hidden.sql` replaces that behavior without rewriting
+migration history. A hidden marker now remains while
+its message exists; deleting the message or account cascades the marker. The deprecated
+`retention_hidden_ttl_days` setting is removed, while the legacy `hidden_deleted` response/log
+field remains zero for new runs. The scheduled job still cleans tombstones and orphaned media.
+The migration adds a `message_id` index for cascading deletions; measure its build/lock time on a
+production-sized staging copy before deployment. Do not roll back to the old expiry function: a
+subsequent run could reveal still-existing messages again.
+
+Before rollout, an authorized database operator should inspect the historical audit trail:
+
+```sql
+select count(*) filter (where hidden_deleted > 0) as runs_with_expired_markers,
+       coalesce(sum(hidden_deleted), 0) as expired_markers
+from public.retention_run_log;
+```
+
+A positive count means previous jobs erased some delete-for-me markers; it does **not** identify
+affected users or allow those markers to be reconstructed. Coordinate any historical impact
+review with privacy and product owners. The isolated PostgreSQL fixture and its limits are in
+[`tools/retention-tests`](../tools/retention-tests/README.md).
+
 ## 5. Push notifications (Android and iOS)
 
 Notifications are decided by the **server**, not by the client: Postgres triggers forward the
@@ -486,6 +513,16 @@ open iosApp/iosApp.xcodeproj
 Run it: `./gradlew :androidApp:installDebug` (Android), ⌘R in Xcode on a real device (iOS — a Simulator
 never receives a real push), `./gradlew :desktopApp:run` (desktop, in-app banners only). The suites:
 `./gradlew allTests` and `deno test supabase/functions`.
+
+Before deploying `send-push`, type-check the Edge entrypoint and run its local JWT regression tests:
+
+```bash
+deno check supabase/functions/send-push/index.ts
+deno test supabase/functions/_shared/jwt_test.ts
+```
+
+These tests cover WebCrypto PKCS#8 key import and RS256 signing. EC key import alone does not verify
+ES256 JWT signature formatting; neither local test replaces a real APNs/FCM device delivery test.
 
 Check the state with SQL from the terminal, and read the log in the dashboard — the CLI no longer ships
 a `functions logs` command:

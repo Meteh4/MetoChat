@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.ImeAction
@@ -25,13 +26,20 @@ import com.metoly.metochat.core.designsystem.theme.MetoSettingColors
 import com.metoly.metochat.core.designsystem.theme.MetoSpacing
 import com.metoly.metochat.core.ui.qrcode.MetoQrCode
 import com.metoly.metochat.feature.chat.impl.resources.Res
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_key_changed_accept
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_key_changed_body
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_key_changed_caption
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_key_changed_later
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_key_changed_title
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_safety_number_qr_a11y
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_confirm
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_enter_number
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_hint
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_hint_verified
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_mismatch
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_number_caption
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_qr_caption
+import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_report_mismatch
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_scan
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_skip
 import com.metoly.metochat.feature.chat.impl.resources.chat_e2ee_verify_title
@@ -53,7 +61,8 @@ import org.jetbrains.compose.resources.stringResource
  * input, and the comparison — not the code — is what verifies.
  *
  * The number and the comparison live in the ViewModel ([ChatSecurityUi]); this only draws the
- * dialog and reports what was typed, so it has no crypto of its own to get wrong.
+ * dialog and reports what was typed, so it has no crypto of its own to get wrong. The changed-key
+ * flow uses the same field and scanner, rather than accepting an unverified key with one click.
  */
 @Composable
 internal fun SafetyNumberVerificationDialog(
@@ -61,10 +70,15 @@ internal fun SafetyNumberVerificationDialog(
     isMismatch: Boolean,
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
+    onMismatch: () -> Unit,
     canScan: Boolean = false,
     onScan: () -> Unit = {},
+    isKeyChange: Boolean = false,
+    isVerified: Boolean = false,
 ) {
-    val enteredNumber = rememberTextFieldState()
+    // The server can replace a pending candidate while this dialog is open. Never keep input
+    // collected for the previous key when displaying a different number.
+    val enteredNumber = key(safetyNumber, isKeyChange) { rememberTextFieldState() }
     val requiredCharacters = remember(safetyNumber) { safetyNumber.count { it.isLetterOrDigit() } }
     val typedCharacters by remember(enteredNumber) {
         derivedStateOf { enteredNumber.text.count { it.isLetterOrDigit() } }
@@ -76,32 +90,49 @@ internal fun SafetyNumberVerificationDialog(
 
     MetoAlertDialog(
         onDismissRequest = onDismiss,
-        title = stringResource(Res.string.chat_e2ee_verify_title),
-        body = stringResource(Res.string.chat_e2ee_verify_hint),
+        title = stringResource(
+            if (isKeyChange) Res.string.chat_e2ee_key_changed_title else Res.string.chat_e2ee_verify_title,
+        ),
+        body = stringResource(
+            when {
+                isKeyChange -> Res.string.chat_e2ee_key_changed_body
+                isVerified -> Res.string.chat_e2ee_verify_hint_verified
+                else -> Res.string.chat_e2ee_verify_hint
+            },
+        ),
         icon = MetoIcons.Lock,
         tint = MetoSettingColors.Privacy,
         confirm = MetoDialogAction(
-            text = stringResource(Res.string.chat_e2ee_verify_confirm),
+            text = stringResource(
+                if (isKeyChange) Res.string.chat_e2ee_key_changed_accept else Res.string.chat_e2ee_verify_confirm,
+            ),
             onClick = confirm,
             enabled = canConfirm,
         ),
         dismiss = MetoDialogAction(
-            text = stringResource(Res.string.chat_e2ee_verify_skip),
+            text = stringResource(
+                if (isKeyChange) Res.string.chat_e2ee_key_changed_later else Res.string.chat_e2ee_verify_skip,
+            ),
             onClick = onDismiss,
         ),
-        // Reading their screen is the shorter, less error-prone path where a camera exists.
-        alternatives = if (canScan) {
-            listOf(
-                MetoDialogAction(
-                    text = stringResource(Res.string.chat_e2ee_verify_scan),
-                    onClick = onScan,
-                ),
-            )
-        } else {
-            emptyList()
-        },
+        // A mismatch is an explicit security event, including if a previously verified peer
+        // now presents a different number. Scanning remains optional; the report is always shown.
+        alternatives = listOfNotNull(
+            MetoDialogAction(
+                text = stringResource(Res.string.chat_e2ee_verify_report_mismatch),
+                onClick = onMismatch,
+            ),
+            if (canScan) MetoDialogAction(
+                text = stringResource(Res.string.chat_e2ee_verify_scan),
+                onClick = onScan,
+            ) else null,
+        ),
     ) {
-        MetoSectionCaption(title = stringResource(Res.string.chat_e2ee_verify_number_caption))
+        MetoSectionCaption(
+            title = stringResource(
+                if (isKeyChange) Res.string.chat_e2ee_key_changed_caption else Res.string.chat_e2ee_verify_number_caption,
+            ),
+        )
         SafetyNumberBlock(safetyNumber)
         SafetyNumberQr(safetyNumber)
         MetoTextField(

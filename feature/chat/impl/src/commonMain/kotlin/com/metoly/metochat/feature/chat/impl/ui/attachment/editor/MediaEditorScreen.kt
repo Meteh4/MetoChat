@@ -77,6 +77,7 @@ internal fun MediaEditorScreen(
     canEditVideos: Boolean,
     canCompressVideos: Boolean,
     captionState: TextFieldState,
+    requiresPeerVerification: Boolean,
     toastState: MetoToastState,
     onAction: (ChatAction) -> Unit,
     onAddMore: () -> Unit,
@@ -103,6 +104,7 @@ internal fun MediaEditorScreen(
         onAction = onAction,
         onAddMore = onAddMore,
         onClose = onClose,
+        requiresPeerVerification = requiresPeerVerification,
         onEdit = { target -> editing = target },
     )
 
@@ -216,10 +218,11 @@ private fun rememberPreviewActions(
     onAction: (ChatAction) -> Unit,
     onAddMore: () -> Unit,
     onClose: () -> Unit,
+    requiresPeerVerification: Boolean,
     onEdit: (EditTarget) -> Unit,
 ): MediaPreviewActions {
     val scope = rememberCoroutineScope()
-    return remember(attachments, items, previewOf, toastState, onAction, onAddMore, onClose, onEdit) {
+    return remember(attachments, items, previewOf, toastState, onAction, onAddMore, onClose, requiresPeerVerification, onEdit) {
         MediaPreviewActions(
             onBack = onClose,
             onToggleQuality = { attachment ->
@@ -243,7 +246,10 @@ private fun rememberPreviewActions(
                 if (stagedIndex >= 0) onAction(ChatAction.MoveAttachment(key, stagedIndex))
             },
             onAddMore = onAddMore,
-            onSend = { caption -> onAction(ChatAction.SendMessage(caption)) },
+            onSend = { caption ->
+                onAction(ChatAction.SendMessage(caption))
+                !requiresPeerVerification
+            },
         )
     }
 }

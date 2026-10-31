@@ -79,6 +79,14 @@ public sealed interface MessageError {
     @Serializable
     public data object Unknown : MessageError
 
+    /** E2EE: sending is blocked until the current peer key is independently verified. */
+    @Serializable
+    public data object VerificationRequired : MessageError
+
+    /** E2EE: a prior attempt under this client id used a different identity/recipient key. */
+    @Serializable
+    public data object KeyChangedDuringSend : MessageError
+
     /** E2EE: the content could not be encrypted, so nothing was sent (never send plaintext). */
     @Serializable
     public data object EncryptionFailed : MessageError

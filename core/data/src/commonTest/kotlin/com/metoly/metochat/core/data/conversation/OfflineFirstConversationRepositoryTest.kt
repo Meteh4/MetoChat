@@ -67,9 +67,9 @@ class OfflineFirstConversationRepositoryTest {
         override fun now(): Instant = Instant.parse("2026-10-28T10:00:00Z")
     }
 
-    private fun TestScope.repository(): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
+    private fun TestScope.repository(e2ee: E2eeKeyManager = e2eeManager()): OfflineFirstConversationRepository = OfflineFirstConversationRepository(
         remote = remote,
-        e2ee = e2eeManager(),
+        e2ee = e2ee,
         sealedPreviews = SealedPreviewOpener(
             crypto = CryptoPlatform(),
             e2ee = e2eeManager(),
@@ -108,6 +108,21 @@ class OfflineFirstConversationRepositoryTest {
             PEER,
             metadata.rows.value[E2eeKeyManager.DESIGNATED_PREFIX + created.value],
         )
+    }
+
+    @Test
+    fun aFailedE2eeDesignationDoesNotOpenAPlaintextChat() = runTest {
+        val manager = e2eeManager()
+        val repository = repository(manager)
+        metadata.failDesignations = true
+
+        val result = repository.createDirectConversation(UserId(PEER))
+
+        assertEquals(AppResult.Failure(ConversationError.Unknown), result)
+        assertEquals(listOf(PEER), remote.createDirectCalls)
+        assertNull(metadata.rows.value[E2eeKeyManager.DESIGNATED_PREFIX + remote.createdConversationId])
+        assertTrue(manager.isEndToEnd(ConversationId(remote.createdConversationId)),
+            "the current process must not see an unrecorded new chat as plaintext")
     }
 
     @Test

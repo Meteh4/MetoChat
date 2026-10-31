@@ -98,7 +98,7 @@ class DeviceLinkUseCaseTest {
         override suspend fun isEndToEnd(conversationId: ConversationId): Boolean = false
         override suspend fun pendingPeerKey(conversationId: ConversationId): String? = null
         override suspend fun refreshPeerKey(conversationId: ConversationId): String? = null
-        override suspend fun acceptPeerKeyChange(conversationId: ConversationId): String? = null
+        override suspend fun acceptPeerKeyChange(conversationId: ConversationId, expectedPeerKey: String): String? = null
     }
 
     private companion object {

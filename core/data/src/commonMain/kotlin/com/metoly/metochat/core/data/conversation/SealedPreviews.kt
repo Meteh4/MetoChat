@@ -11,12 +11,14 @@ import com.metoly.metochat.core.data.local.LocalDataOwner
 import com.metoly.metochat.core.data.local.PerUser
 import com.metoly.metochat.core.data.message.previewText
 import com.metoly.metochat.core.model.conversation.ConversationId
+import com.metoly.metochat.core.model.conversation.ConversationKind
 import com.metoly.metochat.core.model.conversation.ConversationPreview
 import com.metoly.metochat.core.model.conversation.LastMessagePreview
 import com.metoly.metochat.core.model.conversation.SealedPreview
 import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.SealedContent
 import com.metoly.metochat.core.model.message.StickerArt
+import com.metoly.metochat.core.model.user.UserId
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -61,6 +63,14 @@ internal class SealedPreviewOpener(
     suspend fun open(conversation: ConversationPreview): ConversationPreview {
         val last = conversation.lastMessage ?: return conversation
         val sealed = last.sealed ?: return conversation
+        if (sealed.groupEpoch == null) {
+            // A preview also names the peer in its list header. Do not show content under a
+            // different server-supplied profile when the locally pinned account is someone else.
+            val localPeer = e2ee.peerIdOf(conversation.id) ?: return conversation
+            if (conversation.kind != ConversationKind.Direct || conversation.peer?.id?.value != localPeer) {
+                return conversation
+            }
+        }
         val content = open(conversation.id, last, sealed) ?: return conversation
         return conversation.copy(
             lastMessage = last.copy(
@@ -80,29 +90,30 @@ internal class SealedPreviewOpener(
         last: LastMessagePreview,
         sealed: SealedPreview,
     ): MessageContent? {
-        val userId = owner.userId.value
-        val cache = userId?.let { id -> caches[id] }
-        cache?.get(sealed)?.let { return it }
+        val userId = owner.userId.value ?: return null
 
-        // A group preview is opened with the sender's epoch key, never with a direct-chat key.
-        sealed.groupEpoch?.let { epoch ->
-            return openGroup(conversationId, last, sealed, epoch)?.also { content -> cache?.put(sealed, content) }
+        // Group signatures bind the sender and membership epoch; re-check on every read, never
+        // reuse a cached result before validating the current signed context.
+        sealed.groupEpoch?.let { epoch -> return openGroup(conversationId, last, sealed, epoch) }
+
+        val identity = crypto.identityOrNull() ?: return null
+        val peerId = e2ee.peerIdOf(conversationId)?.takeIf { it != userId } ?: return null
+        val isMine = when (last.senderId.value) {
+            userId -> true
+            peerId -> false
+            else -> return null
         }
-
-        // Nothing to open with: the identity is created at sign-in, so this is the first moments
-        // after a start; the next emission of the list tries again.
-        if (crypto.identityOrNull() == null) return null
-
-        // The keys this conversation is pinned to — and, for a chat created by the other side, the
-        // moment the pin is fetched. A failure only costs the preview, never the message.
+        // The sender id is server metadata. Check its locally resolved role and the header key
+        // *before* consulting a cache: otherwise relabelling a previously opened ciphertext (or
+        // changing its nonce) could return plaintext without any authenticated check.
         val peerKeys = runCatching { e2ee.peerKeys(conversationId) }
             .onFailure { error -> log.w(error) { "Resolving the peer key of ${conversationId.value} failed" } }
             .getOrDefault(emptyList())
-        // An empty pin means nothing can be checked. The sender's own copy is sealed under a key
-        // only this device can derive, so own messages are still opened; anybody else's stays a
-        // label until the key is known.
-        val isMine = userId != null && last.senderId.value == userId
-        if (peerKeys.isEmpty() && !isMine) return null
+        if (sealed.senderKeyId.isBlank() || (isMine && sealed.senderKeyId != identity.keyId) ||
+            (!isMine && peerKeys.none { key -> crypto.fingerprintOf(key) == sealed.senderKeyId })
+        ) return null
+        val cache = caches[userId]
+        cache.get(conversationId, last.senderId, sealed)?.let { return it }
 
         val content = withContext(dispatcher) {
             runCatching {
@@ -113,6 +124,7 @@ internal class SealedPreviewOpener(
                         senderKeyId = sealed.senderKeyId,
                     ),
                     expectedSenderKeys = peerKeys,
+                    expectedSelfCopy = isMine,
                 )
                 // A sealed message carries the whole content in a versioned envelope; a payload
                 // without it is raw text from an earlier build, exactly as in the timeline. The
@@ -128,7 +140,7 @@ internal class SealedPreviewOpener(
             log.w(error) { "Opening the preview of ${last.id.value} failed" }
         }.getOrNull() ?: return null
 
-        cache?.put(sealed, content)
+        cache.put(conversationId, last.senderId, sealed, content)
         return content
     }
 
@@ -172,25 +184,27 @@ internal class SealedPreviewOpener(
     }
 
     /**
-     * The opened previews of one account, keyed by ciphertext — an edited message has new
-     * ciphertext, so a stale entry can never be shown for it. Bounded: a chat list is small, and
-     * anything evicted is simply opened again.
+     * Opened direct previews, scoped to the conversation, claimed sender and complete ciphertext
+     * envelope. The current pinned key/role is checked before each lookup; a modified nonce or
+     * sender label can never reuse an earlier opened result. Bounded per account.
      */
     private class OpenedPreviews {
 
-        private val entries = LinkedHashMap<String, MessageContent>()
+        private val entries = LinkedHashMap<Triple<ConversationId, UserId, SealedPreview>, MessageContent>()
 
         private val mutex = Mutex()
 
-        suspend fun get(sealed: SealedPreview): MessageContent? = mutex.withLock { entries[sealed.ciphertext] }
+        suspend fun get(conversationId: ConversationId, senderId: UserId, sealed: SealedPreview): MessageContent? =
+            mutex.withLock { entries[Triple(conversationId, senderId, sealed)] }
 
-        suspend fun put(sealed: SealedPreview, content: MessageContent): Unit = mutex.withLock {
-            entries[sealed.ciphertext] = content
-            while (entries.size > MAX_ENTRIES) {
-                val oldest = entries.keys.firstOrNull() ?: break
-                entries.remove(oldest)
+        suspend fun put(conversationId: ConversationId, senderId: UserId, sealed: SealedPreview, content: MessageContent): Unit =
+            mutex.withLock {
+                entries[Triple(conversationId, senderId, sealed)] = content
+                while (entries.size > MAX_ENTRIES) {
+                    val oldest = entries.keys.firstOrNull() ?: break
+                    entries.remove(oldest)
+                }
             }
-        }
 
         private companion object {
             /** Enough for a few screens of chats; a miss costs one ECDH. */
