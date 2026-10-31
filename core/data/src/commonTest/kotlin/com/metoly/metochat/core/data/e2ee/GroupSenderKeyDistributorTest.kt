@@ -83,7 +83,7 @@ class GroupSenderKeyDistributorTest {
         )
         assertEquals(published.material.signingPrivateKey, self.signingPrivateKey)
         val bobContext = GroupSenderKeyContext(GROUP, EPOCH.toLong(), ALICE, BOB)
-        val peerDelivery = assertNotNull(remote.deliveryTo(ALICE, BOB), "Missing Bob's delivery")
+        val peerDelivery = assertNotNull(remote.deliveryTo(BOB, ALICE), "Missing Alice's delivery to Bob")
         val peer = assertNotNull(
             GroupSenderKeyEnvelopeCodec(bob).open(peerDelivery, bobContext, aliceKey),
             "Bob could not open Alice's private-key-free delivery",
