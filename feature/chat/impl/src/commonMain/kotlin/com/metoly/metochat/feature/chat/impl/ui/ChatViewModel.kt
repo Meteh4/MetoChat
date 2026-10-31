@@ -922,7 +922,7 @@ internal class ChatViewModel(
                     val preview = (state as? ConversationState.Loaded)?.preview
                     Triple(preview?.peer?.id, preview?.lastMessage?.id, preview?.kind)
                 }.distinctUntilChanged(),
-                isOnline.distinctUntilChanged(),
+                isOnline,
             ) { chat, _ -> chat }
                 .collect { (peerId, _, _) ->
                     val security = securityOf(peerId)

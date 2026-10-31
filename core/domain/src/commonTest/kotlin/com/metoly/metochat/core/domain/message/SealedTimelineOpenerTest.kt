@@ -72,7 +72,7 @@ class SealedTimelineOpenerTest {
         val again = opener.open(sealed)
 
         assertIs<MessageContent.Encrypted>(again.messages.single().content)
-        assertEquals(listOf(MessageError.DecryptionFailed), failures)
+        assertEquals<List<MessageError>>(listOf(MessageError.DecryptionFailed), failures)
     }
 
     @Test
