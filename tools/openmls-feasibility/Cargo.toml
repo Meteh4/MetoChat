@@ -9,14 +9,27 @@ publish = false
 [lib]
 crate-type = ["rlib", "cdylib", "staticlib"]
 
+[features]
+# Never compile the unencrypted storage experiment into the native host-loader probe by default.
+experimental-persistence = [
+    "dep:openmls_sqlite_storage",
+    "dep:rusqlite",
+    "dep:serde",
+    "dep:serde_json",
+]
+
 # MIT-licensed OpenMLS 0.9.0 workspace release; not yet an approved app dependency.
 [dependencies]
 openmls = "=0.9.0"
 openmls_basic_credential = "=0.6.0"
 openmls_rust_crypto = "=0.6.0"
+# Experimental sender/outbox only: this provider is NOT encrypted or suitable for app secrets.
+openmls_sqlite_storage = { version = "=0.3.0", optional = true }
+rusqlite = { version = "=0.37.0", optional = true }
+serde = { version = "1.0", optional = true }
+serde_json = { version = "1.0", optional = true }
 
 [dev-dependencies]
-# Isolated restart experiment only: this provider is NOT encrypted or suitable for app secrets.
 openmls_sqlite_storage = "=0.3.0"
 rusqlite = "=0.37.0"
 serde = "1.0"

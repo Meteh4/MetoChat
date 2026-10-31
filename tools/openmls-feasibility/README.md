@@ -31,7 +31,8 @@ cargo test --manifest-path tools/openmls-feasibility/Cargo.toml
 
 Manual macOS results: both in-memory tests passed at `bca8803`; after `df1bdbf`
 the two SQLite tests also passed (2 passed, 0 failed in the reported integration-test
-output). No JVM, iOS, Android, process-crash or power-loss result follows from this.
+output). The native probe's Rust input-validation test has not been reported. No iOS,
+Android, process-crash or power-loss result follows from this.
 
 ## Native host-loader probe (not an app bridge)
 
@@ -46,21 +47,62 @@ bash tools/openmls-feasibility/run-macos-ffi-smoke.sh
 ```
 
 A macOS result was reported at `12cbee9`: the C and Swift host probes each printed
-`passed`. That is **not** an iOS app build. A new, **unverified** JNI wrapper uses
-the same ABI with a byte array from a Desktop JVM; it generates its JNI header via
-`javac -h` and never links to the app:
+`passed`. That is **not** an iOS app build. The JNI wrapper uses the same ABI with a
+byte array from a Desktop JVM; it generates its JNI header via `javac -h` and never
+links to the app:
 
 ```bash
 bash tools/openmls-feasibility/run-macos-jvm-smoke.sh
 ```
 
 This requires a JDK (not just a JRE); set `JAVA_HOME` if `jni.h` is not found.
-Share the manual result before counting the JVM probe as passed. Also run
+A manual run at `a422b9e` printed `OpenMLS probe Desktop JVM host smoke passed`.
+Its JDK warned that `System.load` needs native access enabled in future Java
+releases; the warning did not fail this run. For supported JDKs, invoking Java with
+`--enable-native-access=ALL-UNNAMED` permits this unnamed-module loader; a future
+app bridge would need its own module/native-access configuration. Also run
 `cargo test --manifest-path tools/openmls-feasibility/Cargo.toml` to check Rust
 input validation; no new Rust test result has been reported for the native probe.
 A Desktop JVM command-line call is **not** Android packaging or Kotlin Multiplatform
 integration. No app target loads this probe. The version number belongs only to
 this disposable ABI, not to a deployable protocol.
+
+## Experimental stateful sender (not shipped; manual results pending)
+
+`src/experimental_sender.rs` begins a separate, feature-gated sender/outbox path.
+The default C/Swift/JNI probe build does **not** compile it. Its test database
+holds MLS group and signer state plus a ciphertext-only outbox on **one** SQLite
+connection. Before a send, the sender requires an existing conversation/group
+binding and an exact local pin for *every* MLS member's credential and public
+signing key (including the sender's). The tests install those pins as trusted
+fixtures; the module neither obtains nor authenticates a real device directory.
+
+`prepare` loads the current MLS state inside `BEGIN IMMEDIATE`, embeds an experimental
+version, conversation ID, client ID and epoch **inside** the encrypted application
+payload, and commits the new ratchet generation and immutable outbox bytes together.
+A database write error rolls both back and discards the mutated in-memory group.
+`retry` returns the committed bytes without encrypting again, but refuses a changed
+binding, key pin, roster or local group epoch. Tests cover binary payloads,
+restart/retry, duplicate client IDs, refused pins, a failed outbox write and stale
+epoch. This is **not** a deployable wire format or a network sender.
+
+On a machine with Rust 1.91+ and crates.io, please run:
+
+```bash
+cargo test --manifest-path tools/openmls-feasibility/Cargo.toml
+```
+
+This includes the new sender tests even though the default release probe leaves the
+sender module out. To compile the experimental sender into the Rust library for
+manual inspection only, use `cargo test --manifest-path tools/openmls-feasibility/Cargo.toml --features experimental-persistence`.
+**Neither command enables it in the app.** No output from these newly added tests
+has been reported yet. The SQLite provider stores MLS secrets **unencrypted**;
+there is no OS-protected key, directory authentication, rollback detection,
+receive-side transactional local history, controlled commit publication, server
+acknowledgment, media, cross-process lock/physical crash test, or safe way to
+re-target a stale outbox. A retry must not be published without an authenticated
+fresh directory/group check outside this isolated slice. Do not use this storage
+or envelope for real user content.
 
 **Not a release gate pass:** next we must prove Android/iOS/Desktop FFI and packaging,
 a persistent encrypted/authenticated storage provider with crash-safe atomic
