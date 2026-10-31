@@ -8,12 +8,11 @@ both open a pre-removal message, a remove commit advances the epoch, the remaini
 installation can receive and reply, and the removed installation can neither open
 a new message nor send one. Two more checks use the matching MIT-licensed OpenMLS
 SQLite provider: one reopens a device's group and signer from a disposable test
-database to receive a delayed message and reply; the other, **not yet verified on
-Rust**, puts MLS sender-state changes and a ciphertext-only retry outbox on one
-connection. It drops an uncommitted transaction without publishing, then commits
-a new ciphertext and checks that a restart reads the exact same wire bytes and
-can advance the sender ratchet. All tests use public protocol APIs, not OpenMLS's
-`test-utils` convenience methods.
+database to receive a delayed message and reply; the other puts MLS sender-state
+changes and a ciphertext-only retry outbox on one connection. It drops an
+uncommitted transaction without publishing, then commits a new ciphertext and
+checks that a restart reads the exact same wire bytes and can advance the sender
+ratchet. All tests use public protocol APIs, not OpenMLS's `test-utils` methods.
 
 The SQLite tests' temporary files store test secrets **without at-rest encryption** and
 are deleted when the tests finish. They must never be used as app storage. Dropping a
@@ -30,10 +29,27 @@ On a machine with Rust 1.91+ and access to crates.io:
 cargo test --manifest-path tools/openmls-feasibility/Cargo.toml
 ```
 
-Manual macOS results reported through `45ce81c`: the two in-memory tests and the
-SQLite restart test compiled and passed (3 passed, 0 failed). The new transaction
-probe has not been run or built in this workspace; please share its full manual
-output before counting it as passed.
+Manual macOS results: both in-memory tests passed at `bca8803`; after `df1bdbf`
+the two SQLite tests also passed (2 passed, 0 failed in the reported integration-test
+output). No JVM, iOS, Android, process-crash or power-loss result follows from this.
+
+## Native host-loader probe (not an app bridge)
+
+A **new, unverified** version-1 C ABI exposes an ephemeral OpenMLS round trip: a native
+caller passes binary plaintext into a short-lived Alice/Bob in-memory exchange and gets
+a success/failure code. It deliberately returns no ciphertext, keys, group handle or
+session state. The C header is under `include/`; a manual macOS script builds the Rust
+library and invokes the same ABI from C and Swift command-line programs:
+
+```bash
+bash tools/openmls-feasibility/run-macos-ffi-smoke.sh
+```
+
+Run `cargo test --manifest-path tools/openmls-feasibility/Cargo.toml` as well; it now
+includes a native-probe input-validation test. Share complete outputs before counting
+these as passes. A macOS Swift command-line call is **not** an iOS app build, and a C
+host call is **not** Android/JVM integration. No app target loads this probe. The
+version number belongs only to this disposable ABI, not to a deployable protocol.
 
 **Not a release gate pass:** next we must prove Android/iOS/Desktop FFI and packaging,
 a persistent encrypted/authenticated storage provider with crash-safe atomic

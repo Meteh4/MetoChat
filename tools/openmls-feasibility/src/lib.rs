@@ -4,6 +4,8 @@
 //! `openmls/tests/book_code.rs`; passing this test does not validate a mobile binding,
 //! persistent storage, device authentication, or the MetoChat security design.
 
+mod native_probe;
+
 #[cfg(test)]
 mod tests {
     use openmls::prelude::*;
