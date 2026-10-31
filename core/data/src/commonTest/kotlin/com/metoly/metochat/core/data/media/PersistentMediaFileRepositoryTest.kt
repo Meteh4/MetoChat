@@ -38,6 +38,8 @@ class PersistentMediaFileRepositoryTest {
     private val files = FakeLocalFileStore()
     private val records = FakeMediaFileDao()
     private val crypto = CryptoPlatform()
+    /** The minimum supported chunk size; tests exercise the same key constraints as production. */
+    private val sealedChunkSize = 64 * 1024
     private val clock = object : Clock {
         override fun now(): Instant = Instant.fromEpochSeconds(DOWNLOADED_AT_SECONDS)
     }
@@ -177,7 +179,7 @@ class PersistentMediaFileRepositoryTest {
     @Test
     fun aSealedFileIsDownloadedAsCiphertextAndKeptAsPlaintext() = runTest {
         val store = store()
-        val key = crypto.newFileKey(chunkSizeBytes = 4)
+        val key = crypto.newFileKey(chunkSizeBytes = sealedChunkSize)
         val plaintext = "the bytes nobody else may read".encodeToByteArray()
         // What Storage holds: chunked ciphertext, not the file.
         remote.objects[VOICE] = sealForStorage(key, plaintext)
@@ -204,8 +206,8 @@ class PersistentMediaFileRepositoryTest {
     @Test
     fun aSealedFileWithTheWrongKeyLeavesNothingBehind() = runTest {
         val store = store()
-        val key = crypto.newFileKey(chunkSizeBytes = 4)
-        val otherKey = crypto.newFileKey(chunkSizeBytes = 4)
+        val key = crypto.newFileKey(chunkSizeBytes = sealedChunkSize)
+        val otherKey = crypto.newFileKey(chunkSizeBytes = sealedChunkSize)
         remote.objects[VOICE] = sealForStorage(key, "hidden".encodeToByteArray())
 
         val result = store.ensureDownloaded(VOICE, "voice.m4a", MediaFileKind.Audio, key = otherKey)
@@ -223,8 +225,8 @@ class PersistentMediaFileRepositoryTest {
     @Test
     fun aSealedFileTruncatedOnAChunkBoundaryIsRefused() = runTest {
         val store = store()
-        val key = crypto.newFileKey(chunkSizeBytes = 4)
-        val plaintext = "0123456789abcdef".encodeToByteArray() // four chunks of four bytes
+        val key = crypto.newFileKey(chunkSizeBytes = sealedChunkSize)
+        val plaintext = ByteArray(sealedChunkSize * 4) { index -> (index % 251).toByte() } // four full chunks
         val sealed = sealForStorage(key, plaintext)
         val sealedChunk = key.chunkSizeBytes + 16
         // Drop the last chunk: a valid stream of three chunks.

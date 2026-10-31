@@ -469,8 +469,11 @@ public class CryptoInteropTest {
     @Test
     public fun fileChunksRoundTripAndTheSizeMatchesWhatIsUploaded() {
         val platform = CryptoPlatform()
-        val fileKey = platform.newFileKey(chunkSizeBytes = 1024)
-        val plaintext = ByteArray(2_500) { index -> (index % 251).toByte() }
+        // The production key generator enforces a 64 KiB minimum; three chunks exercise the
+        // boundaries without relaxing that limit merely to make this test small.
+        val chunkSize = 64 * 1024
+        val fileKey = platform.newFileKey(chunkSizeBytes = chunkSize)
+        val plaintext = ByteArray(chunkSize * 2 + 452) { index -> (index % 251).toByte() }
 
         val chunks = plaintext.asList()
             .chunked(fileKey.chunkSizeBytes)
@@ -491,9 +494,10 @@ public class CryptoInteropTest {
     @Test
     public fun aReorderedOrTamperedFileChunkDoesNotOpen() {
         val platform = CryptoPlatform()
-        val fileKey = platform.newFileKey(chunkSizeBytes = 512)
-        val first = platform.sealFileChunk(fileKey, 0, ByteArray(512) { 1 })
-        val second = platform.sealFileChunk(fileKey, 1, ByteArray(512) { 2 })
+        val chunkSize = 64 * 1024
+        val fileKey = platform.newFileKey(chunkSizeBytes = chunkSize)
+        val first = platform.sealFileChunk(fileKey, 0, ByteArray(chunkSize) { 1 })
+        val second = platform.sealFileChunk(fileKey, 1, ByteArray(chunkSize) { 2 })
 
         // Swapping two chunks fails: the index is bound in both nonce and associated data.
         assertEquals(
@@ -509,11 +513,18 @@ public class CryptoInteropTest {
         )
 
         // A chunk of another file does not open either: the key is per file.
-        val otherKey = platform.newFileKey(chunkSizeBytes = 512)
+        val otherKey = platform.newFileKey(chunkSizeBytes = chunkSize)
         assertEquals(
             CryptoError.DecryptionFailed,
             assertFailsWith<CryptoException> { platform.openFileChunk(otherKey, 0, first) }.error,
         )
+    }
+
+    @Test
+    public fun fileKeyGeneratorRejectsTinyChunks() {
+        val platform = CryptoPlatform()
+        assertFailsWith<IllegalArgumentException> { platform.newFileKey(chunkSizeBytes = 1024) }
+        assertFailsWith<IllegalArgumentException> { platform.newFileKey(chunkSizeBytes = 0) }
     }
 
     private companion object {

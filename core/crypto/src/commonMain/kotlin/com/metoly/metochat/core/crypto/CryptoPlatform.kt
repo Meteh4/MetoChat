@@ -321,7 +321,9 @@ public class CryptoPlatform(
             val updated = if (trusted) trustedFingerprints + record else trustedFingerprints - record
             keyStore.write(TRUSTED_KEY, json.encodeToString(TRUSTED_LIST, updated.toList()))
             trustedFingerprints = updated
-            if (trusted) rejectedFingerprints = rejectedFingerprints - record
+            // A successful durable revocation no longer needs the process-only refusal. Keep it
+            // only when the write failed, so that a transient storage error still blocks sends.
+            rejectedFingerprints = rejectedFingerprints - record
         }
     }
 
