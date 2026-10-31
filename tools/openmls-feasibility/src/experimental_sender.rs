@@ -67,6 +67,31 @@ const SCHEMA: &str = "
         primary key (group_id, client_id),
         unique (group_id, wire)
     );
+    create table if not exists experimental_claimed_refs (
+        package_ref blob primary key not null check(length(package_ref) = 32),
+        conversation_id blob not null check(length(conversation_id) = 16)
+    );
+    create table if not exists experimental_welcome_outbox (
+        conversation_id blob primary key not null check(length(conversation_id) = 16),
+        bootstrap_id blob not null unique check(length(bootstrap_id) = 16),
+        group_id blob not null unique check(length(group_id) = 32),
+        membership_revision integer not null check(membership_revision > 0),
+        sender_credential blob not null check(length(sender_credential) between 1 and 256),
+        roster blob not null check(length(roster) > 2),
+        recipients blob not null check(length(recipients) > 0),
+        wire blob not null check(length(wire) between 32 and 262144)
+    );
+    create table if not exists experimental_welcome_inbox (
+        conversation_id blob primary key not null check(length(conversation_id) = 16),
+        bootstrap_id blob not null check(length(bootstrap_id) = 16),
+        group_id blob not null unique check(length(group_id) = 32),
+        membership_revision integer not null check(membership_revision > 0),
+        own_package_ref blob not null check(length(own_package_ref) = 32),
+        sender_credential blob not null check(length(sender_credential) between 1 and 256),
+        roster blob not null check(length(roster) > 2),
+        recipients blob not null check(length(recipients) > 0),
+        wire blob not null check(length(wire) between 32 and 262144)
+    );
 ";
 
 #[derive(Debug, PartialEq, Eq)]

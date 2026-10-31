@@ -19,6 +19,11 @@ pub mod experimental_sender;
 #[doc(hidden)]
 pub mod experimental_receiver;
 
+/// Initial multi-device Welcome creation and verified joining on the same disposable store.
+#[cfg(any(test, feature = "experimental-persistence"))]
+#[doc(hidden)]
+pub mod experimental_bootstrap;
+
 /// Opt-in C/Swift interoperability check for an owner-bound SQLCipher store, not an app ABI.
 #[cfg(feature = "experimental-sqlcipher")]
 mod experimental_store_probe;

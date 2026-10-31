@@ -152,6 +152,33 @@ re-target a stale outbox. A retry must not be published without an authenticated
 fresh directory/group check outside this isolated slice. Do not use this storage
 or envelope for real user content.
 
+## Initial Welcome establishment experiment (not linked to the app)
+
+`experimental_bootstrap.rs` now adds a real multi-installation OpenMLS *initial* group
+operation to the same disposable SQLite store: before creating an epoch-1 group it validates
+**every** independently pinned signing key, each claimed KeyPackage's MLS signature, Basic
+credential, ciphersuite and computed reference. A single add-members Commit produces one
+Welcome for all other devices. The group ratchet, conversation binding, single-use claimed refs
+and exact retryable Welcome wire commit in the same SQLite transaction. A recipient checks the
+entire Welcome secret-ref set and pinned member roster, signed sender leaf, own local KeyPackage,
+group ID and epoch before joining. The group and receipt commit atomically and are re-opened;
+failed joins roll back consumed local key material. An exact replay checks the saved wire,
+roster and binding instead of joining again. The new tests exercise independent Bob phone/tablet
+joins, authenticated application decryption after reopening, invalid packages, missing pins,
+changed sender, partial roster, replay conflicts and rollback. **These new Rust tests have not
+been compiled or run in this sandbox.** To validate on a machine with Rust 1.91+:
+
+```bash
+cargo test --manifest-path tools/openmls-feasibility/Cargo.toml
+cargo test --manifest-path tools/openmls-feasibility/Cargo.toml --features experimental-sqlcipher
+```
+
+The default test store still contains plaintext MLS secrets; only the opt-in SQLCipher build
+encrypts them. Neither has an authenticated first-contact directory, OS-protected key lifecycle,
+verified C/JNI/Swift bridge, app binding, crash recovery on a device, Commit transport for later
+membership changes or an approved production protocol. Never interpret this experimental
+native group as permission to activate MLS messaging or turn off `verify_before_send`.
+
 ## Optional encrypted-store feasibility check (previous macOS result passed)
 
 An opt-in `experimental-sqlcipher` Cargo feature builds the MIT-licensed
