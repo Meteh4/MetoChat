@@ -664,6 +664,66 @@ class OfflineFirstMessageRepositoryTest {
     }
 
     @Test
+    fun anEncryptedOutboxRetryAfterRestartUsesTheExactPersistedCiphertext() = runTest {
+        val peerKey = CryptoPlatform().ensureIdentity().publicKey
+        pinPeer(peerKey)
+        val firstRun = Job(backgroundScope.coroutineContext[Job])
+        val first = repository(CoroutineScope(backgroundScope.coroutineContext + firstRun))
+        val gate = CompletableDeferred<Unit>()
+        remote.sendGate = gate
+        first.sendMessage(conversationId, MessageDraft.Text("same ciphertext after restart"))
+        runCurrent()
+
+        val saved = LocalJson.decodeFromString(Delivery.serializer(),
+            requireNotNull(outboxDao.rows.value["client-1"]).deliveryJson)
+        val sealed = assertNotNull(saved.sealedContent, "ciphertext must be durable before the RPC")
+        assertEquals(peerKey, saved.encryptedForPeerKey)
+        firstRun.cancel()
+        runCurrent()
+        remote.sendGate = null
+        gate.complete(Unit)
+
+        val second = repository()
+        observe(second)
+        assertEquals(1, remote.stored.size)
+        assertEquals(sealed.ciphertext, remote.stored.single().ciphertext)
+        assertEquals(sealed.nonce, remote.stored.single().nonce)
+        assertEquals(sealed.senderKeyId, remote.stored.single().senderKeyId)
+        assertTrue(outboxDao.rows.value.isEmpty())
+    }
+
+    @Test
+    fun aPreUpgradeAttemptWithoutPersistedCiphertextCannotBeRetried() = runTest {
+        val peerKey = CryptoPlatform().ensureIdentity().publicKey
+        pinPeer(peerKey)
+        val firstRun = Job(backgroundScope.coroutineContext[Job])
+        val first = repository(CoroutineScope(backgroundScope.coroutineContext + firstRun))
+        val gate = CompletableDeferred<Unit>()
+        remote.sendGate = gate
+        first.sendMessage(conversationId, MessageDraft.Text("may already have reached the server"))
+        runCurrent()
+
+        val savedEntity = requireNotNull(outboxDao.rows.value["client-1"])
+        val attempted = LocalJson.decodeFromString(Delivery.serializer(), savedEntity.deliveryJson)
+        assertNotNull(attempted.sealedContent)
+        outboxDao.rows.value = outboxDao.rows.value + ("client-1" to savedEntity.copy(
+            deliveryJson = LocalJson.encodeToString(Delivery.serializer(), attempted.copy(sealedContent = null)),
+        ))
+        firstRun.cancel()
+        runCurrent()
+        remote.sendGate = null
+        gate.complete(Unit)
+
+        val second = repository()
+        observe(second)
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+        second.retryMessage(conversationId, ClientMessageId("client-1"))
+        runCurrent()
+        assertEquals(OutgoingMessageStatus.Failed(MessageError.ConfirmationUnknown), latest.outgoing.single().status)
+        assertTrue(remote.sentClientIds.isEmpty())
+    }
+
+    @Test
     fun aDurablyAttemptedClientIdCannotBeRetargetedToANewVerifiedPeerKeyAfterRestart() = runTest {
         val firstKey = CryptoPlatform().ensureIdentity().publicKey
         pinPeer(firstKey)

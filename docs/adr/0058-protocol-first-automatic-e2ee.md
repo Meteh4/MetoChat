@@ -1,6 +1,7 @@
 # ADR 0058: Protocol-first pre-release replacement for automatic E2EE
 
 - **Status:** Proposed architecture; product direction selected 2026-10-31 and clarified before launch. No protocol library, release, or security sign-off has been approved yet.
+- **License direction:** Preserve the option to keep MetoChat closed-source. Use a reviewed, permissively licensed protocol library; do not add AGPL/copyleft code without a new explicit decision and legal review. OpenMLS is a candidate, not an approved integration.
 - **Release contract:** MetoChat is not publicly released. There are no production legacy groups to migrate. At first public release, every direct chat and group must encrypt all user-generated content end-to-end by default; no plaintext conversation mode is offered.
 - **Current behavior:** ADR 0048's `verify_before_send` and ADR 0052's shared-account-key linking remain in force in pre-release builds until the replacement has passed the gates below. This ADR must not be interpreted as permission to bypass them today.
 - **Scope:** Android, iOS, Desktop, direct chats, groups, media, edits, polls, outbox, search, previews, backup/recovery, and linked devices.
@@ -53,8 +54,8 @@ first-contact *identity assurance*, not a cryptographic substitute for it.
 
 | Candidate | Verified upstream fact | Decision still needed |
 | --- | --- | --- |
-| [Signal libsignal](https://github.com/signalapp/libsignal) | Rust protocol implementation with Java/Swift APIs and Double Ratchet; upstream says external use is unsupported and APIs/bridges may change. Repository license is **AGPL-3.0**. | Legal review for this private, presently unlicensed application and its distribution model; Android, iOS and Desktop packaging/maintenance proof. Do not vendor or ship it on an assumed license interpretation. |
-| [OpenMLS](https://github.com/openmls/openmls) | MIT-licensed Rust implementation of MLS (RFC 9420). Android and iOS targets are built but not tested in upstream CI; its README does not provide the Java/Swift/Compose bindings this project needs. | A native interop and persistent-state proof on all targets. MLS is **not** WhatsApp's Signal/Double-Ratchet wire protocol; suitability for both direct chats and groups, audit scope, and lifecycle semantics require review. |
+| [Signal libsignal](https://github.com/signalapp/libsignal) | Rust protocol implementation with Java/Swift APIs and Double Ratchet; upstream says external use is unsupported and APIs/bridges may change. Repository license is **AGPL-3.0**. | **Excluded under the selected permissive-license policy.** Do not vendor or ship it without a new license decision and legal review. |
+| [OpenMLS](https://github.com/openmls/openmls) | MIT-licensed Rust implementation of MLS (RFC 9420; 0.9.0 release evaluated). Android and iOS targets are built but not tested in upstream CI; its README does not provide the Java/Swift/Compose bindings this project needs. | A native interop and persistent-state proof on all targets. MLS is **not** WhatsApp's Signal/Double-Ratchet wire protocol; suitability for both direct chats and groups, audit scope, and lifecycle semantics require review. |
 
 Sources: the two upstream repository READMEs and GitHub license metadata as checked on 2026-10-31.
 These are candidates, **not** approved integrations. Before selecting either (or another reviewed

@@ -3,6 +3,7 @@
 package com.metoly.metochat.core.data.message
 
 import com.metoly.metochat.core.model.media.FileKey
+import com.metoly.metochat.core.model.message.MessageContent
 import com.metoly.metochat.core.model.message.MessageDraft
 import com.metoly.metochat.core.model.message.ReplyPreview
 import kotlinx.serialization.Serializable
@@ -24,6 +25,9 @@ import kotlinx.serialization.Serializable
  *   this client id. Re-sending the same id to a different key could silently return an old server
  *   row; keep this across restarts and refuse that retry rather than switching recipients.
  * @property encryptedSenderKeyId the identity that made that attempt, for the same reason.
+ * @property sealedContent the exact ciphertext, nonce, key id, and (for a group) signature/epoch
+ *   that may already have reached the server. It must be stored durably before the RPC; a restart
+ *   cannot re-encrypt the same client id with a different random nonce or ratchet step.
  */
 @Serializable
 internal data class Delivery(
@@ -35,4 +39,5 @@ internal data class Delivery(
     val mediaKeys: Map<String, FileKey> = emptyMap(),
     val encryptedForPeerKey: String? = null,
     val encryptedSenderKeyId: String? = null,
+    val sealedContent: MessageContent.Encrypted? = null,
 )
