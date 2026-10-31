@@ -32,7 +32,7 @@ class SealedTimelineOpenerTest {
         val opener = SealedTimelineOpener(
             decryptMessage = { messageId ->
                 decryptions += 1
-                AppResult.Success(MessageContent.Text("opened $messageId"))
+                AppResult.Success(MessageContent.Text("opened ${messageId.value}"))
             },
         )
         val sealed = timeline(sealedMessage("message-1", ciphertext = "ciphertext-1"))

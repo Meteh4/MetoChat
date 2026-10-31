@@ -31,13 +31,13 @@ import kotlinx.coroutines.test.runTest
  */
 class GroupSenderKeyDistributorTest {
 
-    private val alice = CryptoPlatform().also { it.ensureIdentity() }
-    private val bob = CryptoPlatform().also { it.ensureIdentity() }
-    private val carol = CryptoPlatform().also { it.ensureIdentity() }
+    private val alice = CryptoPlatform()
+    private val bob = CryptoPlatform()
+    private val carol = CryptoPlatform()
 
-    private val aliceKey = assertNotNull(alice.identityOrNull()).publicKey
-    private val bobKey = assertNotNull(bob.identityOrNull()).publicKey
-    private val carolKey = assertNotNull(carol.identityOrNull()).publicKey
+    private lateinit var aliceKey: String
+    private lateinit var bobKey: String
+    private lateinit var carolKey: String
 
     private val remote = FakeGroupKeyRemote()
     private val senderStore = PersistentGroupKeySessionStore(InMemoryCryptoKeyStore())
@@ -52,7 +52,11 @@ class GroupSenderKeyDistributorTest {
         remoteCodeOf = { (it as? Refusal)?.code },
     )
 
-    init {
+    /** Identity storage is suspending; initialize the fixture inside each test coroutine. */
+    private suspend fun setUp() {
+        aliceKey = alice.ensureIdentity().publicKey
+        bobKey = bob.ensureIdentity().publicKey
+        carolKey = carol.ensureIdentity().publicKey
         remote.snapshot = members()
     }
 
@@ -64,6 +68,7 @@ class GroupSenderKeyDistributorTest {
 
     @Test
     fun publishesOneEnvelopePerMemberAndKeepsTheSigningKeyLocal() = runTest {
+        setUp()
         val published = distributor.publishOwnSenderKey(GROUP) as GroupSenderKeyPublication.Ready
         assertEquals(EPOCH.toLong(), published.epoch)
         assertEquals(1, remote.publishCount)
@@ -87,6 +92,7 @@ class GroupSenderKeyDistributorTest {
 
     @Test
     fun anExistingEpochKeyIsReusedInsteadOfRepublished() = runTest {
+        setUp()
         val first = distributor.publishOwnSenderKey(GROUP) as GroupSenderKeyPublication.Ready
         val second = distributor.publishOwnSenderKey(GROUP) as GroupSenderKeyPublication.Ready
         assertEquals(1, remote.publishCount)
@@ -96,6 +102,7 @@ class GroupSenderKeyDistributorTest {
 
     @Test
     fun aMemberWithoutAKeyOrWithAChangedKeyBlocksTheWholeBatch() = runTest {
+        setUp()
         remote.snapshot = members().map { if (it.memberId == CAROL) it.copy(publicKey = null) else it }
         assertEquals(GroupSenderKeyPublication.MemberKeyUnavailable, distributor.publishOwnSenderKey(GROUP))
         assertEquals(0, remote.publishCount)
@@ -111,12 +118,14 @@ class GroupSenderKeyDistributorTest {
 
     @Test
     fun theServerCannotSubstituteThisAccountsOwnKey() = runTest {
+        setUp()
         remote.snapshot = members().map { if (it.memberId == ALICE) it.copy(publicKey = bobKey) else it }
         assertEquals(GroupSenderKeyPublication.MemberKeyChanged, distributor.publishOwnSenderKey(GROUP))
     }
 
     @Test
     fun aRemovedAccountDoesNotEncryptForTheGroup() = runTest {
+        setUp()
         remote.snapshot = members().filter { it.memberId != ALICE }
         assertEquals(GroupSenderKeyPublication.NotAMember, distributor.publishOwnSenderKey(GROUP))
         assertEquals(0, remote.publishCount)
@@ -124,6 +133,7 @@ class GroupSenderKeyDistributorTest {
 
     @Test
     fun aStaleEpochIsReportedAndNothingIsStored() = runTest {
+        setUp()
         remote.publishFailure = Refusal("EG011")
         assertEquals(GroupSenderKeyPublication.StaleEpoch(EPOCH.toLong()), distributor.publishOwnSenderKey(GROUP))
         assertNull(distributor.senderKey(GROUP, EPOCH.toLong(), ALICE))
@@ -131,6 +141,7 @@ class GroupSenderKeyDistributorTest {
 
     @Test
     fun aLinkedDeviceRecoversTheEnvelopeAnotherDevicePublished() = runTest {
+        setUp()
         val linked = CryptoPlatform().also { it.importKeyBundleAsLinkedDevice(alice.exportKeyBundle()) }
         val signing = GroupMessageSignature().generateKeyPair()
         val otherDeviceKey = GroupSenderKeyMaterial(ByteArray(32) { 3 }, signing.publicKey, signing.privateKey)
@@ -150,6 +161,7 @@ class GroupSenderKeyDistributorTest {
 
     @Test
     fun anUnrecoverableConflictOrAMissingMemberKeyIsVisible() = runTest {
+        setUp()
         remote.publishFailure = Refusal("EG012")
         assertEquals(GroupSenderKeyPublication.AlreadyPublished, distributor.publishOwnSenderKey(GROUP))
         remote.publishFailure = null
@@ -160,6 +172,7 @@ class GroupSenderKeyDistributorTest {
 
     @Test
     fun aPeerDeliveryOpensOnlyWhenThatSenderIsPinned() = runTest {
+        setUp()
         assertTrue(distributor.publishOwnSenderKey(GROUP) is GroupSenderKeyPublication.Ready)
         val bobSigning = GroupMessageSignature().generateKeyPair()
         val fromBob = assertNotNull(

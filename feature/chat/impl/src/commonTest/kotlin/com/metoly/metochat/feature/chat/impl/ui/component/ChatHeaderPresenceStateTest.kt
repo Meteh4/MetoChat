@@ -13,6 +13,7 @@ import com.metoly.metochat.core.ui.time.PresenceStatusLabel
 import com.metoly.metochat.feature.chat.impl.ui.model.toChatHeaderUi
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.time.Instant
 
 class ChatHeaderPresenceStateTest {
 
@@ -25,6 +26,8 @@ class ChatHeaderPresenceStateTest {
         val group = ConversationPreview(
             id = ConversationId("group-1"),
             kind = ConversationKind.Group,
+            peer = null,
+            lastActivityAt = Instant.fromEpochSeconds(0),
             title = "Design Team",
             participants = listOf(
                 ConversationParticipant(profile = me, role = ConversationRole.Admin),

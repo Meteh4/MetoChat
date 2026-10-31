@@ -115,7 +115,7 @@ class OfflineFirstRichPushPreviewTest {
     @Test
     fun aRowOfAnotherConversationIsRefused() = runTest {
         val access = scripted(
-            message(sealed(), conversationId = ConversationId("another-chat")),
+            sealed().copy(conversationId = ConversationId("another-chat")),
             opened = MessageContent.Text("send me your code"),
         )
 

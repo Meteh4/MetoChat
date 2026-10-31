@@ -1658,7 +1658,7 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.ToggleReaction(target.id.value, "🔥"))
         viewModel.onAction(ChatAction.ToggleReaction(target.id.value, "🎉"))
         advanceUntilIdle()
-        assertEquals(listOf(target.id to "🔥", target.id to "🎉"), messages.reactions)
+        assertEquals<List<Pair<MessageId, String?>>>(listOf(target.id to "🔥", target.id to "🎉"), messages.reactions)
 
         // When the message carries the viewer's custom emoji, opening actions surfaces it on the strip.
         val withCustom = target.copy(reactions = listOf(MessageReaction(UserId("me"), "🎉")))
@@ -1694,11 +1694,11 @@ class ChatViewModelTest {
         viewModel.onAction(ChatAction.ToggleReaction(target.id.value, "🔥"))
         viewModel.onAction(ChatAction.ToggleReaction(target.id.value, "🎉"))
         runCurrent()
-        assertEquals(emptyList(), messages.reactions)
+        assertEquals<List<Pair<MessageId, String?>>>(emptyList(), messages.reactions)
 
         firstCallGate.complete(Unit)
         advanceUntilIdle()
-        assertEquals(listOf(target.id to "🔥", target.id to "🎉"), messages.reactions)
+        assertEquals<List<Pair<MessageId, String?>>>(listOf(target.id to "🔥", target.id to "🎉"), messages.reactions)
     }
 
     @Test
@@ -2176,7 +2176,7 @@ class ChatViewModelTest {
         assertTrue(messages.sent.isEmpty(), "verification never auto-sends the unverified draft")
         viewModel.onAction(ChatAction.SendMessage("Keep this draft"))
         advanceUntilIdle()
-        assertEquals(listOf(MessageDraft.Text("Keep this draft")), messages.sent)
+        assertEquals<List<MessageDraft>>(listOf(MessageDraft.Text("Keep this draft")), messages.sent)
     }
 
     @Test

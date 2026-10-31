@@ -348,6 +348,7 @@ class SupabasePresenceRepositoryTest {
         override suspend fun getMyOnlinePeers(): List<PeerPresenceDto> = seededOnlinePeers
     }
 
+    @OptIn(io.ktor.utils.io.InternalAPI::class)
     private fun fakeRestException(message: String): RestException = RestException(
         error = message,
         description = message,

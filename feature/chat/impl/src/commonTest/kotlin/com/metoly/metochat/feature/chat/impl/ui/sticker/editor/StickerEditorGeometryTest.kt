@@ -108,15 +108,17 @@ internal class StickerEditorGeometryTest {
     }
 
     private fun assertClose(expected: Offset, actual: Offset, message: String) {
-        assertTrue(abs(expected.x - actual.x) < 0.01f && abs(expected.y - actual.y) < 0.01f) {
-            "$message: expected $expected but was $actual"
-        }
+        assertTrue(
+            abs(expected.x - actual.x) < 0.01f && abs(expected.y - actual.y) < 0.01f,
+            "$message: expected $expected but was $actual",
+        )
     }
 
     private fun assertCropClose(expected: StickerCrop, actual: StickerCrop) {
         assertTrue(
             abs(expected.left - actual.left) < 0.001f && abs(expected.top - actual.top) < 0.001f &&
                 abs(expected.right - actual.right) < 0.001f && abs(expected.bottom - actual.bottom) < 0.001f,
-        ) { "expected $expected but was $actual" }
+            "expected $expected but was $actual",
+        )
     }
 }

@@ -38,6 +38,25 @@ internal class FakeMessageDao : MessageDao {
             .take(limit)
     }
 
+    /** Mirrors the widget query: omit own and sealed rows, rank within each chat, then cap globally. */
+    override fun observeRecentIncomingBalanced(viewerId: String, perChat: Int, limit: Int): Flow<List<MessageEntity>> =
+        rows.map { all ->
+            val seenPerChat = mutableMapOf<String, Int>()
+            all.values
+                .filter { it.senderId != viewerId && !it.isEncrypted }
+                .sortedWith(compareByDescending<MessageEntity> { it.sentAtMicros }.thenByDescending { it.id })
+                .filter { row ->
+                    val seen = seenPerChat[row.conversationId] ?: 0
+                    if (seen >= perChat) {
+                        false
+                    } else {
+                        seenPerChat[row.conversationId] = seen + 1
+                        true
+                    }
+                }
+                .take(if (limit < 0) Int.MAX_VALUE else limit)
+        }
+
     override suspend fun sortKeys(conversationId: String): List<TimeKeyRow> =
         rows.value.values.filter { it.conversationId == conversationId }.map { TimeKeyRow(id = it.id, micros = it.sentAtMicros) }
 

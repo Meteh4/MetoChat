@@ -215,7 +215,7 @@ class MessageMapperTest {
                 ciphertext = "cipher",
                 nonce = "nonce",
                 senderKeyId = "key",
-                kindHint = MessageKind.TEXT,
+                kindHint = MessageKind.Text,
                 signature = "signature",
                 groupEpoch = 7L,
             ),

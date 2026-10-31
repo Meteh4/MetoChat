@@ -72,6 +72,10 @@ internal class FakeConversationDao : ConversationDao {
                 .thenByDescending { it.id },
         ).take(limit)
 
+    override fun observeWidgetConversations(): Flow<List<ConversationEntity>> = rows.map { all ->
+        all.values.ordered(Int.MAX_VALUE)
+    }
+
     override fun observeFirst(kind: String, limit: Int): Flow<List<ConversationEntity>> = rows.map { all ->
         all.values.filter { it.kind == kind }.ordered(limit)
     }
