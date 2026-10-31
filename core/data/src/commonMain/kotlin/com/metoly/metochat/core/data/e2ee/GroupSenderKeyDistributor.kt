@@ -116,9 +116,16 @@ internal class GroupSenderKeyDistributor(
         val material = GroupSenderKeyMaterial(cipher.newSenderKey(), signing.publicKey, signing.privateKey)
         val deliveries = ArrayList<GroupKeyDeliveryWriteDto>(recipients.recipients.size)
         for (member in recipients.recipients) {
+            // Only the self-addressed envelope carries the signing private key. The envelope codec
+            // rejects a peer delivery with that key, so strip it before sealing for any other member.
+            val delivered = if (member.userId == selfId) {
+                material
+            } else {
+                GroupSenderKeyMaterial(material.encryptionKey, material.signingPublicKey)
+            }
             val sealed = envelopes.seal(
                 GroupSenderKeyContext(groupId, epoch, selfId, member.userId),
-                material,
+                delivered,
                 member.directoryKey ?: return GroupSenderKeyPublication.Failed,
             ) ?: return GroupSenderKeyPublication.Failed
             deliveries += GroupKeyDeliveryWriteDto(member.userId, sealed.ciphertext, sealed.nonce, sealed.senderKeyId)
@@ -161,13 +168,18 @@ internal class GroupSenderKeyDistributor(
         if (epoch <= 0) return null
         val selfId = selfUserId() ?: return null
         val identity = crypto.identityOrNull() ?: return null
-        store.read(groupId, epoch, senderId, identity.keyId)?.let { return it }
-
         val expectedSenderKey = if (senderId == selfId) {
             identity.publicKey
         } else {
             pins.pinnedKey(groupId, senderId) ?: return null
         }
+        // A previously opened peer key must not outlive the sender pin that authenticated it.
+        // Scope its local cache entry by both this device's identity and that sender's fingerprint;
+        // after a pin change, the old entry cannot be returned without opening a new envelope.
+        val cacheScope = if (senderId == selfId) identity.keyId else
+            "${identity.keyId}_${crypto.fingerprintOf(expectedSenderKey)}"
+        store.read(groupId, epoch, senderId, cacheScope)?.let { return it }
+
         val deliveries = runCatching { fetchDeliveries(groupId, epoch) }.getOrNull() ?: return null
         val delivery = deliveries.filter { it.senderId == senderId }.singleOrNull() ?: return null
         val opened = envelopes.open(
@@ -175,7 +187,7 @@ internal class GroupSenderKeyDistributor(
             GroupSenderKeyContext(groupId, epoch, senderId, selfId),
             expectedSenderKey,
         ) ?: return null
-        store.write(groupId, epoch, senderId, identity.keyId, opened)
+        store.write(groupId, epoch, senderId, cacheScope, opened)
         return opened
     }
 

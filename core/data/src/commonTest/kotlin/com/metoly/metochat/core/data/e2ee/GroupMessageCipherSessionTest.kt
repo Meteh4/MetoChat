@@ -180,8 +180,8 @@ class GroupMessageCipherSessionTest {
             snapshot.map { it.copy(epoch = it.epoch + epochOffset) }
 
         override suspend fun publishDeliveries(groupId: String, epoch: Int, deliveries: List<GroupKeyDeliveryWriteDto>) {
-            publishCount++
             publishFailure?.let { throw it }
+            publishCount++
             deliveries.forEach {
                 this.deliveries += it.recipientId to GroupKeyDeliveryDto(ALICE, it.ciphertext, it.nonce, it.senderKeyId)
             }

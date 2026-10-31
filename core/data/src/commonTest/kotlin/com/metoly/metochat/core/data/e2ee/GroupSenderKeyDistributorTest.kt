@@ -202,8 +202,8 @@ class GroupSenderKeyDistributorTest {
         override suspend fun fetchSnapshot(groupId: String): List<GroupKeySnapshotMemberDto> = snapshot
 
         override suspend fun publishDeliveries(groupId: String, epoch: Int, deliveries: List<GroupKeyDeliveryWriteDto>) {
-            publishCount++
             publishFailure?.let { throw it }
+            publishCount++
             deliveries.forEach {
                 this.deliveries += it.recipientId to GroupKeyDeliveryDto(ALICE, it.ciphertext, it.nonce, it.senderKeyId)
             }

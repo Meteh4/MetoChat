@@ -13,33 +13,35 @@ internal class LruCache<K : Any, V>(private val maxSize: Int) {
 
     class Hit<V>(val value: V)
 
-    // LinkedHashMap keeps insertion order; re-inserting on access makes it recency order.
-    private val entries = MutableStateFlow<LinkedHashMap<K, Hit<V>>>(LinkedHashMap())
+    // StateFlow conflates equal maps even if their iteration order changed. A fresh snapshot has
+    // identity equality, so a read that only reorders keys still commits the LRU order atomically.
+    private class Snapshot<K, V>(val values: LinkedHashMap<K, Hit<V>>)
+    private val entries = MutableStateFlow(Snapshot(LinkedHashMap<K, Hit<V>>()))
 
     fun getOrMiss(key: K): Hit<V>? {
         var hit: Hit<V>? = null
         entries.update { current ->
-            val found = current[key] ?: return@update current
+            val found = current.values[key] ?: return@update current
             hit = found
-            LinkedHashMap(current).apply {
+            Snapshot(LinkedHashMap(current.values).apply {
                 remove(key)
                 this[key] = found
-            }
+            })
         }
         return hit
     }
 
     fun clear() {
-        entries.value = LinkedHashMap()
+        entries.update { Snapshot(LinkedHashMap()) }
     }
 
     fun put(key: K, value: V) {
         entries.update { current ->
-            LinkedHashMap(current).apply {
+            Snapshot(LinkedHashMap(current.values).apply {
                 remove(key)
                 this[key] = Hit(value)
                 while (size > maxSize) remove(keys.first())
-            }
+            })
         }
     }
 }
