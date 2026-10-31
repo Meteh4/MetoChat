@@ -6,7 +6,10 @@
 
 mod native_probe;
 
-/// Isolated, unencrypted SQLite experiment; not an application dependency or an approved API.
+#[cfg(any(test, feature = "experimental-persistence"))]
+mod experimental_local_cache;
+
+/// Isolated SQLite experiment; not an application dependency or an approved API.
 #[cfg(any(test, feature = "experimental-persistence"))]
 #[doc(hidden)]
 pub mod experimental_sender;

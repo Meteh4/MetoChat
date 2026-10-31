@@ -3,8 +3,9 @@
 //!
 //! The caller must provision independently authenticated device pins and a conversation/group
 //! binding before sending; a server directory response is not sufficient evidence. This slice
-//! deliberately has no network, receive, key-package publication, commit delivery, at-rest key,
-//! or local-history API. It only returns ciphertext after the MLS state and outbox commit together.
+//! has no network, key-package publication, commit delivery, or platform key lifecycle. The
+//! opt-in protected-history send stores its *own* locally sealed content in the same SQLite
+//! transaction as the ratchet and ciphertext outbox. No API here is a production send path.
 
 use std::{collections::BTreeSet, path::Path, rc::Rc};
 
@@ -15,11 +16,15 @@ use openmls_sqlite_storage::{Codec, Connection, SqliteStorageProvider};
 use rusqlite::{params, OptionalExtension};
 use serde::{de::DeserializeOwned, Serialize};
 
+use crate::experimental_local_cache::{
+    associated_data, open as open_cached, seal as seal_cached, CacheError, Direction,
+    MAX_CONTENT, NONCE_SIZE, SEALED_MIN_LEN, TAG_SIZE,
+};
+
 /// Experimental application payload version, NOT an approved MetoChat wire protocol.
 pub const EXPERIMENTAL_VERSION: u8 = 1;
 const MAGIC: &[u8; 4] = b"MCML";
 const HEADER_LEN: usize = 4 + 1 + 16 + 16 + 8 + 4;
-pub(crate) const MAX_CONTENT: usize = 64 * 1024;
 const MAX_MEMBERS: usize = 256;
 const MAX_CREDENTIAL: usize = 256;
 const MAX_SIGNATURE_KEY: usize = 256;
@@ -40,7 +45,14 @@ const SCHEMA: &str = "
         epoch blob not null check(length(epoch) = 8),
         version integer not null check(version = 1),
         roster blob not null check(length(roster) > 2),
-        wire blob not null check(length(wire) > 0)
+        wire blob not null check(length(wire) > 0),
+        history_required integer not null check(history_required in (0, 1))
+    );
+    create table if not exists experimental_sent_history (
+        client_id blob primary key not null check(length(client_id) = 16),
+        sender_credential blob not null check(length(sender_credential) between 1 and 256),
+        sender_signature_key blob not null check(length(sender_signature_key) between 1 and 256),
+        sealed_content blob not null check(length(sealed_content) between 29 and 65564)
     );
     create table if not exists experimental_inbox (
         group_id blob not null check(length(group_id) between 1 and 256),
@@ -71,6 +83,9 @@ pub enum SendError {
     MissingOutbox,
     StaleOutbox,
     CorruptOutbox,
+    MissingHistory,
+    CorruptHistory,
+    LocalHistoryUnavailable,
     EncryptedStoreUnavailable,
     EncryptedStoreLocked,
     EncryptedStoreAlreadyExists,
@@ -96,6 +111,34 @@ pub struct PreparedMessage {
     /// Canonical list of device credentials and pinned signing keys at encryption time.
     pub roster: Vec<u8>,
     pub wire: Vec<u8>,
+}
+
+/// Own message plaintext, returned only after the locally sealed record authenticates.
+#[derive(PartialEq, Eq)]
+pub struct SentContent {
+    pub epoch: u64,
+    pub content: Vec<u8>,
+}
+
+impl std::fmt::Debug for SentContent {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.debug_struct("SentContent")
+            .field("epoch", &self.epoch)
+            .field("content_length", &self.content.len())
+            .finish_non_exhaustive()
+    }
+}
+
+struct SentRow {
+    conversation_id: Vec<u8>,
+    group_id: Vec<u8>,
+    epoch: Vec<u8>,
+    version: i64,
+    history_required: i64,
+    wire: Vec<u8>,
+    sender_credential: Vec<u8>,
+    sender_signature_key: Vec<u8>,
+    sealed_content: Vec<u8>,
 }
 
 /// The application payload *inside* the MLS ciphertext, with strictly parsed routing fields.
@@ -307,10 +350,8 @@ impl ExperimentalDevice {
         Ok(connection)
     }
 
-    /// Prepares exactly one new send. No wire bytes escape on a failed transaction. The caller
-    /// MUST NOT publish them until this method returns successfully, and MUST NOT reencrypt a
-    /// previous client id. Trust pins and group binding are installed separately from an
-    /// authenticated directory; this experiment supplies NO safe way to establish that trust.
+    /// Original ciphertext-only outbox experiment. It does NOT retain the sender's plaintext;
+    /// do not use this method as an application send path.
     pub fn prepare(
         &self,
         signer: &SignatureKeyPair,
@@ -318,6 +359,41 @@ impl ExperimentalDevice {
         conversation_id: [u8; 16],
         client_id: [u8; 16],
         content: &[u8],
+    ) -> Result<PreparedMessage, SendError> {
+        self.prepare_inner(signer, group_id, conversation_id, client_id, content, None)
+    }
+
+    /// Opt-in protected-history experiment: ratchet, immutable outbox and sender's sealed
+    /// plaintext commit together before wire bytes escape. A host-protected, high-entropy
+    /// per-device cache key is required and MUST NOT be saved in this SQLite file. The normal
+    /// `open` store still leaves MLS secrets unencrypted; use `create_encrypted` in the separate
+    /// SQLCipher feature for an encrypted store. This method supplies neither an authenticated
+    /// directory nor a real application key lifecycle, and is NOT a shipping send API.
+    pub fn prepare_with_history(
+        &self,
+        signer: &SignatureKeyPair,
+        group_id: &GroupId,
+        conversation_id: [u8; 16],
+        client_id: [u8; 16],
+        content: &[u8],
+        local_cache_key: &[u8; 32],
+    ) -> Result<PreparedMessage, SendError> {
+        if local_cache_key == &[0; 32] {
+            return Err(SendError::InvalidInput);
+        }
+        self.prepare_inner(
+            signer, group_id, conversation_id, client_id, content, Some(local_cache_key),
+        )
+    }
+
+    fn prepare_inner(
+        &self,
+        signer: &SignatureKeyPair,
+        group_id: &GroupId,
+        conversation_id: [u8; 16],
+        client_id: [u8; 16],
+        content: &[u8],
+        local_cache_key: Option<&[u8; 32]>,
     ) -> Result<PreparedMessage, SendError> {
         if conversation_id == [0; 16] || client_id == [0; 16] || content.is_empty()
             || content.len() > MAX_CONTENT
@@ -359,10 +435,25 @@ impl ExperimentalDevice {
             .map_err(|_| SendError::Protocol)?
             .to_bytes()
             .map_err(|_| SendError::Protocol)?;
+        let sealed_history = if let Some(key) = local_cache_key {
+            let own_credential = group.members()
+                .find(|member| member.index == group.own_leaf_index())
+                .ok_or(SendError::WrongSigner)?
+                .credential.serialized_content().to_vec();
+            let aad = associated_data(
+                Direction::Sent, group_id.as_slice(), &conversation_id, &client_id,
+                epoch, &own_credential, &own_key, &wire,
+            );
+            let sealed = seal_cached(&self.crypto, key, &aad, content)
+                .map_err(send_cache_error)?;
+            Some((own_credential, sealed))
+        } else {
+            None
+        };
         self.connection.execute(
             "insert into experimental_outbox \
-             (client_id, conversation_id, group_id, epoch, version, roster, wire) \
-             values (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+             (client_id, conversation_id, group_id, epoch, version, roster, wire, history_required) \
+             values (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             params![
                 client_id.as_slice(),
                 conversation_id.as_slice(),
@@ -371,8 +462,17 @@ impl ExperimentalDevice {
                 i64::from(EXPERIMENTAL_VERSION),
                 &roster,
                 &wire,
+                if local_cache_key.is_some() { 1_i64 } else { 0_i64 },
             ],
         )?;
+        if let Some((credential, sealed)) = sealed_history {
+            self.connection.execute(
+                "insert into experimental_sent_history \
+                 (client_id, sender_credential, sender_signature_key, sealed_content) \
+                 values (?1, ?2, ?3, ?4)",
+                params![client_id.as_slice(), &credential, &own_key, &sealed],
+            )?;
+        }
         transaction.commit()?;
         Ok(PreparedMessage {
             client_id,
@@ -385,28 +485,147 @@ impl ExperimentalDevice {
         })
     }
 
-    /// Returns EXACT committed bytes, never a new encryption. A changed epoch, missing binding,
-    /// or changed device pin stops publication; the caller must resolve delivery uncertainty and
-    /// must not reuse this client id to target a new member/device.
-    pub fn retry(&self, client_id: [u8; 16]) -> Result<PreparedMessage, SendError> {
+    /// Opens only the sender's *committed* sealed copy. The outbox's original MLS ciphertext,
+    /// epoch, pinned sender identity and local routing fields are authenticated as AEAD data.
+    /// An old ciphertext cannot be decrypted again from the sender's advanced MLS ratchet.
+    /// A missing key, changed pin/binding, corrupted record or absent history fails closed.
+    pub fn sent_history(
+        &self,
+        client_id: [u8; 16],
+        local_cache_key: &[u8; 32],
+    ) -> Result<SentContent, SendError> {
+        if client_id == [0; 16] || local_cache_key == &[0; 32] {
+            return Err(SendError::InvalidInput);
+        }
         let transaction = SendTransaction::begin(&self.connection)?;
-        let saved: Option<(Vec<u8>, Vec<u8>, Vec<u8>, i64, Vec<u8>, Vec<u8>)> = self.connection
+        let content = self.sent_history_in_transaction(client_id, local_cache_key)?;
+        transaction.commit()?;
+        Ok(content)
+    }
+
+    fn sent_history_in_transaction(
+        &self,
+        client_id: [u8; 16],
+        local_cache_key: &[u8; 32],
+    ) -> Result<SentContent, SendError> {
+        let saved: Option<SentRow> = self.connection.query_row(
+            "select o.conversation_id, o.group_id, o.epoch, o.version, o.history_required, \
+             o.wire, h.sender_credential, h.sender_signature_key, h.sealed_content \
+             from experimental_outbox o join experimental_sent_history h \
+             on h.client_id = o.client_id where o.client_id = ?1",
+            params![client_id.as_slice()],
+            |row| Ok(SentRow {
+                conversation_id: row.get(0)?,
+                group_id: row.get(1)?,
+                epoch: row.get(2)?,
+                version: row.get(3)?,
+                history_required: row.get(4)?,
+                wire: row.get(5)?,
+                sender_credential: row.get(6)?,
+                sender_signature_key: row.get(7)?,
+                sealed_content: row.get(8)?,
+            }),
+        ).optional()?;
+        let saved = saved.ok_or(SendError::MissingHistory)?;
+        if saved.version != i64::from(EXPERIMENTAL_VERSION)
+            || saved.history_required != 1
+            || saved.conversation_id.len() != 16 || saved.group_id.is_empty()
+            || saved.group_id.len() > 256 || saved.epoch.len() != 8
+            || saved.wire.is_empty() || saved.wire.len() > 256 * 1024
+            || saved.sender_credential.is_empty() || saved.sender_credential.len() > 256
+            || saved.sender_signature_key.is_empty() || saved.sender_signature_key.len() > 256
+            || saved.sealed_content.len() < SEALED_MIN_LEN
+            || saved.sealed_content.len() > MAX_CONTENT + NONCE_SIZE + TAG_SIZE
+        {
+            return Err(SendError::CorruptHistory);
+        }
+        let conversation_id: [u8; 16] = saved.conversation_id.as_slice().try_into()
+            .map_err(|_| SendError::CorruptHistory)?;
+        if conversation_id == [0; 16] {
+            return Err(SendError::CorruptHistory);
+        }
+        self.check_binding(&conversation_id, &saved.group_id)?;
+        let pinned: Option<Vec<u8>> = self.connection.query_row(
+            "select signature_key from experimental_device_pins where credential = ?1",
+            params![&saved.sender_credential], |row| row.get(0),
+        ).optional()?;
+        if pinned.as_deref() != Some(saved.sender_signature_key.as_slice()) {
+            return Err(SendError::UntrustedMember);
+        }
+        let epoch = u64::from_be_bytes(saved.epoch.as_slice().try_into()
+            .map_err(|_| SendError::CorruptHistory)?);
+        let aad = associated_data(
+            Direction::Sent, &saved.group_id, &conversation_id, &client_id,
+            epoch, &saved.sender_credential, &saved.sender_signature_key, &saved.wire,
+        );
+        let content = open_cached(&self.crypto, local_cache_key, &aad, &saved.sealed_content)
+            .map_err(send_cache_error)?;
+        Ok(SentContent { epoch, content })
+    }
+
+    /// Legacy ciphertext-only retry, for `prepare` tests. This refuses protected sends: a
+    /// caller must use `retry_with_history` and present the cache key instead.
+    pub fn retry(&self, client_id: [u8; 16]) -> Result<PreparedMessage, SendError> {
+        self.retry_inner(client_id, None)
+    }
+
+    /// Returns EXACT committed ciphertext only after checking its sealed sender history.
+    /// Never reencrypt the same client ID; resolve delivery uncertainty externally. A changed
+    /// epoch, binding or pin, an unavailable key, or missing/corrupt history stops publication.
+    pub fn retry_with_history(
+        &self,
+        client_id: [u8; 16],
+        local_cache_key: &[u8; 32],
+    ) -> Result<PreparedMessage, SendError> {
+        if local_cache_key == &[0; 32] {
+            return Err(SendError::InvalidInput);
+        }
+        self.retry_inner(client_id, Some(local_cache_key))
+    }
+
+    fn retry_inner(
+        &self,
+        client_id: [u8; 16],
+        local_cache_key: Option<&[u8; 32]>,
+    ) -> Result<PreparedMessage, SendError> {
+        let transaction = SendTransaction::begin(&self.connection)?;
+        let saved: Option<(Vec<u8>, Vec<u8>, Vec<u8>, i64, Vec<u8>, Vec<u8>, i64)> = self.connection
             .query_row(
-                "select conversation_id, group_id, epoch, version, roster, wire \
-                 from experimental_outbox where client_id = ?1",
+                "select conversation_id, group_id, epoch, version, roster, wire, \
+                 history_required from experimental_outbox where client_id = ?1",
                 params![client_id.as_slice()],
-                |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?, row.get(4)?, row.get(5)?)),
+                |row| Ok((
+                    row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?,
+                    row.get(4)?, row.get(5)?, row.get(6)?,
+                )),
             )
             .optional()?;
-        let (conversation, group_id, epoch, version, roster, wire) =
+        let (conversation, group_id, epoch, version, roster, wire, history_required) =
             saved.ok_or(SendError::MissingOutbox)?;
         let conversation_id: [u8; 16] = conversation.try_into().map_err(|_| SendError::CorruptOutbox)?;
         let epoch: [u8; 8] = epoch.try_into().map_err(|_| SendError::CorruptOutbox)?;
         let epoch = u64::from_be_bytes(epoch);
         if version != i64::from(EXPERIMENTAL_VERSION) || group_id.is_empty()
-            || conversation_id == [0; 16]
+            || conversation_id == [0; 16] || !matches!(history_required, 0 | 1)
         {
             return Err(SendError::CorruptOutbox);
+        }
+        match (history_required, local_cache_key) {
+            (1, Some(key)) => {
+                let history = match self.sent_history_in_transaction(client_id, key) {
+                    Err(SendError::UnboundConversation | SendError::UntrustedMember) => {
+                        return Err(SendError::StaleOutbox);
+                    }
+                    result => result?,
+                };
+                if history.epoch != epoch {
+                    return Err(SendError::CorruptOutbox);
+                }
+            }
+            (1, None) => return Err(SendError::LocalHistoryUnavailable),
+            (0, Some(_)) => return Err(SendError::MissingHistory),
+            (0, None) => (),
+            _ => return Err(SendError::CorruptOutbox),
         }
         match self.check_binding(&conversation_id, &group_id) {
             Err(SendError::UnboundConversation) => return Err(SendError::StaleOutbox),
@@ -428,8 +647,8 @@ impl ExperimentalDevice {
         if roster != current_roster {
             return Err(SendError::StaleOutbox);
         }
-        // These fields are visible outside MLS. Reject malformed or rerouted stored wire bytes,
-        // but note that only a recipient can authenticate its ciphertext; there is no local MAC.
+        // Reject malformed or rerouted wire. The protected path also authenticated these exact
+        // bytes via the sealed local history; legacy ciphertext-only retry has no local MAC.
         let incoming = MlsMessageIn::tls_deserialize_exact(wire.as_slice())
             .map_err(|_| SendError::CorruptOutbox)?
             .try_into_protocol_message()
@@ -512,6 +731,13 @@ impl ExperimentalDevice {
     }
 }
 
+fn send_cache_error(error: CacheError) -> SendError {
+    match error {
+        CacheError::Corrupt => SendError::CorruptHistory,
+        CacheError::CryptoFailed => SendError::LocalHistoryUnavailable,
+    }
+}
+
 impl OpenMlsProvider for ExperimentalDevice {
     type CryptoProvider = RustCrypto;
     type RandProvider = RustCrypto;
@@ -569,6 +795,7 @@ mod tests {
     const CONVERSATION: [u8; 16] = [0x11; 16];
     const FIRST: [u8; 16] = [0x22; 16];
     const SECOND: [u8; 16] = [0x33; 16];
+    const LOCAL_KEY: [u8; 32] = [0x91; 32]; // Disposable test fixture; not an application key.
 
     struct Fixture {
         path: std::path::PathBuf,
@@ -699,6 +926,8 @@ mod tests {
         ).unwrap();
         assert_ne!(first.wire.as_slice(), binary.as_slice());
         assert_eq!(fixture.bob.retry(FIRST).unwrap(), first);
+        assert_eq!(fixture.bob.retry_with_history(FIRST, &LOCAL_KEY),
+            Err(SendError::MissingHistory));
         assert_eq!(fixture.bob.prepare(
             &fixture.bob_signer, &fixture.group_id, CONVERSATION, FIRST, b"different",
         ), Err(SendError::DuplicateClientId));
@@ -719,6 +948,125 @@ mod tests {
         ).unwrap();
         assert_ne!(second.wire, first.wire);
         open_on_alice(&mut fixture, &second, b"next generation");
+    }
+
+    #[test]
+    fn protected_sender_history_survives_restart_and_authenticates_outbox_and_identity() {
+        let mut fixture = fixture();
+        trust_alice(&fixture);
+        let content = b"sender-only private content";
+        let first = fixture.bob.prepare_with_history(
+            &fixture.bob_signer, &fixture.group_id, CONVERSATION, FIRST, content, &LOCAL_KEY,
+        ).unwrap();
+        let sealed: Vec<u8> = fixture.bob.connection.query_row(
+            "select sealed_content from experimental_sent_history where client_id = ?1",
+            params![FIRST.as_slice()], |row| row.get(0),
+        ).unwrap();
+        assert!(!sealed.windows(content.len()).any(|window| window == content));
+        assert_eq!(fixture.bob.sent_history(FIRST, &LOCAL_KEY), Ok(SentContent {
+            epoch: first.epoch, content: content.to_vec(),
+        }));
+        assert_eq!(fixture.bob.sent_history(FIRST, &[0xa2; 32]),
+            Err(SendError::LocalHistoryUnavailable));
+        assert_eq!(fixture.bob.sent_history(SECOND, &LOCAL_KEY), Err(SendError::MissingHistory));
+        assert_eq!(fixture.bob.retry(FIRST), Err(SendError::LocalHistoryUnavailable));
+        assert_eq!(fixture.bob.retry_with_history(FIRST, &LOCAL_KEY).unwrap(), first);
+        assert_eq!(fixture.bob.retry_with_history(FIRST, &[0xa2; 32]),
+            Err(SendError::LocalHistoryUnavailable));
+
+        let signer_key = fixture.bob_signer.to_public_vec();
+        drop(fixture.bob_signer);
+        drop(fixture.bob);
+        fixture.bob = ExperimentalDevice::open(&fixture.path).unwrap();
+        fixture.bob_signer = SignatureKeyPair::read(
+            fixture.bob.storage(), &signer_key,
+            Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519.signature_algorithm(),
+        ).unwrap();
+        assert_eq!(fixture.bob.sent_history(FIRST, &LOCAL_KEY).unwrap().content.as_slice(), content);
+        assert_eq!(fixture.bob.retry_with_history(FIRST, &LOCAL_KEY).unwrap(), first);
+        open_on_alice(&mut fixture, &first, content);
+
+        let mut changed = sealed.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        fixture.bob.connection.execute(
+            "update experimental_sent_history set sealed_content = ?1 where client_id = ?2",
+            params![&changed, FIRST.as_slice()],
+        ).unwrap();
+        assert_eq!(fixture.bob.sent_history(FIRST, &LOCAL_KEY),
+            Err(SendError::LocalHistoryUnavailable));
+        assert_eq!(fixture.bob.retry_with_history(FIRST, &LOCAL_KEY),
+            Err(SendError::LocalHistoryUnavailable));
+        fixture.bob.connection.execute(
+            "update experimental_sent_history set sealed_content = ?1 where client_id = ?2",
+            params![&sealed, FIRST.as_slice()],
+        ).unwrap();
+        fixture.bob.connection.execute(
+            "update experimental_outbox set wire = ?1 where client_id = ?2",
+            params![b"changed wire".as_slice(), FIRST.as_slice()],
+        ).unwrap();
+        assert_eq!(fixture.bob.sent_history(FIRST, &LOCAL_KEY),
+            Err(SendError::LocalHistoryUnavailable));
+        assert_eq!(fixture.bob.retry_with_history(FIRST, &LOCAL_KEY),
+            Err(SendError::LocalHistoryUnavailable));
+        fixture.bob.connection.execute(
+            "update experimental_outbox set wire = ?1 where client_id = ?2",
+            params![&first.wire, FIRST.as_slice()],
+        ).unwrap();
+        fixture.bob.connection.execute(
+            "update experimental_device_pins set signature_key = ?1 where credential = ?2",
+            params![b"changed key".as_slice(), b"bob/device-1".as_slice()],
+        ).unwrap();
+        assert_eq!(fixture.bob.sent_history(FIRST, &LOCAL_KEY), Err(SendError::UntrustedMember));
+        fixture.bob.connection.execute(
+            "update experimental_device_pins set signature_key = ?1 where credential = ?2",
+            params![&signer_key, b"bob/device-1".as_slice()],
+        ).unwrap();
+        assert_eq!(fixture.bob.sent_history(FIRST, &LOCAL_KEY).unwrap().content.as_slice(), content);
+        fixture.bob.connection.execute(
+            "delete from experimental_sent_history where client_id = ?1",
+            params![FIRST.as_slice()],
+        ).unwrap();
+        assert_eq!(fixture.bob.sent_history(FIRST, &LOCAL_KEY), Err(SendError::MissingHistory));
+        assert_eq!(fixture.bob.retry_with_history(FIRST, &LOCAL_KEY),
+            Err(SendError::MissingHistory));
+        assert_eq!(fixture.bob.retry(FIRST), Err(SendError::LocalHistoryUnavailable));
+    }
+
+    #[test]
+    fn failed_sender_history_write_rolls_back_ratchet_and_outbox() {
+        let mut fixture = fixture();
+        trust_alice(&fixture);
+        let before: Vec<u8> = fixture.bob.connection.query_row(
+            "select group_data from openmls_group_data where data_type = 'message_secrets'",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(fixture.bob.prepare_with_history(
+            &fixture.bob_signer, &fixture.group_id, CONVERSATION, FIRST,
+            b"invalid key", &[0; 32],
+        ), Err(SendError::InvalidInput));
+        fixture.bob.connection.execute_batch(
+            "create trigger reject_history before insert on experimental_sent_history \
+             begin select raise(abort, 'blocked'); end;",
+        ).unwrap();
+        assert_eq!(fixture.bob.prepare_with_history(
+            &fixture.bob_signer, &fixture.group_id, CONVERSATION, FIRST,
+            b"never published", &LOCAL_KEY,
+        ), Err(SendError::Storage));
+        let after: Vec<u8> = fixture.bob.connection.query_row(
+            "select group_data from openmls_group_data where data_type = 'message_secrets'",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(before, after);
+        assert_eq!(fixture.bob.retry(FIRST), Err(SendError::MissingOutbox));
+        assert_eq!(fixture.bob.sent_history(FIRST, &LOCAL_KEY), Err(SendError::MissingHistory));
+        fixture.bob.connection.execute_batch("drop trigger reject_history").unwrap();
+        let prepared = fixture.bob.prepare_with_history(
+            &fixture.bob_signer, &fixture.group_id, CONVERSATION, FIRST,
+            b"committed together", &LOCAL_KEY,
+        ).unwrap();
+        assert_eq!(fixture.bob.sent_history(FIRST, &LOCAL_KEY).unwrap().content.as_slice(),
+            b"committed together");
+        open_on_alice(&mut fixture, &prepared, b"committed together");
     }
 
     #[test]
@@ -839,9 +1187,12 @@ mod tests {
             ExperimentalDevice::create_encrypted(path, OWNER, &KEY).unwrap()
         });
         trust_alice(&fixture);
-        let prepared = fixture.bob.prepare(
-            &fixture.bob_signer, &fixture.group_id, CONVERSATION, FIRST, b"protected state",
+        let prepared = fixture.bob.prepare_with_history(
+            &fixture.bob_signer, &fixture.group_id, CONVERSATION, FIRST,
+            b"protected state", &LOCAL_KEY,
         ).unwrap();
+        assert_eq!(fixture.bob.sent_history(FIRST, &LOCAL_KEY).unwrap().content.as_slice(),
+            b"protected state");
         assert_eq!(
             ExperimentalDevice::create_encrypted(&fixture.path, OWNER, &KEY).err(),
             Some(SendError::EncryptedStoreAlreadyExists),
@@ -873,16 +1224,24 @@ mod tests {
             Some(SendError::EncryptedStoreMissing),
         );
         fixture.bob = ExperimentalDevice::open_encrypted(&fixture.path, OWNER, &KEY).unwrap();
-        assert_eq!(fixture.bob.retry(FIRST).unwrap(), prepared);
+        assert_eq!(fixture.bob.retry(FIRST), Err(SendError::LocalHistoryUnavailable));
+        assert_eq!(fixture.bob.retry_with_history(FIRST, &LOCAL_KEY).unwrap(), prepared);
+        assert_eq!(fixture.bob.sent_history(FIRST, &LOCAL_KEY).unwrap().content.as_slice(),
+            b"protected state");
+        assert_eq!(fixture.bob.sent_history(FIRST, &[0xe5; 32]),
+            Err(SendError::LocalHistoryUnavailable));
         let signer = SignatureKeyPair::read(
             fixture.bob.storage(), &fixture.bob_signer.to_public_vec(),
             Ciphersuite::MLS_128_DHKEMX25519_AES128GCM_SHA256_Ed25519.signature_algorithm(),
         ).expect("the encrypted test store must retain the device signer");
         let group = MlsGroup::load(fixture.bob.storage(), &fixture.group_id).unwrap();
         assert!(group.is_some(), "the encrypted test group must survive restart");
-        let second = fixture.bob.prepare(
-            &signer, &fixture.group_id, CONVERSATION, SECOND, b"next generation",
+        let second = fixture.bob.prepare_with_history(
+            &signer, &fixture.group_id, CONVERSATION, SECOND,
+            b"next generation", &LOCAL_KEY,
         ).unwrap();
+        assert_eq!(fixture.bob.sent_history(SECOND, &LOCAL_KEY).unwrap().content.as_slice(),
+            b"next generation");
         open_on_alice(&mut fixture, &prepared, b"protected state");
         open_on_alice(&mut fixture, &second, b"next generation");
     }

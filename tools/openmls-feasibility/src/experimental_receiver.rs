@@ -6,15 +6,15 @@
 use openmls::prelude::{tls_codec::Deserialize, *};
 use rusqlite::{params, OptionalExtension};
 
+use crate::experimental_local_cache::{
+    associated_data, open as open_cached, seal as seal_cached, CacheError, Direction,
+    MAX_CONTENT, NONCE_SIZE, TAG_SIZE,
+};
 use crate::experimental_sender::{
     ApplicationPayload, ExperimentalDevice, SendError, SendTransaction, EXPERIMENTAL_VERSION,
-    MAX_CONTENT,
 };
 
 const MAX_WIRE: usize = 256 * 1024;
-const NONCE_SIZE: usize = 12;
-const TAG_SIZE: usize = 16;
-const LOCAL_CACHE_DOMAIN: &[u8] = b"metochat-experimental-received-cache-v1\0";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum ReceiveError {
@@ -104,7 +104,7 @@ impl ExperimentalDevice {
         if conversation_id == [0; 16] || client_id == [0; 16]
             || group_id.as_slice().is_empty() || group_id.as_slice().len() > 256
             || claimed_sender.is_empty() || claimed_sender.len() > 256
-            || wire.is_empty() || wire.len() > MAX_WIRE
+            || wire.is_empty() || wire.len() > MAX_WIRE || local_cache_key == &[0; 32]
         {
             return Err(ReceiveError::InvalidInput);
         }
@@ -150,11 +150,12 @@ impl ExperimentalDevice {
             }
             let epoch = u64::from_be_bytes(saved.epoch.as_slice().try_into()
                 .map_err(|_| ReceiveError::CorruptHistory)?);
-            let aad = cache_aad(
-                group_id.as_slice(), &conversation_id, &client_id, epoch, claimed_sender,
-                &saved.sender_signature_key, wire,
+            let aad = associated_data(
+                Direction::Received, group_id.as_slice(), &conversation_id, &client_id,
+                epoch, claimed_sender, &saved.sender_signature_key, wire,
             );
-            let content = open_local(self, local_cache_key, &aad, &saved.sealed_content)?;
+            let content = open_cached(self.crypto(), local_cache_key, &aad, &saved.sealed_content)
+                .map_err(cache_error)?;
             transaction.commit().map_err(ReceiveError::from)?;
             return Ok(ReceiveOutcome::Duplicate(ReceivedContent {
                 sender_credential: saved.sender_credential,
@@ -222,11 +223,12 @@ impl ExperimentalDevice {
             return Err(ReceiveError::EnvelopeMismatch);
         }
         let content = payload.content.to_vec();
-        let aad = cache_aad(
-            group_id.as_slice(), &conversation_id, &client_id, epoch, &sender_credential,
-            &signature_key, wire,
+        let aad = associated_data(
+            Direction::Received, group_id.as_slice(), &conversation_id, &client_id,
+            epoch, &sender_credential, &signature_key, wire,
         );
-        let sealed = seal_local(self, local_cache_key, &aad, &content)?;
+        let sealed = seal_cached(self.crypto(), local_cache_key, &aad, &content)
+            .map_err(cache_error)?;
         self.connection.execute(
             "insert into experimental_inbox \
              (group_id, client_id, conversation_id, epoch, version, sender_credential, \
@@ -250,49 +252,11 @@ impl ExperimentalDevice {
     }
 }
 
-fn cache_aad(
-    group_id: &[u8], conversation_id: &[u8; 16], client_id: &[u8; 16], epoch: u64,
-    sender_credential: &[u8], signature_key: &[u8], wire: &[u8],
-) -> Vec<u8> {
-    let mut aad = LOCAL_CACHE_DOMAIN.to_vec();
-    let epoch_bytes = epoch.to_be_bytes();
-    for part in [
-        group_id, conversation_id.as_slice(), client_id.as_slice(), epoch_bytes.as_slice(),
-        sender_credential, signature_key, wire,
-    ] {
-        aad.extend_from_slice(&(part.len() as u32).to_be_bytes());
-        aad.extend_from_slice(part);
+fn cache_error(error: CacheError) -> ReceiveError {
+    match error {
+        CacheError::Corrupt => ReceiveError::CorruptHistory,
+        CacheError::CryptoFailed => ReceiveError::LocalHistoryUnavailable,
     }
-    aad
-}
-
-fn seal_local(
-    device: &ExperimentalDevice, key: &[u8; 32], aad: &[u8], content: &[u8],
-) -> Result<Vec<u8>, ReceiveError> {
-    let nonce = device.rand().random_vec(NONCE_SIZE)
-        .map_err(|_| ReceiveError::LocalHistoryUnavailable)?;
-    let cipher = device.crypto().aead_encrypt(
-        AeadType::Aes256Gcm, key, content, &nonce, aad,
-    ).map_err(|_| ReceiveError::LocalHistoryUnavailable)?;
-    let mut sealed = Vec::with_capacity(NONCE_SIZE + cipher.len());
-    sealed.extend_from_slice(&nonce);
-    sealed.extend_from_slice(&cipher);
-    Ok(sealed)
-}
-
-fn open_local(
-    device: &ExperimentalDevice, key: &[u8; 32], aad: &[u8], sealed: &[u8],
-) -> Result<Vec<u8>, ReceiveError> {
-    if sealed.len() < NONCE_SIZE + TAG_SIZE + 1 {
-        return Err(ReceiveError::CorruptHistory);
-    }
-    let content = device.crypto().aead_decrypt(
-        AeadType::Aes256Gcm, key, &sealed[NONCE_SIZE..], &sealed[..NONCE_SIZE], aad,
-    ).map_err(|_| ReceiveError::LocalHistoryUnavailable)?;
-    if content.is_empty() || content.len() > MAX_CONTENT {
-        return Err(ReceiveError::CorruptHistory);
-    }
-    Ok(content)
 }
 
 #[cfg(test)]
@@ -430,6 +394,9 @@ mod tests {
         let fixture = fixture();
         let wire = send(&fixture, FIRST, b"private");
         let initial = persisted_secrets(&fixture);
+        assert_eq!(fixture.bob.receive(
+            &fixture.group_id, CONVERSATION, FIRST, ALICE, &wire, &[0; 32],
+        ), Err(ReceiveError::InvalidInput));
         assert_eq!(fixture.bob.receive(
             &fixture.group_id, [0x77; 16], FIRST, ALICE, &wire, &LOCAL_KEY,
         ), Err(ReceiveError::UnboundConversation));

@@ -17,8 +17,8 @@ ratchet. All tests use public protocol APIs, not OpenMLS's `test-utils` methods.
 The SQLite tests' temporary files store test secrets **without at-rest encryption** and
 are deleted when the tests finish. They must never be used as app storage. Dropping a
 connection with an open transaction is *not* a power-loss test, and this prototype
-has no durable delivery service, rollback protection, encrypted key store, authenticated
-device directory, process-level crash injection, or cross-platform binding. A failed
+has no durable delivery service, rollback protection, OS-protected key store,
+authenticated device directory, process-level crash injection, or cross-platform binding. A failed
 transaction also poisons the in-memory MLS group: the test drops and reloads it before
 another send. These tests do not implement the MetoChat protocol. No OpenMLS artifact
 is linked into `core:crypto` or any app target.
@@ -34,7 +34,10 @@ the two SQLite tests also passed. At `1a333f6`, all 9 unit tests (including the
 pinned sender and native input validation) and both SQLite integration tests passed.
 At `0f65947`, **all 14 unit tests and both SQLite integration tests passed**,
 including receiver rollback, sealed local cache, replay and within-epoch reordering.
-These are macOS test results, not iOS, Android, process-crash or power-loss results.
+At `31dcdac`, the opt-in SQLCipher build passed **17 unit tests and both SQLite
+integration tests** on macOS. The sender-history changes below have **not yet
+been run on macOS**. These are host test results, not iOS, Android, process-crash
+or power-loss results.
 
 ## Native host-loader probe (not an app bridge)
 
@@ -78,15 +81,28 @@ binding and an exact local pin for *every* MLS member's credential and public
 signing key (including the sender's). The tests install those pins as trusted
 fixtures; the module neither obtains nor authenticates a real device directory.
 
-`prepare` loads the current MLS state inside `BEGIN IMMEDIATE`, embeds an experimental
-version, conversation ID, client ID and epoch **inside** the encrypted application
-payload, and commits the new ratchet generation and immutable outbox bytes together.
-A database write error rolls both back and discards the mutated in-memory group.
-`retry` returns the committed bytes without encrypting again, but refuses a changed
-binding, key pin, roster or local group epoch. Tests cover binary payloads,
-restart/retry, duplicate client IDs, refused pins, a failed outbox write and stale
-epoch. The six sender tests passed on macOS at `1a333f6`. This is **not** a
-deployable wire format or a network sender.
+The original `prepare`/`retry` pair loads MLS state inside `BEGIN IMMEDIATE`, embeds
+an experimental version, conversation ID, client ID and epoch **inside** the
+application ciphertext, and commits the ratchet and immutable ciphertext outbox
+together. It does **not** retain the sender's plaintext. `retry` returns the same
+bytes, refusing a changed binding, pin, roster or group epoch. Its six unit tests
+passed on macOS at `1a333f6`. Neither this envelope nor this store is deployable.
+
+The opt-in `prepare_with_history` now also AES-256-GCM-seals the sender's own content
+with a separate caller-supplied 32-byte per-device key. The MLS ratchet, outbox and
+sealed history are written in **one SQLite transaction**; a history-write failure
+rolls all three back before any wire bytes escape. Its cache AEAD authenticates a
+separate *sent* domain, conversation/client/group IDs, epoch, sender credential and
+pinned signing key, and the exact MLS wire bytes. `sent_history` opens only a
+committed record after rechecking the binding and sender pin. Protected sends mark
+their outbox row as requiring history: legacy `retry` refuses them, while
+`retry_with_history` verifies the cache inside the retry transaction before
+returning the original ciphertext. Missing history, a changed key, modified wire
+or tampered cache stops that retry. The unencrypted `open` store still exposes
+MLS secret state, even though it seals this one cache column. The opt-in SQLCipher
+store provides at-rest encryption for the entire experimental database, **not**
+platform key protection or secure deletion. The new tests are pending manual macOS
+compilation and execution; no app calls these APIs.
 
 `src/experimental_receiver.rs` adds a receive path on the same disposable SQLite
 connection; its five unit tests passed on macOS at `0f65947`. It requires an external 32-byte local-cache key
@@ -107,10 +123,9 @@ and reversed within-epoch delivery. These cases passed on macOS at `0f65947`.
 The current-epoch restriction is deliberately conservative: a production delivery
 service must handle delayed messages across membership commits using authenticated
 historic membership, and preserve forward secrecy without retaining all old keys.
-The sender still does not save its **own** local history, and old MLS SQLite private
-keys remain unencrypted at rest; even with a sealed inbox this is NOT a safe app
-storage solution or an approved protocol. Do not turn this experiment into a
-messaging path or ship its test-only cache key.
+The original plaintext SQLite test store still leaves MLS private keys unencrypted;
+sealing sender/receiver history columns alone is NOT a safe app storage solution.
+Do not turn this experiment into a messaging path or ship its test-only keys.
 
 On a machine with Rust 1.91+ and crates.io, please run:
 
@@ -118,19 +133,21 @@ On a machine with Rust 1.91+ and crates.io, please run:
 cargo test --manifest-path tools/openmls-feasibility/Cargo.toml
 ```
 
-Without extra features, the macOS run at `0f65947` discovered **14 unit tests**
-and two SQLite integration tests. The default release probe leaves the sender and
-receiver modules out; to compile them into the Rust library for manual inspection
-only, use `cargo test --manifest-path tools/openmls-feasibility/Cargo.toml --features experimental-persistence`.
-**Neither command enables them in the app.** The SQLite provider stores MLS secrets **unencrypted**; the
-receive cache key is only a test fixture. There is no OS-protected MLS state,
-authenticated device directory, rollback detection, own-message history, commit
-delivery, server acknowledgment, media, cross-process/physical-crash test or safe
-way to re-target a stale outbox. A retry must not be published without an
-authenticated fresh directory/group check outside this isolated slice. Do not use
-this storage or envelope for real user content.
+Without extra features, the previous macOS run at `0f65947` discovered **14 unit
+tests** and two SQLite integration tests. The updated suite has three more unit
+tests (shared AEAD domain separation, sender restart/tampering and failed-history
+rollback); their execution is pending. The default release probe leaves the sender
+and receiver modules out; to compile them into the Rust library for manual
+inspection only, use `cargo test --manifest-path tools/openmls-feasibility/Cargo.toml --features experimental-persistence`.
+**Neither command enables them in the app.** The ordinary SQLite provider stores
+MLS secrets **unencrypted**; all test keys are fixtures. There is no OS-protected
+key lifecycle, authenticated device directory, rollback detection, commit delivery,
+server acknowledgment, media, cross-process/physical-crash test or safe way to
+re-target a stale outbox. A retry must not be published without an authenticated
+fresh directory/group check outside this isolated slice. Do not use this storage
+or envelope for real user content.
 
-## Optional encrypted-store feasibility check (manual result pending)
+## Optional encrypted-store feasibility check (previous macOS result passed)
 
 An opt-in `experimental-sqlcipher` Cargo feature builds the MIT-licensed
 [`rusqlite` 0.37](https://github.com/rusqlite/rusqlite/tree/v0.37.0) against
@@ -151,12 +168,13 @@ Manual macOS check (the first run may spend time compiling SQLCipher and OpenSSL
 cargo test --manifest-path tools/openmls-feasibility/Cargo.toml --features experimental-sqlcipher
 ```
 
-This adds **3** SQLCipher tests to the previously reported 14 unit tests and
-still runs the 2 SQLite integration tests. These new tests are **not yet
-verified**. They cover keyed sender restart/immutable outbox, encrypted receiver
-restart with sealed local history, wrong key/owner/plaintext-file refusal and the
-absence of a clear SQLite header. A successful macOS result would not prove the
-Android NDK/iOS builds, platform key provisioning, secure deletion on flash,
+At `31dcdac`, the three opt-in SQLCipher tests plus the previous 14 unit tests
+and two SQLite integration tests **all passed on macOS (17 + 2)**. They covered
+keyed sender restart/immutable outbox, encrypted receiver restart with sealed
+local history, wrong key/owner/plaintext-file refusal and the absence of a clear
+SQLite header. The sender-history changes since that commit extend the keyed
+sender test; **the new version still needs a manual run**. A macOS result does not
+prove Android NDK/iOS builds, platform key provisioning, secure deletion on flash,
 backup/restore, anti-rollback, crash durability, simultaneous writer behavior,
 OpenSSL/SQLCipher license notice packaging, or app integration. The older
 `ExperimentalDevice::open` remains deliberately unencrypted for disposable
@@ -169,8 +187,13 @@ concurrent commit ordering, and recovery on physical devices. OpenMLS states
 that previously used key material must be securely deleted for forward secrecy,
 and that it trusts stored state. It also discards an author's send key immediately:
 retrieving one's own message from ciphertext requires a separate, protected
-local-history/recovery design. These requirements cannot be bypassed by keeping
-all old chain keys or claiming that the static identity opens the history.
+local-history/recovery design. The
+new local cache is only a disposable experiment toward that requirement, **not**
+a device restore, multi-device sync, or anti-rollback solution. Its new outbox
+column is not a migration for previously created experimental files: a pre-change
+store may fail closed rather than retry or send until handled explicitly. These
+requirements cannot be bypassed by keeping all old chain keys or claiming that
+the static identity opens the history.
 
 The test adapts the API sequence shown in the upstream MIT-licensed
 [`book_code.rs`](https://github.com/openmls/openmls/blob/openmls-v0.9.0/openmls/tests/book_code.rs).
