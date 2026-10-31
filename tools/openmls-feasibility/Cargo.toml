@@ -1,0 +1,13 @@
+[package]
+name = "metochat-openmls-feasibility"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.91.0"
+publish = false
+
+# This is an isolated compatibility experiment, NOT a shipped library or app binding.
+# Versions match the MIT-licensed OpenMLS 0.9.0 workspace release.
+[dev-dependencies]
+openmls = "=0.9.0"
+openmls_basic_credential = "=0.6.0"
+openmls_rust_crypto = "=0.6.0"

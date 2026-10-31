@@ -1,0 +1,25 @@
+name: OpenMLS feasibility
+
+on:
+  push:
+    paths:
+      - .github/workflows/openmls-feasibility.yml
+      - tools/openmls-feasibility/**
+  pull_request:
+    paths:
+      - .github/workflows/openmls-feasibility.yml
+      - tools/openmls-feasibility/**
+
+permissions:
+  contents: read
+
+jobs:
+  rust-smoke:
+    name: Rust MLS compatibility smoke test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install supported Rust toolchain
+        run: rustup toolchain install stable --profile minimal
+      - name: Run isolated OpenMLS experiment
+        run: cargo +stable test --manifest-path tools/openmls-feasibility/Cargo.toml

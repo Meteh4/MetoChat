@@ -57,10 +57,13 @@ first-contact *identity assurance*, not a cryptographic substitute for it.
 | [Signal libsignal](https://github.com/signalapp/libsignal) | Rust protocol implementation with Java/Swift APIs and Double Ratchet; upstream says external use is unsupported and APIs/bridges may change. Repository license is **AGPL-3.0**. | **Excluded under the selected permissive-license policy.** Do not vendor or ship it without a new license decision and legal review. |
 | [OpenMLS](https://github.com/openmls/openmls) | MIT-licensed Rust implementation of MLS (RFC 9420; 0.9.0 release evaluated). Android and iOS targets are built but not tested in upstream CI; its README does not provide the Java/Swift/Compose bindings this project needs. | A native interop and persistent-state proof on all targets. MLS is **not** WhatsApp's Signal/Double-Ratchet wire protocol; suitability for both direct chats and groups, audit scope, and lifecycle semantics require review. |
 
-Sources: the two upstream repository READMEs and GitHub license metadata as checked on 2026-10-31.
-These are candidates, **not** approved integrations. Before selecting either (or another reviewed
-implementation), produce a small Android↔iOS↔Desktop ciphertext interoperability spike, a documented
-license decision, and an upstream maintenance/support assessment. An independent security review of
+Sources: the upstream READMEs, GitHub license metadata, and OpenMLS 0.9.0 book chapters on
+[application messages](https://github.com/openmls/openmls/blob/openmls-v0.9.0/book/src/user_manual/application_messages.md),
+[persistence](https://github.com/openmls/openmls/blob/openmls-v0.9.0/book/src/user_manual/persistence.md)
+and [identity](https://github.com/openmls/openmls/blob/openmls-v0.9.0/book/src/user_manual/identity.md),
+checked on 2026-10-31. These are candidates, **not** approved integrations. Before selecting a
+reviewed, permissively licensed implementation, produce an Android↔iOS↔Desktop ciphertext
+interoperability spike, a documented license decision, and an upstream maintenance/support assessment. An independent security review of
 the *application's use* of the selected library is required before cutover. Do not write another
 home-grown ratchet to avoid these gates. If no candidate passes, pause the UX switch instead of
 weakening existing guarantees.
@@ -79,11 +82,13 @@ weakening existing guarantees.
   independent-verification story; Supabase is a transport, not a trusted issuer of a person's
   identity. Choose the multi-device key model explicitly, including a migration away from the
   shared-key limitation of ADR 0052 if independent device revocation is required.
-- **Durable stateful sessions.** Persist ratchet/session, identity, skipped-message-key and replay
-  state with crash consistency, out-of-order delivery, bounded retention and encrypted backups where
-  appropriate. History re-reading must use deliberately retained, bounded keys rather than relying on
-  the static identity to reconstruct every old message. Test restore/rollback and key loss before
-  exposing any promise of full-history recovery.
+- **Durable stateful sessions and history.** Persist MLS/ratchet, identity, replay and allowed
+  out-of-order state with crash consistency and rollback detection. OpenMLS explicitly trusts its
+  storage provider and deletes old secrets for forward secrecy; keeping every past MLS chain key to
+  re-open the timeline would undo that property. A sender cannot decrypt their own MLS application
+  ciphertext after sending. Design a protected local decrypted-history cache and explicit encrypted
+  own-device sync/backup for recovery, never a plaintext server copy or a static-identity history
+  key. Test restore, rollback and key loss before promising full-history access.
 - **Transactional send and outbox.** Atomic session-state and outbox updates must freeze the recipient
   device set, key identities, protocol version, message id, ciphertext and media-key envelopes before
   an RPC can be attempted. A retry reuses that exact committed ciphertext; a changed
